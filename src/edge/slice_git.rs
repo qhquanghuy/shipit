@@ -134,6 +134,32 @@ pub(crate) fn patch_id(git: &Git, from: &Oid, to: &Oid) -> Result<Option<Oid>, F
     Ok(text.split_whitespace().next().and_then(Oid::parse))
 }
 
+// The three settings are git's defaults, pinned so that the owner's config cannot change the
+// answer. A conflict is no tree: the owner's hand resolution goes through --unmatched --note.
+// --write-tree leaves the merged blobs and trees as loose objects that nothing references, so
+// git gc removes them.
+pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Option<Oid> {
+    let bytes = git
+        .output(&[
+            OsStr::new("-c"),
+            OsStr::new("merge.renames=true"),
+            OsStr::new("-c"),
+            OsStr::new("merge.directoryRenames=conflict"),
+            OsStr::new("-c"),
+            OsStr::new("merge.renormalize=false"),
+            OsStr::new("merge-tree"),
+            OsStr::new("--write-tree"),
+            OsStr::new("--no-messages"),
+            OsStr::new(onto.as_str()),
+            OsStr::new(tip.as_str()),
+        ])
+        .ok()?;
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .next()
+        .and_then(Oid::parse)
+}
+
 // How many commits the tip has that the base does not.
 pub(crate) fn commits_beyond(git: &Git, tip: &Oid, base: &BaseRef) -> Result<u64, Failure> {
     let cannot = || Failure::usage(format!("cannot count the commits of {tip} beyond {base}"));

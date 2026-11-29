@@ -140,34 +140,140 @@ a_review() {
   [ "$status" -eq 0 ]
 }
 
-@test "log: a squash after a nearby base change is refused, then passes with --unmatched --note" {
-  make_slice_repo
+# shared_work <slice> <line> <word>: slice/demo/<slice> from main with line <line> of shared.txt set
+# to <word>, checked and with an informed review; the repo is back on main.
+shared_work() {
+  git checkout -q -b "slice/demo/$1" main
+  sed -i "$2s/.*/$3/" shared.txt
+  git commit -q -am "change line $2"
+  check_here
+  "$SHIPIT_BIN" receipt informed-review "$1" --author sonnet:high --by opus:high --result approve >/dev/null
+  git checkout -q main
+}
+
+# shared_file: shared.txt with nine lines, committed on main.
+shared_file() {
   seq 1 9 >shared.txt
   git add shared.txt
   git commit -q -m "a shared file"
-  git checkout -q -b slice/demo/beta
-  sed -i '5s/.*/five/' shared.txt
-  git commit -q -am "change line five"
-  check_here
-  "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve
-  git checkout -q main
+}
+
+@test "log: a squash or a merge commit after a nearby base change matches by trees, also after a rebase" {
+  make_slice_repo
+  shared_file
+  shared_work beta 5 five
+  shared_work gamma 8 eight
   sed -i '3s/.*/three/' shared.txt
   git commit -q -am "change line three"
+  git rebase -q main slice/demo/beta
+  git checkout -q main
   git merge -q --squash slice/demo/beta
   git commit -q -m "squash beta"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 0 ]
+  git rebase -q main slice/demo/gamma
+  git checkout -q main
+  git merge -q --no-ff slice/demo/gamma -m "merge gamma"
+  lg gamma shipped --merge HEAD
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+    "$(printf 'beta true\ngamma true')" ]
+}
+
+@test "log: a hand-resolved conflict is refused, then passes with --unmatched --note" {
+  make_slice_repo
+  shared_file
+  shared_work beta 5 five
+  sed -i '5s/.*/FIVE/' shared.txt
+  git commit -q -am "change line five on main"
+  git merge -q --squash slice/demo/beta || true
+  sed -i '/^[<=>|]\{7\}/d;5s/.*/five!/' shared.txt
+  git add shared.txt
+  git commit -q -m "squash beta by hand"
   lg beta shipped --merge HEAD
   [ "$status" -eq 1 ]
   [[ $stderr == *"is not the merge of beta's reviewed change into main" ]]
   lg beta shipped --merge HEAD --unmatched
   [ "$status" -eq 2 ]
-  lg beta shipped --merge HEAD --unmatched --note "line three moved"
+  lg beta shipped --merge HEAD --unmatched --note "line five resolved by hand"
   [ "$status" -eq 0 ]
   [ "$(jq -r 'select(.event == "shipped") | [.matched, .note] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
-    "false line three moved" ]
+    "false line five resolved by hand" ]
   st
-  [[ $output == *"shipped (demo): beta (merge not matched: line three moved)"* ]]
+  [[ $output == *"shipped (demo): beta (merge not matched: line five resolved by hand)"* ]]
   run --separate-stderr "$SHIPIT_BIN" status --summary beta
-  [ "$(sed -n 1p <<<"$output")" = "### ShipIt: beta is shipped (merge not matched: line three moved)" ]
+  [ "$(sed -n 1p <<<"$output")" = "### ShipIt: beta is shipped (merge not matched: line five resolved by hand)" ]
+}
+
+@test "log: a commit before the reviewed change left the base is no match, even with the same change" {
+  make_slice_repo
+  printf 'slice/demo/beta 1\n' >beta-1
+  git add beta-1
+  git commit -q -m "the same change on main"
+  local first
+  first=$(git rev-parse HEAD)
+  git rm -q beta-1
+  git commit -q -m "take it away"
+  reviewed beta
+  lg beta shipped --merge "$first"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $first is not the merge of beta's reviewed change into main" ]
+}
+
+@test "log: a merge commit that adds an unreviewed file is refused" {
+  make_slice_repo
+  reviewed beta
+  git merge -q --no-ff --no-commit slice/demo/beta
+  printf 'extra\n' >extra.txt
+  git add extra.txt
+  git commit -q -m "merge beta"
+  local merged
+  merged=$(git rev-parse HEAD)
+  lg beta shipped --merge "$merged"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $merged is not the merge of beta's reviewed change into main" ]
+}
+
+@test "log: an empty commit after the merge is refused" {
+  make_slice_repo
+  reviewed beta
+  git merge -q --no-ff slice/demo/beta -m "merge beta"
+  local merged after
+  merged=$(git rev-parse HEAD)
+  git commit -q --allow-empty -m "after"
+  after=$(git rev-parse HEAD)
+  lg beta shipped --merge "$after"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $after is not the merge of beta's reviewed change into main" ]
+  lg beta shipped --merge "$merged"
+  [ "$status" -eq 0 ]
+}
+
+@test "log: with the reviewed commit missing from this clone, only the patch id matches, and the refusal says so" {
+  make_slice_repo
+  shared_file
+  shared_work beta 5 five
+  reviewed gamma
+  local tip squashed_beta squashed_gamma
+  tip=$(git rev-parse slice/demo/beta)
+  sed -i '3s/.*/three/' shared.txt
+  git commit -q -am "change line three"
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta"
+  squashed_beta=$(git rev-parse HEAD)
+  git merge -q --squash slice/demo/gamma
+  git commit -q -m "squash gamma"
+  squashed_gamma=$(git rev-parse HEAD)
+  git branch -q -D slice/demo/beta slice/demo/gamma
+  git reflog expire --expire=now --all
+  git gc -q --prune=now
+  ! git cat-file -e "$tip"
+  lg beta shipped --merge "$squashed_beta"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $squashed_beta is not the merge of beta's reviewed change into main: the reviewed commit $tip is not in this clone" ]
+  lg gamma shipped --merge "$squashed_gamma"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "gamma true" ]
 }
 
 @test "log: the newest counting review of either kind names the reviewed change" {
