@@ -28,6 +28,7 @@ export GIT_CONFIG_NOSYSTEM=1
 
 # The valid setup file: the fixture the unit tests read too.
 FIXTURE="$SHIPIT_SRC/tests/fixtures/setup-valid.toml"
+RANGES="$SHIPIT_SRC/tests/fixtures/setup-ranges.toml"
 
 valid_setup() {
   cat "$FIXTURE"
