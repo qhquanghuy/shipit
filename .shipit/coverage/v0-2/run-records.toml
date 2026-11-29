@@ -1,0 +1,3 @@
+[DW8]
+text = "Each slice records, read by the tool and not typed: tokens, turns, minutes and dollars per agent run (lead included), and findings per proof level. The model scout reads these first, then the web."
+tests = []
