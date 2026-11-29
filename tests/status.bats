@@ -381,11 +381,8 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   plan_ready alpha
   make_work slice/demo/alpha 1
   check_here
-  # receipts as the tool wrote them before it refused an author that is not the maker
-  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by fable:high --result approve
-  "$SHIPIT_BIN" receipt second-opinion alpha --author sonnet:high --by fable:high --result approve
-  old_author informed-review opus
-  old_author second-opinion fable fresh
+  "$SHIPIT_BIN" receipt informed-review alpha --author haiku:high --by fable:high --result approve
+  "$SHIPIT_BIN" receipt second-opinion alpha --author fable:high --by fable:high --fresh --result approve
   st
   [[ $(the_line alpha) == *"Claims: informed-review author is not the setup's maker; second-opinion author is not the setup's maker; second-opinion used --fresh."* ]]
   st --json
@@ -413,4 +410,17 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   st --json
   [ "$(jq -c '.goals[0].version_flags' <<<"$output")" = '["goal v2: changed by hand after it was stored","goal v3: stored by hand, not recorded","roadmap v1: stored by hand, not recorded"]' ]
   [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | .changes' <<<"$output")" = '["goal v1 -> v3 since start: DW2 reworded, DW3 removed"]' ]
+}
+
+@test "status: a disputed traced finding goes to the owner" {
+  make_slice_repo
+  plan_ready alpha
+  make_work slice/demo/alpha 1
+  check_here
+  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking, traced): a race in the lock"
+  lg alpha dispute --kind informed-review --finding F1 --reason "the lock is held" --by sonnet:high
+  [ "$status" -eq 0 ]
+  st
+  [[ $(the_line alpha) == "demo/alpha: checked. Next: owner: answer disputed informed-review F1."* ]]
 }

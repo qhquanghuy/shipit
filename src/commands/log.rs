@@ -12,23 +12,26 @@ use crate::edge::slice_git::{current_key, load_policy, merge_base, parents, patc
 use crate::edge::store::read_json;
 use crate::pure::base::BaseRef;
 use crate::pure::failure::Failure;
+use crate::pure::finding::{Class, Proof};
 use crate::pure::flags::{goal_flag, once, unknown_argument, worker_flag};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
 use crate::pure::receipt::Oid;
-use crate::pure::review::{ReceiptKind, stored_findings, tool};
+use crate::pure::review::{
+    ReceiptKind, Stored, TraceVerdict, Verdict, latest_verdict, stored_findings, tool,
+};
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::setup::{HEAD, Setup};
 use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answer|shipped|raise> [--text <t>] [--kind <k>] [--finding <Fn>] [--reason <t>] [--by <w>] [--merge <commit>] [--note <evidence>] [--unmatched] [--goal <name>]";
+pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answer|agree|dispute|shipped|raise> [--text <t>] [--kind <k>] [--finding <Fn>] [--reason <t>] [--by <w>] [--merge <commit>] [--note <evidence>] [--unmatched] [--goal <name>]";
 pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
-    "refused: no receipt of that kind for this version, no such finding, already closed, a shipped entry that does not match the merge, or a proof step whose slices have not all shipped",
+    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, a shipped entry that does not match the merge, or a proof step whose slices have not all shipped",
     "usage, setup, goal or logbook error",
     "",
 ];
@@ -99,6 +102,12 @@ enum Event {
         text: String,
         by: String,
     },
+    Verdict {
+        kind: ReceiptKind,
+        finding: String,
+        by: String,
+        verdict: Verdict,
+    },
     ShippedMerge {
         merge: String,
         unmatched: bool,
@@ -132,8 +141,38 @@ fn only(given: &[&str], allowed: &[&str], event: &str) -> Result<(), Failure> {
     }
 }
 
+fn verdict_event(args: Args, event: &str) -> Result<Event, Failure> {
+    let dispute = event == "dispute";
+    let allowed: &[&str] = if dispute {
+        &["--kind", "--finding", "--reason", "--by"]
+    } else {
+        &["--kind", "--finding", "--by"]
+    };
+    only(&args.given, allowed, event)?;
+    let verdict = if dispute {
+        let reason = required(args.reason, "--reason", event)?;
+        // The owner reads the reason when the maker and the reviewer disagree, so it must say why.
+        if reason.trim().is_empty() {
+            return Err(Failure::usage(format!(
+                "dispute needs a --reason that is not blank; {USAGE}"
+            )));
+        }
+        Verdict::Dispute { reason }
+    } else {
+        Verdict::Agree
+    };
+    let by = worker_flag("--by", args.by.as_deref(), USAGE)?.to_string();
+    Ok(Event::Verdict {
+        kind: receipt_kind(args.kind, event)?,
+        finding: required(args.finding, "--finding", event)?,
+        by,
+        verdict,
+    })
+}
+
 fn event(args: Args, event: &str) -> Result<Event, Failure> {
     match event {
+        "agree" | "dispute" => verdict_event(args, event),
         "note" => {
             only(&args.given, &["--text"], event)?;
             Ok(Event::Note {
@@ -225,7 +264,7 @@ fn receipt_findings(
     common: &Path,
     (goal, slice): (&GoalName, &SliceName),
     kind: ReceiptKind,
-) -> Result<(Oid, Vec<crate::pure::review::Stored>), Failure> {
+) -> Result<(Oid, Vec<Stored>), Failure> {
     let refused = || {
         Failure::no(format!(
             "{slice} has no {} receipt for its current version",
@@ -359,33 +398,23 @@ pub(crate) fn run(
         (&goal, &slice, element, &entries),
         event,
     )?;
-    let said = match &entry {
-        Entry::Note { .. } => "note",
-        Entry::KnownIssue { .. } => "known-issue",
-        Entry::Answer { .. } => "answer",
-        Entry::ShippedMerge { .. } | Entry::ShippedProof { .. } => "shipped",
-        Entry::Receipt { .. } => "receipt",
-        Entry::Started { .. } => "started",
-        Entry::Raise { .. } => "raise",
-    };
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
     append_line(&logbook_path(&store, &goal), &text)?;
-    writeln!(out, "logged {said} for {slice}").ok();
+    writeln!(out, "logged {name} for {slice}").ok();
     Ok(())
 }
 
-// The key of the receipt whose finding closes, after the refusals.
-fn close_checks(
+// The receipt's key and the finding, after the refusals every event on a finding shares.
+fn open_finding(
     git: &Git,
     common: &Path,
     (goal, slice, entries): (&GoalName, &SliceName, &[Logged]),
     kind: ReceiptKind,
     finding: &str,
-    answering: bool,
-) -> Result<String, Failure> {
+) -> Result<(Oid, Stored), Failure> {
     let (key, findings) = receipt_findings(git, common, (goal, slice), kind)?;
     let found = findings
-        .iter()
+        .into_iter()
         .find(|stored| stored.id == finding)
         .ok_or_else(|| Failure::no(format!("{} has no finding {finding}", kind.name())))?;
     if closed(entries, slice, kind.name(), key.as_str())
@@ -397,15 +426,91 @@ fn close_checks(
             kind.name()
         )));
     }
+    Ok((key, found))
+}
+
+// The key of the receipt whose finding closes, after the refusals.
+fn close_checks(
+    git: &Git,
+    common: &Path,
+    (goal, slice, entries): (&GoalName, &SliceName, &[Logged]),
+    kind: ReceiptKind,
+    finding: &str,
+    answering: bool,
+) -> Result<String, Failure> {
+    let (key, found) = open_finding(git, common, (goal, slice, entries), kind, finding)?;
     match (answering, found.is_question) {
-        (true, false) => Err(Failure::no(format!(
-            "{finding} is not a question: fix it, or log it as a known issue"
-        ))),
+        (true, false) => {
+            // The owner's answer settles a trace the maker disputed.
+            let disputed = found.class == Class::MustFix
+                && found.proof == Some(Proof::Traced)
+                && matches!(
+                    latest_verdict(entries, slice, kind.name(), key.as_str(), finding),
+                    Some(Verdict::Dispute { .. })
+                );
+            if disputed {
+                Ok(key.to_string())
+            } else {
+                Err(Failure::no(format!(
+                    "{finding} is not a question: fix it, or log it as a known issue"
+                )))
+            }
+        }
         (false, true) => Err(Failure::no(format!(
             "{finding} is a question: answer it with shipit log {slice} answer"
         ))),
         (true, true) | (false, false) => Ok(key.to_string()),
     }
+}
+
+fn verdict_checks(
+    git: &Git,
+    common: &Path,
+    (goal, slice, entries): (&GoalName, &SliceName, &[Logged]),
+    (kind, finding, by, verdict): (ReceiptKind, String, String, Verdict),
+) -> Result<Entry, Failure> {
+    // Status never asks for a verdict on the plan: its findings are fixed in the plan.
+    match kind {
+        ReceiptKind::PlanReview => {
+            return Err(Failure::no(
+                "a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue",
+            ));
+        }
+        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {}
+    }
+    let (key, found) = open_finding(git, common, (goal, slice, entries), kind, &finding)?;
+    if found.class != Class::MustFix || found.proof != Some(Proof::Traced) {
+        return Err(Failure::no(format!(
+            "{} {finding} is not traced: only a traced must-fix finding is agreed or disputed",
+            kind.name()
+        )));
+    }
+    let repeated = match (
+        latest_verdict(entries, slice, kind.name(), key.as_str(), &finding),
+        &verdict,
+    ) {
+        (Some(Verdict::Agree), Verdict::Agree) => Some("agreed"),
+        (Some(Verdict::Dispute { .. }), Verdict::Dispute { .. }) => Some("disputed"),
+        (
+            Some(Verdict::Agree | Verdict::Dispute { .. }) | None,
+            Verdict::Agree | Verdict::Dispute { .. },
+        ) => None,
+    };
+    if let Some(word) = repeated {
+        return Err(Failure::no(format!(
+            "{} {finding} is already {word}",
+            kind.name()
+        )));
+    }
+    let text = TraceVerdict {
+        kind,
+        finding,
+        key: key.to_string(),
+        by,
+        verdict,
+    }
+    .note();
+    Ok(Entry::Note { text })
 }
 
 fn refuse_second_shipping(entries: &[Logged], slice: &SliceName) -> Result<(), Failure> {
@@ -538,7 +643,24 @@ fn entry_for(
             text,
             by,
         },
-        (Event::KnownIssue { .. } | Event::Answer { .. }, Element::Proof(_)) => {
+        (
+            Event::Verdict {
+                kind,
+                finding,
+                by,
+                verdict,
+            },
+            Element::Slice(_),
+        ) => verdict_checks(
+            git,
+            common,
+            (goal, slice, entries),
+            (kind, finding, by, verdict),
+        )?,
+        (
+            Event::KnownIssue { .. } | Event::Answer { .. } | Event::Verdict { .. },
+            Element::Proof(_),
+        ) => {
             return Err(Failure::usage(format!(
                 "\"{slice}\" is a proof step: it has no receipts"
             )));

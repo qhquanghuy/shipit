@@ -3,11 +3,11 @@ use std::fmt::{self, Write as _};
 
 use serde::{Serialize, Serializer};
 
-use crate::pure::finding::{Class, Outcome};
+use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::logbook::{Entry, Logged, closed};
 use crate::pure::repo_path::RepoPath;
-use crate::pure::review::{ReceiptView, counts, open_findings};
+use crate::pure::review::{ReceiptView, Stored, Verdict, counts, latest_verdict, open_findings};
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::Setup;
@@ -346,9 +346,26 @@ struct Slot<'a> {
     key: &'a str,
 }
 
+// Who acts next on an open blocking finding: the maker fixes it, the maker agrees with or
+// disputes a traced one, or the owner answers a disputed trace or an opinion. An opinion goes to
+// the owner, so it never starts a fix round on its own.
+#[derive(Debug, Clone, Copy)]
+enum Turn {
+    Fix,
+    Decide,
+    Owner,
+    Opinion,
+}
+
+#[derive(Debug)]
+struct Blocking {
+    name: String,
+    turn: Turn,
+}
+
 struct Judged {
     counts: bool,
-    open_blocking: Vec<String>,
+    open_blocking: Vec<Blocking>,
     rework: bool,
     tally: Counts,
     claims: Vec<String>,
@@ -358,6 +375,26 @@ impl Judged {
     // At light the second opinion is not asked, but one that was done still blocks.
     fn passes_unasked(&self) -> bool {
         self.open_blocking.is_empty() && !self.rework
+    }
+}
+
+fn turn_of(facts: &Facts, slot: &Slot<'_>, finding: &Stored) -> Turn {
+    if finding.proof == Some(Proof::Opinion) {
+        return Turn::Opinion;
+    }
+    if finding.class != Class::MustFix || finding.proof != Some(Proof::Traced) {
+        return Turn::Fix;
+    }
+    match latest_verdict(
+        &facts.entries,
+        &facts.name,
+        slot.kind,
+        slot.key,
+        &finding.id,
+    ) {
+        None => Turn::Decide,
+        Some(Verdict::Agree) => Turn::Fix,
+        Some(Verdict::Dispute { .. }) => Turn::Owner,
     }
 }
 
@@ -376,9 +413,10 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
     for finding in open_findings(receipt, &closed_ids) {
         judged.tally.add(finding.class);
         if finding.class != Class::NiceToFix {
-            judged
-                .open_blocking
-                .push(format!("{} {}", slot.kind, finding.id));
+            judged.open_blocking.push(Blocking {
+                name: format!("{} {}", slot.kind, finding.id),
+                turn: turn_of(facts, slot, finding),
+            });
         }
     }
     judged.rework = receipt.is_rework();
@@ -403,14 +441,15 @@ fn wait_for(facts: &Facts, shipped: &[SliceName]) -> Option<String> {
     (!waiting.is_empty()).then(|| format!("wait for {} to ship", comma_list(waiting)))
 }
 
-fn plan_step(facts: &Facts, plan_open: &[String]) -> String {
+fn plan_step(facts: &Facts, plan_open: &[Blocking]) -> String {
     if facts.plan.is_none() {
         return format!("planner: write the build plan at {}", facts.plan_path);
     }
     let open = if plan_open.is_empty() {
         String::new()
     } else {
-        format!(" (open: {})", plan_open.join(", "))
+        let names: Vec<&str> = plan_open.iter().map(|open| open.name.as_str()).collect();
+        format!(" (open: {})", names.join(", "))
     };
     format!(
         "reviewer above the planner: review the build plan, then shipit receipt plan-review {} \
@@ -646,7 +685,12 @@ fn checked_step(
 ) -> String {
     let limit = policy.agents.max_fix_rounds;
     let rounds = rounds_used(&facts.entries);
-    let mut blocking: Vec<String> = Vec::new();
+    let (mut fix, mut decide, mut owner, mut opinion): (
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+    ) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut missing: Vec<String> = Vec::new();
     for (index, (judged, slot)) in works.iter().enumerate() {
         let unasked = index == 1 && !full && judged.passes_unasked();
@@ -654,14 +698,21 @@ fn checked_step(
             continue;
         }
         if !judged.open_blocking.is_empty() {
-            blocking.extend(judged.open_blocking.iter().cloned());
+            for open in &judged.open_blocking {
+                match open.turn {
+                    Turn::Fix => fix.push(open.name.clone()),
+                    Turn::Decide => decide.push(open.name.clone()),
+                    Turn::Owner => owner.push(open.name.clone()),
+                    Turn::Opinion => opinion.push(open.name.clone()),
+                }
+            }
         } else if judged.rework {
-            blocking.push(slot.kind.to_owned());
+            fix.push(slot.kind.to_owned());
         } else {
             missing.push(slot.label.to_owned());
         }
     }
-    if blocking.is_empty() {
+    if fix.is_empty() && decide.is_empty() && owner.is_empty() && opinion.is_empty() {
         let [.., (drive, _)] = &works;
         if !test_drive || drive.counts {
             missing.extend(unconfirmed.iter().map(|item| format!("proof of {item}")));
@@ -675,10 +726,29 @@ fn checked_step(
             facts.name, facts.goal
         );
     }
-    format!(
-        "maker: fix round {rounds} of {limit}: fix {} or log them as known issues",
-        comma_list(blocking)
-    )
+    let maker: Vec<String> = [
+        (!fix.is_empty()).then(|| format!("fix {} or log them as known issues", comma_list(fix))),
+        (!decide.is_empty())
+            .then(|| format!("agree with or dispute traced {}", comma_list(decide))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let maker_line = (!maker.is_empty())
+        .then(|| format!("maker: fix round {rounds} of {limit}: {}", maker.join("; ")));
+    let owner: Vec<String> = [
+        (!owner.is_empty()).then(|| format!("answer disputed {}", comma_list(owner))),
+        (!opinion.is_empty()).then(|| format!("answer {}", comma_list(opinion))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let owner_part = (!owner.is_empty()).then(|| format!("owner: {}", owner.join("; ")));
+    [maker_line, owner_part]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<String>>()
+        .join("; ")
 }
 
 pub(crate) struct StartFacts<'a> {
@@ -895,7 +965,7 @@ mod tests {
 
     use super::*;
     use crate::pure::rank::parse_worker;
-    use crate::pure::review::{ReceiptKind, Stored};
+    use crate::pure::review::{ReceiptKind, TraceVerdict};
     use crate::pure::testing::setup_with;
 
     fn name(text: &str) -> SliceName {
@@ -915,6 +985,7 @@ mod tests {
             id: id.to_owned(),
             is_question: class == Class::MustAnswer,
             class,
+            proof: None,
             text: "text".to_owned(),
         }
     }
@@ -1568,6 +1639,228 @@ mod tests {
         assert_eq!(
             next(&done, &[]),
             "owner: ship it, then shipit log beta shipped --merge <merge commit> --goal demo"
+        );
+    }
+
+    fn verdict_note(
+        slice: &str,
+        (kind, finding, key): (ReceiptKind, &str, &str),
+        agree: bool,
+    ) -> Logged {
+        let verdict = if agree {
+            Verdict::Agree
+        } else {
+            Verdict::Dispute {
+                reason: "why".to_owned(),
+            }
+        };
+        Logged {
+            slice: name(slice),
+            entry: Entry::Note {
+                text: TraceVerdict {
+                    kind,
+                    finding: finding.to_owned(),
+                    key: key.to_owned(),
+                    by: "sonnet:high".to_owned(),
+                    verdict,
+                }
+                .note(),
+            },
+        }
+    }
+
+    // A checked slice whose informed review asks for fixes (round 1); `second` is asked only at full.
+    fn traced_scenario(informed: Vec<Stored>, second: Option<Vec<Stored>>) -> Facts {
+        let mut scenario = facts(&Given {
+            plan_file: true,
+            plan_ok: true,
+            made: true,
+            checked: true,
+            informed: false,
+            second: false,
+            drive: false,
+            test_drive: false,
+            shipped: false,
+            full: second.is_some(),
+        });
+        if let Some(work) = scenario.work.as_mut() {
+            work.informed = Some(ReceiptView {
+                result: Outcome::ApproveAfterFixes,
+                findings: informed,
+                ..counting("patch")
+            });
+            work.second = second.map(|findings| ReceiptView {
+                kind: ReceiptKind::SecondOpinion,
+                result: Outcome::ApproveAfterFixes,
+                findings,
+                ..counting("patch")
+            });
+        }
+        scenario.entries.push(Logged {
+            slice: name("beta"),
+            entry: Entry::Receipt {
+                kind: "informed-review".to_owned(),
+                key: "patch".to_owned(),
+                tree: Some("t1".to_owned()),
+                commit: None,
+                result: "approve-after-fixes".to_owned(),
+                findings: 1,
+                author: "sonnet:high".to_owned(),
+                by: "opus:high".to_owned(),
+                rank: "tier".to_owned(),
+            },
+        });
+        scenario
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_traced_finding_waits_for_the_maker_then_blocks_or_goes_to_the_owner(
+            proof in prop::sample::select(vec![None, Some(Proof::Shown), Some(Proof::Traced)]),
+            verdicts in proptest::collection::vec(any::<bool>(), 0..4),
+            closed in any::<bool>(),
+            question in any::<bool>(),
+        ) {
+            let informed = ReceiptKind::InformedReview;
+            let class = if question { Class::MustAnswer } else { Class::MustFix };
+            let one = Stored { proof, ..finding("F1", class) };
+            let mut scenario = traced_scenario(vec![one], None);
+            for agree in &verdicts {
+                scenario.entries.push(verdict_note("beta", (informed, "F1", "patch"), *agree));
+            }
+            let last = verdicts.last().copied();
+            scenario.entries.push(Logged {
+                slice: name("beta"),
+                entry: Entry::Note { text: "agree with the plan".to_owned() },
+            });
+            scenario.entries.push(verdict_note("beta", (informed, "F2", "patch"), !last.unwrap_or(false)));
+            scenario.entries.push(verdict_note("beta", (informed, "F1", "old"), !last.unwrap_or(false)));
+            scenario.entries.push(verdict_note("alpha", (informed, "F1", "patch"), !last.unwrap_or(false)));
+            if closed {
+                scenario.entries.push(Logged {
+                    slice: name("beta"),
+                    entry: Entry::Answer {
+                        kind: "informed-review".to_owned(),
+                        key: "patch".to_owned(),
+                        finding: "F1".to_owned(),
+                        text: "owner: not a bug".to_owned(),
+                        by: "fable:high".to_owned(),
+                    },
+                });
+            }
+            let seen = judged(&scenario, &[]);
+            if closed {
+                prop_assert_eq!(seen.state, State::ReadyToShip);
+            } else {
+                let expected = match (proof, last) {
+                    (Some(Proof::Traced), _) if question => {
+                        "maker: fix round 1 of 2: fix informed-review F1 or log them as known issues"
+                    }
+                    (Some(Proof::Traced), None) => {
+                        "maker: fix round 1 of 2: agree with or dispute traced informed-review F1"
+                    }
+                    (Some(Proof::Traced), Some(false)) => "owner: answer disputed informed-review F1",
+                    (None | Some(Proof::Shown | Proof::Opinion), _) | (Some(Proof::Traced), Some(true)) => {
+                        "maker: fix round 1 of 2: fix informed-review F1 or log them as known issues"
+                    }
+                };
+                prop_assert_eq!(seen.state, State::Checked);
+                prop_assert_eq!(seen.next, expected);
+            }
+        }
+
+        #[test]
+        fn an_opinion_goes_to_the_owner_and_never_starts_a_fix_round(
+            picks in proptest::collection::vec(0..4_usize, 1..6),
+        ) {
+            let made: Vec<Stored> = picks
+                .iter()
+                .enumerate()
+                .map(|(index, pick)| {
+                    let id = format!("F{}", index + 1);
+                    match pick {
+                        0 => Stored { proof: Some(Proof::Shown), ..finding(&id, Class::MustFix) },
+                        1 => finding(&id, Class::MustAnswer),
+                        2 => Stored { proof: Some(Proof::Opinion), ..finding(&id, Class::MustAnswer) },
+                        _ => Stored { proof: Some(Proof::Opinion), ..finding(&id, Class::NiceToFix) },
+                    }
+                })
+                .collect();
+            let named = |wanted: &[usize]| -> Vec<String> {
+                picks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, pick)| wanted.contains(pick))
+                    .map(|(index, _)| format!("informed-review F{}", index + 1))
+                    .collect()
+            };
+            let (fix, ask) = (named(&[0, 1]), named(&[2]));
+            let fixes = picks.contains(&0);
+            let (result, word) = if fixes {
+                (Outcome::ApproveAfterFixes, "approve-after-fixes")
+            } else {
+                (Outcome::Approve, "approve")
+            };
+            let mut scenario = traced_scenario(made, None);
+            if let Some(informed) = scenario.work.as_mut().and_then(|work| work.informed.as_mut()) {
+                informed.result = result;
+            }
+            if let Some(Logged { entry: Entry::Receipt { result, .. }, .. }) = scenario.entries.last_mut() {
+                *result = word.to_owned();
+            }
+            let seen = judged(&scenario, &[]);
+            let maker = (!fix.is_empty()).then(|| {
+                format!(
+                    "maker: fix round {} of 2: fix {} or log them as known issues",
+                    u8::from(fixes),
+                    comma_list(&fix)
+                )
+            });
+            let owner = (!ask.is_empty()).then(|| format!("owner: answer {}", comma_list(&ask)));
+            let parts: Vec<String> = [maker, owner].into_iter().flatten().collect();
+            if parts.is_empty() {
+                prop_assert_eq!(seen.state, State::ReadyToShip);
+            } else {
+                prop_assert_eq!(seen.state, State::Checked);
+                prop_assert_eq!(seen.next, parts.join("; "));
+            }
+        }
+    }
+
+    #[test]
+    fn open_findings_of_every_turn_are_named_together() {
+        let traced = |id: &str| Stored {
+            proof: Some(Proof::Traced),
+            ..finding(id, Class::MustFix)
+        };
+        let shown = Stored {
+            proof: Some(Proof::Shown),
+            ..finding("F2", Class::MustFix)
+        };
+        let mut scenario = traced_scenario(vec![traced("F1"), shown], Some(vec![traced("F1")]));
+        scenario.entries.push(verdict_note(
+            "beta",
+            (ReceiptKind::InformedReview, "F1", "patch"),
+            false,
+        ));
+        assert_eq!(
+            judged(&scenario, &[]).next,
+            "maker: fix round 1 of 2: fix informed-review F2 or log them as known issues; agree with or dispute traced second-opinion F1; owner: answer disputed informed-review F1"
+        );
+        let mut alone = traced_scenario(vec![traced("F1")], Some(Vec::new()));
+        alone.entries.push(verdict_note(
+            "beta",
+            (ReceiptKind::InformedReview, "F1", "patch"),
+            false,
+        ));
+        assert_eq!(
+            judged(&alone, &[]).next,
+            "owner: answer disputed informed-review F1"
         );
     }
 

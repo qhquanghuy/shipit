@@ -6,7 +6,7 @@ You make one step of a build plan, in the worktree of its slice.
 
 Inputs: the step, the files it may change, its expected red and green tests and its "must not" list; the lead gives them in the prompt. Use what the machine has. For a missing tool follow the recipe of the machine notes (`shipit doctor` shows it).
 
-Follow the order of the step: tests first, then the code, then run what the step names and commit on the slice branch.
+Follow the order of the step: tests first, then the code, then run what the step names and commit on the slice branch. For a shown finding, commit the failing test first, then the fix. A fix of a traced finding also adds a check that makes the bug impossible (a type, a lint rule, a timeout setting); if none is possible, say so in your report, and a reviewer reads the fix again. Run tests in the foreground with a timeout and never poll a background run; each step runs only the test files it touches; the full suite runs only in `shipit check`.
 
 When the lead started you with isolation "worktree" (the prompt has a line `shipit-branch: <slice branch>`), your first command is `git switch <that branch>`, then `shipit pre-commit`. If git refuses, report it and stop. If `shipit pre-commit` prints a line with `not checked`, wait a few seconds and run it once more (the launch is recorded a moment after you are up); if the line comes again, report it and stop. Never commit on another branch. After each step count the changed files with `git diff --shortstat <base>...HEAD`; at about 80% of the cap the lead gives, stop and report before writing more. Carry files from another branch only as the lead says, with `git checkout <old-branch> -- <paths>`, alone in its call.
 

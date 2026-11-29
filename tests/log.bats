@@ -324,3 +324,99 @@ a_review() {
   [ "$stderr" = 'shipit: "proof" is a proof step: it has no review level' ]
   [ "$(wc -l <"$book")" -eq "$before" ]
 }
+
+@test "log: agree and dispute take only an open traced must-fix finding, and only a disputed one takes an answer" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  local pid book
+  pid=$(patch_id_of slice/demo/beta)
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking, traced): F1 text" --finding "issue (blocking, shown): F2 text" --finding "question: F3 text"
+  [ "$status" -eq 0 ]
+  book="$(store)/goals/demo/logbook.jsonl"
+  lg beta answer --kind second-opinion --finding F1 --text no --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: F1 is not a question: fix it, or log it as a known issue" ]
+  lg beta agree --kind second-opinion --finding F2 --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F2 is not traced: only a traced must-fix finding is agreed or disputed" ]
+  lg beta agree --kind second-opinion --finding F3 --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F3 is not traced: only a traced must-fix finding is agreed or disputed" ]
+  lg beta agree --kind second-opinion --finding F9 --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion has no finding F9" ]
+  lg beta agree --kind informed-review --finding F1 --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: beta has no informed-review receipt for its current version" ]
+  lg beta dispute --kind second-opinion --finding F1 --by sonnet:high
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: dispute needs --reason; "* ]]
+  lg beta dispute --kind second-opinion --finding F1 --reason "  " --by sonnet:high
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: dispute needs a --reason that is not blank; "* ]]
+  lg beta agree --kind second-opinion --finding F1 --by sonnet:high --text x
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: agree does not take --text; "* ]]
+  lg proof agree --kind second-opinion --finding F1 --by sonnet:high
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: "proof" is a proof step: it has no receipts' ]
+  [ "$(wc -l <"$book")" -eq 1 ]
+  lg beta dispute --kind second-opinion --finding F1 --reason "the lock is held" --by sonnet:high
+  [ "$status" -eq 0 ]
+  [ "$output" = "logged dispute for beta" ]
+  [ "$(tail -n 1 "$book" | jq -c '[.slice, .event, .text]')" = "[\"beta\",\"note\",\"dispute: second-opinion F1 at $pid by sonnet:high: the lock is held\"]" ]
+  lg beta dispute --kind second-opinion --finding F1 --reason "the lock is held" --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F1 is already disputed" ]
+  lg beta agree --kind second-opinion --finding F1 --by opus:high
+  [ "$status" -eq 0 ]
+  [ "$output" = "logged agree for beta" ]
+  lg beta agree --kind second-opinion --finding F1 --by opus:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F1 is already agreed" ]
+  lg beta answer --kind second-opinion --finding F1 --text x --by opus:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: F1 is not a question: fix it, or log it as a known issue" ]
+  lg beta dispute --kind second-opinion --finding F1 --reason "after all" --by sonnet:high
+  [ "$status" -eq 0 ]
+  lg beta answer --kind second-opinion --finding F1 --text "owner: not a bug" --by opus:high
+  [ "$status" -eq 0 ]
+  [ "$output" = "logged answer for beta" ]
+  lg beta agree --kind second-opinion --finding F1 --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F1 is already closed" ]
+}
+
+@test "log: a hand-typed dispute note opens no answer for a shown or a no-level must fix" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  local pid f
+  pid=$(patch_id_of slice/demo/beta)
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking, shown): F1 text" --finding "issue (blocking): F2 text"
+  [ "$status" -eq 0 ]
+  for f in F1 F2; do
+    lg beta note --text "dispute: second-opinion $f at $pid by sonnet:high: not a bug"
+    [ "$status" -eq 0 ]
+    lg beta answer --kind second-opinion --finding "$f" --text "owner: not a bug" --by opus:high
+    [ "$status" -eq 1 ]
+    [ "$stderr" = "shipit: $f is not a question: fix it, or log it as a known issue" ]
+  done
+}
+
+@test "log: a plan-review finding takes no agree or dispute" {
+  make_slice_repo
+  write_build_plan beta "the plan"
+  rec plan-review beta --author opus:high --by fable:high --result approve-after-fixes \
+    --finding "issue (blocking, traced): F1 text"
+  [ "$status" -eq 0 ]
+  lg beta agree --kind plan-review --finding F1 --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue" ]
+  lg beta dispute --kind plan-review --finding F1 --reason "no" --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue" ]
+}

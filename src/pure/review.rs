@@ -1,7 +1,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::pure::finding::{Class, Finding, Outcome, ResultKind};
+use crate::pure::finding::{Class, Finding, Outcome, Proof, ResultKind};
+use crate::pure::logbook::{Entry, Logged};
 use crate::pure::rank::{Basis, Rank, Worker, rank_verdict};
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
@@ -96,6 +97,7 @@ pub(crate) struct Stored {
     pub(crate) id: String,
     pub(crate) is_question: bool,
     pub(crate) class: Class,
+    pub(crate) proof: Option<Proof>,
     pub(crate) text: String,
 }
 
@@ -114,14 +116,120 @@ pub(crate) fn stored_findings(doc: &Value) -> Option<Vec<Stored>> {
         .iter()
         .map(|finding| {
             let text_of = |name: &str| finding.get(name)?.as_str();
+            let proof = match finding.get("proof") {
+                None => None,
+                Some(word) => Some(Proof::parse(word.as_str()?)?),
+            };
             Some(Stored {
                 id: text_of("id")?.to_owned(),
                 is_question: text_of("label")? == "question",
                 class: parse_class(text_of("class")?)?,
+                proof,
                 text: text_of("text")?.to_owned(),
             })
         })
         .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    Agree,
+    Dispute { reason: String },
+}
+
+// The maker's word on a traced finding, kept as a plain note so a tool built before proof levels
+// reads the line as a note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TraceVerdict {
+    pub(crate) kind: ReceiptKind,
+    pub(crate) finding: String,
+    pub(crate) key: String,
+    pub(crate) by: String,
+    pub(crate) verdict: Verdict,
+}
+
+fn is_word(text: &str) -> bool {
+    !text.is_empty() && !text.contains(' ')
+}
+
+fn is_finding_id(text: &str) -> bool {
+    text.strip_prefix('F').is_some_and(|digits| {
+        digits.chars().all(|c| c.is_ascii_digit()) && !digits.is_empty() && !digits.starts_with('0')
+    })
+}
+
+impl TraceVerdict {
+    pub(crate) fn note(&self) -> String {
+        let head = format!(
+            "{} {} at {} by {}",
+            self.kind.name(),
+            self.finding,
+            self.key,
+            self.by
+        );
+        match &self.verdict {
+            Verdict::Agree => format!("agree: {head}"),
+            Verdict::Dispute { reason } => format!("dispute: {head}: {reason}"),
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let (word, rest) = text.split_once(": ")?;
+        let (kind, rest) = rest.split_once(' ')?;
+        let kind = ReceiptKind::parse(kind)?;
+        let (finding, rest) = rest.split_once(" at ")?;
+        let (key, tail) = rest.split_once(" by ")?;
+        if !is_finding_id(finding) || !is_word(key) {
+            return None;
+        }
+        let (by, verdict) = match word {
+            "agree" => (tail, Verdict::Agree),
+            "dispute" => {
+                let (by, reason) = tail.split_once(": ")?;
+                if reason.trim().is_empty() {
+                    return None;
+                }
+                (
+                    by,
+                    Verdict::Dispute {
+                        reason: reason.to_owned(),
+                    },
+                )
+            }
+            _ => return None,
+        };
+        is_word(by).then(|| Self {
+            kind,
+            finding: finding.to_owned(),
+            key: key.to_owned(),
+            by: by.to_owned(),
+            verdict,
+        })
+    }
+}
+
+pub(crate) fn latest_verdict(
+    entries: &[Logged],
+    slice: &SliceName,
+    kind: &str,
+    key: &str,
+    finding: &str,
+) -> Option<Verdict> {
+    entries
+        .iter()
+        .filter(|logged| logged.slice == *slice)
+        .filter_map(|logged| match &logged.entry {
+            Entry::Note { text } => TraceVerdict::parse(text),
+            Entry::Receipt { .. }
+            | Entry::KnownIssue { .. }
+            | Entry::Answer { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => None,
+        })
+        .rfind(|found| found.kind.name() == kind && found.key == key && found.finding == finding)
+        .map(|found| found.verdict)
 }
 
 // What status reads from a receipt file.
@@ -246,6 +354,30 @@ mod tests {
         ReceiptKind::TestDrive,
     ];
 
+    #[test]
+    fn a_note_that_is_not_in_the_exact_form_is_no_verdict() {
+        for text in [
+            "agree with the plan",
+            "a note",
+            "agree: informed-review F0 at k by w",
+            "agree: nonsense F1 at k by w",
+            "agree: informed-review F1 at k by w: extra",
+            "agree: informed-review F1 at a key by w",
+            "dispute: informed-review F1 at k by w",
+        ] {
+            assert_eq!(TraceVerdict::parse(text), None, "{text}");
+        }
+        assert_eq!(
+            TraceVerdict::parse(
+                "dispute: second-opinion F1 at 1de9 by sonnet:high: the lock is held"
+            )
+            .map(|found| found.verdict),
+            Some(Verdict::Dispute {
+                reason: "the lock is held".to_owned()
+            })
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -264,10 +396,25 @@ mod tests {
         fn a_stored_finding_reads_back_what_a_receipt_wrote(
             body in "[a-z][a-z ]{0,15}[a-z]",
             which in 0..4_usize,
+            level in 0..4_usize,
         ) {
-            let leads = ["issue (blocking)", "suggestion (non-blocking)", "nitpick", "question"];
-            let lead = leads.get(which).copied().expect("a lead");
-            let finding = parse_finding(0, &format!("{lead}: {body}")).expect("a finding");
+            let leads = [
+                ("issue", Some("blocking")),
+                ("suggestion", Some("non-blocking")),
+                ("nitpick", None),
+                ("question", None),
+            ];
+            let levels = [None, Some("shown"), Some("traced"), Some("opinion")];
+            let (label, flag) = leads.get(which).copied().expect("a lead");
+            let level = levels.get(level).copied().expect("a level");
+            prop_assume!(!(which == 0 && level == Some("opinion")));
+            let decorations: Vec<&str> = flag.into_iter().chain(level).collect();
+            let head = if decorations.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label} ({})", decorations.join(", "))
+            };
+            let finding = parse_finding(0, &format!("{head}: {body}")).expect("a finding");
             let doc = json!({"findings": [serde_json::to_value(&finding).expect("json")]});
             prop_assert_eq!(
                 stored_findings(&doc),
@@ -275,10 +422,38 @@ mod tests {
                     id: "F1".to_owned(),
                     is_question: which == 3,
                     class: finding.class,
+                    proof: level.and_then(Proof::parse),
                     text: body,
                 }])
             );
             prop_assert_eq!(stored_findings(&json!({"findings": [{"id": "F1"}]})), None);
+            let old = json!({"findings": [{"id": "F1", "label": "issue", "class": "must fix", "text": "t"}]});
+            prop_assert_eq!(
+                stored_findings(&old).and_then(|found| found.first().map(|stored| stored.proof)),
+                Some(None)
+            );
+            let odd = json!({"findings": [{"id": "F1", "label": "issue", "class": "must fix", "text": "t", "proof": "maybe"}]});
+            prop_assert_eq!(stored_findings(&odd), None);
+        }
+
+        #[test]
+        fn a_trace_verdict_reads_back_from_its_note(
+            kind in 0..KINDS.len(),
+            finding in "F[1-9][0-9]{0,2}",
+            key in "[0-9a-f]{40}",
+            by in "(haiku|sonnet|opus|fable):(low|medium|high)(@[1-4])?",
+            reason in "[ -~]{1,30}",
+            agree in any::<bool>(),
+        ) {
+            prop_assume!(!reason.trim().is_empty());
+            let verdict = TraceVerdict {
+                kind: KINDS.get(kind).copied().expect("a kind"),
+                finding,
+                key,
+                by,
+                verdict: if agree { Verdict::Agree } else { Verdict::Dispute { reason } },
+            };
+            prop_assert_eq!(TraceVerdict::parse(&verdict.note()), Some(verdict));
         }
 
         #[test]
@@ -305,6 +480,7 @@ mod tests {
                     id: format!("F{index}"),
                     is_question: false,
                     class: all.get(*class).copied().expect("a class"),
+                    proof: None,
                     text: "t".to_owned(),
                 })
                 .collect();

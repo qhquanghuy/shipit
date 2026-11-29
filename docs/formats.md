@@ -229,8 +229,9 @@ coverage`. It prints the map as compact JSON in number order (`{"DW2": […], "D
 ## Findings
 
 A finding is one line, `<label> [(<decorations>)]: <text>` (Conventional Comments), with no control character in it.
-Labels: `issue`, `suggestion`, `question`, `nitpick`. Decorations are comma-separated: `blocking`, `non-blocking`, or a
-perspective (lowercase letters and `-`, such as `security`).
+Labels: `issue`, `suggestion`, `question`, `nitpick`. Decorations are comma-separated: `blocking`, `non-blocking`, a
+proof level (`shown`, `traced` or `opinion`), or a perspective (any other word of lowercase letters and `-`, such as
+`security`).
 
 | Label | Decoration | Class |
 |---|---|---|
@@ -238,6 +239,36 @@ perspective (lowercase letters and `-`, such as `security`).
 | `issue`, `suggestion` | exactly one `non-blocking` | nice to fix |
 | `nitpick` | no `blocking` | nice to fix |
 | `question` | neither | must answer |
+
+**Proof levels.** A must-fix finding names how it is proved:
+
+| Level | What the reviewer gives | What it does |
+|---|---|---|
+| `shown` | a command that fails today (a test, then a small script, then a search or lint output), what it printed and what was expected | blocks as a must fix; the maker commits the failing test first, then the fix |
+| `traced` | the steps from an input to the wrong result, each with its file and line, and why no test can show it | blocks; status asks the maker to agree or dispute it |
+| `opinion` | no steps | a question or nice to fix; never blocking, so never a fix round on its own: status asks the owner (`owner: answer <kind> <Fn>`) |
+
+A finding names at most one level. A finding with no level is kept without one and counts by its class, as before proof levels; `shipit receipt` names each blocking one of an informed review or a second opinion on stderr, as `shipit: <Fn> names no proof level: a blocking finding is shown or traced`, and still writes the receipt. A receipt written before proof levels reads the same way. The receipt keeps the level as `"proof"`, and `shipit format findings` prints it when the finding names one.
+
+**Verdicts.** The maker answers a traced finding with `shipit log <slice> agree --kind <kind> --finding <Fn> --by <w>` or
+`shipit log <slice> dispute --kind <kind> --finding <Fn> --by <w> --reason <why>`. Each appends a `note` to the logbook
+with a fixed text:
+
+```text
+agree: <kind> <Fn> at <key> by <w>
+dispute: <kind> <Fn> at <key> by <w>: <why>
+```
+
+Each is a plain `note` in the logbook, so a tool built before proof levels reads it as a note. The newest verdict on a finding counts; an `agree` after a `dispute` is the owner ruling for the reviewer, logged by the lead. Only an open traced must-fix finding of the receipt for the slice's current version takes a verdict. `shipit log <slice> answer` closes a finding that is not a question only when it is traced and its newest verdict is a dispute. A note typed by hand in this exact form (`shipit log <slice> note --text …`) also reads as a verdict, without the checks of `agree` and `dispute`: the logbook is a local file and a guardrail, as the coverage record is.
+
+| Refusal | When |
+|---|---|
+| `<kind> <Fn> is not traced: only a traced must-fix finding is agreed or disputed` | the finding is not a must fix, or names no `traced` level |
+| `a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue` | `--kind plan-review`: status never asks for a verdict on the plan |
+| `<kind> <Fn> is already agreed` | the newest verdict is `agree` |
+| `<kind> <Fn> is already disputed` | the newest verdict is `dispute` |
+| `<kind> <Fn> is already closed` | a known issue or an answer closed it |
+| `dispute needs a --reason that is not blank; <usage>` | `--reason` is empty or only spaces |
 
 Ids are `F1…Fn` in the order given. Every refusal is `finding "<finding>": <why>` (a control character in the finding is
 shown escaped, so a refusal is one line); the `<why>` is one of:
@@ -247,7 +278,9 @@ shown escaped, so a refusal is one line); the `<why>` is one of:
 | `finding "<finding>": <why>` | the form of every refusal below |
 | `a finding is one line, without control characters` | a newline, tab or other control character |
 | `must start with issue, suggestion, question or nitpick, then ": "` | no known label, or no `: ` after it and its decorations |
-| `"<word>" is not a decoration` | a decoration that is not `blocking`, `non-blocking` or a perspective |
+| `"<word>" is not a decoration` | a decoration that is not `blocking`, `non-blocking`, a proof level or a perspective |
+| `a finding names at most one proof level: shown, traced or opinion` | two or more of `shown`, `traced`, `opinion` |
+| `an opinion is never blocking` | `opinion` with `blocking` |
 | `issue and suggestion need (blocking) or (non-blocking)` | neither, or both |
 | `a nitpick is never blocking` | `nitpick (blocking)` |
 | `a question is neither blocking nor non-blocking` | `question (blocking)` or `question (non-blocking)` |

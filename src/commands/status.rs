@@ -29,7 +29,8 @@ use crate::pure::logbook::{Entry, Event, Logged, closed};
 use crate::pure::metric::{history, outlier, read_record};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
-    ReceiptKind, Stored, check_base, counts, open_findings, read_receipt, stored_findings,
+    ReceiptKind, Stored, Verdict, check_base, counts, latest_verdict, open_findings, read_receipt,
+    stored_findings,
 };
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName};
@@ -41,7 +42,7 @@ use crate::pure::state::{
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
-    Answered, CheckRow, Known, MetricLine, Row, SummaryInput, Unfixed, summary_md,
+    Answered, CheckRow, Disputed, Known, MetricLine, Row, SummaryInput, Unfixed, summary_md,
 };
 use crate::pure::tests_ran::{map_path, recorded};
 
@@ -602,7 +603,7 @@ fn rows_of(reading: &Reading<'_>) -> Vec<Row> {
 fn known_issues(reading: &Reading<'_>) -> (Vec<Known>, Vec<Answered>) {
     let store = store_dir(reading.common);
     let (mut known, mut answers) = (Vec::new(), Vec::new());
-    for logged in &reading.fact.entries {
+    for (index, logged) in reading.fact.entries.iter().enumerate() {
         match &logged.entry {
             Entry::KnownIssue {
                 kind,
@@ -629,16 +630,36 @@ fn known_issues(reading: &Reading<'_>) -> (Vec<Known>, Vec<Answered>) {
             }
             Entry::Answer {
                 kind,
+                key,
                 finding,
                 text,
                 by,
-                ..
-            } => answers.push(Answered {
-                kind: kind.clone(),
-                finding: finding.clone(),
-                by: by.clone(),
-                text: text.clone(),
-            }),
+            } => {
+                let before = reading.fact.entries.get(..index).unwrap_or_default();
+                let reason = match latest_verdict(before, &reading.fact.name, kind, key, finding) {
+                    Some(Verdict::Dispute { reason }) => Some(reason),
+                    Some(Verdict::Agree) | None => None,
+                };
+                let disputed = reason.map(|reason| {
+                    let found = receipt_doc(&store, kind, key)
+                        .as_ref()
+                        .and_then(stored_findings)
+                        .and_then(|all| all.into_iter().find(|stored| stored.id == *finding));
+                    Disputed {
+                        class: found.as_ref().map_or(Class::MustFix, |stored| stored.class),
+                        text: found
+                            .map_or_else(|| "(receipt not found)".to_owned(), |stored| stored.text),
+                        reason,
+                    }
+                });
+                answers.push(Answered {
+                    kind: kind.clone(),
+                    finding: finding.clone(),
+                    by: by.clone(),
+                    text: text.clone(),
+                    disputed,
+                });
+            }
             Entry::Receipt { .. }
             | Entry::Note { .. }
             | Entry::ShippedMerge { .. }
