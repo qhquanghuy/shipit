@@ -2273,7 +2273,9 @@ mod tests {
                 prop_assert!(shared <= take.tokens, "{shared} {take:?}");
                 // Read back from the text a line is written as.
                 let line = run_line(&run, who(), Some(take.clone()), shares.clone(), "t", "shipit");
-                let back = read_run(run_text(&line).expect("serializes").trim_end()).expect("reads");
+                let text = run_text(&line).expect("serializes");
+                prop_assert!(!text.contains(":-"), "no number is written below 0: {text}");
+                let back = read_run(text.trim_end()).expect("reads");
                 let (take, shares) = (back.take.expect("a take"), back.shares);
                 for pick in [
                     (|got: &Amounts| got.turns) as fn(&Amounts) -> f64,
