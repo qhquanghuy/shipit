@@ -353,11 +353,20 @@ pub(crate) fn session_goals(log: &str, session: &str) -> BTreeSet<String> {
 // line has a goal. An agent id is unique, and an agent that outlives its session has its run line
 // under the old one, so the lines of every session are read.
 pub(crate) fn recorded_agents(log: &str) -> BTreeSet<String> {
+    agents_admitted_where(log, |line| line.goal.is_some())
+}
+
+// The agents of the run lines whose admitted line names the goal.
+pub(crate) fn goal_agents(log: &str, goal: &str) -> BTreeSet<String> {
+    agents_admitted_where(log, |line| line.goal.as_deref() == Some(goal))
+}
+
+fn agents_admitted_where(log: &str, wanted: impl Fn(&Admitted) -> bool) -> BTreeSet<String> {
     let records = records(log);
     let with_goal: BTreeSet<(&str, &str)> = records
         .iter()
         .filter_map(|record| match record {
-            MakerRecord::Admitted(line) if line.goal.is_some() => {
+            MakerRecord::Admitted(line) if wanted(line) => {
                 Some((line.session.as_str(), line.call.as_str()))
             }
             MakerRecord::Admitted(_)
@@ -1379,6 +1388,8 @@ mod tests {
             let mut wanted_goals: std::collections::BTreeMap<String, BTreeSet<String>> =
                 std::collections::BTreeMap::new();
             let mut wanted_agents = BTreeSet::new();
+            let mut by_goal: std::collections::BTreeMap<&str, BTreeSet<String>> =
+                std::collections::BTreeMap::new();
             for ((session, call), (goal, admitted, ran)) in &calls {
                 let (session, call) = (format!("s{session}"), format!("c{call}"));
                 let goal = goal.map(|at| goals[at]);
@@ -1392,6 +1403,10 @@ mod tests {
                     records.push(run_of_call(&session, &call));
                     if *admitted && goal.is_some() {
                         wanted_agents.insert(format!("ag-{session}-{call}"));
+                        by_goal
+                            .entry(goal.unwrap_or_default())
+                            .or_default()
+                            .insert(format!("ag-{session}-{call}"));
                     }
                 }
             }
@@ -1404,6 +1419,12 @@ mod tests {
                 );
             }
             prop_assert_eq!(recorded_agents(&log), wanted_agents);
+            for goal in goals {
+                prop_assert_eq!(
+                    goal_agents(&log, goal),
+                    by_goal.get(goal).cloned().unwrap_or_default()
+                );
+            }
         }
     }
 
@@ -1442,6 +1463,7 @@ mod tests {
             recorded_agents(&log),
             BTreeSet::from(["a7".to_owned(), "a8".to_owned()])
         );
+        assert_eq!(goal_agents(&log, "demo"), BTreeSet::from(["a7".to_owned()]));
     }
 
     // Ledger files written while the clock went through chrono still read, to the same second.

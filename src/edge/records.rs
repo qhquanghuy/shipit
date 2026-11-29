@@ -4,25 +4,34 @@
     reason = "this is the module that reads and writes the goals, receipts and logbooks of the store"
 )]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
+use crate::pure::agent_ledger::{MAKERS_LOG, recorded_agents, session_goals};
 use crate::pure::block::toml_block;
+use crate::pure::complete::Findings;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::roadmap_version;
-use crate::pure::logbook::{Logged, read_entries};
+use crate::pure::logbook::{Entry, Logged, read_entries};
 use crate::pure::messages::{FILE_PROBLEM, NO_BLOCK, NOT_TOML, say};
 use crate::pure::metric::{KeptMetrics, MetricName, parse_kept};
 use crate::pure::receipt::{Oid, json_values};
-use crate::pure::review::ReceiptKind;
+use crate::pure::review::{ReceiptKind, stored_findings, tool};
 use crate::pure::roadmap::{Roadmap, SliceName, parse_roadmap};
 use crate::pure::rules::invalid;
+use crate::pure::run_record::{
+    Fold, RunLine, Scope, Span, Who, embedded_prices, open_spans, read_runs, read_sessions,
+    run_line, session_goals_of, session_role, split, to_fold,
+};
 use crate::pure::setup::toml_table;
 
 const SLICES: &str = "## Slices";
@@ -502,6 +511,153 @@ pub(crate) fn agent_transcripts(dir: &Path) -> Vec<(String, PathBuf)> {
         })
         .collect();
     found.sort();
+    found
+}
+
+// The time each slice of these goals was open; a goal with no logbook has no span.
+pub(crate) fn spans_of(
+    store: &Path,
+    goals: &BTreeSet<GoalName>,
+) -> BTreeMap<GoalName, BTreeMap<SliceName, Span>> {
+    goals
+        .iter()
+        .map(|goal| {
+            let book = read_text(&logbook_path(store, goal)).unwrap_or_default();
+            (goal.clone(), open_spans(&book))
+        })
+        .collect()
+}
+
+pub(crate) enum SessionRuns {
+    // The transcript cannot be read.
+    Unreadable,
+    // The transcript and the transcripts of its agents have no line.
+    Empty,
+    // One line for each goal the session names that is in the store, and for each it names that
+    // is not: the caller tells the two apart when it writes.
+    Runs(Vec<(GoalName, RunLine)>),
+}
+
+// What a session came to: its own transcript and those of its agents that have no record of their
+// own (their cost is the lead's work), each turn on its slice or shared among the slices open
+// then.
+pub(crate) fn session_runs(
+    store: &Path,
+    session: &str,
+    transcript: &Path,
+    record: &str,
+    time: &str,
+) -> Result<SessionRuns, String> {
+    let Ok(text) = read_text(transcript) else {
+        return Ok(SessionRuns::Unreadable);
+    };
+    let prices = embedded_prices()?;
+    let mut fold = Fold::new(session, Scope::Session, &prices);
+    fold.feed(text.lines());
+    drop(text);
+    let own = recorded_agents(record);
+    if let Some(folder) = transcript.parent() {
+        let agents = agent_transcripts(&folder.join(session).join("subagents"));
+        for (_id, path) in agents.iter().filter(|(id, _path)| !own.contains(id)) {
+            if let Ok(text) = read_text(path) {
+                fold.feed(text.lines());
+            }
+        }
+    }
+    let used = fold.finish();
+    if used.lines == 0 {
+        return Ok(SessionRuns::Empty);
+    }
+    let named = session_goals(record, session);
+    let in_store: BTreeSet<GoalName> = goal_names(store).into_iter().collect();
+    let goals = session_goals_of(&named, &used.turns, &in_store);
+    let spans = spans_of(store, &goals);
+    let missing: BTreeSet<GoalName> = named
+        .iter()
+        .filter_map(|name| GoalName::parse(name))
+        .filter(|goal| !in_store.contains(goal))
+        .collect();
+    let tool = tool();
+    let lines = goals
+        .iter()
+        .chain(&missing)
+        .map(|goal| {
+            let (role, slice) = session_role(&used.turns, goal);
+            let (take, shares) = if slice.is_some() {
+                (None, BTreeMap::new())
+            } else {
+                let (take, shares) = split(&used, goal, &goals, &spans);
+                (Some(take), shares)
+            };
+            let who = Who {
+                session: session.to_owned(),
+                agent: None,
+                role: role.to_owned(),
+                label: None,
+                goal: goal.clone(),
+                slice,
+            };
+            (
+                goal.clone(),
+                run_line(&used, who, take, shares, time, &tool),
+            )
+        })
+        .collect();
+    Ok(SessionRuns::Runs(lines))
+}
+
+// The file's change time in whole seconds since 1970; None when it is not there.
+pub(crate) fn changed_at(path: &Path) -> Option<i64> {
+    fs::metadata(path).ok().map(|found| found.mtime())
+}
+
+// The run records of an open goal: its file, and a line folded now for each session that names it
+// and has not ended (or whose end was never told). The folded lines are not written.
+pub(crate) fn goal_runs(common: &Path, store: &Path, goal: &GoalName) -> Vec<RunLine> {
+    let mut runs = read_runs(&read_text(&runs_path(store, goal)).unwrap_or_default());
+    let sessions = read_sessions(&read_text(&sessions_path(store)).unwrap_or_default());
+    let record = read_text(&common.join(MAKERS_LOG)).unwrap_or_default();
+    let named = goal.to_string();
+    let chosen = to_fold(
+        &sessions,
+        |session| session_goals(&record, session).contains(&named),
+        &runs,
+        changed_at,
+        goal,
+    );
+    let time = now_utc();
+    for (session, transcript) in chosen {
+        if let Ok(SessionRuns::Runs(lines)) =
+            session_runs(store, &session, &transcript, &record, &time)
+        {
+            runs.extend(
+                lines
+                    .into_iter()
+                    .filter(|(on, _line)| on == goal)
+                    .map(|(_on, line)| line),
+            );
+        }
+    }
+    runs
+}
+
+// The findings of the receipts a logbook names, by (kind, key): those of its reviews and test
+// drives, and those its known issues came from.
+pub(crate) fn receipt_findings(store: &Path, entries: &[Logged]) -> Findings {
+    let mut found = Findings::new();
+    for logged in entries {
+        let (Entry::Receipt { kind, key, .. } | Entry::KnownIssue { kind, key, .. }) =
+            &logged.entry
+        else {
+            continue;
+        };
+        if let Some(all) = receipt_doc(store, kind, key)
+            .as_ref()
+            .and_then(stored_findings)
+        {
+            found.insert((kind.clone(), key.clone()), all);
+        }
+    }
     found
 }
 

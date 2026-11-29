@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::Path;
 
 use serde_json::Value;
 
@@ -11,13 +10,12 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::hook_process::{input_folder, read_hook_input, record_text, settle_project};
 use crate::edge::records::{
-    RunNotRecorded, agent_transcripts, append_line, append_run, append_session, goal_names,
-    logbook_path, store_dir,
+    RunNotRecorded, SessionRuns, append_line, append_run, append_session, session_runs, spans_of,
+    store_dir,
 };
 use crate::pure::agent_ledger::{
     Change, Entry, MAKERS_LOG, MakerRecord, admitted_of, agent_of_worktree, on_failure, on_start,
-    on_stop, reconcile, record_line, recorded_agents, resumed_away, seconds, session_goals,
-    subagent_context,
+    on_stop, reconcile, record_line, resumed_away, seconds, session_goals, subagent_context,
 };
 use crate::pure::claude_hook::{HookInput, MAKER, agent_call, gate_role, parse_input, safe_field};
 use crate::pure::failure::Failure;
@@ -25,8 +23,8 @@ use crate::pure::goal::GoalName;
 use crate::pure::review::tool;
 use crate::pure::roadmap::SliceName;
 use crate::pure::run_record::{
-    Fold, Scope, SessionLine, Span, Who, agent_transcript, embedded_prices, open_spans, run_line,
-    run_text, session_goals_of, session_role, session_text, split, usage,
+    Scope, SessionLine, Who, agent_transcript, embedded_prices, run_line, run_text, session_text,
+    split, usage,
 };
 
 pub(crate) const HIDDEN: bool = true;
@@ -272,20 +270,6 @@ fn record_run(input: &HookInput) -> Result<(), String> {
     }
 }
 
-// The time each slice of these goals was open; a goal with no logbook has no span.
-fn spans_of(
-    store: &Path,
-    goals: &BTreeSet<GoalName>,
-) -> BTreeMap<GoalName, BTreeMap<SliceName, Span>> {
-    goals
-        .iter()
-        .map(|goal| {
-            let book = read_text(&logbook_path(store, goal)).unwrap_or_default();
-            (goal.clone(), open_spans(&book))
-        })
-        .collect()
-}
-
 // Where a session's transcript is, noted when a session starts and when it runs a role agent, so
 // that a session that has not ended can still be counted. A store that is not there is not made.
 fn note_session(input: &HookInput) -> Result<(), String> {
@@ -328,59 +312,22 @@ fn record_session(input: &HookInput) -> Result<(), String> {
             "the hook input names no transcript; the run of session {session} is not recorded"
         ));
     };
-    let Ok(text) = read_text(transcript) else {
-        return lost(format!(
-            "no transcript at {}; the run of session {session} is not recorded",
-            transcript.display()
-        ));
-    };
-    let prices = embedded_prices()?;
-    let mut fold = Fold::new(session, Scope::Session, &prices);
-    fold.feed(text.lines());
-    let own = recorded_agents(&record);
-    if let Some(folder) = transcript.parent() {
-        let agents = agent_transcripts(&folder.join(session).join("subagents"));
-        for (_id, path) in agents.iter().filter(|(id, _path)| !own.contains(id)) {
-            if let Ok(text) = read_text(path) {
-                fold.feed(text.lines());
-            }
-        }
-    }
-    let used = fold.finish();
-    if used.lines == 0 {
-        return Ok(());
-    }
     let common = git.common_dir().map_err(|failure| failure.message)?;
     let store = store_dir(&common);
-    let in_store: BTreeSet<GoalName> = goal_names(&store).into_iter().collect();
-    let goals = session_goals_of(&named, &used.turns, &in_store);
-    let spans = spans_of(&store, &goals);
+    let lines = match session_runs(&store, session, transcript, &record, &now_utc())? {
+        SessionRuns::Unreadable => {
+            return lost(format!(
+                "no transcript at {}; the run of session {session} is not recorded",
+                transcript.display()
+            ));
+        }
+        SessionRuns::Empty => return Ok(()),
+        SessionRuns::Runs(lines) => lines,
+    };
     // A goal an admitted line names that is not in the store gets the same two answers.
-    let missing: BTreeSet<GoalName> = named
-        .iter()
-        .filter_map(|name| GoalName::parse(name))
-        .filter(|goal| !in_store.contains(goal))
-        .collect();
-    let (time, tool) = (now_utc(), tool());
     let mut told = Vec::new();
-    for goal in goals.iter().chain(&missing) {
-        let (role, slice) = session_role(&used.turns, goal);
-        let (take, shares) = if slice.is_some() {
-            (None, BTreeMap::new())
-        } else {
-            let (take, shares) = split(&used, goal, &goals, &spans);
-            (Some(take), shares)
-        };
-        let who = Who {
-            session: session.to_owned(),
-            agent: None,
-            role: role.to_owned(),
-            label: None,
-            goal: goal.clone(),
-            slice,
-        };
-        let line = run_line(&used, who, take, shares, &time, &tool);
-        match append_run(&store, goal, &run_text(&line)?) {
+    for (goal, line) in &lines {
+        match append_run(&store, goal, &run_text(line)?) {
             Ok(()) | Err(RunNotRecorded::Completed) => {}
             Err(RunNotRecorded::NotInStore) => told.push(format!(
                 "goal {goal} is not in the store; the run of session {session} is not recorded"

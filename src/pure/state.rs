@@ -313,7 +313,7 @@ pub(crate) fn is_shipped(entries: &[Logged]) -> bool {
 }
 
 // The trees whose reviews or test drive did not pass: each is one round of fixes.
-fn rounds_used(entries: &[Logged]) -> u64 {
+pub(crate) fn rounds_used(entries: &[Logged]) -> u64 {
     let trees: BTreeSet<&str> = entries
         .iter()
         .filter_map(|logged| match &logged.entry {
