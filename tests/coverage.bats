@@ -206,3 +206,36 @@ run_check() {
   [[ $stderr == *"this slice changes the checks (deny.toml); setup change"* ]]
   [[ $stderr != *"adds no done-when map"* ]]
 }
+
+@test "coverage: a map item's text must be the newest goal's line, and its id an item of that goal" {
+  suite_repo
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  git checkout -q -b slice/demo/beta
+  commit_map demo beta $'[DW2]\ntext = "The second item."\ntests = ["one"]'
+  run_check
+  [ "$status" -eq 0 ]
+  commit_map demo beta $'[DW2]\ntext = "The 2nd item."\ntests = ["one"]'
+  run_check
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"DW2: text differs from goal v1; copy its line: The second item."* ]]
+  printf '## Done-when\n\n1. The first item.\n3. The third item.\n' >"$(store)/goals/demo/goal.v2.md"
+  commit_map demo beta 'DW2 = ["one"]'
+  run_check
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"DW2: not a done-when item of goal v2: ids are never renumbered; ask the owner to restore the item or to rule on the slice"* ]]
+  printf '## Done-when\n\n1. a\n1. b\n' >"$(store)/goals/demo/goal.v3.md"
+  run_check
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"goal v3 cannot be read: goal: DW1 is numbered twice"* ]]
+  [[ $stderr == *"check failed (exit 2)"* ]]
+}
+
+@test "coverage: with no store, a map item's text is not compared" {
+  bare_repo 'echo ok 1 one'
+  git checkout -q -b work
+  commit_map v1 x $'[DW1]\ntext = "any words at all"\ntests = ["one"]'
+  git checkout -q --detach
+  SHIPIT_BRANCH=slice/v1/x run_check
+  [ "$status" -eq 0 ]
+  [[ $output == *"coverage v1/x: v1:DW1 ✓ (1 test)"* ]]
+}

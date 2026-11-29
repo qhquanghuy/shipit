@@ -23,7 +23,7 @@ use crate::pure::coverage_map::parse_map;
 use crate::pure::failure::Failure;
 use crate::pure::finding::{Class, Outcome};
 use crate::pure::flags::{goal_flag, once, unknown_argument};
-use crate::pure::goal::GoalName;
+use crate::pure::goal::{DoneWhen, GoalName, goal_item_texts};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Event, Logged, closed};
 use crate::pure::metric::{history, outlier, read_record};
@@ -296,6 +296,23 @@ fn goal_text_of(store: &Path, goal: &GoalName, version: u64) -> Result<String, S
         OwnerFile::Goal.name(version),
     ];
     read_store_text(store, &parts).map_err(|_why| format!("goal v{version} cannot be read"))
+}
+
+pub(crate) type GoalItems = (u64, Vec<(DoneWhen, String)>);
+
+// The newest goal version of the store and the line of each of its done-when items; none when the
+// store holds no goal version. A version that cannot be read is an error, never a skipped item.
+pub(crate) fn newest_goal_items(
+    store: &Path,
+    goal: &GoalName,
+) -> Result<Option<GoalItems>, String> {
+    let Some(version) = versions(store, goal, OwnerFile::Goal).last().copied() else {
+        return Ok(None);
+    };
+    let text = goal_text_of(store, goal, version)?;
+    let items =
+        goal_item_texts(&text).map_err(|why| format!("goal v{version} cannot be read: {why}"))?;
+    Ok(Some((version, items)))
 }
 
 // What the goal's and roadmap's versions in the store say against the logbook: the lines of

@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::pure::coverage_map::CoverageMap;
-use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, parse_done_when};
+use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, collapse, parse_done_when};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::roadmap::SliceName;
 use crate::pure::text::comma_list;
@@ -214,6 +214,30 @@ pub(crate) fn local_problems(
         );
     }
     problems
+}
+
+// The map held against the newest goal version, for the slice under check only: an id the goal does
+// not have is the owner's to settle (ids are never renumbered); a text is compared with every run of
+// whitespace read as one space; a bare item has no text to compare.
+pub(crate) fn text_problems(
+    map: &CoverageMap,
+    version: u64,
+    goal: &[(DoneWhen, String)],
+) -> Vec<String> {
+    map.items
+        .iter()
+        .filter_map(|(id, item)| {
+            let Some((_, line)) = goal.iter().find(|(known, _)| known == id) else {
+                return Some(format!(
+                    "{id}: not a done-when item of goal v{version}: ids are never renumbered; ask the owner to restore the item or to rule on the slice"
+                ));
+            };
+            let text = item.text.as_deref()?;
+            (collapse(text) != *line).then(|| {
+                format!("{id}: text differs from goal v{version}; copy its line: {line}")
+            })
+        })
+        .collect()
 }
 
 // The coverage record of one version for one slice: its key, the check line that wrote it, and how many tests each item of the slice's map named.
@@ -511,6 +535,47 @@ mod tests {
                 is_coverage_line(&line),
                 program == "shipit" && sub == "coverage" && dashes
             );
+        }
+
+        #[test]
+        fn a_map_item_text_is_held_against_the_newest_goal_line(
+            goal in proptest::collection::btree_map(1_u64..20, "[a-z]{1,6}( [a-z]{1,6}){0,4}", 1..6),
+            picks in proptest::collection::btree_map(1_u64..30, 0_u8..3, 0..6),
+            gaps in proptest::collection::vec(prop::sample::select(vec![" ", "  ", "\t", "\n "]), 8),
+            version in 1_u64..50,
+        ) {
+            let lines: Vec<(DoneWhen, String)> = goal
+                .iter()
+                .filter_map(|(n, line)| Some((parse_done_when(&format!("DW{n}"))?, line.clone())))
+                .collect();
+            let mut items = BTreeMap::new();
+            let mut wanted = Vec::new();
+            for (n, pick) in &picks {
+                let id = parse_done_when(&format!("DW{n}")).expect("an id");
+                let line = goal.get(n);
+                let text = match (pick, line) {
+                    (0, _) => None,
+                    (1, Some(line)) => Some(
+                        line.split(' ')
+                            .zip(gaps.iter().cycle())
+                            .flat_map(|(word, gap)| [word, gap])
+                            .collect::<String>(),
+                    ),
+                    (_, Some(line)) => Some(format!("{line} x")),
+                    (_, None) => Some("anything".to_owned()),
+                };
+                match line {
+                    None => wanted.push(format!(
+                        "DW{n}: not a done-when item of goal v{version}: ids are never renumbered; ask the owner to restore the item or to rule on the slice"
+                    )),
+                    Some(line) if *pick == 2 => wanted.push(format!(
+                        "DW{n}: text differs from goal v{version}; copy its line: {line}"
+                    )),
+                    Some(_) => {}
+                }
+                items.insert(id, MapItem { text, tests: vec!["t".to_owned()] });
+            }
+            prop_assert_eq!(text_problems(&CoverageMap { items }, version, &lines), wanted);
         }
     }
 

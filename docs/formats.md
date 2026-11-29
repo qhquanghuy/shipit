@@ -231,6 +231,11 @@ coverage`. It prints the map as compact JSON in number order: a bare item as its
 | Refusal | When |
 |---|---|
 | `DW<n>: names no test yet: list its tests in <path>` | an item's `tests` is empty; CI checks it too |
+| `DW<n>: not a done-when item of goal v<N>: ids are never renumbered; ask the owner to restore the item or to rule on the slice` | the store's newest goal version has no item `n` |
+| `DW<n>: text differs from goal v<N>; copy its line: <line>` | the item's `text`, every run of whitespace read as one space, is not the goal's line |
+| `goal v<N> cannot be read[: <why>]` (exit 2) | the newest goal version cannot be read with certainty |
+
+The two goal rows run only on the machine that has the store, for the slice under check, when the store has a goal version; CI (no store) checks only that each named test ran. A bare item has no text to compare; its id is still checked.
 
 | Message | When |
 |---|---|
