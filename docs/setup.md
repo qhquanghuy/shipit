@@ -21,44 +21,58 @@ prefix = []
 
 [agents]
 max_fix_rounds = 2
-effort_cap = "high"
+order = ["haiku", "sonnet", "opus", "fable"]
+other_vendors = []
 
-[[agents.tiers]]
-tier = 1
-model = "haiku"
+[agents.roles.lead]
+models = ["opus"]
+default = "opus:medium"
 
-[[agents.tiers]]
-tier = 2
-model = "sonnet"
-
-[[agents.tiers]]
-tier = 3
-model = "opus"
-
-[[agents.tiers]]
-tier = 4
-model = "fable"
-stand_in = { model = "opus", effort = "high" }
-
-[agents.roles.scout]
-tier = 1
-retries = 1
-escalate_to = { tier = 2 }
+[agents.roles.slice_lead]
+models = ["sonnet"]
+default = "sonnet:medium"
 
 [agents.roles.planner]
-tier = 3
-effort = "high"
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.plan_reviewer]
+models = ["fable", "opus"]
+default = "fable:medium"
+risky = "fable:high"
 
 [agents.roles.maker]
-tier = 2
-effort = "high"
+models = ["sonnet", "opus"]
+default = "sonnet:medium"
 
-[agents.roles.tester]
-tier = 3
-effort = "medium"
+[agents.roles.informed_review]
+models = ["opus"]
+default = "opus:high"
+risky = "fable:high"
+
+[agents.roles.second_opinion]
+models = ["opus"]
+default = "opus:high"
+risky = "fable:high"
 
 [agents.roles.reader]
-tier = 1
+models = ["haiku"]
+default = "haiku:high"
+risky = "sonnet:medium"
+
+[agents.roles.tester]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.scout]
+models = ["haiku", "sonnet"]
+default = "haiku:high"
+retries = 1
+escalate_to = "sonnet:medium"
+
+[agents.roles.model_scout]
+models = ["sonnet"]
+default = "sonnet:high"
 
 [agents.parallel]
 slices = 3
@@ -80,17 +94,18 @@ light_max_files = 10
 lock_files = ["deps.lock"]
 ```
 
-A tier is a model. Effort belongs to a role or a stand-in. A worker's rank is its tier,
-then its effort.
+`agents.order` lists the models, lowest first. A model's rank is its place in that list; effort
+belongs to a choice (`model:effort`) and is not part of rank. Each role lists the models it may run
+on, in order of preference, and a default choice; the four reviewer roles may also name a risky
+choice, for a change that needs more than the default.
 
 ## Rules
 
 The file is one TOML document, which is a table of keys (the messages say "object" for a table). Every table in it refuses keys that this page does
 not list. Every problem is reported at once, each with its path (for example
-`.agents.roles.maker.effort`). A value of the wrong type is a reported problem. TOML tells integers from
+`.agents.roles.maker.default`). A value of the wrong type is a reported problem. TOML tells integers from
 floats: a float, even `60.0`, is the wrong type where an integer is needed. A TOML integer is at most
 9223372036854775807 (2^63 - 1); a larger one, or a key written twice, makes the file not valid TOML.
-An effort above the cap is reported as `must not be above agents.effort_cap`.
 
 | Path | Rule |
 |---|---|
@@ -102,11 +117,16 @@ An effort above the cap is reported as `must not be above agents.effort_cap`.
 | `gate.check` | An array of non-empty strings: the check commands. It may be empty (a new project's first day). Each command runs with `SHIPIT_MERGE_BASE` (the commit where the slice left the base), `SHIPIT_BASE_TIP` (the commit the base branch is at, whose `gate.setup_files` judges the slice) and `SHIPIT_CHECK` (the command's own text, as written here) in its environment. A check command that calls `shipit` needs it on PATH: the Claude Code plugin's `bin/` puts it there in Claude sessions, the action does in CI, and in a terminal you install it or use the plugin's `bin/shipit`. |
 | `gate.environment` | Exactly `prefix`: an array of non-empty strings, the command prefix that enters the project's tool environment (for example `["nix", "develop", "--command"]`, `["mise", "exec", "--"]`, `["devbox", "run", "--"]`); an empty array means none. Each check runs as `<prefix…> bash -c "<command>"`. |
 | `gate.setup_files` | Optional; default an empty array. An array of paths inside the repository, written like `deny.toml` or `conf/` (relative, normal, no glob; a path holds itself and everything below it, so `conf/` and `conf` are one path). A path is matched by name, never by what it resolves to: list the real file, not a symlink to it, and for a path inside a submodule list the submodule's path (`vendor`, not `vendor/deny.toml`), because git shows the submodule as one name. A change to a folder above a listed path (a symlink or a submodule taking its place) counts as a change to the listed path. They are the files the checks' own tools read: a change to one counts as a change to the setup file, because a slice could otherwise weaken its own checks through them (an advisory added to the ignore list of `deny.toml`, a fingerprint in `.gitleaksignore`, a fake tool in the dev shell of `flake.nix`). The list that applies to a slice is the base branch's, never the slice's own, so a slice cannot drop a file from the list to escape it; adding or changing `gate.setup_files` is itself a setup change. |
-| `agents` | Exactly `max_fix_rounds`, `effort_cap`, `tiers`, `roles`, and optionally `parallel`. |
+| `agents` | Exactly `max_fix_rounds`, `order`, `roles`, and optionally `other_vendors` and `parallel`. A table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape (see The 0.1.0 shape, below). |
 | `agents.max_fix_rounds` | An integer, 0 or more. |
-| `agents.effort_cap` | On the effort scale: `low`, `medium`, `high`, `xhigh`, `max`, in that order. |
-| `agents.tiers` | A non-empty array of tables. The `tier` values are exactly 1 to n, in order. `model` is a non-empty string. `stand_in` is optional, a table in any TOML form (the example writes it inline); if present it has both `model` (a non-empty string) and `effort` (on the scale, not above `agents.effort_cap`). |
-| `agents.roles` | Exactly `scout`, `planner`, `maker`, `tester`, `reader`. Each has `tier`, the number of an existing tier. `effort` is optional: on the scale, not above `agents.effort_cap`. `scout` also requires `retries` (an integer, 0 or more) and `escalate_to` (a table with only `tier`: an existing tier above `agents.roles.scout.tier`). |
+| `agents.order` | A non-empty array of model names, lowest first, none twice. A model name is a non-empty string with no space, no control character, no `:` and no `@`. Messages: `.agents.order: must be a non-empty array of model names`, `.agents.order[<i>]: must be a model name, written like sonnet`, `.agents.order[<i>]: must not repeat an earlier model`. |
+| `agents.other_vendors` | Optional; default an empty array. The models of other vendors: an array of model names, none twice, none also in `agents.order` (a name in both lists is refused). A review by one of them counts as independent once receipts record it. Messages: `.agents.other_vendors: must be an array of model names`, `.agents.other_vendors[<i>]: must be a model name, written like sonnet`, `.agents.other_vendors[<i>]: must not repeat an earlier model`, `.agents.other_vendors[<i>]: must not also be in agents.order`. |
+| `agents.roles` | Exactly these eleven roles: `lead`, `slice_lead`, `planner`, `plan_reviewer`, `maker`, `informed_review`, `second_opinion`, `reader`, `tester`, `scout`, `model_scout`. Sessions that ShipIt drives take the default of the role they play, so they have no table. Each role is a table with exactly the keys below. |
+| `agents.roles.<role>.models` | A non-empty array of models of `agents.order`, in order of preference, none twice. Messages: `.agents.roles.<role>.models: must be a non-empty array of model names`, `.agents.roles.<role>.models[<i>]: must be a model in agents.order`, `.agents.roles.<role>.models[<i>]: must not repeat an earlier model`. |
+| `agents.roles.<role>.default` | A choice, written `model:effort` with the effort on the scale `low`, `medium`, `high`, `xhigh`, `max`; its model is one of the role's `models`. There is no cap on effort. Messages: `.agents.roles.<role>.default: must be written model:effort, like sonnet:medium`, `.agents.roles.<role>.default: must name a model in agents.roles.<role>.models`. |
+| `[agents.roles.<role>]` `risky` | Optional, and only for `plan_reviewer`, `informed_review`, `second_opinion` and `reader`: the choice for a change that needs more than the default. Its model is in `agents.order`, and need not be one of the role's `models`. Messages: `.agents.roles.<role>.risky: must be written model:effort, like fable:high`, `.agents.roles.<role>.risky: must name a model in agents.order`; on any other role it is an `unknown key`. |
+| `agents.roles.scout.retries` | An integer, 0 or more: `.agents.roles.scout.retries: must be an integer of at least 0`. The scout also requires `escalate_to`. |
+| `agents.roles.scout.escalate_to` | A choice: its model is one of the scout's `models` and comes later in `agents.order` than the model of its default. Messages: `.agents.roles.scout.escalate_to: must be written model:effort, like sonnet:medium`, `.agents.roles.scout.escalate_to: must name a model in agents.roles.scout.models`, `.agents.roles.scout.escalate_to: must name a model above the default's in agents.order`. |
 | `agents.parallel` | Optional; when it is missing the defaults below hold. A table with only `slices` and `agents`, both optional. An empty `[agents.parallel]` and a missing one mean the same caps, but `check` counts adding or removing the table as a change of `agents.parallel`. |
 | `agents.parallel.slices` | An integer, 1 or more; default 3: the cap on slices running in parallel. |
 | `agents.parallel.agents` | An integer, 1 or more; default 4: the cap on agents running in parallel. |
@@ -121,9 +141,33 @@ An effort above the cap is reported as `must not be above agents.effort_cap`.
 ## Who reads what
 
 `shipit check` reads `gate.base`, `gate.max_files`, `gate.check`, `gate.environment` and `gate.setup_files` to judge and run the checks, and compares the whole setup with the base branch's, field by field. `shipit verify` reads no setup at all: a receipt is
-valid for a tree and nothing else. `agents` (`max_fix_rounds`, `effort_cap`, `tiers`, `roles`, `planner` included, `parallel`), `packs` and `owner` are
-validated now but read by later parts of ShipIt (the roles that make and review work, the packs they use, the
+valid for a tree and nothing else.
+
+`shipit receipt` and `shipit status` rank a review by `agents.order`, from the base branch's setup: the reviewer's model must come later in the order than the author's, and later than the model of the default of `agents.roles.planner` for a plan review, of `agents.roles.maker` for the others. Effort never counts. `--fresh` is allowed only when the reviewer and the author are both on the top model of the order. The refusals are `shipit: <by> does not rank above <author> (rank <n> in the setup's order): use a model higher in the order` and `shipit: <by> does not rank above the setup's <role> (<default>): use a model higher in the order`; a model outside the order, and a worker written with an `@<tier>` tag, are usage errors. A review whose author is not a model of the role's `models` is recorded with a notice (see [claude-code.md](claude-code.md)). The `tier` field of a receipt holds the model's place in the order, and its rank word stays `tier`; a stored receipt that passed by effort, or with an `@<tier>` tag, no longer counts. The agent gate starts `shipit:maker` only on a model of `agents.roles.maker.models`, at any effort ([claude-code.md](claude-code.md)).
+
+The other roles of `agents.roles`, `agents.other_vendors`, `packs` and `owner` are validated now and read by later parts of ShipIt (the roles that make and review work, the packs they use, the
 limits on messages to the owner). `agents.parallel.slices` is read by the commands that start slices and report on them, and `agents.parallel.agents` by the plugin (its agent cap), both from the base branch's setup. `shipit status` reads `review` and `gate.setup_files` from the base branch's setup to set each slice's review level.
+
+## The 0.1.0 shape
+
+An `agents` table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape, and it still reads. Its validation is as it was: the tiers are numbered 1 to n in order; a tier's `model` is a model name (as for `agents.order`) that no earlier tier has; `stand_in` is optional and, if present, has `model` and `effort`; `agents.effort_cap` is on the effort scale, and no effort is above it (`must not be above agents.effort_cap`); `agents.roles` has exactly `scout`, `planner`, `maker`, `tester` and `reader`, each with the `tier` of an existing tier and an optional `effort`; the scout also has `retries` and `escalate_to`, a table with the `tier` of an existing tier above its own.
+
+The file is turned into the new shape in memory, and nothing of the 0.1.0 tables is kept: the effort cap, the stand-ins and the efforts as limits are not read any more. Rank is by the derived order. In the table, `m(t)` is the model of tier `t`, `n` is the top tier, and a role's effort is the one the 0.1.0 role wrote, or `medium` when it wrote none.
+
+| New key | Derived from the 0.1.0 tables |
+|---|---|
+| `agents.max_fix_rounds`, `agents.parallel` | as written |
+| `agents.order` | the tier models, tier 1 first |
+| `agents.other_vendors` | empty |
+| `planner`, `maker`, `tester`, `reader` | models `m(t)` of its tier; default `m(t)` with its effort |
+| `scout` | models `m(t)` and the model of its `escalate_to` tier; default `m(t)` with its effort; `retries` as written; `escalate_to` the escalate tier's model with the scout's effort |
+| `lead`, `model_scout` | as `planner` |
+| `slice_lead` | as `maker` |
+| `plan_reviewer` | `m(min(planner tier + 1, n))` with the planner's effort |
+| `informed_review`, `second_opinion` | `m(min(maker tier + 1, n))` with the maker's effort |
+| `risky` | none |
+
+`shipit check` lists the changed fields of such a file as `agents.max_fix_rounds, agents.roles, agents.effort_cap, agents.tiers`: the 0.1.0 keys are compared as keys outside the new schema, after it. `docs/upgrade.md` (not written yet) will lead an adopter from this shape to the new one.
 
 ## Loading
 
@@ -132,7 +176,7 @@ that breaks a rule above each stop the command with exit 2 and a message that sa
 a file that is not TOML is `shipit: .config/shipit.toml is not valid TOML: <the parser's message>` (the path takes a `<ref>:` prefix for a ref other than HEAD; for the base branch's file, there is no
 parser message). A setup file named `.config/shipit.json` is not read: there is no fallback.
 
-`check` also reads the base branch's setup, which must only be TOML with a `gate.base` string (nothing else in it is validated, so the schema can grow). The whole setup, field by field, is compared with the setup of the slice's merge base with that branch (a field is a key inside a top-level table, such as `gate.max_files` or `agents.tiers`; `version` is one field): the base branch's tip must
+`check` also reads the base branch's setup, which must only be TOML with a `gate.base` string (nothing else in it is validated, so the schema can grow). The whole setup, field by field, is compared with the setup of the slice's merge base with that branch (a field is a key inside a top-level table, such as `gate.max_files` or `agents.roles`; `version` is one field): the base branch's tip must
 not differ from it (else: merge or rebase; a slice whose fields equal the tip's own is never refused for that), and the slice's fields must be identical to it, with one
 exception: when the slice's diff against the base touches only `.config/shipit.toml` and files that the base's `gate.setup_files` lists, a change is allowed. `check` then
 runs the slice's new checks with its new cap (`gate.max_files`) and environment, prints `shipit: this slice changes the checks (<fields>);
