@@ -23,7 +23,7 @@ models = ["opus"]
 default = "opus:high"
 
 [agents.roles.plan_reviewer]
-models = ["fable", "opus"]
+models = ["fable"]
 default = "fable:medium"
 risky = "fable:high"
 

@@ -37,7 +37,7 @@ models = ["opus"]
 default = "opus:high"
 
 [agents.roles.plan_reviewer]
-models = ["fable", "opus"]
+models = ["fable"]
 default = "fable:medium"
 risky = "fable:high"
 
@@ -150,7 +150,7 @@ limits on messages to the owner). `agents.parallel.slices` is read by the comman
 
 ## The 0.1.0 shape
 
-An `agents` table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape, and it still reads. Its validation is as it was: the tiers are numbered 1 to n in order; a tier's `model` is a model name (as for `agents.order`) that no earlier tier has; `stand_in` is optional and, if present, has `model` and `effort`; `agents.effort_cap` is on the effort scale, and no effort is above it (`must not be above agents.effort_cap`); `agents.roles` has exactly `scout`, `planner`, `maker`, `tester` and `reader`, each with the `tier` of an existing tier and an optional `effort`; the scout also has `retries` and `escalate_to`, a table with the `tier` of an existing tier above its own.
+An `agents` table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape, and it still reads. Two refusals are new: a tier's `model` must be a plain model name, as for `agents.order` (`.agents.tiers[<i>].model: must be a model name, written like sonnet`), and no tier repeats an earlier tier's model (`.agents.tiers[<i>].model: must not repeat an earlier tier's model`). The rest of its validation is as it was: the tiers are numbered 1 to n in order; `stand_in` is optional and, if present, has `model` and `effort`; `agents.effort_cap` is on the effort scale, and no effort is above it (`must not be above agents.effort_cap`); `agents.roles` has exactly `scout`, `planner`, `maker`, `tester` and `reader`, each with the `tier` of an existing tier and an optional `effort`; the scout also has `retries` and `escalate_to`, a table with the `tier` of an existing tier above its own.
 
 The file is turned into the new shape in memory, and nothing of the 0.1.0 tables is kept: the effort cap, the stand-ins and the efforts as limits are not read any more. Rank is by the derived order. In the table, `m(t)` is the model of tier `t`, `n` is the top tier, and a role's effort is the one the 0.1.0 role wrote, or `medium` when it wrote none.
 
