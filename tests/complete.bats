@@ -181,7 +181,8 @@ issues = []" ]
     >"$(store)/goals/demo/runs.jsonl"
   # A session that has not ended: the sessions file names its transcript and its branch.
   jq -cn '{type: "assistant", timestamp: "2026-11-29T10:05:00.000Z", gitBranch: "slice/demo/beta",
-    message: {id: "m1", model: "claude-sonnet-5-5", usage: {input_tokens: 1000, output_tokens: 0}}}' >"$transcript"
+    message: {id: "m1", model: "claude-sonnet-5-5", usage: {input_tokens: 1000, output_tokens: 0,
+      cache_creation_input_tokens: 0, cache_read_input_tokens: 0}}}' >"$transcript"
   jq -cn --arg path "$transcript" '{session: "s3", transcript: $path, branch: "slice/demo/beta", time: "2026-11-29T10:00:00Z"}' \
     >"$(store)/sessions.jsonl"
   complete_goal demo --confirm

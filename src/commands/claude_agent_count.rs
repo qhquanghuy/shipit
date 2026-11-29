@@ -11,7 +11,7 @@ use crate::edge::files::read_text;
 use crate::edge::hook_process::{input_folder, read_hook_input, record_text, settle_project};
 use crate::edge::records::{
     RunNotRecorded, SessionRuns, append_line, append_run, append_session, session_runs, spans_of,
-    store_dir,
+    store_dir, transcript_bytes,
 };
 use crate::pure::agent_ledger::{
     Change, Entry, MAKERS_LOG, MakerRecord, admitted_of, agent_of_worktree, on_failure, on_start,
@@ -231,13 +231,13 @@ fn record_run(input: &HookInput) -> Result<(), String> {
             "the hook input names no transcript; the run of agent {agent} is not recorded"
         ));
     };
-    let Ok(text) = read_text(&path) else {
+    let Some(bytes) = transcript_bytes(&path) else {
         return lost(format!(
             "no transcript at {}; the run of agent {agent} is not recorded",
             path.display()
         ));
     };
-    let used = usage(session, Scope::Agent, text.lines(), &embedded_prices()?);
+    let used = usage(session, Scope::Agent, &bytes, &embedded_prices()?);
     if used.turns.is_empty() && (launch || used.lines == 0) {
         return Ok(());
     }

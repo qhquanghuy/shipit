@@ -30,7 +30,8 @@ const STANDARD_SPEED: &str = "standard";
 const STANDARD_TIER: &str = "standard";
 const STANDARD_GEO: &str = "global";
 
-// The full model id of a transcript (`claude-sonnet-5-5`); anything else is no model.
+// The full model id of a transcript (`claude-sonnet-5-5`, or a provider's form with `:`, `@` or `/`);
+// anything else is no model.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct ModelId(String);
@@ -45,7 +46,7 @@ fn short_word(text: &str, extra: &[char]) -> bool {
 
 impl ModelId {
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        short_word(text, &[]).then(|| Self(text.to_owned()))
+        short_word(text, &[':', '@', '/']).then(|| Self(text.to_owned()))
     }
 }
 
@@ -423,6 +424,26 @@ struct RawUsage {
     #[serde(default, deserialize_with = "lenient")]
     inference_geo: Option<String>,
     server_tool_use: Option<ServerTools>,
+    #[serde(default)]
+    iterations: Option<Value>,
+}
+
+const ITERATION_KEYS: [&str; 4] = [
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+];
+
+// Whether an iteration of the message holds a token count.
+fn counted_in_iterations(iterations: Option<&Value>) -> bool {
+    iterations.and_then(Value::as_array).is_some_and(|all| {
+        all.iter().any(|each| {
+            ITERATION_KEYS
+                .iter()
+                .any(|key| each.get(key).and_then(Value::as_u64).is_some_and(|n| n > 0))
+        })
+    })
 }
 
 #[derive(Deserialize)]
@@ -491,7 +512,13 @@ fn read_message(line: &str, prices: &Prices) -> Read {
     else {
         return Read::Unread;
     };
-    let (Some(input), Some(output)) = (usage.input_tokens, usage.output_tokens) else {
+    // Without the cache counts the cache reads, most of the tokens, would be lost unsaid.
+    let (Some(input), Some(output), Some(written), Some(read)) = (
+        usage.input_tokens,
+        usage.output_tokens,
+        usage.cache_creation_input_tokens,
+        usage.cache_read_input_tokens,
+    ) else {
         return Read::Unread;
     };
     let part = |pick: fn(&Creation) -> Option<u64>| {
@@ -500,22 +527,23 @@ fn read_message(line: &str, prices: &Prices) -> Read {
     let one_hour = part(|creation| creation.ephemeral_1h_input_tokens);
     let five_minutes = part(|creation| creation.ephemeral_5m_input_tokens);
     // A total above its two parts counts whole; the rest takes the 5-minute price, the lower one.
-    let rest = usage
-        .cache_creation_input_tokens
-        .unwrap_or(0)
-        .saturating_sub(five_minutes.saturating_add(one_hour));
+    let rest = written.saturating_sub(five_minutes.saturating_add(one_hour));
     let tokens = Tokens {
         input,
         output,
         cache_write_5m: five_minutes.saturating_add(rest),
         cache_write_1h: one_hour,
-        cache_read: usage.cache_read_input_tokens.unwrap_or(0),
+        cache_read: read,
         searches: usage
             .server_tool_use
             .as_ref()
             .and_then(|tools| tools.web_search_requests)
             .unwrap_or(0),
     };
+    // A message whose counts are only in its iterations would count as nothing.
+    if tokens.total() == 0 && counted_in_iterations(usage.iterations.as_ref()) {
+        return Read::Unread;
+    }
     let Some(off) = off_standard(&usage) else {
         return Read::Unread;
     };
@@ -573,14 +601,9 @@ fn credit_minutes(mut times: Vec<(i64, Option<String>)>) -> BTreeMap<String, f64
 
 // The usage of the lines of one transcript, each message once: a message is written as one line
 // per content block, so a message id counts one turn, and when copies differ the last one wins.
-pub(crate) fn usage<'a>(
-    session: &str,
-    scope: Scope,
-    lines: impl Iterator<Item = &'a str>,
-    prices: &Prices,
-) -> Usage {
+pub(crate) fn usage(session: &str, scope: Scope, transcript: &[u8], prices: &Prices) -> Usage {
     let mut fold = Fold::new(session, scope, prices);
-    fold.feed(lines);
+    fold.feed(transcript);
     fold.finish()
 }
 
@@ -611,11 +634,19 @@ impl<'p> Fold<'p> {
 
     // One file. A continued session's file starts with copies of the old session, and only the
     // assistant copies are marked: every line up to the last marked copy is a copy, and its time
-    // counts no minutes.
-    pub(crate) fn feed<'a>(&mut self, lines: impl Iterator<Item = &'a str>) {
+    // counts no minutes. A line that is not UTF-8 is one line not read, not the whole file.
+    pub(crate) fn feed(&mut self, transcript: &[u8]) {
         let mut times = Vec::new();
-        for line in lines.filter(|line| !line.trim().is_empty()) {
+        for raw in transcript.split(|byte| *byte == b'\n') {
+            let text = std::str::from_utf8(raw);
+            if text.is_ok_and(|line| line.trim().is_empty()) {
+                continue;
+            }
             self.seen += 1;
+            let Ok(line) = text else {
+                self.unread += 1;
+                continue;
+            };
             let Ok(head) = serde_json::from_str::<Head>(line) else {
                 self.unread += 1;
                 continue;
@@ -655,6 +686,13 @@ impl<'p> Fold<'p> {
         };
         let branch = branch.and_then(parse_slice_branch);
         self.turns.insert(id, Turn { at, branch, ..turn });
+    }
+
+    // A file of the run that cannot be read: its tokens are missing, so it counts as a line not
+    // read.
+    pub(crate) const fn lost_file(&mut self) {
+        self.seen += 1;
+        self.unread += 1;
     }
 
     pub(crate) fn finish(self) -> Usage {
@@ -1380,13 +1418,12 @@ mod tests {
         json!({"type": "user", "timestamp": stamp(time)}).to_string()
     }
 
+    fn bytes_of(lines: &[String]) -> Vec<u8> {
+        lines.join("\n").into_bytes()
+    }
+
     fn fold(lines: &[String]) -> Usage {
-        usage(
-            "s1",
-            Scope::Agent,
-            lines.iter().map(String::as_str),
-            &prices(),
-        )
+        usage("s1", Scope::Agent, &bytes_of(lines), &prices())
     }
 
     fn tokens_of(usage: &Usage, model: &str) -> u64 {
@@ -1611,7 +1648,7 @@ mod tests {
                 wanted_entries.extend(entry);
                 lines.push(line_of(&next));
             }
-            let got = usage("s1", Scope::Agent, lines.iter().map(String::as_str), &table);
+            let got = usage("s1", Scope::Agent, &bytes_of(&lines), &table);
             prop_assert_eq!(got.turns.len(), sent.len());
             prop_assert_eq!(got.unpriced(), wanted_entries);
             for (turn, wanted) in got.turns.iter().zip(&wanted_dollars) {
@@ -1737,16 +1774,23 @@ mod tests {
         #[test]
         fn a_line_that_cannot_be_read_is_counted_and_drops_the_dollars(
             good in 1_usize..4,
-            bad in proptest::collection::vec((0_u8..7, 0_usize..8), 0..5),
+            bad in proptest::collection::vec((0_u8..8, 0_usize..8), 0..5),
         ) {
-            let clean: Vec<String> = (0..good)
-                .map(|at| line_of(&message(&format!("m{at}"), "claude-sonnet-5-5", 10, 20)))
+            let clean: Vec<Vec<u8>> = (0..good)
+                .map(|at| line_of(&message(&format!("m{at}"), "claude-sonnet-5-5", 10, 20)).into_bytes())
                 .collect();
             let mut mixed = clean.clone();
             for (kind, at) in &bad {
-                mixed.insert(at % (mixed.len() + 1), bad_line(*kind));
+                // A byte that is not UTF-8 loses its one line, not the file.
+                let line = match kind {
+                    7 => b"{\"type\":\"user\",\"text\":\"\xff\"}".to_vec(),
+                    other => bad_line(*other).into_bytes(),
+                };
+                mixed.insert(at % (mixed.len() + 1), line);
             }
-            let (plain, got) = (fold(&clean), fold(&mixed));
+            let table = prices();
+            let fold_of = |lines: &[Vec<u8>]| usage("s1", Scope::Agent, &lines.join(&b'\n'), &table);
+            let (plain, got) = (fold_of(&clean), fold_of(&mixed));
             prop_assert_eq!(got.unread, u64::try_from(bad.len()).expect("a small count"));
             prop_assert_eq!(&got.turns, &plain.turns);
             let line = run_line(&got, who(), None, BTreeMap::new(), "t", "shipit");
@@ -1879,7 +1923,7 @@ mod tests {
                 .collect();
             let table = prices();
             let fold_of = |lines: &[String]| {
-                usage("s1", Scope::Session, lines.iter().map(String::as_str), &table)
+                usage("s1", Scope::Session, &bytes_of(lines), &table)
             };
             let alone = fold_of(&mine);
             prefix.extend(mine);
@@ -2029,7 +2073,7 @@ mod tests {
         }
         let table = prices();
         let input_of = |session: &str, scope: Scope| {
-            let got = usage(session, scope, lines.iter().map(String::as_str), &table);
+            let got = usage(session, scope, &bytes_of(&lines), &table);
             (
                 got.turns.len(),
                 got.turns.iter().map(|turn| turn.tokens.input).sum::<u64>(),

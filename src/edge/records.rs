@@ -495,6 +495,12 @@ pub(crate) fn append_session(store: &Path, line: &str) -> Result<(), String> {
     append_line(&sessions_path(store), line).map_err(|failure| failure.message)
 }
 
+// A transcript as bytes, so that a byte that is not UTF-8 loses one line and not the file; None
+// when it is not there, is a folder or cannot be read.
+pub(crate) fn transcript_bytes(path: &Path) -> Option<Vec<u8>> {
+    fs::read(path).ok()
+}
+
 // The transcripts of the agents of a session: `agent-<id>.jsonl` files, links included, by id.
 pub(crate) fn agent_transcripts(dir: &Path) -> Vec<(String, PathBuf)> {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -548,19 +554,20 @@ pub(crate) fn session_runs(
     record: &str,
     time: &str,
 ) -> Result<SessionRuns, String> {
-    let Ok(text) = read_text(transcript) else {
+    let Some(bytes) = transcript_bytes(transcript) else {
         return Ok(SessionRuns::Unreadable);
     };
     let prices = embedded_prices()?;
     let mut fold = Fold::new(session, Scope::Session, &prices);
-    fold.feed(text.lines());
-    drop(text);
+    fold.feed(&bytes);
+    drop(bytes);
     let own = recorded_agents(record);
     if let Some(folder) = transcript.parent() {
         let agents = agent_transcripts(&folder.join(session).join("subagents"));
         for (_id, path) in agents.iter().filter(|(id, _path)| !own.contains(id)) {
-            if let Ok(text) = read_text(path) {
-                fold.feed(text.lines());
+            match transcript_bytes(path) {
+                Some(bytes) => fold.feed(&bytes),
+                None => fold.lost_file(),
             }
         }
     }
