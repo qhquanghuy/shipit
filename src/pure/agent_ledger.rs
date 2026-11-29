@@ -255,6 +255,83 @@ pub(crate) enum MakerRecord {
         session: String,
         call: String,
     },
+    Admitted(Admitted),
+    // The agent id of a role's call, told when the call returns; the call pairs it with its admitted line.
+    Run {
+        session: String,
+        call: String,
+        agent: String,
+    },
+}
+
+// What the agent gate admitted: the proof of the role, the model and the label an agent started
+// with. The call id pairs it with the later lines of the same call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Admitted {
+    pub(crate) session: String,
+    pub(crate) call: String,
+    pub(crate) role: String,
+    pub(crate) model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) effort: Option<String>,
+    pub(crate) label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) goal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) slice: Option<String>,
+    pub(crate) owner_model: bool,
+    pub(crate) time: String,
+}
+
+pub(crate) fn admitted(log: &str) -> Vec<Admitted> {
+    records(log)
+        .into_iter()
+        .filter_map(|record| match record {
+            MakerRecord::Admitted(line) => Some(line),
+            MakerRecord::Start { .. }
+            | MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. }
+            | MakerRecord::Run { .. } => None,
+        })
+        .collect()
+}
+
+// The model and effort an agent was admitted with: its run line names its session and call, and
+// the admitted line of that call holds them.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "ranks-recorded reads it next, to rank by the admitted model"
+    )
+)]
+pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<String>)> {
+    let records = records(log);
+    let (session, call) = records.iter().find_map(|record| match record {
+        MakerRecord::Run {
+            session,
+            call,
+            agent: ran,
+        } if ran == agent => Some((session, call)),
+        MakerRecord::Run { .. }
+        | MakerRecord::Start { .. }
+        | MakerRecord::Launched { .. }
+        | MakerRecord::Maker { .. }
+        | MakerRecord::Failed { .. }
+        | MakerRecord::Admitted(_) => None,
+    })?;
+    records.iter().find_map(|record| match record {
+        MakerRecord::Admitted(line) if line.session == *session && line.call == *call => {
+            Some((line.model.clone(), line.effort.clone()))
+        }
+        MakerRecord::Admitted(_)
+        | MakerRecord::Run { .. }
+        | MakerRecord::Start { .. }
+        | MakerRecord::Launched { .. }
+        | MakerRecord::Maker { .. }
+        | MakerRecord::Failed { .. } => None,
+    })
 }
 
 pub(crate) fn record_line(record: &MakerRecord) -> String {
@@ -327,7 +404,9 @@ pub(crate) fn maker_slice(log: &str, agent: &str) -> MakerSlice {
         MakerRecord::Launched { .. }
         | MakerRecord::Start { .. }
         | MakerRecord::Maker { .. }
-        | MakerRecord::Failed { .. } => None,
+        | MakerRecord::Failed { .. }
+        | MakerRecord::Admitted(_)
+        | MakerRecord::Run { .. } => None,
     });
     if let Some((launched_session, launched_call)) = launched {
         let start = records.iter().find_map(|record| match record {
@@ -339,7 +418,9 @@ pub(crate) fn maker_slice(log: &str, agent: &str) -> MakerSlice {
             MakerRecord::Start { .. }
             | MakerRecord::Launched { .. }
             | MakerRecord::Maker { .. }
-            | MakerRecord::Failed { .. } => None,
+            | MakerRecord::Failed { .. }
+            | MakerRecord::Admitted(_)
+            | MakerRecord::Run { .. } => None,
         });
         return start.map_or(MakerSlice::Unknown, |branch| {
             MakerSlice::Known(branch.clone())
@@ -378,7 +459,9 @@ fn unpaired_start(log: &str, branch: &str) -> bool {
         MakerRecord::Start { .. }
         | MakerRecord::Launched { .. }
         | MakerRecord::Maker { .. }
-        | MakerRecord::Failed { .. } => false,
+        | MakerRecord::Failed { .. }
+        | MakerRecord::Admitted(_)
+        | MakerRecord::Run { .. } => false,
     })
 }
 
@@ -724,6 +807,78 @@ mod tests {
         ]
     }
 
+    fn admitted_line() -> impl Strategy<Value = Admitted> {
+        (
+            (word(), word(), word(), word()),
+            proptest::option::of(word()),
+            (
+                word(),
+                proptest::option::of(word()),
+                proptest::option::of(word()),
+            ),
+            any::<bool>(),
+        )
+            .prop_map(
+                |((session, call, role, model), effort, (label, goal, slice), owner_model)| {
+                    Admitted {
+                        session,
+                        call,
+                        role,
+                        model,
+                        effort,
+                        label,
+                        goal,
+                        slice,
+                        owner_model,
+                        time: "2026-11-29T00:00:00Z".to_owned(),
+                    }
+                },
+            )
+    }
+
+    // The lines the agent gate and the agent count add for every role.
+    fn new_record() -> impl Strategy<Value = MakerRecord> {
+        prop_oneof![
+            admitted_line().prop_map(MakerRecord::Admitted),
+            (word(), word(), word()).prop_map(|(session, call, agent)| MakerRecord::Run {
+                session,
+                call,
+                agent
+            }),
+        ]
+    }
+
+    #[test]
+    fn an_admitted_line_is_written_in_this_order_and_leaves_out_what_is_unknown() {
+        let line = Admitted {
+            session: "s1".to_owned(),
+            call: "t1".to_owned(),
+            role: "maker".to_owned(),
+            model: "opus".to_owned(),
+            effort: Some("low".to_owned()),
+            label: "v1·w·maker·opus:low".to_owned(),
+            goal: Some("v1".to_owned()),
+            slice: Some("w".to_owned()),
+            owner_model: true,
+            time: "2026-11-29T00:00:00Z".to_owned(),
+        };
+        let text = r#"{"event":"admitted","session":"s1","call":"t1","role":"maker","model":"opus","effort":"low","label":"v1·w·maker·opus:low","goal":"v1","slice":"w","owner_model":true,"time":"2026-11-29T00:00:00Z"}"#;
+        assert_eq!(
+            record_line(&MakerRecord::Admitted(line.clone())),
+            format!("{text}\n")
+        );
+        let bare = Admitted {
+            effort: None,
+            goal: None,
+            slice: None,
+            ..line
+        };
+        let written = record_line(&MakerRecord::Admitted(bare));
+        assert!(
+            !written.contains("effort") && !written.contains("goal") && !written.contains("slice")
+        );
+    }
+
     fn log_of(records: &[MakerRecord]) -> String {
         records.iter().map(record_line).collect()
     }
@@ -846,6 +1001,87 @@ mod tests {
                 maker_slice(&format!("{junk}\n{line}"), &agent),
                 maker_slice(&line, &agent)
             );
+        }
+
+        #[test]
+        fn new_record_lines_round_trip(record in new_record(), junk in "[a-z ]{0,10}") {
+            let text = record_line(&record);
+            prop_assert!(text.ends_with('\n'));
+            prop_assert_eq!(text.lines().count(), 1);
+            prop_assert_eq!(parse_record(text.trim_end()), Some(record.clone()));
+            let unknown = "{\"event\":\"mystery\",\"session\":\"s\"}\n";
+            let log = format!("{junk}\n{unknown}{text}{unknown}");
+            let wanted = match record {
+                MakerRecord::Admitted(line) => vec![line],
+                MakerRecord::Start { .. }
+                | MakerRecord::Launched { .. }
+                | MakerRecord::Maker { .. }
+                | MakerRecord::Failed { .. }
+                | MakerRecord::Run { .. } => Vec::new(),
+            };
+            prop_assert_eq!(admitted(&log), wanted);
+            prop_assert_eq!(parse_record(unknown.trim_end()), None);
+        }
+
+        #[test]
+        fn an_agent_gets_the_model_of_the_admitted_line_of_its_call(
+            lines in proptest::collection::vec(admitted_line(), 0..4),
+            runs in proptest::collection::vec(0_usize..6, 0..4),
+            other_session in any::<bool>(),
+            turn in 0_usize..8,
+        ) {
+            let lines: Vec<Admitted> = lines
+                .into_iter()
+                .enumerate()
+                .map(|(at, line)| Admitted { session: "s".to_owned(), call: format!("t{at}"), ..line })
+                .collect();
+            let mut records: Vec<MakerRecord> =
+                lines.iter().cloned().map(MakerRecord::Admitted).collect();
+            records.extend(runs.iter().enumerate().map(|(agent, at)| MakerRecord::Run {
+                session: if other_session { "s9".to_owned() } else { "s".to_owned() },
+                call: format!("t{at}"),
+                agent: format!("ag{agent}"),
+            }));
+            let turn = turn % (records.len() + 1);
+            records.rotate_left(turn);
+            let log = log_of(&records);
+            for (agent, at) in runs.iter().enumerate() {
+                let wanted = lines
+                    .get(*at)
+                    .filter(|_| !other_session)
+                    .map(|line| (line.model.clone(), line.effort.clone()));
+                prop_assert_eq!(admitted_model(&log, &format!("ag{agent}")), wanted);
+            }
+            prop_assert_eq!(admitted_model(&log, "nobody"), None);
+        }
+
+        #[test]
+        fn new_record_lines_change_no_maker_verdict(
+            calls in proptest::collection::vec(call(), 1..6),
+            extra in proptest::collection::vec((new_record(), 0_usize..40), 0..5),
+        ) {
+            let plain = lines_of_calls(&calls);
+            let mut mixed = plain.clone();
+            for (line, at) in extra {
+                let place = at % (mixed.len() + 1);
+                mixed.insert(place, line);
+            }
+            let (plain, mixed) = (log_of(&plain), log_of(&mixed));
+            for (at, call) in calls.iter().enumerate() {
+                let agent = format!("ag{at}");
+                prop_assert_eq!(maker_slice(&mixed, &agent), maker_slice(&plain, &agent));
+                let top = PathBuf::from(format!("/r/.claude/worktrees/agent-{agent}"));
+                for branch in [Some(call.branch.as_str()), Some("main"), None] {
+                    prop_assert_eq!(
+                        commit_verdict(&top, branch, Some(&mixed)),
+                        commit_verdict(&top, branch, Some(&plain))
+                    );
+                }
+                prop_assert_eq!(
+                    resumed_away(&mixed, &agent, Path::new("/r")),
+                    resumed_away(&plain, &agent, Path::new("/r"))
+                );
+            }
         }
 
         #[test]

@@ -5,8 +5,13 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::pure::agent_ledger::{branch_line, safe_id};
-use crate::pure::setup::Setup;
+use crate::pure::agent_ledger::{Admitted, branch_line, safe_id};
+use crate::pure::branch::parse_slice_branch;
+use crate::pure::goal::GoalName;
+use crate::pure::model_order::{Choice, Model};
+use crate::pure::rank::effort_name;
+use crate::pure::roadmap::SliceName;
+use crate::pure::setup::{Effort, Role, Roles};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HookInput {
@@ -65,11 +70,24 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
 pub(crate) enum Answer {
     Pass,
     Deny(String),
+    // Text for the lead's model; Claude Code decides as it would with no output.
+    Warn(String),
 }
 
 pub(crate) fn answer_json(answer: &Answer) -> Option<String> {
     let (decision, reason) = match answer {
         Answer::Pass => return None,
+        Answer::Warn(text) => {
+            return Some(
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "additionalContext": text,
+                    }
+                })
+                .to_string(),
+            );
+        }
         Answer::Deny(reason) => ("deny", reason),
     };
     Some(
@@ -140,51 +158,280 @@ pub(crate) const MAKER: &str = "shipit:maker";
 
 pub(crate) const NO_SLICE_FOLDER: &str = "ShipIt: start shipit:maker with isolation \"worktree\" and a line \"shipit-branch: <slice branch>\" in its prompt, or from a session opened in the slice's worktree (docs/claude-code.md, Parallel makers).";
 
-// The models a maker may start on: the setup's maker list. The effort is free: the receipts name
-// the model that ran.
+// The agent types are the roles of the setup; the work-reviewer has two, and the lead's own label
+// says which. `lead` and `slice_lead` are sessions, never Agent calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GateRole {
+    Planner,
+    BuildPlanReviewer,
+    Maker,
+    InformedReview,
+    SecondOpinion,
+    Reader,
+    Tester,
+    Scout,
+    ModelScout,
+}
+
+impl GateRole {
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Planner,
+        Self::BuildPlanReviewer,
+        Self::Maker,
+        Self::InformedReview,
+        Self::SecondOpinion,
+        Self::Reader,
+        Self::Tester,
+        Self::Scout,
+        Self::ModelScout,
+    ];
+
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::Planner => "planner",
+            Self::BuildPlanReviewer => "build_plan_reviewer",
+            Self::Maker => "maker",
+            Self::InformedReview => "informed_review",
+            Self::SecondOpinion => "second_opinion",
+            Self::Reader => "reader",
+            Self::Tester => "tester",
+            Self::Scout => "scout",
+            Self::ModelScout => "model_scout",
+        }
+    }
+}
+
+// The role part of a label: `<goal>·<slice>·<role>·<model>:<effort>`, or `<role>·<model>:<effort>` for a
+// start with no place.
+pub(crate) fn label_role(description: &str) -> Option<&str> {
+    match description.split('·').collect::<Vec<_>>().as_slice() {
+        [_, _, role, _] | [role, _] => Some(role),
+        _ => None,
+    }
+}
+
+// The role table is a match, not names: the agents that the review gate does not judge stay out
+// of its constants.
+pub(crate) fn gate_role(agent_type: &str, label_role: Option<&str>) -> Option<GateRole> {
+    match agent_type {
+        MAKER => Some(GateRole::Maker),
+        WORK_REVIEWER => Some(if label_role == Some(GateRole::SecondOpinion.key()) {
+            GateRole::SecondOpinion
+        } else {
+            GateRole::InformedReview
+        }),
+        TESTER => Some(GateRole::Tester),
+        "shipit:plan-reviewer" => Some(GateRole::BuildPlanReviewer),
+        "shipit:reader" => Some(GateRole::Reader),
+        "shipit:scout" => Some(GateRole::Scout),
+        "shipit:model-scout" => Some(GateRole::ModelScout),
+        "shipit:slice" => Some(GateRole::Planner),
+        _ => None,
+    }
+}
+
+// What the base setup says of one role: the models it may start on, its default and its risky
+// choice. The effort is never checked: the label and the record carry it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MakerRank {
+pub(crate) struct RoleList {
     pub(crate) models: Vec<String>,
+    pub(crate) default: Choice,
+    pub(crate) risky: Option<Choice>,
 }
 
-pub(crate) fn maker_rank(setup: &Setup) -> MakerRank {
-    let models = setup
-        .agents
-        .roles
-        .maker
-        .models
-        .iter()
-        .map(|model| model.as_str().to_owned())
-        .collect();
-    MakerRank { models }
+pub(crate) fn role_list(roles: &Roles, role: GateRole) -> RoleList {
+    let listed = |models: &[Model], default: &Choice, risky: Option<&Choice>| RoleList {
+        models: models
+            .iter()
+            .map(|model| model.as_str().to_owned())
+            .collect(),
+        default: default.clone(),
+        risky: risky.cloned(),
+    };
+    let plain = |role: &Role| listed(&role.models, &role.default, role.risky.as_ref());
+    match role {
+        GateRole::Planner => plain(&roles.planner),
+        GateRole::BuildPlanReviewer => plain(&roles.build_plan_reviewer),
+        GateRole::Maker => plain(&roles.maker),
+        GateRole::InformedReview => plain(&roles.informed_review),
+        GateRole::SecondOpinion => plain(&roles.second_opinion),
+        GateRole::Reader => plain(&roles.reader),
+        GateRole::Tester => plain(&roles.tester),
+        GateRole::Scout => listed(&roles.scout.models, &roles.scout.default, None),
+        GateRole::ModelScout => plain(&roles.model_scout),
+    }
 }
 
-fn not_listed(maker: &MakerRank) -> String {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    Listed,
+    Risky,
+    Off,
+}
+
+// A call with no model is off the list: the model it would run on cannot be seen.
+pub(crate) fn start_verdict(list: &RoleList, model: Option<&str>) -> Verdict {
+    let Some(model) = model else {
+        return Verdict::Off;
+    };
+    if list.models.iter().any(|listed| listed == model) {
+        Verdict::Listed
+    } else if list
+        .risky
+        .as_ref()
+        .is_some_and(|risky| risky.model.as_str() == model)
+    {
+        Verdict::Risky
+    } else {
+        Verdict::Off
+    }
+}
+
+const BLIND_HINT: &str = " For the blind review, write second_opinion as the role in the label.";
+
+// A work-reviewer whose label names neither review role has not said whether it is blind.
+pub(crate) fn blind_review_unnamed(agent_type: &str, label_role: Option<&str>) -> bool {
+    let review = [
+        GateRole::InformedReview.key(),
+        GateRole::SecondOpinion.key(),
+    ];
+    agent_type == WORK_REVIEWER && !label_role.is_some_and(|written| review.contains(&written))
+}
+
+pub(crate) fn role_refusal(
+    agent_type: &str,
+    role: GateRole,
+    list: &RoleList,
+    label_role: Option<&str>,
+) -> String {
+    let key = role.key();
+    let risky = list
+        .risky
+        .as_ref()
+        .map(|risky| format!("; risky: {risky}"))
+        .unwrap_or_default();
     format!(
-        "ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: {}); the receipts name that model as the author.",
-        maker.models.join(", ")
+        "ShipIt: start {agent_type} on a model of the setup's {key} list (agents.roles.{key}.models: {}{risky}), or on the default ({}), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: {key} <model>:<effort>\".{}",
+        list.models.join(", "),
+        list.default,
+        if blind_review_unnamed(agent_type, label_role) {
+            BLIND_HINT
+        } else {
+            ""
+        },
     )
 }
 
-// None for an agent that is not the maker. For a maker: Ok when it starts on a model of the
-// setup's maker list, at any effort, else the denial. The call's `cwd` is not read. The list is
-// read only for a maker, and a setup that cannot be read is that denial.
-pub(crate) fn maker_start(
-    tool_input: &Value,
-    maker: impl FnOnce() -> Result<MakerRank, String>,
-) -> Option<Result<(), String>> {
-    let text = |key: &str| tool_input.get(key).and_then(Value::as_str);
-    if text("subagent_type") != Some(MAKER) {
-        return None;
-    }
-    Some(maker().and_then(|rank| {
-        let listed = text("model").is_some_and(|model| rank.models.iter().any(|m| m == model));
-        if listed {
-            Ok(())
-        } else {
-            Err(not_listed(&rank))
+// The owner's model for one run is a note of the slice's logbook, in this one fixed text; any
+// other note is just a note. The role is named by its key, never by an agent type.
+pub(crate) fn owner_note(text: &str) -> Option<(GateRole, Choice)> {
+    let (key, choice) = text.trim().strip_prefix("owner model: ")?.split_once(' ')?;
+    let role = GateRole::ALL.into_iter().find(|role| role.key() == key)?;
+    Some((role, Choice::parse(choice)?))
+}
+
+// The goal and the slice of a start. `roadmap` is goal-level work and has no logbook entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) goal: String,
+    pub(crate) slice: String,
+}
+
+fn place_of_branch(branch: Option<&str>) -> Option<Place> {
+    let (goal, slice) = parse_slice_branch(branch?)?;
+    Some(Place {
+        goal: goal.to_string(),
+        slice: slice.to_string(),
+    })
+}
+
+fn place_of_label(written: &str) -> Option<Place> {
+    match written.split('·').collect::<Vec<_>>().as_slice() {
+        [goal, slice, _role, _model] => {
+            let goal = GoalName::parse(goal)?;
+            (SliceName::parse(slice).is_some() || *slice == "roadmap").then(|| Place {
+                goal: goal.to_string(),
+                slice: (*slice).to_owned(),
+            })
         }
-    }))
+        _ => None,
+    }
+}
+
+// A maker in the session's folder works on the session's branch, so that branch wins; any other
+// start is about the branch its prompt names. The written label is the last resort.
+pub(crate) fn place_of(
+    maker_in_folder: bool,
+    branch_line: Option<&str>,
+    session_branch: Option<&str>,
+    written: &str,
+) -> Option<Place> {
+    let (first, second) = if maker_in_folder {
+        (session_branch, branch_line)
+    } else {
+        (branch_line, session_branch)
+    };
+    place_of_branch(first)
+        .or_else(|| place_of_branch(second))
+        .or_else(|| place_of_label(written))
+}
+
+// A note is left while the starts that used it are fewer than the notes that name this role and
+// model. The note's effort is not compared: effort is never checked.
+pub(crate) fn owner_note_left(
+    notes: &[String],
+    admitted: &[Admitted],
+    place: &Place,
+    role: GateRole,
+    model: &str,
+) -> bool {
+    let named = notes
+        .iter()
+        .filter_map(|text| owner_note(text))
+        .filter(|(noted, choice)| *noted == role && choice.model.as_str() == model)
+        .count();
+    let used = admitted
+        .iter()
+        .filter(|line| {
+            line.owner_model
+                && line.goal.as_deref() == Some(place.goal.as_str())
+                && line.slice.as_deref() == Some(place.slice.as_str())
+                && line.role == role.key()
+                && line.model == model
+        })
+        .count();
+    used < named
+}
+
+// A call with no effort, or one off the scale, runs at an effort the gate cannot see.
+pub(crate) fn label_of(
+    place: Option<&Place>,
+    role: GateRole,
+    model: &str,
+    effort: Option<Effort>,
+) -> String {
+    let mut label = String::new();
+    if let Some(place) = place {
+        label.push_str(&place.goal);
+        label.push('·');
+        label.push_str(&place.slice);
+        label.push('·');
+    }
+    label.push_str(role.key());
+    label.push('·');
+    label.push_str(model);
+    if let Some(effort) = effort {
+        label.push(':');
+        label.push_str(effort_name(effort));
+    }
+    label
+}
+
+pub(crate) fn label_context(label: &str, blind_hint: bool) -> String {
+    format!(
+        "ShipIt: this agent's label is {label}; give it as the description of the Agent call next time.{}",
+        if blind_hint { BLIND_HINT } else { "" }
+    )
 }
 
 #[cfg(test)]
@@ -192,6 +439,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::setup::Setup;
     use crate::pure::testing::{ranges_with, setup_with};
 
     fn bare(tool: &str, tool_input: Value) -> HookInput {
@@ -213,11 +461,19 @@ mod tests {
     const MODELS: [&str; 3] = ["sonnet", "opus", "fable"];
     const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
-    fn rank() -> impl Strategy<Value = MakerRank> {
-        proptest::sample::subsequence(MODELS.to_vec(), 1..=MODELS.len())
-            .prop_shuffle()
-            .prop_map(|models| MakerRank {
+    fn choice(text: &str) -> Choice {
+        Choice::parse(text).expect("a choice")
+    }
+
+    fn list() -> impl Strategy<Value = RoleList> {
+        (
+            proptest::sample::subsequence(MODELS.to_vec(), 1..=MODELS.len()).prop_shuffle(),
+            proptest::option::of(proptest::sample::select(MODELS.to_vec())),
+        )
+            .prop_map(|(models, risky)| RoleList {
                 models: models.into_iter().map(str::to_owned).collect(),
+                default: choice("sonnet:low"),
+                risky: risky.map(|model| choice(&format!("{model}:high"))),
             })
     }
 
@@ -329,63 +585,178 @@ mod tests {
 
         #[test]
         fn a_maker_starts_on_any_model_of_its_list_at_any_effort(
-            rank in rank(),
+            list in list(),
             kind in proptest::sample::select(vec![MAKER, "shipit:reader"]),
             model in proptest::option::of(proptest::sample::select(MODELS.to_vec())),
-            effort in proptest::option::of(proptest::sample::select(EFFORTS.to_vec())),
         ) {
-            let mut call = serde_json::json!({ "subagent_type": kind });
-            for (key, value) in [("model", model), ("effort", effort)] {
-                if let Some(value) = value {
-                    call[key] = serde_json::json!(value);
-                }
-            }
-            call["cwd"] = serde_json::json!("/anywhere");
-            let listed = model.is_some_and(|model| rank.models.iter().any(|m| m == model));
-            let wanted = if kind != MAKER {
-                None
-            } else if listed {
-                Some(Ok(()))
+            let role = gate_role(kind, None);
+            prop_assert_eq!(role == Some(GateRole::Maker), kind == MAKER);
+            let listed = model.is_some_and(|model| list.models.iter().any(|m| m == model));
+            let verdict = start_verdict(&list, model);
+            prop_assert_eq!(verdict == Verdict::Listed, listed);
+        }
+
+        #[test]
+        fn a_start_is_listed_risky_or_off_the_list(
+            list in list(),
+            model in proptest::option::of(proptest::sample::select(vec![
+                "sonnet", "opus", "fable", "haiku",
+            ])),
+        ) {
+            let listed = model.is_some_and(|model| list.models.iter().any(|m| m == model));
+            let risky = model.is_some_and(|model| {
+                list.risky.as_ref().is_some_and(|risky| risky.model.as_str() == model)
+            });
+            let wanted = if listed {
+                Verdict::Listed
+            } else if risky {
+                Verdict::Risky
             } else {
-                Some(Err(not_listed(&rank)))
+                Verdict::Off
             };
-            let loaded = rank.clone();
-            prop_assert_eq!(maker_start(&call, move || Ok(loaded)), wanted);
-            let unread = maker_start(&call, || Err("no setup".to_owned()));
-            prop_assert_eq!(unread, (kind == MAKER).then(|| Err("no setup".to_owned())));
+            prop_assert_eq!(start_verdict(&list, model), wanted);
         }
     }
 
     #[test]
-    fn a_maker_off_its_list_is_denied_with_the_list() {
-        let list = MakerRank {
-            models: vec!["sonnet".to_owned(), "opus".to_owned()],
-        };
-        let call = |model: &str, effort: &str| json!({"subagent_type": MAKER, "model": model, "effort": effort});
-        let ranks = list.clone();
+    fn every_agent_type_has_one_role_of_the_setup() {
+        let keys =
+            |agent_type: &str, label: Option<&str>| gate_role(agent_type, label).map(GateRole::key);
+        for (agent_type, key) in [
+            ("shipit:maker", "maker"),
+            ("shipit:plan-reviewer", "build_plan_reviewer"),
+            ("shipit:work-reviewer", "informed_review"),
+            ("shipit:reader", "reader"),
+            ("shipit:tester", "tester"),
+            ("shipit:scout", "scout"),
+            ("shipit:model-scout", "model_scout"),
+            ("shipit:slice", "planner"),
+        ] {
+            assert_eq!(keys(agent_type, None), Some(key), "{agent_type}");
+        }
         assert_eq!(
-            maker_start(&call("opus", "low"), move || Ok(ranks)),
-            Some(Ok(()))
+            keys("shipit:work-reviewer", Some("second_opinion")),
+            Some("second_opinion")
+        );
+        for label in ["informed_review", "maker"] {
+            assert_eq!(
+                keys("shipit:work-reviewer", Some(label)),
+                Some("informed_review")
+            );
+        }
+        for agent_type in ["general-purpose", "Explore", "shipit:nobody", ""] {
+            assert_eq!(gate_role(agent_type, None), None, "{agent_type}");
+        }
+        let table = serde_json::to_value(&ranges_with(&[]).agents.roles).expect("JSON");
+        for role in GateRole::ALL {
+            assert!(table.get(role.key()).is_some(), "{}", role.key());
+        }
+        assert_eq!(
+            label_role("v1·x·second_opinion·opus:high"),
+            Some("second_opinion")
         );
         assert_eq!(
-            maker_start(&call("fable", "high"), move || Ok(list)),
-            Some(Err("ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: sonnet, opus); the receipts name that model as the author.".to_owned()))
+            label_role("second_opinion·opus:high"),
+            Some("second_opinion")
         );
+        assert_eq!(label_role("d"), None);
+        assert_eq!(label_role("a·b·c"), None);
     }
 
     #[test]
-    fn the_maker_rank_is_the_maker_list_of_either_shape() {
-        let models = |setup: &Setup| maker_rank(setup).models;
+    fn the_role_lists_are_read_from_either_shape() {
         let named = |names: &[&str]| {
             names
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(models(&ranges_with(&[])), named(&["sonnet", "opus"]));
-        assert_eq!(models(&setup_with(&[])), named(&["sonnet"]));
-        let top = setup_with(&[("agents.roles.maker.tier", toml::Value::Integer(4))]);
-        assert_eq!(models(&top), named(&["fable"]));
+        let list = |setup: &Setup, role: GateRole| role_list(&setup.agents.roles, role);
+        let ranges = ranges_with(&[]);
+        let maker = list(&ranges, GateRole::Maker);
+        assert_eq!(maker.models, named(&["sonnet", "opus"]));
+        assert_eq!(maker.default, choice("sonnet:medium"));
+        assert_eq!(maker.risky, None);
+        let review = list(&ranges, GateRole::InformedReview);
+        assert_eq!(review.models, named(&["opus"]));
+        assert_eq!(review.risky, Some(choice("fable:high")));
+        assert_eq!(
+            list(&ranges, GateRole::Reader).risky,
+            Some(choice("sonnet:medium"))
+        );
+        let scout = list(&ranges, GateRole::Scout);
+        assert_eq!(scout.models, named(&["haiku", "sonnet"]));
+        assert_eq!(scout.risky, None);
+        let old = setup_with(&[]);
+        let maker = list(&old, GateRole::Maker);
+        assert_eq!(maker.models, named(&["sonnet"]));
+        assert_eq!(maker.default, choice("sonnet:high"));
+        assert_eq!(
+            list(&old, GateRole::BuildPlanReviewer).models,
+            named(&["fable"])
+        );
+        for role in [GateRole::Maker, GateRole::Reader, GateRole::InformedReview] {
+            assert_eq!(list(&old, role).risky, None, "{}", role.key());
+        }
+    }
+
+    #[test]
+    fn every_role_reads_its_own_list() {
+        let order = ["haiku", "sonnet", "opus", "fable"];
+        let models = order.map(|model| toml::Value::String(model.to_owned()));
+        for role in GateRole::ALL {
+            let at = |key: &str| format!("agents.roles.{}.{key}", role.key());
+            let (models_at, default_at) = (at("models"), at("default"));
+            let setup = ranges_with(&[
+                (models_at.as_str(), toml::Value::Array(models.to_vec())),
+                (
+                    default_at.as_str(),
+                    toml::Value::String("haiku:xhigh".to_owned()),
+                ),
+            ]);
+            let list = role_list(&setup.agents.roles, role);
+            assert_eq!(list.models, order.map(str::to_owned), "{}", role.key());
+            assert_eq!(list.default, choice("haiku:xhigh"), "{}", role.key());
+        }
+    }
+
+    #[test]
+    fn a_role_off_its_list_is_denied_with_the_list() {
+        let ranges = ranges_with(&[]);
+        let refusal = |agent_type: &str, role: GateRole, label: Option<&str>| {
+            role_refusal(
+                agent_type,
+                role,
+                &role_list(&ranges.agents.roles, role),
+                label,
+            )
+        };
+        assert_eq!(
+            refusal(MAKER, GateRole::Maker, None),
+            "ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: sonnet, opus), or on the default (sonnet:medium), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: maker <model>:<effort>\"."
+        );
+        let review = "ShipIt: start shipit:work-reviewer on a model of the setup's informed_review list (agents.roles.informed_review.models: opus; risky: fable:high), or on the default (opus:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: informed_review <model>:<effort>\".";
+        assert_eq!(
+            refusal(
+                WORK_REVIEWER,
+                GateRole::InformedReview,
+                Some("informed_review")
+            ),
+            review
+        );
+        assert_eq!(
+            refusal(WORK_REVIEWER, GateRole::InformedReview, None),
+            format!(
+                "{review} For the blind review, write second_opinion as the role in the label."
+            )
+        );
+        let blind = refusal(
+            WORK_REVIEWER,
+            GateRole::SecondOpinion,
+            Some("second_opinion"),
+        );
+        assert!(blind.contains("the setup's second_opinion list"));
+        assert!(!blind.contains("blind review"));
     }
 
     #[test]
@@ -447,5 +818,209 @@ mod tests {
             }})
         );
         assert!(!text.contains('\n'));
+        let warn = answer_json(&Answer::Warn("w".to_owned())).expect("a decision");
+        assert_eq!(
+            serde_json::from_str::<Value>(&warn).expect("JSON"),
+            json!({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "additionalContext": "w",
+            }})
+        );
+        assert!(!warn.contains('\n'));
+    }
+
+    fn noted(place: &Place, role: GateRole, model: &str, owner_model: bool) -> Admitted {
+        Admitted {
+            session: "s1".to_owned(),
+            call: "t1".to_owned(),
+            role: role.key().to_owned(),
+            model: model.to_owned(),
+            effort: None,
+            label: "l".to_owned(),
+            goal: Some(place.goal.clone()),
+            slice: Some(place.slice.clone()),
+            owner_model,
+            time: "2026-11-29T00:00:00Z".to_owned(),
+        }
+    }
+
+    fn here() -> Place {
+        Place {
+            goal: "v1".to_owned(),
+            slice: "w".to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_owner_note_is_read_only_in_its_fixed_form() {
+        let maker_on_opus = Some((GateRole::Maker, choice("opus:high")));
+        assert_eq!(owner_note("owner model: maker opus:high"), maker_on_opus);
+        assert_eq!(owner_note("  owner model: maker opus:high "), maker_on_opus);
+        for text in [
+            "owner model: maker opus",
+            "owner model: boss opus:high",
+            "Owner model: maker opus:high",
+            "owner model: maker opus:high because",
+            "owner model: shipit:maker opus:high",
+            "owner model:  maker opus:high",
+            "an ordinary note",
+        ] {
+            assert_eq!(owner_note(text), None, "{text}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn an_owner_note_names_its_role_by_key(
+            role in proptest::sample::select(GateRole::ALL.to_vec()),
+            model in proptest::sample::select(MODELS.to_vec()),
+            effort in proptest::sample::select(EFFORTS.to_vec()),
+            pad in "[ \t]{0,3}",
+        ) {
+            let text = format!("{pad}owner model: {} {model}:{effort}{pad}", role.key());
+            prop_assert_eq!(owner_note(&text), Some((role, choice(&format!("{model}:{effort}")))));
+        }
+
+        #[test]
+        fn the_owners_notes_admit_as_many_starts_as_were_logged(
+            role in proptest::sample::select(GateRole::ALL.to_vec()),
+            notes in 0_usize..4,
+            used in 0_usize..4,
+            noise in 0_usize..3,
+        ) {
+            let place = here();
+            let other_role = GateRole::ALL
+                .into_iter()
+                .find(|other| *other != role)
+                .expect("nine roles");
+            let elsewhere = Place { goal: "v1".to_owned(), slice: "x".to_owned() };
+            let mut texts = vec![format!("owner model: {} opus:high", role.key()); notes];
+            let mut lines = vec![noted(&place, role, "opus", true); used];
+            for _ in 0..noise {
+                texts.push(format!("owner model: {} opus:high", other_role.key()));
+                texts.push(format!("owner model: {} fable:high", role.key()));
+                texts.push("a plain note".to_owned());
+                lines.push(noted(&place, other_role, "opus", true));
+                lines.push(noted(&place, role, "fable", true));
+                lines.push(noted(&elsewhere, role, "opus", true));
+                lines.push(noted(&place, role, "opus", false));
+            }
+            prop_assert_eq!(owner_note_left(&texts, &lines, &place, role, "opus"), used < notes);
+        }
+
+        #[test]
+        fn the_true_label_comes_from_the_place_the_role_and_the_call(
+            names in proptest::collection::vec(
+                ("[a-z][a-z0-9-]{0,8}", "[a-z][a-z0-9-]{0,8}"), 3,
+            ),
+            present in proptest::collection::vec(any::<bool>(), 3),
+            in_folder in any::<bool>(),
+            free in "[a-z ]{0,12}",
+            role in proptest::sample::select(GateRole::ALL.to_vec()),
+            model in proptest::sample::select(MODELS.to_vec()),
+            effort in proptest::option::of(proptest::sample::select(vec![
+                Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max,
+            ])),
+        ) {
+            prop_assume!(names.iter().all(|(_goal, slice)| slice != "roadmap"));
+            let branch = |at: usize| format!("slice/{}/{}", names[at].0, names[at].1);
+            let line = present[0].then(|| branch(0));
+            let session = present[1].then(|| branch(1));
+            let written = if present[2] {
+                format!("{}·{}·tester·haiku:low", names[2].0, names[2].1)
+            } else {
+                free
+            };
+            let place = place_of(in_folder, line.as_deref(), session.as_deref(), &written);
+            let at = if in_folder {
+                [present[1].then_some(1), present[0].then_some(0), present[2].then_some(2)]
+            } else {
+                [present[0].then_some(0), present[1].then_some(1), present[2].then_some(2)]
+            }
+            .into_iter()
+            .flatten()
+            .next();
+            let wanted = at.map(|at| Place {
+                goal: names[at].0.clone(),
+                slice: names[at].1.clone(),
+            });
+            prop_assert_eq!(&place, &wanted);
+            let label = label_of(place.as_ref(), role, model, effort);
+            let tail = effort.map_or(String::new(), |effort| format!(":{}", effort_name(effort)));
+            let head = place
+                .as_ref()
+                .map_or(String::new(), |place| format!("{}·{}·", place.goal, place.slice));
+            prop_assert_eq!(label, format!("{head}{}·{model}{tail}", role.key()));
+        }
+    }
+
+    #[test]
+    fn the_true_label_names_the_slice_of_a_goal_level_start() {
+        let sonnet =
+            |place: Option<&Place>, effort| label_of(place, GateRole::Maker, "sonnet", effort);
+        assert_eq!(
+            place_of(
+                false,
+                Some("slice/v1/x"),
+                Some("slice/v1/w"),
+                "v9·y·tester·haiku:low"
+            ),
+            Some(Place {
+                goal: "v1".to_owned(),
+                slice: "x".to_owned()
+            })
+        );
+        assert_eq!(
+            place_of(true, Some("slice/v1/x"), Some("slice/v1/w"), "d"),
+            Some(Place {
+                goal: "v1".to_owned(),
+                slice: "w".to_owned()
+            })
+        );
+        let roadmap = place_of(false, None, Some("main"), "v0-2·roadmap·anything·x");
+        assert_eq!(
+            roadmap,
+            Some(Place {
+                goal: "v0-2".to_owned(),
+                slice: "roadmap".to_owned()
+            })
+        );
+        assert_eq!(
+            label_of(
+                roadmap.as_ref(),
+                GateRole::BuildPlanReviewer,
+                "fable",
+                Some(Effort::Medium)
+            ),
+            "v0-2·roadmap·build_plan_reviewer·fable:medium"
+        );
+        assert_eq!(place_of(false, None, None, "d"), None);
+        assert_eq!(
+            label_of(
+                None,
+                GateRole::BuildPlanReviewer,
+                "fable",
+                Some(Effort::Medium)
+            ),
+            "build_plan_reviewer·fable:medium"
+        );
+        let x = place_of(false, Some("slice/v1/x"), None, "");
+        assert_eq!(
+            sonnet(x.as_ref(), Some(Effort::Low)),
+            "v1·x·maker·sonnet:low"
+        );
+        assert_eq!(sonnet(x.as_ref(), None), "v1·x·maker·sonnet");
+        assert_eq!(
+            label_context("v1·x·maker·sonnet:high", false),
+            "ShipIt: this agent's label is v1·x·maker·sonnet:high; give it as the description of the Agent call next time."
+        );
+        assert!(
+            label_context("l", true).ends_with("write second_opinion as the role in the label.")
+        );
     }
 }

@@ -93,6 +93,24 @@ impl Ledger {
     }
 }
 
+// Every session of a repository writes one shared record, so its lock is the record file itself;
+// the kernel releases it when the process ends.
+#[derive(Debug)]
+pub(crate) struct RecordLock {
+    _file: File,
+}
+
+pub(crate) fn lock_record(path: &Path) -> Result<RecordLock, String> {
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .map_err(|why| cannot("cannot open the agent record", &why))?;
+    file.lock()
+        .map_err(|why| cannot("cannot lock the agent record", &why))?;
+    Ok(RecordLock { _file: file })
+}
+
 impl Locked<'_> {
     pub(crate) fn entries(&self) -> Vec<Entry> {
         let Ok(read) = fs::read_dir(&self.ledger.dir) else {

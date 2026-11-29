@@ -30,27 +30,78 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   starts only when `shipit verify` passes. Put a line `shipit-branch: <local slice branch>` in the
   prompt: the receipt is then judged for that branch, whatever the folder holds. Without the line,
   the working copy is judged, and a base branch is refused. A denial says to run `shipit check`.
-  `shipit:plan-reviewer` and `shipit:reader` are not gated.
+  `shipit:plan-reviewer` and `shipit:reader` are not gated by the review gate; the role start checks them too.
 - **Install gate.** A global install is refused, and the agent gets the recipe of the machine notes
   (`docs/machine-notes.md`).
 - **Agent cap.** At most `agents.parallel.agents` agents run at once in a session, read from the
   base branch's setup. A start in flight counts for 120 seconds; a `Stop` of the session drops what
   the session no longer lists as running.
-- **Maker start.** `shipit:maker` starts only on a model of the setup's maker list
-  (`agents.roles.maker.models`), at any effort, with the `model` of the Agent call, and in one of
-  two places. Started with `isolation: "worktree"`, it works in a new worktree of
+- **Role start.** Every `shipit:` agent starts only on a model of its role's list in the setup
+  (`agents.roles.<role>.models`), on the role's risky choice (`risky`), or on the owner's model for
+  one run (The owner's model for one run). The lists are read from the base branch's setup, as the
+  agent cap is, so a slice cannot widen its own. The model is the `model` of the Agent call; a call
+  with no `model` is off the list. The effort is not checked: the label and the record carry it.
+  The role of each agent type:
+
+  | `subagent_type` | Role in `agents.roles` |
+  |---|---|
+  | `shipit:maker` | `maker` |
+  | `shipit:plan-reviewer` | `build_plan_reviewer` |
+  | `shipit:work-reviewer` | `second_opinion` when the role part of the call's label is `second_opinion`, else `informed_review` |
+  | `shipit:reader` | `reader` |
+  | `shipit:tester` | `tester` |
+  | `shipit:scout` | `scout` |
+  | `shipit:model-scout` | `model_scout` |
+  | `shipit:slice` | `planner` |
+
+  A work-reviewer's role is the lead's claim, written in the label, as the receipt's `--author` is.
+  Any other type (`general-purpose`, `Explore`) is no role: no check, no label, no record line; the
+  agent cap counts it. The refusal names the role, its list and its default, with the values of the setup in `docs/setup.md` for `shipit:maker` (models `sonnet, opus`, default `sonnet:medium`):
+  `ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: sonnet, opus), or on the default (sonnet:medium), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text "owner model: maker <model>:<effort>".`
+  A role with a risky choice writes it in the parenthesis: `(agents.roles.<role>.models: <models>; risky: <model>:<effort>)`. A work-reviewer whose label names neither
+  `informed_review` nor `second_opinion` gets one more sentence: `For the blind review, write second_opinion as the role in the label.`
+
+  A refused start writes nothing: no ledger entry and no record line.
+
+  A maker starts in one of two places. Started with `isolation: "worktree"`, it works in a new worktree of
   its own, and its prompt has a line `shipit-branch: <local slice branch>` (Parallel makers). Started
   without isolation, it works in the folder of the session (a `cwd` in the call is not read, because
-  this Claude Code ignores it), which must be a working copy on a slice branch. The list is read from
-  the base branch's setup, as the agent cap is. The refusals:
+  this Claude Code ignores it), which must be a working copy on a slice branch. The refusals of the place:
   - A start without isolation outside a working copy on a slice branch (the Agent tool of this Claude Code has no `cwd` to start it elsewhere): `ShipIt: start shipit:maker with isolation "worktree" and a line "shipit-branch: <slice branch>" in its prompt, or from a session opened in the slice's worktree (docs/claude-code.md, Parallel makers).`
   - An isolated start whose prompt has no `shipit-branch:` line: `ShipIt: name the slice: add a line "shipit-branch: <branch>" to the prompt of shipit:maker.`
   - An isolated start whose line names a base branch or another revision, not a local slice branch: `ShipIt: "shipit-branch: <branch>" must name a local slice branch, not a base branch or another revision.`
-  - A start on a model that is not in the setup's maker list (`sonnet, opus` here): `ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: sonnet, opus); the receipts name that model as the author.`
 
   A review of the work may name another `--author` than the setup's maker; `shipit receipt` records it, says so in the
   receipt (`author_is_maker: false`, shown in `shipit status` as a claim) and prints this notice, where the role is the maker:
   `shipit: --author <author> is not the setup's <role> (models <models>)`
+
+**The owner's model for one run.** When the owner names a model that is not on a role's list for
+one run, the lead logs a note first, in this fixed text, before it starts the agent:
+`shipit log <slice> note --text "owner model: <role> <model>:<effort>"`. `<role>` is a key of the
+table above (`owner model: maker opus:high`). Any other note is only a note. The note admits one
+start of that role on that model for that slice (the effort is not compared): the gate counts the
+notes of the slice's logbook and the `admitted` lines of the record that used one, and a note is left
+when the uses are fewer than the notes. When no note is left the start is refused, before the agent
+cap is read. The gate counts again, and writes the `admitted` line, while it holds the lock of the
+record file, which every session of the repository shares: starts at the same instant, from any
+sessions, never share a note. The record shows `"owner_model":true` for that start. A roadmap-level
+run has no slice to log to, so it cannot use a note. Known limit: a start that the gate admits and
+whose call then fails still used its note; the lead logs the note again.
+
+**The label.** `<goal>·<slice>·<role>·<model>:<effort>` is the description of the Agent call; with
+no place it is `<role>·<model>:<effort>`. The place `(goal, slice)` is a slice branch. A maker without
+isolation works in the session's folder, so the folder's branch wins, then the prompt's
+`shipit-branch:` line, then the label written in the description. Every other start takes the prompt's
+line first, then the folder's branch, then the written label; a prompt that names two branches counts as no
+line. A written label counts when it has four `·` parts whose first is a goal name and whose second is a slice
+name or `roadmap`. `<model>` and `<effort>` are those of the call; a call with no effort, or one off the
+scale, has a label that ends in `<model>`. The gate never changes the call and never refuses
+for the label. When the description is not the true label it answers with context for the lead,
+no decision:
+`ShipIt: this agent's label is <label>; give it as the description of the Agent call next time.`
+(with the blind-review sentence for a work-reviewer that names neither review role). A call whose
+description is the true label gets no output. The record holds the true label whatever the
+description said.
 
 ## Merging, pushing and tags
 
@@ -113,8 +164,10 @@ Never resume an isolated maker: start a new one. A resumed agent works in the se
 | `{"event":"launched","session":…,"call":…,"agent":…}` | `shipit claude-agent-count` | after the same call, with the new agent's id |
 | `{"event":"maker","session":…,"agent":…}` | `shipit claude-agent-count` | when a `shipit:maker` agent starts in its own worktree |
 | `{"event":"failed","session":…,"call":…}` | `shipit claude-agent-count` | when the Agent call of an isolated `shipit:maker` fails, so its `start` line claims nothing |
+| `{"event":"admitted","session":…,"call":…,"role":…,"model":…,"effort":…,"label":…,"goal":…,"slice":…,"owner_model":false,"time":…}` | `shipit claude-agent-gate` | once the gate admits the start of a role, under the session's lock; `effort`, `goal` and `slice` are left out when unknown; `owner_model` is true when an owner note admitted it |
+| `{"event":"run","session":…,"call":…,"agent":…}` | `shipit claude-agent-count` | after the Agent call of any role, with the new agent's id (an isolated maker also keeps its `launched` line) |
 
-The call id pairs a `launched` line with its `start` line, in any order of the lines.
+The call id pairs a `launched` line with its `start` line, and a `run` line with its `admitted` line, in any order of the lines. The `admitted` line is proof that later checks read, so it fails closed: when it cannot be appended, the gate removes the reservation it just wrote (the slot frees at once) and refuses the start with `ShipIt: the agent cannot start: cannot append to <path>.` The maker's `start` line stays best effort.
 
 **The commit hook.** `shipit init` adds a pre-commit hook next to the pre-push hook, with the same guards: `shipit pre-commit` runs only where ShipIt is installed. In a worktree Claude Code made for an agent (`<project>/.claude/worktrees/agent-<id>`), it reads the record. It refuses only a commit of a known maker on a branch that is not its slice's, and every other commit passes. A detached HEAD (a rebase stop, an amend) is a warning, not a refusal. The refusal, after `shipit: `:
 
@@ -160,7 +213,7 @@ The plugin has five skills. The owner types them as `/shipit:shipit`, `/shipit:s
 | `shipit:model-scout` | `Read, Grep, Glob, Bash, WebSearch, WebFetch` |
 | `shipit:slice` | all tools |
 
-Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what stops the others. Every start passes the `model` and `effort` of its rank; role files hold neither.
+Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what stops the others. Every start passes the `model` and `effort` of its role's default (or a choice the role allows) and the label; role files hold neither (The gates, Role start).
 
 **Known gaps.**
 - A review of a change that is not a slice, in a ShipIt project, starts two plain agents given the text of the `shipit:work-reviewer` role file, and they show as general agents. The review gate denies `shipit:work-reviewer` there, because the change has no slice branch for the `shipit-branch:` line to name.

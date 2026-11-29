@@ -183,6 +183,10 @@ STUB
   [ "$names" = "maker model-scout plan-reviewer reader scout slice tester work-reviewer " ]
   grep -q '"shipit:work-reviewer"' "$PLUGIN/src/pure/claude_hook.rs"
   grep -q '"shipit:tester"' "$PLUGIN/src/pure/claude_hook.rs"
+  local n
+  for n in $names; do
+    grep -q "\"shipit:$n\"" "$PLUGIN/src/pure/claude_hook.rs"
+  done
   run ! grep -q 'const .*"shipit:\(plan-reviewer\|reader\|scout\|model-scout\|slice\)"' "$PLUGIN/src/pure/claude_hook.rs"
 }
 
