@@ -1,51 +1,67 @@
 # The Claude model pack: which model does which job, and why.
-# Tier numbers are written out, so a role can name its tier and a reviewer can be put one above.
 [agents]
 # A failed review is fixed at most this many times before the owner is asked.
 max_fix_rounds = 2
-# No agent works above this effort; the owner raises it on purpose.
-effort_cap = "high"
+# Rank is a model's place in this list, lowest first; effort is not part of rank.
+order = ["haiku", "sonnet", "opus", "fable"]
+# Models of other vendors; empty until you name one.
+other_vendors = []
 
-[[agents.tiers]]
-tier = 1
-model = "haiku"
+# Each role lists the models it may run on, a default model:effort, and for the reviewer roles a
+# risky choice for a change that needs more than the default.
+[agents.roles.lead]
+models = ["opus"]
+default = "opus:medium"
 
-[[agents.tiers]]
-tier = 2
-model = "sonnet"
+[agents.roles.slice_lead]
+models = ["sonnet"]
+default = "sonnet:medium"
 
-[[agents.tiers]]
-tier = 3
-model = "opus"
-
-[[agents.tiers]]
-tier = 4
-model = "fable"
-# Where tier 4 is not available, the tier below stands in at this effort.
-stand_in = { model = "opus", effort = "high" }
-
-# The scout reads and reports cheaply; after one retry it steps up a tier.
-[agents.roles.scout]
-tier = 1
-retries = 1
-escalate_to = { tier = 2 }
-
-# Roadmaps and build plans are read by every later step, so they are written one tier above the maker.
+# Roadmaps and build plans are read by every later step, so they are written on a high model.
 [agents.roles.planner]
-tier = 3
-effort = "high"
+models = ["opus"]
+default = "opus:high"
 
+[agents.roles.plan_reviewer]
+models = ["fable", "opus"]
+default = "fable:medium"
+risky = "fable:high"
+
+# The maker starts on sonnet:medium; the review of the build plan may advise more.
 [agents.roles.maker]
-tier = 2
-effort = "high"
+models = ["sonnet", "opus"]
+default = "sonnet:medium"
 
-[agents.roles.tester]
-tier = 3
-effort = "medium"
+[agents.roles.informed_review]
+models = ["opus"]
+default = "opus:high"
+risky = "fable:high"
+
+[agents.roles.second_opinion]
+models = ["opus"]
+default = "opus:high"
+risky = "fable:high"
 
 # The reader explains a change without the build plan; a cheap model is enough for that.
 [agents.roles.reader]
-tier = 1
+models = ["haiku"]
+default = "haiku:high"
+risky = "sonnet:medium"
+
+[agents.roles.tester]
+models = ["opus"]
+default = "opus:high"
+
+# The scout reads and reports cheaply; after one retry it steps up a model.
+[agents.roles.scout]
+models = ["haiku", "sonnet"]
+default = "haiku:high"
+retries = 1
+escalate_to = "sonnet:medium"
+
+[agents.roles.model_scout]
+models = ["sonnet"]
+default = "sonnet:high"
 
 [agents.parallel]
 slices = 3

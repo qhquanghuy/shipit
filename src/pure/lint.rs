@@ -252,6 +252,16 @@ impl Words {
     }
 }
 
+// A table header of a TOML file names a key of its schema (`agents.roles.plan_reviewer`), which
+// the file cannot write in a code span.
+fn is_toml_header(path: &str, line: &str) -> bool {
+    let line = line.trim();
+    let toml = std::path::Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"));
+    toml && line.starts_with('[') && line.ends_with(']')
+}
+
 // What a file may say: the model pack says models, and a harness file says harness names.
 struct Report {
     harness: bool,
@@ -399,7 +409,7 @@ pub(crate) fn lint(
             }
         };
         for (index, line) in read.iter().enumerate() {
-            if !matches!(line.kind, Kind::Prose) {
+            if !matches!(line.kind, Kind::Prose) || is_toml_header(path, line.text) {
                 continue;
             }
             let next = read
@@ -681,6 +691,20 @@ mod tests {
                 Rule::Unreadable,
                 "raw HTML opens at line 2, which hides text from the reader".to_owned()
             )]
+        );
+    }
+
+    #[test]
+    fn a_toml_table_header_is_a_key_and_not_prose() {
+        let header = "[agents.roles.plan_reviewer]\n";
+        assert_eq!(found("a.toml", header), []);
+        assert_eq!(
+            found("a.toml", "# the plan\n"),
+            [(1, Rule::BarePlan, "plan".to_owned())]
+        );
+        assert_eq!(
+            found("a.md", header),
+            [(1, Rule::BarePlan, "plan".to_owned())]
         );
     }
 
