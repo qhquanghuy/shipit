@@ -258,7 +258,7 @@ fn is_toml(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"))
 }
 
-// A table header of a TOML file names a key of its schema (`agents.roles.build_plan_reviewer`), which
+// A table header of a TOML file names a key of its schema (`agents.roles.plan_checker`), which
 // the file cannot write in a code span; so it is exempt from the bare-plan rule only. Only a whole
 // line of bare keys is a header, so prose in brackets is still read.
 fn is_toml_header(line: &str) -> bool {
@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn a_toml_table_header_is_a_key_and_not_prose() {
-        let header = "[agents.roles.build_plan_reviewer]\n";
+        let header = "[agents.roles.plan_checker]\n";
         assert_eq!(found("a.toml", header), []);
         assert_eq!(found("a.toml", "[[plan.steps]]\n"), []);
         let plan = |line: usize| (line, Rule::BarePlan, "plan".to_owned());
