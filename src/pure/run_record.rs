@@ -774,6 +774,11 @@ pub(crate) struct Amounts {
     pub(crate) dollars: Option<f64>,
 }
 
+// A float sum that starts at 0.0: `Sum` of no values is -0.0, which a run line would write.
+fn plus_sum(values: impl Iterator<Item = f64>) -> f64 {
+    values.fold(0.0, |total, value| total + value)
+}
+
 // The whole usage as amounts.
 pub(crate) fn whole(usage: &Usage) -> Amounts {
     let sums = usage.model_sums();
@@ -783,7 +788,7 @@ pub(crate) fn whole(usage: &Usage) -> Amounts {
             .iter()
             .fold(0, |total, turn| total.saturating_add(turn.tokens.total())),
         turns: count_to_f64(u64::try_from(usage.turns.len()).unwrap_or(u64::MAX)),
-        minutes: round_minutes(usage.turns.iter().map(|turn| turn.minutes).sum()),
+        minutes: round_minutes(plus_sum(usage.turns.iter().map(|turn| turn.minutes))),
         dollars: usage.dollars(&sums).map(round_dollars),
     }
 }
@@ -961,7 +966,7 @@ pub(crate) fn split(
         .collect();
     let mut whole = amounts(&take, priced);
     // The sums of floats may differ in the last place: the take is never below its shares.
-    let added = |pick: fn(&Amounts) -> f64| shares.values().map(pick).sum::<f64>();
+    let added = |pick: fn(&Amounts) -> f64| plus_sum(shares.values().map(pick));
     whole.turns = whole.turns.max(added(|got| got.turns));
     whole.minutes = whole.minutes.max(added(|got| got.minutes));
     whole.dollars = whole
