@@ -39,7 +39,7 @@ PLAN=(--author opus:high --by fable:high --result approve)
   write_build_plan beta "the plan"
   rec plan-review beta --author opus:high --by sonnet:high --result approve
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: sonnet:high does not rank above opus:high (tier 3, effort high): use a higher tier or effort" ]
+  [ "$stderr" = "shipit: sonnet:high does not rank above opus:high (rank 3 in the setup's order): use a model higher in the order" ]
   [ ! -e "$(store)/receipts" ]
   [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
 }
@@ -124,21 +124,20 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ "$(jq -r .subject.file "$(store)/receipts/plan-review/$key.json")" = "goals/demo/roadmap.v2.md" ]
 }
 
-@test "receipt: the tiers come from the base branch's setup" {
+@test "receipt: the ranks come from the base branch's setup" {
   make_slice_repo
   write_build_plan beta "the plan"
   git checkout -q -b slice/demo/beta
-  write_setup "$(fixture_with 'gate.check=[]' 'agents.effort_cap="max"')"
-  rec plan-review beta --author opus:high --by fable:xhigh --result approve
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: effort xhigh is above the setup's effort cap (high)" ]
-  [ ! -e "$(store)/receipts" ]
+  write_setup "$(fixture_with 'gate.check=[]' 'agents.roles.planner.tier=4')"
+  rec plan-review beta --author opus:high --by fable:high --result approve
+  [ "$status" -eq 0 ]
   git checkout -q main
   git rm -q .config/shipit.toml
   git commit -q -m "no setup on the base"
   git checkout -q slice/demo/beta
-  rec plan-review beta --author opus:high --by fable:xhigh --result approve
-  [ "$status" -eq 0 ]
+  rec plan-review beta --author opus:high --by fable:high --result approve
+  [ "$status" -eq 1 ]
+  [ "${stderr##*$'\n'}" = "shipit: fable:high does not rank above the setup's planner (fable:high): use a model higher in the order" ]
   [[ $stderr == *"shipit: no setup file on main; nothing to compare"* ]]
   [[ $stderr == *"shipit: the policy is this branch's own setup (adoption)"* ]]
 }
@@ -292,15 +291,15 @@ PLAN=(--author opus:high --by fable:high --result approve)
   write_build_plan beta "the plan"
   rec plan-review beta --author haiku:low --by sonnet:low --result approve
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: sonnet:low does not rank above the setup's planner (tier 3, effort high): use a higher tier or effort" ]
+  [ "$stderr" = "shipit: sonnet:low does not rank above the setup's planner (opus:high): use a model higher in the order" ]
   rec plan-review beta --author haiku:low --by opus:high --result approve
   [ "$status" -eq 1 ]
-  [[ $stderr == *"does not rank above the setup's planner (tier 3, effort high)"* ]]
+  [[ $stderr == *"does not rank above the setup's planner (opus:high)"* ]]
   make_work slice/demo/beta 1
   check_here
   rec second-opinion beta --author haiku:low --by sonnet:high --result approve
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: sonnet:high does not rank above the setup's maker (tier 2, effort high): use a higher tier or effort" ]
+  [ "$stderr" = "shipit: sonnet:high does not rank above the setup's maker (sonnet:high): use a model higher in the order" ]
   [ ! -e "$(store)/receipts/review" ]
   [ ! -e "$(store)/receipts/plan-review" ]
 }
@@ -329,24 +328,24 @@ PLAN=(--author opus:high --by fable:high --result approve)
   pid=$(patch_id_of slice/demo/beta)
   rec second-opinion beta --author opus:medium --by sonnet:high --result approve
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: sonnet:high does not rank above opus:medium (tier 3, effort medium): use a higher tier or effort" ]
+  [ "$stderr" = "shipit: sonnet:high does not rank above opus:medium (rank 3 in the setup's order): use a model higher in the order" ]
   [ ! -e "$(store)/receipts/review" ]
   rec second-opinion beta --author opus:medium --by fable:high --result approve
   [ "$status" -eq 0 ]
-  [ "$stderr" = "shipit: --author opus:medium is not the setup's maker (tier 2, effort high)" ]
+  [ "$stderr" = "shipit: --author opus:medium is not the setup's maker (models sonnet)" ]
   [ "$output" = "receipt written: second-opinion for beta (${pid:0:12}), fable:high above opus:medium by tier" ]
   [ "$(jq -c '[.author_is_maker, .author.tier, .author.effort, .by.tier]' "$(store)/receipts/review/$pid/second-opinion.json")" = '[false,3,"medium",4]' ]
-  rec informed-review beta --author sonnet:medium --by opus:high --result approve
+  rec informed-review beta --author haiku:medium --by opus:high --result approve
   [ "$status" -eq 0 ]
-  [ "$stderr" = "shipit: --author sonnet:medium is not the setup's maker (tier 2, effort high)" ]
+  [ "$stderr" = "shipit: --author haiku:medium is not the setup's maker (models sonnet)" ]
   [ "$(jq -r '.author_is_maker' "$(store)/receipts/review/$pid/informed-review.json")" = "false" ]
-  [ "$(jq -r 'select(.event == "receipt") | .author' "$(store)/goals/demo/logbook.jsonl" | paste -sd' ')" = "opus:medium sonnet:medium" ]
+  [ "$(jq -r 'select(.event == "receipt") | .author' "$(store)/goals/demo/logbook.jsonl" | paste -sd' ')" = "opus:medium haiku:medium" ]
   write_build_plan beta "the plan"
   local key
   key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
   rec plan-review beta --author sonnet:high --by fable:high --result approve
   [ "$status" -eq 0 ]
-  [ "$stderr" = "shipit: --author sonnet:high is not the setup's planner (tier 3, effort high)" ]
+  [ "$stderr" = "shipit: --author sonnet:high is not the setup's planner (models opus)" ]
   [ "$(jq -r '.author_is_planner' "$(store)/receipts/plan-review/$key.json")" = "false" ]
 }
 

@@ -44,3 +44,14 @@ load helpers
   [ "$status" -eq 1 ]
   [[ $output == *"no line for nonesuch=1"* ]]
 }
+
+@test "ranges_with replaces a key in a role table of the model-order fixture, and nothing else" {
+  run ranges_with 'agents.roles.maker.default="opus:medium"' 'agents.max_fix_rounds=3'
+  [ "$status" -eq 0 ]
+  diff <(printf '%s\n' "$output") <(sed \
+    -e 's/^max_fix_rounds = 2$/max_fix_rounds = 3/' \
+    -e '/^\[agents.roles.maker\]$/,/^$/s/^default = .*/default = "opus:medium"/' "$RANGES")
+  run ranges_with 'nonesuch=1'
+  [ "$status" -eq 1 ]
+  [[ $output == *"ranges_with: no line for nonesuch=1"* ]]
+}
