@@ -584,7 +584,7 @@ mod tests {
         }
 
         #[test]
-        fn a_maker_starts_on_any_model_of_its_list(
+        fn a_maker_starts_on_any_model_of_its_list_at_any_effort(
             list in list(),
             kind in proptest::sample::select(vec![MAKER, "shipit:reader"]),
             model in proptest::option::of(proptest::sample::select(MODELS.to_vec())),
