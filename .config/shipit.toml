@@ -82,8 +82,8 @@ prefix = ["nix", "develop", "--command"]
 # in this order. Until slice ranks-recorded, a receipt does not record which model of a role's
 # list ran, so a review must outrank the highest model of the author role's list: opus, for the
 # planner and for the maker. Until then these entries are refused for a receipt and kept for after
-# it: build_plan_reviewer on opus, informed_review and second_opinion on their default (each runs
-# on its risky choice instead), and a test drive by the tester.
+# it: informed_review and second_opinion on their default (each runs on its risky choice instead),
+# and a test drive by the tester.
 [agents]
 max_fix_rounds = 2
 order = ["haiku", "sonnet", "opus", "fable"]
