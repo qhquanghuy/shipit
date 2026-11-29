@@ -1,0 +1,7 @@
+DW7 = [
+  "the_place_is_the_position_in_the_order_and_the_top_is_last",
+  "a_name_in_both_lists_is_refused_at_each_place",
+  "each_role_rule_is_reported_with_its_path",
+  "the_pack_values_reach_the_setup",
+  "setup: a setup in the model-order shape is printed as compact JSON with no notice",
+]

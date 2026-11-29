@@ -28,19 +28,21 @@ export GIT_CONFIG_NOSYSTEM=1
 
 # The valid setup file: the fixture the unit tests read too.
 FIXTURE="$SHIPIT_SRC/tests/fixtures/setup-valid.toml"
+RANGES="$SHIPIT_SRC/tests/fixtures/setup-ranges.toml"
 
 valid_setup() {
   cat "$FIXTURE"
 }
 
-# fixture_with <path=value>...: the fixture with these values replaced, as TOML.
-# A path is the table and the key, dotted: `gate.max_files=100`, `gate.environment.prefix=["env"]`,
-# `agents.roles.reader.tier=2`. Each key must already be a one-line `key = value` in the
-# fixture; an edit that matches no line fails.
-fixture_with() {
-  local edits
+# setup_with_edits <helper> <file> <path=value>...: the file with these values replaced, as
+# TOML; the helper's name is the one a failure names. A path is the table and the key, dotted:
+# `gate.max_files=100`, `gate.environment.prefix=["env"]`, `agents.roles.reader.tier=2`. Each key
+# must already be a one-line `key = value` in the file; an edit that matches no line fails.
+setup_with_edits() {
+  local helper=$1 file=$2 edits
+  shift 2
   edits=$(printf '%s\n' "$@")
-  EDITS=$edits awk '
+  HELPER=$helper EDITS=$edits awk '
     BEGIN {
       n = split(ENVIRON["EDITS"], edit, "\n")
       for (i = 1; i <= n; i++) {
@@ -69,12 +71,22 @@ fixture_with() {
     END {
       for (i = 1; i <= n; i++) {
         if (edit[i] != "" && !used[i]) {
-          print "fixture_with: no line for " edit[i] > "/dev/stderr"
+          print ENVIRON["HELPER"] ": no line for " edit[i] > "/dev/stderr"
           exit 1
         }
       }
     }
-  ' "$FIXTURE"
+  ' "$file"
+}
+
+# fixture_with <path=value>...: the fixture with these values replaced.
+fixture_with() {
+  setup_with_edits fixture_with "$FIXTURE" "$@"
+}
+
+# ranges_with <path=value>...: the same for the model-order fixture.
+ranges_with() {
+  setup_with_edits ranges_with "$RANGES" "$@"
 }
 
 # make_repo: print the path of a new temp git repo on branch main. Its first

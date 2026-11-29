@@ -385,12 +385,27 @@ mod tests {
     #[test]
     fn the_pack_values_reach_the_setup() {
         let setup = parsed(&starting_setup(&name("main"), pack(), None));
-        assert_eq!(setup.pointer("/agents/effort_cap"), Some(&json!("high")));
-        assert_eq!(setup.pointer("/agents/roles/maker/tier"), Some(&json!(2)));
-        assert_eq!(setup.pointer("/agents/roles/planner/tier"), Some(&json!(3)));
         assert_eq!(
-            setup.pointer("/agents/tiers/3/stand_in/model"),
-            Some(&json!("opus"))
+            setup.pointer("/agents/order"),
+            Some(&json!(["haiku", "sonnet", "opus", "fable"]))
         );
+        assert_eq!(
+            setup.pointer("/agents/roles/maker/models"),
+            Some(&json!(["sonnet", "opus"]))
+        );
+        assert_eq!(
+            setup.pointer("/agents/roles/maker/default"),
+            Some(&json!("sonnet:medium"))
+        );
+        // An opus plan review of the opus planner is always refused, so the list has no opus.
+        assert_eq!(
+            setup.pointer("/agents/roles/build_plan_reviewer/models"),
+            Some(&json!(["fable"]))
+        );
+        assert_eq!(
+            setup.pointer("/agents/roles/build_plan_reviewer/risky"),
+            Some(&json!("fable:high"))
+        );
+        assert_eq!(setup.pointer("/agents/other_vendors"), Some(&json!([])));
     }
 }

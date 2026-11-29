@@ -354,6 +354,20 @@ changed_msg() {
   [ "$stderr" = "$(changed_msg 'gate.max_files, gate.check, gate.environment, agents.max_fix_rounds')" ]
 }
 
+@test "check: a slice that changes the model order together with code is refused" {
+  local repo
+  repo=$(make_repo)
+  cd "$repo"
+  write_setup "$(ranges_with 'gate.check=[]')"
+  git checkout -q -b feature
+  write_setup "$(ranges_with 'gate.check=[]' 'agents.order=["haiku", "opus", "sonnet", "fable"]')"
+  commit_files 1
+  run_check
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$(changed_msg agents.order)" ]
+  no_receipt
+}
+
 @test "a base setup without a base string is refused: exit 2" {
   start_repo
   git checkout -q main
@@ -410,7 +424,7 @@ changed_msg() {
   run_check
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: no setup file on old; nothing to compare
-$(changed_msg 'version, gate.base, gate.max_files, gate.check, gate.environment, agents.max_fix_rounds, agents.effort_cap, agents.tiers, agents.roles, packs.skill, packs.domain, packs.model, owner.max_lines, owner.status_update_max_lines' old)" ]
+$(changed_msg 'version, gate.base, gate.max_files, gate.check, gate.environment, agents.max_fix_rounds, agents.roles, agents.effort_cap, agents.tiers, packs.skill, packs.domain, packs.model, owner.max_lines, owner.status_update_max_lines' old)" ]
   [ ! -e "$LOG" ]
   no_receipt
 }

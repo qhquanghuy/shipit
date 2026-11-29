@@ -2,6 +2,11 @@ use serde::{Serialize, Serializer};
 use toml::{Table, Value};
 
 use crate::pure::base::BranchName;
+use crate::pure::model_order::{
+    Choice, Model, NAME as MODEL_NAME, Order, parse_choice, parse_models, parse_order,
+    parse_other_vendors,
+};
+use crate::pure::quote::json_string;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::risk::{LockName, RiskPath};
 use crate::pure::rules::{
@@ -25,8 +30,9 @@ pub(crate) const REVIEW_OPTIONAL: [&str; 3] = ["full_paths", "light_max_files", 
 const DEFAULT_LIGHT_FILES: u64 = 10;
 pub(crate) const GATE_KEYS: [&str; 4] = ["base", "max_files", "check", "environment"];
 pub(crate) const GATE_OPTIONAL: [&str; 1] = ["setup_files"];
-pub(crate) const AGENTS_KEYS: [&str; 4] = ["max_fix_rounds", "effort_cap", "tiers", "roles"];
-pub(crate) const AGENTS_OPTIONAL: [&str; 1] = ["parallel"];
+pub(crate) const AGENTS_KEYS: [&str; 3] = ["max_fix_rounds", "order", "roles"];
+pub(crate) const AGENTS_OPTIONAL: [&str; 2] = ["other_vendors", "parallel"];
+const TIER_AGENTS_KEYS: [&str; 4] = ["max_fix_rounds", "effort_cap", "tiers", "roles"];
 pub(crate) const PACKS_KEYS: [&str; 3] = ["skill", "domain", "model"];
 pub(crate) const OWNER_KEYS: [&str; 2] = ["max_lines", "status_update_max_lines"];
 pub(crate) const OWNER_OPTIONAL: [&str; 1] = ["example_max_lines"];
@@ -34,7 +40,29 @@ const DEFAULT_EXAMPLE_LINES: u64 = 15;
 const PARALLEL_OPTIONAL: [&str; 2] = ["slices", "agents"];
 const DEFAULT_SLICES: u64 = 3;
 const DEFAULT_AGENTS: u64 = 4;
-const ROLE_NAMES: [&str; 5] = ["scout", "planner", "maker", "tester", "reader"];
+const TIER_ROLE_NAMES: [&str; 5] = ["scout", "planner", "maker", "tester", "reader"];
+const ROLE_NAMES: [&str; 11] = [
+    "lead",
+    "slice_lead",
+    "planner",
+    "build_plan_reviewer",
+    "maker",
+    "informed_review",
+    "second_opinion",
+    "reader",
+    "tester",
+    "scout",
+    "model_scout",
+];
+const RISKY_ROLES: [&str; 4] = [
+    "build_plan_reviewer",
+    "informed_review",
+    "second_opinion",
+    "reader",
+];
+// A 0.1.0 role without an effort took any effort of its tier; medium is the default effort of
+// most models (notes/model-ranges-0.2.0.md).
+const UNSET_EFFORT: Effort = Effort::Medium;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -110,16 +138,6 @@ impl From<&Lines> for u64 {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
-pub(crate) struct TierNumber(u64);
-
-impl From<&TierNumber> for u64 {
-    fn from(tier: &TierNumber) -> Self {
-        tier.0
-    }
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
 pub(crate) struct SliceCap(u64);
 
 impl From<&SliceCap> for u64 {
@@ -185,49 +203,56 @@ pub(crate) struct Environment {
     pub(crate) prefix: Vec<NonEmpty>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct StandIn {
-    pub(crate) model: NonEmpty,
-    pub(crate) effort: Effort,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize)]
-#[expect(clippy::struct_field_names, reason = "the field is the file's own key")]
-pub(crate) struct Tier {
-    pub(crate) tier: TierNumber,
-    pub(crate) model: NonEmpty,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) stand_in: Option<StandIn>,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Role {
-    pub(crate) tier: TierNumber,
+    pub(crate) models: Vec<Model>,
+    pub(crate) default: Choice,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) effort: Option<Effort>,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct EscalateTo {
-    pub(crate) tier: TierNumber,
+    pub(crate) risky: Option<Choice>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Scout {
-    pub(crate) tier: TierNumber,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) effort: Option<Effort>,
+    pub(crate) models: Vec<Model>,
+    pub(crate) default: Choice,
     pub(crate) retries: u64,
-    pub(crate) escalate_to: EscalateTo,
+    pub(crate) escalate_to: Choice,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Roles {
-    pub(crate) scout: Scout,
+    pub(crate) lead: Role,
+    pub(crate) slice_lead: Role,
     pub(crate) planner: Role,
+    pub(crate) build_plan_reviewer: Role,
     pub(crate) maker: Role,
-    pub(crate) tester: Role,
+    pub(crate) informed_review: Role,
+    pub(crate) second_opinion: Role,
     pub(crate) reader: Role,
+    pub(crate) tester: Role,
+    pub(crate) scout: Scout,
+    pub(crate) model_scout: Role,
+}
+
+// What the 0.1.0 tables said, held only until `derived_roles` turns them into the new shape.
+struct TierRole {
+    tier: u64,
+    effort: Option<Effort>,
+}
+
+struct TierScout {
+    tier: u64,
+    effort: Option<Effort>,
+    retries: u64,
+    escalate_to: u64,
+}
+
+struct TierRoles {
+    scout: TierScout,
+    planner: TierRole,
+    maker: TierRole,
+    tester: TierRole,
+    reader: TierRole,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -257,8 +282,8 @@ pub(crate) struct Gate {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Agents {
     pub(crate) max_fix_rounds: u64,
-    pub(crate) effort_cap: Effort,
-    pub(crate) tiers: Vec<Tier>,
+    pub(crate) order: Order,
+    pub(crate) other_vendors: Vec<Model>,
     pub(crate) roles: Roles,
     pub(crate) parallel: Parallel,
 }
@@ -366,13 +391,11 @@ fn effort_at(object: &Table, path: &str, cap: Option<Effort>) -> Parsed<Option<E
     })
 }
 
-fn tier_ref(value: &Value, count: Option<u64>) -> Option<TierNumber> {
-    whole(value)
-        .filter(|n| *n >= 1 && count.is_none_or(|count| *n <= count))
-        .map(TierNumber)
+fn tier_ref(value: &Value, count: Option<u64>) -> Option<u64> {
+    whole(value).filter(|n| *n >= 1 && count.is_none_or(|count| *n <= count))
 }
 
-fn tier_at(object: &Table, path: &str, context: Context) -> Parsed<TierNumber> {
+fn tier_at(object: &Table, path: &str, context: Context) -> Parsed<u64> {
     at(
         object,
         "tier",
@@ -382,7 +405,8 @@ fn tier_at(object: &Table, path: &str, context: Context) -> Parsed<TierNumber> {
     )
 }
 
-fn parse_stand_in(value: &Value, path: &str, cap: Option<Effort>) -> Parsed<StandIn> {
+// A stand-in is checked as it always was and then dropped: nothing reads it any more.
+fn parse_stand_in(value: &Value, path: &str, cap: Option<Effort>) -> Parsed<()> {
     let object = object_at(value, path)?;
     let mut problems = Problems::default();
     problems.add(shape(path, object, &["model", "effort"], &[]));
@@ -391,14 +415,35 @@ fn parse_stand_in(value: &Value, path: &str, cap: Option<Effort>) -> Parsed<Stan
         effort_value(value, &format!("{path}.effort"), cap)
     }));
     problems.finish(|| {
-        Some(StandIn {
-            model: model?,
-            effort: effort?,
-        })
+        model?;
+        effort?;
+        Some(())
     })
 }
 
-fn parse_tier(value: &Value, number: u64, index: usize, cap: Option<Effort>) -> Parsed<Tier> {
+fn tier_model(object: &Table, path: &str, earlier: &[Model]) -> Parsed<Model> {
+    let at = format!("{path}.model");
+    let Some(value) = object.get("model") else {
+        return Err(Vec::new());
+    };
+    let Some(text) = non_empty(value) else {
+        return fail(&at, NOT_EMPTY);
+    };
+    let Some(model) = Model::parse(text) else {
+        return fail(&at, MODEL_NAME);
+    };
+    if earlier.contains(&model) {
+        return fail(&at, "must not repeat an earlier tier's model");
+    }
+    Ok(model)
+}
+
+fn parse_tier(
+    value: &Value,
+    (number, index): (u64, usize),
+    cap: Option<Effort>,
+    earlier: &[Model],
+) -> Parsed<Model> {
     let path = format!(".agents.tiers[{index}]");
     let object = object_at(value, &path)?;
     let mut problems = Problems::default();
@@ -407,55 +452,49 @@ fn parse_tier(value: &Value, number: u64, index: usize, cap: Option<Effort>) -> 
         object,
         "tier",
         &path,
-        |value| (whole(value) == Some(number)).then_some(TierNumber(number)),
+        |value| (whole(value) == Some(number)).then_some(()),
         &format!("must be {number} (tiers are numbered 1..n in order)"),
     ));
-    let model = problems.take(at(object, "model", &path, non_empty_value, NOT_EMPTY));
+    let model = problems.take(tier_model(object, &path, earlier));
     let stand_in = problems.take(optional(object, "stand_in", |value| {
         parse_stand_in(value, &format!("{path}.stand_in"), cap)
     }));
     problems.finish(|| {
-        Some(Tier {
-            tier: tier?,
-            model: model?,
-            stand_in: stand_in?,
-        })
+        tier?;
+        stand_in?;
+        model
     })
 }
 
-fn parse_tiers(value: &Value, cap: Option<Effort>) -> Parsed<Vec<Tier>> {
+fn parse_tiers(value: &Value, cap: Option<Effort>) -> Parsed<Vec<Model>> {
     let Some(items) = value.as_array().filter(|items| !items.is_empty()) else {
         return fail(".agents.tiers", "must be a non-empty array of objects");
     };
     let mut problems = Problems::default();
-    let tiers: Vec<Option<Tier>> = items
-        .iter()
-        .zip(1_u64..)
-        .enumerate()
-        .map(|(index, (item, number))| problems.take(parse_tier(item, number, index, cap)))
-        .collect();
-    problems.finish(|| tiers.into_iter().collect())
+    let mut models: Vec<Model> = Vec::new();
+    for ((index, item), number) in items.iter().enumerate().zip(1_u64..) {
+        if let Some(model) = problems.take(parse_tier(item, (number, index), cap, &models)) {
+            models.push(model);
+        }
+    }
+    problems.finish(|| Some(models))
 }
 
-fn parse_role(value: &Value, path: &str, context: Context) -> Parsed<Role> {
+fn parse_tier_role(value: &Value, path: &str, context: Context) -> Parsed<TierRole> {
     let object = object_at(value, path)?;
     let mut problems = Problems::default();
     problems.add(shape(path, object, &["tier"], &["effort"]));
     let tier = problems.take(tier_at(object, path, context));
     let effort = problems.take(effort_at(object, path, context.cap));
     problems.finish(|| {
-        Some(Role {
+        Some(TierRole {
             tier: tier?,
             effort: effort?,
         })
     })
 }
 
-fn parse_escalate_to(
-    value: &Value,
-    scout_tier: Option<&Value>,
-    context: Context,
-) -> Parsed<EscalateTo> {
+fn parse_escalate_to(value: &Value, scout_tier: Option<&Value>, context: Context) -> Parsed<u64> {
     let path = ".agents.roles.scout.escalate_to";
     let object = object_at(value, path)?;
     let mut problems = Problems::default();
@@ -471,10 +510,10 @@ fn parse_escalate_to(
         }
         found
     });
-    problems.finish(|| Some(EscalateTo { tier: tier? }))
+    problems.finish(|| tier)
 }
 
-fn parse_scout(value: &Value, context: Context) -> Parsed<Scout> {
+fn parse_tier_scout(value: &Value, context: Context) -> Parsed<TierScout> {
     let path = ".agents.roles.scout";
     let object = object_at(value, path)?;
     let mut problems = Problems::default();
@@ -497,7 +536,7 @@ fn parse_scout(value: &Value, context: Context) -> Parsed<Scout> {
         parse_escalate_to(value, object.get("tier"), context)
     }));
     problems.finish(|| {
-        Some(Scout {
+        Some(TierScout {
             tier: tier?,
             effort: effort?,
             retries: retries?,
@@ -506,32 +545,243 @@ fn parse_scout(value: &Value, context: Context) -> Parsed<Scout> {
     })
 }
 
-fn parse_roles(value: &Value, context: Context) -> Parsed<Roles> {
+fn parse_tier_roles(value: &Value, context: Context) -> Parsed<TierRoles> {
     let object = object_at(value, ".agents.roles")?;
     let mut problems = Problems::default();
-    problems.add(shape(".agents.roles", object, &ROLE_NAMES, &[]));
+    problems.add(shape(".agents.roles", object, &TIER_ROLE_NAMES, &[]));
     let scout = problems.take(present(object, "scout", |value| {
-        parse_scout(value, context)
+        parse_tier_scout(value, context)
     }));
     let planner = problems.take(present(object, "planner", |value| {
-        parse_role(value, ".agents.roles.planner", context)
+        parse_tier_role(value, ".agents.roles.planner", context)
     }));
     let maker = problems.take(present(object, "maker", |value| {
-        parse_role(value, ".agents.roles.maker", context)
+        parse_tier_role(value, ".agents.roles.maker", context)
     }));
     let tester = problems.take(present(object, "tester", |value| {
-        parse_role(value, ".agents.roles.tester", context)
+        parse_tier_role(value, ".agents.roles.tester", context)
     }));
     let reader = problems.take(present(object, "reader", |value| {
-        parse_role(value, ".agents.roles.reader", context)
+        parse_tier_role(value, ".agents.roles.reader", context)
     }));
     problems.finish(|| {
-        Some(Roles {
+        Some(TierRoles {
             scout: scout?,
             planner: planner?,
             maker: maker?,
             tester: tester?,
             reader: reader?,
+        })
+    })
+}
+
+// Each 0.1.0 role reads as the role of the new shape it stands for (docs/setup.md, The 0.1.0
+// shape); a lookup that cannot fail after the rules still ends the parse as a missing value.
+fn derived_roles(order: &Order, tiers: &TierRoles) -> Option<Roles> {
+    let top = u64::try_from(order.models().len()).ok()?;
+    let model_at = |tier: u64| {
+        let index = usize::try_from(tier.checked_sub(1)?).ok()?;
+        order.models().get(index).cloned()
+    };
+    let role_at = |tier: u64, effort: Option<Effort>| {
+        let model = model_at(tier)?;
+        Some(Role {
+            default: Choice {
+                model: model.clone(),
+                effort: effort.unwrap_or(UNSET_EFFORT),
+            },
+            models: vec![model],
+            risky: None,
+        })
+    };
+    let above = |tier: u64| tier.saturating_add(1).min(top);
+    let (planner, maker, scout) = (&tiers.planner, &tiers.maker, &tiers.scout);
+    let scout_effort = scout.effort.unwrap_or(UNSET_EFFORT);
+    let (first, then) = (model_at(scout.tier)?, model_at(scout.escalate_to)?);
+    Some(Roles {
+        lead: role_at(planner.tier, planner.effort)?,
+        slice_lead: role_at(maker.tier, maker.effort)?,
+        planner: role_at(planner.tier, planner.effort)?,
+        build_plan_reviewer: role_at(above(planner.tier), planner.effort)?,
+        maker: role_at(maker.tier, maker.effort)?,
+        informed_review: role_at(above(maker.tier), maker.effort)?,
+        second_opinion: role_at(above(maker.tier), maker.effort)?,
+        reader: role_at(tiers.reader.tier, tiers.reader.effort)?,
+        tester: role_at(tiers.tester.tier, tiers.tester.effort)?,
+        scout: Scout {
+            models: vec![first.clone(), then.clone()],
+            default: Choice {
+                model: first,
+                effort: scout_effort,
+            },
+            retries: scout.retries,
+            escalate_to: Choice {
+                model: then,
+                effort: scout_effort,
+            },
+        },
+        model_scout: role_at(planner.tier, planner.effort)?,
+    })
+}
+
+fn parse_default(
+    value: &Value,
+    (path, name): (&str, &str),
+    models: Option<&[Model]>,
+) -> Parsed<Choice> {
+    let at = format!("{path}.default");
+    let choice = parse_choice(value, &at, "sonnet:medium")?;
+    if models.is_some_and(|models| !models.contains(&choice.model)) {
+        return fail(
+            &at,
+            &format!("must name a model in agents.roles.{name}.models"),
+        );
+    }
+    Ok(choice)
+}
+
+fn parse_risky(value: &Value, path: &str, order: Option<&Order>) -> Parsed<Choice> {
+    let at = format!("{path}.risky");
+    let choice = parse_choice(value, &at, "fable:high")?;
+    if order.is_some_and(|order| order.place(choice.model.as_str()).is_none()) {
+        return fail(&at, "must name a model in agents.order");
+    }
+    Ok(choice)
+}
+
+fn parse_order_role(value: &Value, name: &str, order: Option<&Order>) -> Parsed<Role> {
+    let path = format!(".agents.roles.{name}");
+    let object = object_at(value, &path)?;
+    let allowed: &[&str] = if RISKY_ROLES.contains(&name) {
+        &["risky"]
+    } else {
+        &[]
+    };
+    let mut problems = Problems::default();
+    problems.add(shape(&path, object, &["models", "default"], allowed));
+    let models = problems.take(present(object, "models", |value| {
+        parse_models(value, &format!("{path}.models"), order)
+    }));
+    let default = problems.take(present(object, "default", |value| {
+        parse_default(value, (&path, name), models.as_deref())
+    }));
+    let risky = problems.take(optional(object, "risky", |value| {
+        parse_risky(value, &path, order)
+    }));
+    problems.finish(|| {
+        Some(Role {
+            models: models?,
+            default: default?,
+            risky: risky?,
+        })
+    })
+}
+
+// The scout's next model is one of its own, and above its first in the order.
+fn parse_escalate_choice(
+    value: &Value,
+    models: Option<&[Model]>,
+    (default, order): (Option<&Choice>, Option<&Order>),
+) -> Parsed<Choice> {
+    let path = ".agents.roles.scout.escalate_to";
+    let choice = parse_choice(value, path, "sonnet:medium")?;
+    if models.is_some_and(|models| !models.contains(&choice.model)) {
+        return fail(path, "must name a model in agents.roles.scout.models");
+    }
+    let place = |model: &Model| {
+        let order = order?;
+        order.place(model.as_str())
+    };
+    if let (Some(then), Some(first)) = (
+        place(&choice.model),
+        default.and_then(|default| place(&default.model)),
+    ) && then <= first
+    {
+        return fail(
+            path,
+            "must name a model above the default's in agents.order",
+        );
+    }
+    Ok(choice)
+}
+
+fn parse_order_scout(value: &Value, order: Option<&Order>) -> Parsed<Scout> {
+    let path = ".agents.roles.scout";
+    let object = object_at(value, path)?;
+    let mut problems = Problems::default();
+    problems.add(shape(
+        path,
+        object,
+        &["models", "default", "retries", "escalate_to"],
+        &[],
+    ));
+    let models = problems.take(present(object, "models", |value| {
+        parse_models(value, &format!("{path}.models"), order)
+    }));
+    let default = problems.take(present(object, "default", |value| {
+        parse_default(value, (path, "scout"), models.as_deref())
+    }));
+    let retries = problems.take(at(
+        object,
+        "retries",
+        path,
+        whole,
+        "must be an integer of at least 0",
+    ));
+    let escalate_to = problems.take(present(object, "escalate_to", |value| {
+        parse_escalate_choice(value, models.as_deref(), (default.as_ref(), order))
+    }));
+    problems.finish(|| {
+        Some(Scout {
+            models: models?,
+            default: default?,
+            retries: retries?,
+            escalate_to: escalate_to?,
+        })
+    })
+}
+
+fn role_in(
+    problems: &mut Problems,
+    object: &Table,
+    name: &str,
+    order: Option<&Order>,
+) -> Option<Role> {
+    problems.take(present(object, name, |value| {
+        parse_order_role(value, name, order)
+    }))
+}
+
+fn parse_order_roles(value: &Value, order: Option<&Order>) -> Parsed<Roles> {
+    let object = object_at(value, ".agents.roles")?;
+    let mut problems = Problems::default();
+    problems.add(shape(".agents.roles", object, &ROLE_NAMES, &[]));
+    let lead = role_in(&mut problems, object, "lead", order);
+    let slice_lead = role_in(&mut problems, object, "slice_lead", order);
+    let planner = role_in(&mut problems, object, "planner", order);
+    let build_plan_reviewer = role_in(&mut problems, object, "build_plan_reviewer", order);
+    let maker = role_in(&mut problems, object, "maker", order);
+    let informed_review = role_in(&mut problems, object, "informed_review", order);
+    let second_opinion = role_in(&mut problems, object, "second_opinion", order);
+    let reader = role_in(&mut problems, object, "reader", order);
+    let tester = role_in(&mut problems, object, "tester", order);
+    let scout = problems.take(present(object, "scout", |value| {
+        parse_order_scout(value, order)
+    }));
+    let model_scout = role_in(&mut problems, object, "model_scout", order);
+    problems.finish(|| {
+        Some(Roles {
+            lead: lead?,
+            slice_lead: slice_lead?,
+            planner: planner?,
+            build_plan_reviewer: build_plan_reviewer?,
+            maker: maker?,
+            informed_review: informed_review?,
+            second_opinion: second_opinion?,
+            reader: reader?,
+            tester: tester?,
+            scout: scout?,
+            model_scout: model_scout?,
         })
     })
 }
@@ -663,9 +913,53 @@ fn parse_parallel(value: &Value) -> Parsed<Parallel> {
     })
 }
 
+// The 0.1.0 shape: tiers or an effort cap, and no order.
+fn is_tier_shape(object: &Table) -> bool {
+    !object.contains_key("order")
+        && (object.contains_key("tiers") || object.contains_key("effort_cap"))
+}
+
 fn parse_agents(value: &Value) -> Parsed<Agents> {
+    let object = object_at(value, ".agents")?;
+    if is_tier_shape(object) {
+        parse_tier_agents(object)
+    } else {
+        parse_order_agents(object)
+    }
+}
+
+fn parse_order_agents(object: &Table) -> Parsed<Agents> {
     let path = ".agents";
-    let object = object_at(value, path)?;
+    let mut problems = Problems::default();
+    problems.add(shape(path, object, &AGENTS_KEYS, &AGENTS_OPTIONAL));
+    let max_fix_rounds = problems.take(at(
+        object,
+        "max_fix_rounds",
+        path,
+        whole,
+        "must be an integer of at least 0",
+    ));
+    let order = problems.take(present(object, "order", parse_order));
+    let other_vendors = problems.take(optional(object, "other_vendors", |value| {
+        parse_other_vendors(value, order.as_ref())
+    }));
+    let roles = problems.take(present(object, "roles", |value| {
+        parse_order_roles(value, order.as_ref())
+    }));
+    let parallel = problems.take(optional(object, "parallel", parse_parallel));
+    problems.finish(|| {
+        Some(Agents {
+            max_fix_rounds: max_fix_rounds?,
+            order: order?,
+            other_vendors: other_vendors?.unwrap_or_default(),
+            roles: roles?,
+            parallel: parallel?.unwrap_or_default(),
+        })
+    })
+}
+
+fn parse_tier_agents(object: &Table) -> Parsed<Agents> {
+    let path = ".agents";
     let context = Context {
         cap: object
             .get("effort_cap")
@@ -677,7 +971,7 @@ fn parse_agents(value: &Value) -> Parsed<Agents> {
             .and_then(|tiers| u64::try_from(tiers.len()).ok()),
     };
     let mut problems = Problems::default();
-    problems.add(shape(path, object, &AGENTS_KEYS, &AGENTS_OPTIONAL));
+    problems.add(shape(path, object, &TIER_AGENTS_KEYS, &["parallel"]));
     let max_fix_rounds = problems.take(at(
         object,
         "max_fix_rounds",
@@ -696,20 +990,100 @@ fn parse_agents(value: &Value) -> Parsed<Agents> {
         parse_tiers(value, context.cap)
     }));
     let roles = problems.take(present(object, "roles", |value| {
-        parse_roles(value, context)
+        parse_tier_roles(value, context)
     }));
     let parallel = problems.take(optional(object, "parallel", parse_parallel));
     problems.finish(|| {
+        effort_cap?;
+        let order = Order::new(tiers?)?;
+        let roles = derived_roles(&order, &roles?)?;
         Some(Agents {
             max_fix_rounds: max_fix_rounds?,
-            effort_cap: effort_cap?,
-            tiers: tiers?,
-            roles: roles?,
+            order,
+            other_vendors: Vec::new(),
+            roles,
             parallel: parallel?.unwrap_or_default(),
         })
     })
 }
 
+fn quoted_list<'a>(names: impl Iterator<Item = &'a Model>) -> String {
+    let items: Vec<String> = names.map(|name| json_string(name.as_str())).collect();
+    format!("[{}]", items.join(", "))
+}
+
+fn choice_line(key: &str, choice: &Choice) -> String {
+    format!("{key} = {}", json_string(&choice.to_string()))
+}
+
+fn role_table(name: &str, role: &Role) -> String {
+    let mut lines = vec![
+        format!("[agents.roles.{name}]"),
+        format!("models = {}", quoted_list(role.models.iter())),
+        choice_line("default", &role.default),
+    ];
+    lines.extend(role.risky.iter().map(|risky| choice_line("risky", risky)));
+    lines.join("\n")
+}
+
+fn scout_table(scout: &Scout) -> String {
+    [
+        "[agents.roles.scout]".to_owned(),
+        format!("models = {}", quoted_list(scout.models.iter())),
+        choice_line("default", &scout.default),
+        format!("retries = {}", scout.retries),
+        choice_line("escalate_to", &scout.escalate_to),
+    ]
+    .join("\n")
+}
+
+// The [agents] tables of the model-order shape, each table after a blank line, in the order of
+// docs/setup.md.
+pub(crate) fn agents_lines(agents: &Agents) -> String {
+    let roles = &agents.roles;
+    let head = [
+        "[agents]".to_owned(),
+        format!("max_fix_rounds = {}", agents.max_fix_rounds),
+        format!("order = {}", quoted_list(agents.order.models().iter())),
+        format!(
+            "other_vendors = {}",
+            quoted_list(agents.other_vendors.iter())
+        ),
+    ]
+    .join("\n");
+    let parallel = [
+        "[agents.parallel]".to_owned(),
+        format!("slices = {}", u64::from(&agents.parallel.slices)),
+        format!("agents = {}", u64::from(&agents.parallel.agents)),
+    ]
+    .join("\n");
+    let tables = [
+        head,
+        role_table("lead", &roles.lead),
+        role_table("slice_lead", &roles.slice_lead),
+        role_table("planner", &roles.planner),
+        role_table("build_plan_reviewer", &roles.build_plan_reviewer),
+        role_table("maker", &roles.maker),
+        role_table("informed_review", &roles.informed_review),
+        role_table("second_opinion", &roles.second_opinion),
+        role_table("reader", &roles.reader),
+        role_table("tester", &roles.tester),
+        scout_table(&roles.scout),
+        role_table("model_scout", &roles.model_scout),
+        parallel,
+    ];
+    format!("{}\n", tables.join("\n\n"))
+}
+
+pub(crate) fn upgrade_notice(label: &str, table: &Table, setup: &Setup) -> Option<String> {
+    let agents = table.get("agents")?.as_table()?;
+    is_tier_shape(agents).then(|| {
+        format!(
+            "shipit: {label} has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):\n{}",
+            agents_lines(&setup.agents)
+        )
+    })
+}
 // The table and each key are optional: a setup without it means the defaults.
 fn parse_review(value: &Value) -> Parsed<Review> {
     let path = ".review";
@@ -789,9 +1163,14 @@ mod tests {
     use super::*;
 
     const FIXTURE: &str = include_str!("../../tests/fixtures/setup-valid.toml");
+    const RANGES: &str = include_str!("../../tests/fixtures/setup-ranges.toml");
 
     fn fixture() -> Value {
         toml::from_str(FIXTURE).unwrap()
+    }
+
+    fn ranges() -> Value {
+        toml::from_str(RANGES).unwrap()
     }
 
     fn lines_of(value: &Value) -> Vec<String> {
@@ -969,8 +1348,8 @@ mod tests {
 
     #[test]
     fn the_fixture_parses_and_serializes_back_to_itself_with_the_default_caps() {
-        let setup = parse_setup(fixture().as_table().unwrap()).unwrap();
-        let mut expected = fixture();
+        let setup = parse_setup(ranges().as_table().unwrap()).unwrap();
+        let mut expected = ranges();
         put(
             &mut expected,
             "/agents/parallel",
@@ -1258,6 +1637,410 @@ mod tests {
         assert_eq!(setup_label("main"), "main:.config/shipit.toml");
     }
 
+    // The model-order fixture with one edit: the one problem it causes.
+    fn alone(edit: impl FnOnce(&mut Value)) -> Vec<String> {
+        let mut value = ranges();
+        edit(&mut value);
+        let lines = lines_of(&value);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        lines
+    }
+
+    fn alone_at(pointer: &str, new: Value) -> Vec<String> {
+        alone(|value| put(value, pointer, new))
+    }
+
+    fn strings(names: &[&str]) -> Value {
+        Value::Array(names.iter().map(|name| text(name)).collect())
+    }
+
+    #[test]
+    fn each_role_rule_is_reported_with_its_path() {
+        for role in ROLE_NAMES {
+            let at = format!(".agents.roles.{role}");
+            let pointer = format!("/agents/roles/{role}");
+            let models: Vec<String> = look(&ranges(), &format!("{pointer}/models"))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap();
+            let first = models.first().unwrap().clone();
+            let outside = ["haiku", "fable"]
+                .into_iter()
+                .find(|name| !models.iter().any(|model| model == name))
+                .unwrap();
+            let key = |name: &str| format!("{pointer}/{name}");
+            assert_eq!(
+                alone_at(&key("models"), strings(&[])),
+                [format!(
+                    "{at}.models: must be a non-empty array of model names"
+                )]
+            );
+            assert_eq!(
+                alone_at(&key("models"), strings(&["gpt"])),
+                [format!("{at}.models[0]: must be a model in agents.order")]
+            );
+            assert_eq!(
+                alone_at(&key("models"), strings(&[&first, &first])),
+                [format!("{at}.models[1]: must not repeat an earlier model")]
+            );
+            assert_eq!(
+                alone_at(&key("default"), text("opus")),
+                [format!(
+                    "{at}.default: must be written model:effort, like sonnet:medium"
+                )]
+            );
+            assert_eq!(
+                alone_at(&key("default"), text(&format!("{outside}:low"))),
+                [format!(
+                    "{at}.default: must name a model in agents.roles.{role}.models"
+                )]
+            );
+            assert_eq!(
+                alone(|value| remove(value, &pointer)),
+                [format!("{at}: missing")]
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_four_reviewer_roles_have_a_risky_choice() {
+        for role in ROLE_NAMES {
+            let at = format!(".agents.roles.{role}");
+            let risky = format!("/agents/roles/{role}/risky");
+            if RISKY_ROLES.contains(&role) {
+                assert_eq!(
+                    alone_at(&risky, text("gpt:high")),
+                    [format!("{at}.risky: must name a model in agents.order")]
+                );
+                assert_eq!(
+                    alone_at(&risky, text("fable")),
+                    [format!(
+                        "{at}.risky: must be written model:effort, like fable:high"
+                    )]
+                );
+            } else if role != "scout" {
+                assert_eq!(
+                    alone_at(&risky, text("fable:high")),
+                    [format!("{at}.risky: unknown key")]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_scouts_next_choice_is_one_of_its_models_and_above_its_default() {
+        let scout = |key: &str, new: Value| alone_at(&format!("/agents/roles/scout/{key}"), new);
+        assert_eq!(
+            scout("escalate_to", text("haiku:low")),
+            [
+                ".agents.roles.scout.escalate_to: must name a model above the default's in agents.order"
+            ]
+        );
+        assert_eq!(
+            scout("escalate_to", text("opus:low")),
+            [".agents.roles.scout.escalate_to: must name a model in agents.roles.scout.models"]
+        );
+        assert_eq!(
+            scout("escalate_to", text("sonnet")),
+            [".agents.roles.scout.escalate_to: must be written model:effort, like sonnet:medium"]
+        );
+        assert_eq!(
+            scout("retries", int(-1)),
+            [".agents.roles.scout.retries: must be an integer of at least 0"]
+        );
+    }
+
+    #[test]
+    fn the_0_1_0_shape_is_read_when_agents_has_tiers_or_effort_cap_and_no_order() {
+        assert_eq!(lines_of(&fixture()), Vec::<String>::new());
+        let mut capped = ranges();
+        put(&mut capped, "/agents/effort_cap", text("high"));
+        assert_eq!(lines_of(&capped), [".agents.effort_cap: unknown key"]);
+        let mut cap_alone = fixture();
+        remove(&mut cap_alone, "/agents/tiers");
+        assert_eq!(lines_of(&cap_alone), [".agents.tiers: missing"]);
+        let mut ordered = fixture();
+        put(
+            &mut ordered,
+            "/agents/order",
+            Value::Array(vec![text("haiku")]),
+        );
+        let lines = lines_of(&ordered);
+        assert!(
+            lines.contains(&".agents.effort_cap: unknown key".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&".agents.tiers: unknown key".to_owned()),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_tier_model_is_a_model_name_and_never_repeats() {
+        let with = |model: &str| {
+            let mut value = fixture();
+            put(&mut value, "/agents/tiers/3/model", text(model));
+            lines_of(&value)
+        };
+        assert_eq!(
+            with("opus"),
+            [".agents.tiers[3].model: must not repeat an earlier tier's model"]
+        );
+        assert_eq!(
+            with("my model"),
+            [".agents.tiers[3].model: must be a model name, written like sonnet"]
+        );
+        assert_eq!(
+            with(""),
+            [".agents.tiers[3].model: must be a non-empty string"]
+        );
+    }
+
+    // The roles of a 0.1.0 [agents] table: each role's tier and optional effort, the scout's tier,
+    // how far above it its next tier is, its effort and its retries.
+    type RoleSpec = (u64, Option<&'static str>);
+    type TierSpec = (
+        Vec<&'static str>,
+        Vec<bool>,
+        (RoleSpec, RoleSpec, RoleSpec, RoleSpec),
+        (u64, u64, Option<&'static str>, u64),
+    );
+
+    fn arb_tier_agents() -> impl Strategy<Value = TierSpec> {
+        proptest::sample::subsequence(POOL.to_vec(), 2..=5)
+            .prop_shuffle()
+            .prop_flat_map(|names| {
+                let n = u64::try_from(names.len()).unwrap();
+                let effort = || proptest::option::of(proptest::sample::select(SCALE.to_vec()));
+                let role = move || (1..=n, effort());
+                (
+                    Just(names.clone()),
+                    proptest::collection::vec(any::<bool>(), names.len()),
+                    (role(), role(), role(), role()),
+                    (1..n, 0..n, effort(), 0_u64..3),
+                )
+            })
+    }
+
+    fn tier_json(spec: &TierSpec) -> serde_json::Value {
+        let (names, stand_ins, (planner, maker, tester, reader), (scout, extra, effort, retries)) =
+            spec;
+        let n = u64::try_from(names.len()).unwrap();
+        let role = |(tier, effort): &RoleSpec| match effort {
+            Some(effort) => serde_json::json!({"tier": tier, "effort": effort}),
+            None => serde_json::json!({"tier": tier}),
+        };
+        let mut scout_role = serde_json::json!({
+            "tier": scout,
+            "retries": retries,
+            "escalate_to": {"tier": scout + 1 + extra % (n - scout)},
+        });
+        if let Some(effort) = effort {
+            scout_role["effort"] = serde_json::json!(effort);
+        }
+        let tiers: Vec<serde_json::Value> = names
+            .iter()
+            .zip(stand_ins)
+            .zip(1_u64..)
+            .map(|((name, stand_in), number)| {
+                let mut tier = serde_json::json!({"tier": number, "model": name});
+                if *stand_in {
+                    tier["stand_in"] = serde_json::json!({"model": "opus", "effort": "high"});
+                }
+                tier
+            })
+            .collect();
+        serde_json::json!({
+            "max_fix_rounds": 2,
+            "effort_cap": "max",
+            "tiers": tiers,
+            "roles": {
+                "scout": scout_role,
+                "planner": role(planner),
+                "maker": role(maker),
+                "tester": role(tester),
+                "reader": role(reader),
+            },
+        })
+    }
+
+    // The table of docs/setup.md, worked out from the plain numbers.
+    fn derived_json(spec: &TierSpec) -> serde_json::Value {
+        let (names, _stand_ins, (planner, maker, tester, reader), (scout, extra, effort, retries)) =
+            spec;
+        let n = u64::try_from(names.len()).unwrap();
+        let name_at = |tier: u64| names[usize::try_from(tier - 1).unwrap()];
+        let role = |(tier, effort): &RoleSpec| {
+            let name = name_at(*tier);
+            serde_json::json!({
+                "models": [name],
+                "default": format!("{name}:{}", effort.unwrap_or("medium")),
+            })
+        };
+        let above = |(tier, effort): &RoleSpec| role(&((tier + 1).min(n), *effort));
+        let then = scout + 1 + extra % (n - scout);
+        let scout_effort = effort.unwrap_or("medium");
+        serde_json::json!({
+            "max_fix_rounds": 2,
+            "order": names,
+            "other_vendors": [],
+            "roles": {
+                "lead": role(planner),
+                "slice_lead": role(maker),
+                "planner": role(planner),
+                "build_plan_reviewer": above(planner),
+                "maker": role(maker),
+                "informed_review": above(maker),
+                "second_opinion": above(maker),
+                "reader": role(reader),
+                "tester": role(tester),
+                "scout": {
+                    "models": [name_at(*scout), name_at(then)],
+                    "default": format!("{}:{scout_effort}", name_at(*scout)),
+                    "retries": retries,
+                    "escalate_to": format!("{}:{scout_effort}", name_at(then)),
+                },
+                "model_scout": role(planner),
+            },
+            "parallel": {"slices": 3, "agents": 4},
+        })
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn a_0_1_0_setup_derives_each_role_from_its_tiers(spec in arb_tier_agents()) {
+            let mut value = fixture();
+            put(&mut value, "/agents", Value::try_from(tier_json(&spec)).unwrap());
+            let setup = parse_setup(value.as_table().unwrap()).unwrap();
+            prop_assert_eq!(serde_json::to_value(&setup.agents).unwrap(), derived_json(&spec));
+        }
+    }
+
+    // The setup file with its [agents] tables replaced by the given lines.
+    fn with_agents_lines(setup_file: &Value, lines: &str) -> Table {
+        let mut rest = setup_file.as_table().unwrap().clone();
+        rest.remove("agents");
+        let written = format!("{}\n{lines}", toml::to_string(&rest).unwrap());
+        toml_table(written.as_bytes()).unwrap()
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn the_lines_of_a_model_order_setup_read_back_as_itself(setup in arb_setup()) {
+            let mut rest = Table::try_from(&setup).unwrap();
+            rest.remove("agents");
+            let written = format!("{}\n{}", toml::to_string(&rest).unwrap(), agents_lines(&setup.agents));
+            let table = toml_table(written.as_bytes()).unwrap();
+            prop_assert_eq!(parse_setup(&table), Ok(setup));
+        }
+
+        #[test]
+        fn the_replacement_lines_read_back_as_the_setup_the_0_1_0_tables_mean(
+            spec in arb_tier_agents(),
+            cap in proptest::sample::select(vec!["high", "max"]),
+        ) {
+            let mut value = fixture();
+            put(&mut value, "/agents", Value::try_from(tier_json(&spec)).unwrap());
+            put(&mut value, "/agents/effort_cap", text(cap));
+            prop_assume!(parse_setup(value.as_table().unwrap()).is_ok());
+            let setup = parse_setup(value.as_table().unwrap()).unwrap();
+            let replaced = with_agents_lines(&value, &agents_lines(&setup.agents));
+            prop_assert_eq!(parse_setup(&replaced), Ok(setup));
+        }
+    }
+
+    #[test]
+    fn the_notice_names_the_file_and_holds_the_lines() {
+        let table = toml_table(FIXTURE.as_bytes()).unwrap();
+        let setup = parse_setup(&table).unwrap();
+        let first = |label: &str| {
+            format!(
+                "shipit: {label} has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):\n"
+            )
+        };
+        let lines = r#"[agents]
+max_fix_rounds = 2
+order = ["haiku", "sonnet", "opus", "fable"]
+other_vendors = []
+
+[agents.roles.lead]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.slice_lead]
+models = ["sonnet"]
+default = "sonnet:high"
+
+[agents.roles.planner]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.build_plan_reviewer]
+models = ["fable"]
+default = "fable:high"
+
+[agents.roles.maker]
+models = ["sonnet"]
+default = "sonnet:high"
+
+[agents.roles.informed_review]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.second_opinion]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.reader]
+models = ["haiku"]
+default = "haiku:medium"
+
+[agents.roles.tester]
+models = ["opus"]
+default = "opus:medium"
+
+[agents.roles.scout]
+models = ["haiku", "sonnet"]
+default = "haiku:medium"
+retries = 1
+escalate_to = "sonnet:medium"
+
+[agents.roles.model_scout]
+models = ["opus"]
+default = "opus:high"
+
+[agents.parallel]
+slices = 3
+agents = 4
+"#;
+        assert_eq!(
+            upgrade_notice(SETUP_PATH, &table, &setup),
+            Some(format!("{}{lines}", first(SETUP_PATH)))
+        );
+        let named = upgrade_notice("main:.config/shipit.toml", &table, &setup).unwrap();
+        assert!(
+            named.starts_with("shipit: main:.config/shipit.toml has the 0.1.0"),
+            "{named}"
+        );
+        let ranges_table = toml_table(RANGES.as_bytes()).unwrap();
+        let ranges_setup = parse_setup(&ranges_table).unwrap();
+        assert_eq!(
+            upgrade_notice(SETUP_PATH, &ranges_table, &ranges_setup),
+            None
+        );
+    }
+
     fn arb_effort() -> impl Strategy<Value = Effort> {
         proptest::sample::select(vec![
             Effort::Low,
@@ -1266,20 +2049,6 @@ mod tests {
             Effort::Xhigh,
             Effort::Max,
         ])
-    }
-
-    fn arb_effort_to(cap: Effort) -> impl Strategy<Value = Effort> {
-        let allowed: Vec<Effort> = [
-            Effort::Low,
-            Effort::Medium,
-            Effort::High,
-            Effort::Xhigh,
-            Effort::Max,
-        ]
-        .into_iter()
-        .filter(|effort| *effort <= cap)
-        .collect();
-        proptest::sample::select(allowed)
     }
 
     fn arb_text() -> impl Strategy<Value = String> {
@@ -1291,18 +2060,118 @@ mod tests {
             .prop_map(|segments| RepoPath::parse(&segments.join("/")).unwrap())
     }
 
-    fn arb_role(cap: Effort, n: u64) -> impl Strategy<Value = Role> {
-        (0..n, proptest::option::of(arb_effort_to(cap))).prop_map(|(tier, effort)| Role {
-            tier: TierNumber(tier + 1),
+    const POOL: [&str; 6] = ["haiku", "sonnet", "opus", "fable", "gpt", "mini"];
+
+    fn model(name: &str) -> Model {
+        Model::parse(name).unwrap()
+    }
+
+    fn choice(name: &str, effort: Effort) -> Choice {
+        Choice {
+            model: model(name),
             effort,
-        })
+        }
+    }
+
+    // A non-empty subset of the order, in any order, its default one of them, and a risky choice
+    // that need not be in the subset.
+    fn arb_role(order: Vec<&'static str>, risky: bool) -> impl Strategy<Value = Role> {
+        let count = order.len();
+        (
+            proptest::sample::subsequence(order.clone(), 1..=count).prop_shuffle(),
+            any::<usize>(),
+            arb_effort(),
+            proptest::option::of((0..count, arb_effort())),
+        )
+            .prop_map(move |(models, pick, effort, risk)| Role {
+                default: choice(models[pick % models.len()], effort),
+                models: models.iter().map(|name| model(name)).collect(),
+                risky: risk
+                    .filter(|_| risky)
+                    .map(|(index, effort)| choice(order[index], effort)),
+            })
+    }
+
+    // At least two models; the default is not the highest of them and the next one is above it.
+    fn arb_scout(order: Vec<&'static str>) -> impl Strategy<Value = Scout> {
+        let count = order.len().max(2);
+        (
+            proptest::sample::subsequence(order, 2..=count),
+            (any::<usize>(), any::<usize>(), any::<usize>()),
+            (arb_effort(), arb_effort(), 0_u64..5),
+        )
+            .prop_map(|(sorted, (first, then, turn), (low, high, retries))| {
+                let first = first % (sorted.len() - 1);
+                let then = first + 1 + then % (sorted.len() - 1 - first);
+                let mut models: Vec<Model> = sorted.iter().map(|name| model(name)).collect();
+                let default = choice(sorted[first], low);
+                let escalate_to = choice(sorted[then], high);
+                models.rotate_left(turn % sorted.len());
+                Scout {
+                    models,
+                    default,
+                    retries,
+                    escalate_to,
+                }
+            })
+    }
+
+    fn arb_roles(order: &[&'static str]) -> impl Strategy<Value = Roles> + use<> {
+        let role = |risky: bool| arb_role(order.to_vec(), risky);
+        (
+            (role(false), role(false), role(false), role(true)),
+            (role(false), role(true), role(true), role(true)),
+            (role(false), arb_scout(order.to_vec()), role(false)),
+        )
+            .prop_map(
+                |(
+                    (lead, slice_lead, planner, build_plan_reviewer),
+                    (maker, informed_review, second_opinion, reader),
+                    (tester, scout, model_scout),
+                )| Roles {
+                    lead,
+                    slice_lead,
+                    planner,
+                    build_plan_reviewer,
+                    maker,
+                    informed_review,
+                    second_opinion,
+                    reader,
+                    tester,
+                    scout,
+                    model_scout,
+                },
+            )
+    }
+
+    // Two or more models, so the scout has a next one; vendors come from names the order lacks.
+    fn arb_agents_parts() -> impl Strategy<Value = (Order, Vec<Model>, Roles)> {
+        proptest::sample::subsequence(POOL.to_vec(), 2..=5)
+            .prop_shuffle()
+            .prop_flat_map(|names| {
+                let others: Vec<&'static str> = POOL
+                    .iter()
+                    .filter(|name| !names.contains(name))
+                    .copied()
+                    .collect();
+                let count = others.len();
+                (
+                    Just(names.clone()),
+                    proptest::sample::subsequence(others, 0..=count).prop_shuffle(),
+                    arb_roles(&names),
+                )
+            })
+            .prop_map(|(names, vendors, roles)| {
+                let order = Order::new(names.iter().map(|name| model(name)).collect()).unwrap();
+                (
+                    order,
+                    vendors.iter().map(|name| model(name)).collect(),
+                    roles,
+                )
+            })
     }
 
     // TOML integers stop at i64::MAX, so a cap never goes above it.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one generator builds the whole setup; splitting it would only pass tuples around"
-    )]
     fn arb_setup() -> impl Strategy<Value = Setup> {
         let scalars = (
             arb_text(),
@@ -1320,107 +2189,49 @@ mod tests {
             1_u64..=i64::MAX.unsigned_abs(),
             1_u64..=i64::MAX.unsigned_abs(),
         );
-        (scalars, strings, limits, arb_effort(), 2_u64..=5)
-            .prop_flat_map(|(scalars, strings, limits, cap, n)| {
-                let tiers = proptest::collection::vec(
-                    (
-                        arb_text(),
-                        proptest::option::of((arb_text(), arb_effort_to(cap))),
-                    ),
-                    usize::try_from(n).unwrap()..=usize::try_from(n).unwrap(),
-                );
-                let scout = (
-                    1..n,
-                    0_u64..8,
-                    proptest::option::of(arb_effort_to(cap)),
-                    0_u64..5,
-                );
-                (
-                    Just((scalars, strings, limits, cap, n)),
-                    tiers,
-                    scout,
-                    (
-                        arb_role(cap, n),
-                        arb_role(cap, n),
-                        arb_role(cap, n),
-                        arb_role(cap, n),
-                    ),
-                )
-            })
-            .prop_map(
-                |(
-                    (
-                        (base, cap_value, fix_rounds, check, run, setup_files),
-                        (skill, domain, model),
-                        limits,
-                        cap,
-                        n,
-                    ),
-                    tiers,
-                    (scout_tier, offset, scout_effort, retries),
-                    (planner, maker, tester, reader),
-                )| {
-                    let (max_lines, update_offset, slices, agents, example) = limits;
-                    let then_tier = scout_tier + 1 + offset % (n - scout_tier);
-                    Setup {
-                        version: Version,
-                        gate: Gate {
-                            base: BranchName::parse(&base).unwrap(),
-                            max_files: Cap(cap_value),
-                            check: check.into_iter().map(CheckCommand).collect(),
-                            environment: Environment {
-                                prefix: run.into_iter().map(NonEmpty).collect(),
-                            },
-                            setup_files,
+        (scalars, strings, limits, arb_agents_parts()).prop_map(
+            |(
+                (base, cap_value, fix_rounds, check, run, setup_files),
+                (skill, domain, model),
+                limits,
+                (order, other_vendors, roles),
+            )| {
+                let (max_lines, update_offset, slices, agents, example) = limits;
+                Setup {
+                    version: Version,
+                    gate: Gate {
+                        base: BranchName::parse(&base).unwrap(),
+                        max_files: Cap(cap_value),
+                        check: check.into_iter().map(CheckCommand).collect(),
+                        environment: Environment {
+                            prefix: run.into_iter().map(NonEmpty).collect(),
                         },
-                        agents: Agents {
-                            max_fix_rounds: fix_rounds,
-                            effort_cap: cap,
-                            tiers: tiers
-                                .into_iter()
-                                .zip(1_u64..)
-                                .map(|((name, stand_in), number)| Tier {
-                                    tier: TierNumber(number),
-                                    model: NonEmpty(name),
-                                    stand_in: stand_in.map(|(model, effort)| StandIn {
-                                        model: NonEmpty(model),
-                                        effort,
-                                    }),
-                                })
-                                .collect(),
-                            roles: Roles {
-                                scout: Scout {
-                                    tier: TierNumber(scout_tier),
-                                    effort: scout_effort,
-                                    retries,
-                                    escalate_to: EscalateTo {
-                                        tier: TierNumber(then_tier),
-                                    },
-                                },
-                                planner,
-                                maker,
-                                tester,
-                                reader,
-                            },
-                            parallel: Parallel {
-                                slices: SliceCap(slices),
-                                agents: AgentCap(agents),
-                            },
+                        setup_files,
+                    },
+                    agents: Agents {
+                        max_fix_rounds: fix_rounds,
+                        order,
+                        other_vendors,
+                        roles,
+                        parallel: Parallel {
+                            slices: SliceCap(slices),
+                            agents: AgentCap(agents),
                         },
-                        packs: Packs {
-                            skill: NonEmpty(skill),
-                            domain: NonEmpty(domain),
-                            model: NonEmpty(model),
-                        },
-                        owner: Owner {
-                            max_lines: Lines(max_lines),
-                            status_update_max_lines: Lines(1 + update_offset % max_lines),
-                            example_max_lines: Lines(example),
-                        },
-                        review: Review::default(),
-                    }
-                },
-            )
+                    },
+                    packs: Packs {
+                        skill: NonEmpty(skill),
+                        domain: NonEmpty(domain),
+                        model: NonEmpty(model),
+                    },
+                    owner: Owner {
+                        max_lines: Lines(max_lines),
+                        status_update_max_lines: Lines(1 + update_offset % max_lines),
+                        example_max_lines: Lines(example),
+                    },
+                    review: Review::default(),
+                }
+            },
+        )
     }
 
     proptest! {
@@ -1531,7 +2342,7 @@ mod tests {
             ),
             key in "[a-z_]{1,10}",
         ) {
-            prop_assume!(![ "effort", "stand_in", "parallel"].contains(&key.as_str()));
+            prop_assume!(!["effort", "stand_in", "parallel", "order"].contains(&key.as_str()));
             let mut value = fixture();
             prop_assume!(look(&value, &pointer).and_then(Value::as_table)
                 .is_some_and(|table| !table.contains_key(&key)));
@@ -1828,8 +2639,8 @@ mod tests {
         fn setup_numbers_read_back_as_u64(setup in arb_setup()) {
             let json = serde_json::to_value(&setup).unwrap();
             let number = |pointer: &str| json.pointer(pointer).and_then(serde_json::Value::as_u64);
-            prop_assert_eq!(number("/agents/roles/maker/tier"), Some(u64::from(&setup.agents.roles.maker.tier)));
-            prop_assert_eq!(number("/agents/tiers/0/tier"), setup.agents.tiers.first().map(|tier| u64::from(&tier.tier)));
+            prop_assert_eq!(number("/agents/max_fix_rounds"), Some(setup.agents.max_fix_rounds));
+            prop_assert_eq!(number("/agents/roles/scout/retries"), Some(setup.agents.roles.scout.retries));
             prop_assert_eq!(number("/owner/max_lines"), Some(u64::from(&setup.owner.max_lines)));
             prop_assert_eq!(
                 number("/owner/status_update_max_lines"),

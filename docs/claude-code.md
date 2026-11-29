@@ -36,21 +36,21 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
 - **Agent cap.** At most `agents.parallel.agents` agents run at once in a session, read from the
   base branch's setup. A start in flight counts for 120 seconds; a `Stop` of the session drops what
   the session no longer lists as running.
-- **Maker start.** `shipit:maker` starts only at the setup's maker rank (its model, and its effort
-  when the setup gives one) or the stand-in of its tier, with the `model` and `effort` of the Agent
-  call, and in one of two places. Started with `isolation: "worktree"`, it works in a new worktree of
+- **Maker start.** `shipit:maker` starts only on a model of the setup's maker list
+  (`agents.roles.maker.models`), at any effort, with the `model` of the Agent call, and in one of
+  two places. Started with `isolation: "worktree"`, it works in a new worktree of
   its own, and its prompt has a line `shipit-branch: <local slice branch>` (Parallel makers). Started
   without isolation, it works in the folder of the session (a `cwd` in the call is not read, because
-  this Claude Code ignores it), which must be a working copy on a slice branch. The rank is read from
+  this Claude Code ignores it), which must be a working copy on a slice branch. The list is read from
   the base branch's setup, as the agent cap is. The refusals:
   - A start without isolation outside a working copy on a slice branch (the Agent tool of this Claude Code has no `cwd` to start it elsewhere): `ShipIt: start shipit:maker with isolation "worktree" and a line "shipit-branch: <slice branch>" in its prompt, or from a session opened in the slice's worktree (docs/claude-code.md, Parallel makers).`
   - An isolated start whose prompt has no `shipit-branch:` line: `ShipIt: name the slice: add a line "shipit-branch: <branch>" to the prompt of shipit:maker.`
   - An isolated start whose line names a base branch or another revision, not a local slice branch: `ShipIt: "shipit-branch: <branch>" must name a local slice branch, not a base branch or another revision.`
-  - A start at another rank than the setup's maker or its stand-in, with the model and the effort the setup's maker has (`sonnet` and `high` here): `ShipIt: start shipit:maker with model "sonnet" and effort "high", the setup's maker (agents.roles.maker), or its stand-in: the receipts name that rank as the author.`
+  - A start on a model that is not in the setup's maker list (`sonnet, opus` here): `ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: sonnet, opus); the receipts name that model as the author.`
 
   A review of the work may name another `--author` than the setup's maker; `shipit receipt` records it, says so in the
   receipt (`author_is_maker: false`, shown in `shipit status` as a claim) and prints this notice, where the role is the maker:
-  `shipit: --author <author> is not the setup's <role> (tier <tier>, effort <effort>)`
+  `shipit: --author <author> is not the setup's <role> (models <models>)`
 
 ## Merging, pushing and tags
 

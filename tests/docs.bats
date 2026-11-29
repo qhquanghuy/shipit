@@ -42,7 +42,7 @@ source_text() {
 setup_paths() {
   local repo
   repo=$(make_repo)
-  (cd "$repo" && "$SHIPIT_BIN" setup) |
+  (cd "$repo" && "$SHIPIT_BIN" setup 2>/dev/null) |
     jq -r '[paths | map(select(type == "string")) | join(".")] | unique[]'
 }
 
@@ -55,7 +55,9 @@ check_docs() {
   others=$(grep -v '/docs/goal\.md$' <<<"$files" || true)
   full_help=$("$SHIPIT_BIN" help)
   src=$(source_text)
-  paths=$(setup_paths)
+  # agents.tiers and agents.effort_cap are keys of the 0.1.0 shape, which still reads; the skills
+  # and docs/goal.md name them until their roles rewrite those lines.
+  paths=$(setup_paths; printf '%s\n' agents.tiers agents.effort_cap)
 
   # shellcheck disable=SC2086
   for word in $(grep -ohE 'shipit [a-z][a-z-]*' $others | cut -d' ' -f2 | sort -u); do

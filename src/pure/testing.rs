@@ -21,6 +21,7 @@ pub(crate) fn os(args: &[&str]) -> Vec<OsString> {
 }
 
 const FIXTURE: &str = include_str!("../../tests/fixtures/setup-valid.toml");
+const RANGES: &str = include_str!("../../tests/fixtures/setup-ranges.toml");
 
 fn set(table: &mut Table, path: &str, value: Value) {
     match path.split_once('.') {
@@ -37,7 +38,16 @@ fn set(table: &mut Table, path: &str, value: Value) {
 // The valid fixture setup with some keys replaced, each named by its dotted path through tables
 // (`gate.max_files`); a key inside an array of tables cannot be named.
 pub(crate) fn setup_with(edits: &[(&str, Value)]) -> Setup {
-    let mut table = toml_table(FIXTURE.as_bytes()).expect("the fixture is TOML");
+    edited(FIXTURE, edits)
+}
+
+// The twin of `setup_with` over the model-order fixture.
+pub(crate) fn ranges_with(edits: &[(&str, Value)]) -> Setup {
+    edited(RANGES, edits)
+}
+
+fn edited(fixture: &str, edits: &[(&str, Value)]) -> Setup {
+    let mut table = toml_table(fixture.as_bytes()).expect("the fixture is TOML");
     for (path, value) in edits {
         set(&mut table, path, value.clone());
     }

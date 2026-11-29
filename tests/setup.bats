@@ -4,7 +4,10 @@ bats_require_minimum_version 1.5.0
 load helpers
 
 # What `shipit setup` prints for the fixture: the setup as compact JSON.
-PRINTED='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[]},"agents":{"max_fix_rounds":2,"effort_cap":"high","tiers":[{"tier":1,"model":"haiku"},{"tier":2,"model":"sonnet"},{"tier":3,"model":"opus"},{"tier":4,"model":"fable","stand_in":{"model":"opus","effort":"high"}}],"roles":{"scout":{"tier":1,"retries":1,"escalate_to":{"tier":2}},"planner":{"tier":3,"effort":"high"},"maker":{"tier":2,"effort":"high"},"tester":{"tier":3,"effort":"medium"},"reader":{"tier":1}},"parallel":{"slices":3,"agents":4}},"packs":{"skill":"superpowers","domain":"coding","model":"claude"},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]}}'
+PRINTED='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[]},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:high"},"slice_lead":{"models":["sonnet"],"default":"sonnet:high"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["fable"],"default":"fable:high"},"maker":{"models":["sonnet"],"default":"sonnet:high"},"informed_review":{"models":["opus"],"default":"opus:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku"],"default":"haiku:medium"},"tester":{"models":["opus"],"default":"opus:medium"},"scout":{"models":["haiku","sonnet"],"default":"haiku:medium","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["opus"],"default":"opus:high"}},"parallel":{"slices":3,"agents":4}},"packs":{"skill":"superpowers","domain":"coding","model":"claude"},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]}}'
+
+# What it prints for the model-order fixture.
+PRINTED_RANGES='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[]},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:medium"},"slice_lead":{"models":["sonnet"],"default":"sonnet:medium"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["fable","opus"],"default":"fable:medium","risky":"fable:high"},"maker":{"models":["sonnet","opus"],"default":"sonnet:medium"},"informed_review":{"models":["opus"],"default":"opus:high","risky":"fable:high"},"second_opinion":{"models":["opus"],"default":"opus:high","risky":"fable:high"},"reader":{"models":["haiku"],"default":"haiku:high","risky":"sonnet:medium"},"tester":{"models":["opus"],"default":"opus:high"},"scout":{"models":["haiku","sonnet"],"default":"haiku:high","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["sonnet"],"default":"sonnet:high"}},"parallel":{"slices":3,"agents":4}},"packs":{"skill":"superpowers","domain":"coding","model":"claude"},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]}}'
 
 # stub_run <args>: run `shipit setup <args>` in the current directory.
 stub_run() {
@@ -24,8 +27,16 @@ in_repo() {
   in_repo "$(cat "$FIXTURE")"
   stub_run
   [ "$status" -eq 0 ]
-  [ -z "$stderr" ]
+  [ "${stderr%%$'\n'*}" = "shipit: .config/shipit.toml has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):" ]
   [ "$output" = "$PRINTED" ]
+}
+
+@test "setup: a setup in the model-order shape is printed as compact JSON with no notice" {
+  in_repo "$(cat "$RANGES")"
+  stub_run
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "$PRINTED_RANGES" ]
 }
 
 @test "no setup file dies 2 with what to do" {
@@ -144,4 +155,20 @@ in_repo() {
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: empty ref; usage: shipit setup [ref]" ]
   [ -z "$output" ]
+}
+
+@test "setup: the printed lines replace the 0.1.0 tables and the notice goes" {
+  in_repo "$(cat "$FIXTURE")"
+  stub_run
+  [ "$status" -eq 0 ]
+  lines=${stderr#*$'\n'}
+  {
+    awk '/^\[agents\]$/ {skip = 1} /^\[packs\]$/ {skip = 0} !skip' "$FIXTURE"
+    printf '%s\n' "$lines"
+  } >"$BATS_TEST_TMPDIR/upgraded.toml"
+  write_setup "$(cat "$BATS_TEST_TMPDIR/upgraded.toml")"
+  stub_run
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "$PRINTED" ]
 }

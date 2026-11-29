@@ -156,21 +156,27 @@ receipt() {
   [ -z "$output" ]
   run_hook claude-agent-gate "$(agent_input "$REPO" shipit:reader "Read it.")"
   [ -z "$output" ]
-  local extra
-  for extra in '"model": "opus", "effort": "high"' '"effort": "high"' '"model": "sonnet", "effort": "low"' '"model": "sonnet"'; do
+  local extra not_listed
+  not_listed='ShipIt: start shipit:maker on a model of the setup'"'"'s maker list (agents.roles.maker.models: sonnet); the receipts name that model as the author.'
+  for extra in '"model": "opus", "effort": "high"' '"effort": "high"' '"model": "fable", "effort": "low"'; do
     run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." "{$extra}")"
     [ "$(decision)" = deny ]
-    [ "$(reason)" = 'ShipIt: start shipit:maker with model "sonnet" and effort "high", the setup'"'"'s maker (agents.roles.maker), or its stand-in: the receipts name that rank as the author.' ]
+    [ "$(reason)" = "$not_listed" ]
   done
-  # the maker at the top tier: its stand-in passes too
+  # any effort of a listed model passes: the receipts name the model
+  for extra in '"model": "sonnet", "effort": "low"' '"model": "sonnet"'; do
+    run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." "{$extra}")"
+    [ -z "$output" ]
+  done
+  # the maker at the top tier: its list is fable alone, with no stand-in
   write_setup "$(fixture_with 'gate.check=[]' 'agents.roles.maker.tier=4')"
   run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." '{"model": "opus", "effort": "high"}')"
-  [ -z "$output" ]
+  [ "$(decision)" = deny ]
   run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." '{"model": "fable", "effort": "high"}')"
   [ -z "$output" ]
   run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." "{$rank}")"
   [ "$(decision)" = deny ]
-  [[ $(reason) == 'ShipIt: start shipit:maker with model "fable" and effort "high", '* ]]
+  [[ $(reason) == *'(agents.roles.maker.models: fable)'* ]]
 }
 
 @test "agent gate: an isolated maker needs a shipit-branch line naming a local slice branch" {
