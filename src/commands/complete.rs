@@ -9,7 +9,7 @@ use crate::edge::records::{
     goal_runs, kept_files, load_goal, metric_records, metrics_path, read_logbook, receipt_findings,
     remove_goal, store_dir, write_text_atomic,
 };
-use crate::pure::complete::{metrics_toml, plan, recorded_issues};
+use crate::pure::complete::{lost_receipts, metrics_toml, plan, recorded_issues};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::GoalName;
@@ -66,7 +66,7 @@ fn recorded_so_far(store: &Path, goal: &GoalName) -> Result<Option<Vec<String>>,
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
-    _err: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let git = Git::find()?;
     let (_head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
@@ -81,15 +81,11 @@ pub(crate) fn run(
         .collect();
     // The session that runs this command has not ended, so its turns so far are read now.
     let runs = goal_runs(&common, &store, &goal);
-    let planned = plan(
-        &goal,
-        &roadmap,
-        &entries,
-        &receipt_findings(&store, &entries),
-        &records,
-        &runs,
-    )
-    .map_err(|names| {
+    let findings = receipt_findings(&store, &entries);
+    for lost in lost_receipts(&entries, &findings) {
+        writeln!(err, "shipit: {lost}").ok();
+    }
+    let planned = plan(&goal, &roadmap, &entries, &findings, &records, &runs).map_err(|names| {
         Failure::no(format!(
             "goal {goal} is not complete: {} not shipped",
             comma_list(names)

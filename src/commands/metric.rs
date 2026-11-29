@@ -18,7 +18,7 @@ use crate::edge::slice_git::refuse_unclean_work;
 use crate::edge::store::write_json_atomic;
 use crate::pure::agent_ledger::{MAKERS_LOG, goal_agents};
 use crate::pure::branch::parse_slice_branch;
-use crate::pure::complete::kept;
+use crate::pure::complete::{kept, lost_receipts};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::GoalName;
@@ -81,27 +81,30 @@ fn slice_line(
 }
 
 // An open goal's numbers are computed now, from its records, its sessions that have not ended,
-// its logbook and the receipts the logbook names.
+// its logbook and the receipts the logbook names. A goal with no roadmap yet is skipped, so the
+// other goals still print.
 fn open_goal(
     common: &Path,
     store: &Path,
     goal: &GoalName,
     out: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    load_goal(common, goal)?;
+    if let Err(failure) = load_goal(common, goal) {
+        writeln!(err, "shipit: {}; skipped", failure.message).ok();
+        return Ok(());
+    }
     let entries = read_logbook(store, goal)?;
     let runs = goal_runs(common, store, goal);
     let records: Vec<_> = metric_records(store)
         .iter()
         .filter_map(read_record)
         .collect();
-    let numbers = kept(
-        goal,
-        &records,
-        &runs,
-        &entries,
-        &receipt_findings(store, &entries),
-    );
+    let findings = receipt_findings(store, &entries);
+    for lost in lost_receipts(&entries, &findings) {
+        writeln!(err, "shipit: {lost}").ok();
+    }
+    let numbers = kept(goal, &records, &runs, &entries, &findings);
     let lines = newest(&runs);
     let sums = slice_sums(&lines);
     writeln!(out, "goal {goal} (open):").ok();
@@ -194,7 +197,7 @@ fn print_runs(
     }
     for goal in &goals {
         if open.contains(goal) {
-            open_goal(&common, &store, goal, out)?;
+            open_goal(&common, &store, goal, out, err)?;
         } else if let Some((_name, text)) = kept.iter().find(|(name, _text)| name == goal) {
             completed_goal(goal, text.as_deref(), out, err);
         }

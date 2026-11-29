@@ -276,10 +276,16 @@ goal demo (open):
   admitted agents with no run record yet: 1
 ```
 
-`no slice` is what the goal's shared runs took that no slice took; `not priced` names the models with no price, and `; <n> lines not read` when lines were not read; the last line counts the role agents the agent gate admitted for the goal that have no line of their own yet. With no goal in the store it prints `no run records and no kept metrics`. The messages of `shipit metric`:
+`no slice` is what the goal's shared runs took that no slice took; `not priced` names the models with no price and the prices of another speed, tier or region, then `<n> lines not read` when lines were not read, joined by `; ` (an entry can hold `, `): `not priced: claude-sonnet-5-5 (fast, us); claude-zz-9; 2 lines not read`; when every run without dollars has no turn and no line was left unread, it is `not priced: runs with no turn`. The last line counts the role agents the agent gate admitted for the goal that have no line of their own yet. With no goal in the store it prints `no run records and no kept metrics`.
+
+`run-minutes` are agent minutes, not wall-clock time: a lead that waits for an agent counts its wait under 30 minutes, and the agent counts its own minutes too, so a slice's minutes can be more than the time it was open.
+
+The messages of `shipit metric`, each after `shipit: `:
 
 - `'<name>' is kept by the run records (names that start with run- or findings-, and fix-rounds); usage: …`
 - `no goal named "<goal>" in the store`
+- `no roadmap in <path>; skipped` (on stderr; `--runs` prints the other goals and exits 0)
+- `receipt <kind> <key> cannot be read; its <n> findings count as findings-unlevelled` (on stderr, for each review receipt the logbook names that is not in the store or cannot be read; `<n>` is the count of its logbook entry; `shipit complete` says the same and keeps that count)
 
 A binary built before this version reads a kept file with `[models.*]` as `metrics/<goal>.toml is not a metrics file; skipped`: rebuild the binary in every worktree.
 

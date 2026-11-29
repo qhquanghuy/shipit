@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use toml::Table;
@@ -98,6 +98,47 @@ fn kept_numbers(goal: &GoalName, records: &[MetricRecord]) -> SliceMetrics {
 
 const REVIEW_KINDS: [&str; 3] = ["informed-review", "second-opinion", "test-drive"];
 
+// The distinct review receipts of these entries, each with the findings its entry counts (the
+// largest, when it was logged twice).
+fn review_receipts(entries: &[Logged]) -> BTreeMap<(&str, &str), u64> {
+    let mut found: BTreeMap<(&str, &str), u64> = BTreeMap::new();
+    for logged in entries {
+        match &logged.entry {
+            Entry::Receipt {
+                kind,
+                key,
+                findings,
+                ..
+            } if REVIEW_KINDS.contains(&kind.as_str()) => {
+                let count = found.entry((kind.as_str(), key.as_str())).or_default();
+                *count = (*count).max(*findings);
+            }
+            Entry::Receipt { .. }
+            | Entry::Note { .. }
+            | Entry::KnownIssue { .. }
+            | Entry::Answer { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => {}
+        }
+    }
+    found
+}
+
+// One line for each review receipt the entries name that could not be read.
+pub(crate) fn lost_receipts(entries: &[Logged], findings: &Findings) -> Vec<String> {
+    review_receipts(entries)
+        .into_iter()
+        .filter(|((kind, key), _count)| !findings.contains_key(&((*kind).to_owned(), (*key).to_owned())))
+        .map(|((kind, key), count)| {
+            format!(
+                "receipt {kind} {key} cannot be read; its {count} findings count as findings-unlevelled"
+            )
+        })
+        .collect()
+}
+
 // The fix rounds a slice used and its findings by proof level, from its logbook and the findings
 // of the receipts the logbook names: each distinct receipt counts once, however often it was
 // logged. A slice with no review receipt has none.
@@ -111,29 +152,18 @@ pub(crate) fn review_numbers(entries: &[Logged], findings: &Findings) -> SliceMe
     }
     let mut kept = SliceMetrics::new();
     for (slice, own) in by_slice {
-        let receipts: BTreeSet<(&str, &str)> = own
-            .iter()
-            .filter_map(|logged| match &logged.entry {
-                Entry::Receipt { kind, key, .. } if REVIEW_KINDS.contains(&kind.as_str()) => {
-                    Some((kind.as_str(), key.as_str()))
-                }
-                Entry::Receipt { .. }
-                | Entry::Note { .. }
-                | Entry::KnownIssue { .. }
-                | Entry::Answer { .. }
-                | Entry::ShippedMerge { .. }
-                | Entry::ShippedProof { .. }
-                | Entry::Started { .. }
-                | Entry::Raise { .. } => None,
-            })
-            .collect();
+        let receipts = review_receipts(&own);
         if receipts.is_empty() {
             continue;
         }
         let [mut shown, mut traced, mut opinion, mut unlevelled] = [0_u64; 4];
-        for (kind, key) in receipts {
-            let stored = findings.get(&(kind.to_owned(), key.to_owned()));
-            for finding in stored.into_iter().flatten() {
+        for ((kind, key), logged_count) in receipts {
+            let Some(stored) = findings.get(&(kind.to_owned(), key.to_owned())) else {
+                // A receipt that cannot be read: its entry's count, with no level.
+                unlevelled += logged_count;
+                continue;
+            };
+            for finding in stored {
                 let count = match finding.proof {
                     Some(Proof::Shown) => &mut shown,
                     Some(Proof::Traced) => &mut traced,
@@ -318,6 +348,8 @@ pub(crate) fn recorded_issues(table: &Table) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use proptest::prelude::*;
 
     use super::*;
