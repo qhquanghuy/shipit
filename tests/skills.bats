@@ -884,3 +884,138 @@ check_run_modes() {
     [ "$output" = "logged $word for beta" ]
   done
 }
+
+# names_all <label> <text> <phrase>...: one line "<label>: does not name: <phrase>" for each fixed
+# phrase the text lacks; fails when there is one.
+names_all() {
+  local label=$1 text=$2 phrase bad=0
+  shift 2
+  for phrase in "$@"; do
+    grep -qF -- "$phrase" <<<"$text" || { echo "$label: does not name: $phrase"; bad=1; }
+  done
+  return "$bad"
+}
+
+# check_role_models: each agent starts on its role's model with the label; no skill but the review
+# skill (ranks-recorded's) names a 0.1.0 rank rule.
+check_role_models() {
+  local root=$1 name rule bad=0
+  five_skills "$root" || return 1
+  names_all shipit-slice "$(cat "$(skill_file "$root" shipit-slice)")" \
+    '<goal>·<slice>·<role>·<model>:<effort>' 'agents.roles' 'ask the owner once' 'one by one' || bad=1
+  grep -qF '<goal>·roadmap·build_plan_reviewer·<model>:<effort>' "$(skill_file "$root" shipit-roadmap)" ||
+    { echo "shipit-roadmap: no agent label"; bad=1; }
+  for name in "${SKILL_NAMES[@]}"; do
+    [[ $name == shipit-review ]] && continue
+    rule=$(grep -oE 'agents\.tiers|agents\.effort_cap|--fresh|@<tier>|stand.in|\btiers?\b' "$(skill_file "$root" "$name")" | head -1 || true)
+    [[ -z $rule ]] || { echo "$name: names a 0.1.0 rank rule: $rule"; bad=1; }
+  done
+  return "$bad"
+}
+
+@test "skills: each agent starts on its role's model with the label, and no skill names a 0.1.0 rank rule" {
+  run check_role_models "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  printf '%s\n' '- `agents.effort_cap`' >>"$BATS_TEST_TMPDIR/copy/skills/shipit-slice/SKILL.md"
+  run check_role_models "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-slice: names a 0.1.0 rank rule: agents.effort_cap"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy2"
+  sed -i 's/build_plan_reviewer·<model>:<effort>/build_plan_reviewer/' "$BATS_TEST_TMPDIR/copy2/skills/shipit-roadmap/SKILL.md"
+  run check_role_models "$BATS_TEST_TMPDIR/copy2"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-roadmap: no agent label"* ]]
+}
+
+# check_plan_detail: step 1 of the build plan names the detail of each step; the review ends with
+# the maker's advice.
+check_plan_detail() {
+  local root=$1 bad=0
+  five_skills "$root" || return 1
+  names_all 'shipit-slice: the build plan step' "$(step_line "$(skill_file "$root" shipit-slice)" 1)" \
+    'interface' 'tests by name with an example input and result' 'edge cases' 'files and code to reuse' \
+    'what must not change' 'the command that shows the step is done' || bad=1
+  names_all shipit-slice "$(cat "$(skill_file "$root" shipit-slice)")" 'Maker: <model:effort>. Reason:' || bad=1
+  names_all plan-reviewer "$(cat "$root/agents/plan-reviewer.md")" 'Maker: <model:effort>. Reason:' || bad=1
+  return "$bad"
+}
+
+@test "skills: the build plan names each step's detail, and its review advises the maker's model" {
+  run check_plan_detail "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  sed -i '/^1\. /s/edge cases/corner cases/' "$BATS_TEST_TMPDIR/copy/skills/shipit-slice/SKILL.md"
+  run check_plan_detail "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-slice: the build plan step: does not name: edge cases"* ]]
+}
+
+# check_scout_question: a scout question is narrow or wide, asked once more narrower, then on the
+# next model, with no turn limit.
+check_scout_question() {
+  local root=$1 name line bad=0
+  five_skills "$root" || return 1
+  for name in shipit-slice shipit-roadmap; do
+    line=$(grep -E 'start `shipit:scout`' "$(skill_file "$root" "$name")" || true)
+    names_all "$name: the scout line" "$line" 'narrow' 'wide' 'agents.roles.scout.escalate_to' 'no turn limit' || bad=1
+  done
+  names_all scout "$(cat "$root/agents/scout.md")" 'wide' 'every place you looked' || bad=1
+  return "$bad"
+}
+
+@test "skills: a scout question is narrow or wide, asked once more narrower, then on the next model" {
+  run check_scout_question "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  sed -i 's/no turn limit/no limit/' "$BATS_TEST_TMPDIR/copy/skills/shipit-roadmap/SKILL.md"
+  run check_scout_question "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-roadmap: the scout line: does not name: no turn limit"* ]]
+}
+
+# check_raise_and_owner_model: a maker run goes one step up on evidence; the owner's model is
+# logged, in the gate's fixed text, before its start.
+check_raise_and_owner_model() {
+  local root=$1 body bad=0
+  five_skills "$root" || return 1
+  body=$(cat "$(skill_file "$root" shipit-slice)")
+  names_all shipit-slice "$body" 'two failed checks or one shown must-fix' 'effort first' || bad=1
+  grep -qF 'shipit log <slice> note --text "owner model: <role> <model>:<effort>"' <<<"$body" ||
+    { echo "shipit-slice: no owner model note"; bad=1; }
+  return "$bad"
+}
+
+@test "skills: a maker run goes one step up on evidence, and the owner's model is logged before its start" {
+  run check_raise_and_owner_model "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  sed -i 's/owner model:/owner-model:/' "$BATS_TEST_TMPDIR/copy/skills/shipit-slice/SKILL.md"
+  run check_raise_and_owner_model "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-slice: no owner model note"* ]]
+}
+
+# check_map_line: the maker fills in the committed map's tests and keeps each item's text.
+check_map_line() {
+  local root=$1
+  five_skills "$root" || return 1
+  grep -qF 'keeps each item'"'"'s `text`' <<<"$(step_line "$(skill_file "$root" shipit-slice)" 3)" &&
+    grep -qF '.shipit/coverage/<goal>/<slice>.toml' <<<"$(step_line "$(skill_file "$root" shipit-slice)" 3)" ||
+    { echo "shipit-slice: the map line is missing"; return 1; }
+}
+
+@test "skills: the maker fills in the committed map's tests and keeps each item's text" {
+  run check_map_line "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  sed -i "s/ and keeps each item's \`text\`//" "$BATS_TEST_TMPDIR/copy/skills/shipit-slice/SKILL.md"
+  run check_map_line "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-slice: the map line is missing"* ]]
+}
