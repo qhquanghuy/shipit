@@ -9,7 +9,8 @@ use crate::edge::records::{
     append_line, goal_names, load_goal, logbook_path, read_logbook, receipt_path, store_dir,
 };
 use crate::edge::slice_git::{
-    current_key, load_policy, merge_base, merged_tree, parents, patch_id,
+    Merged, current_key, load_policy, merge_base, merged_tree, on_first_parent_line, parents,
+    patch_id,
 };
 use crate::edge::store::read_json;
 use crate::pure::base::BaseRef;
@@ -283,7 +284,7 @@ fn receipt_findings(
     Ok((key, findings.ok_or_else(refused)?))
 }
 
-// Every check of `shipped --merge` but the patch id of the merge.
+// Every check of `shipped --merge` but the trees of the merge.
 fn merge_is_of_the_base(
     git: &Git,
     base_ref: &BaseRef,
@@ -314,23 +315,40 @@ fn reviewed_here(git: &Git, reviewed: &str) -> Option<Oid> {
     git.commit_of(OsStr::new(id.as_str()))
 }
 
-// With the reviewed commit here, trees decide, in this order: (1) the reviewed commit itself (a
-// fast-forward) matches; (2) a commit at or before the fork never matches, even when it made the
-// same change (a reverted squash that a later commit re-applies correctly does match); (3) the
-// reviewed commit merged onto the first parent must give exactly the commit's tree, and that
-// tree must differ from the parent's, so a commit that brings nothing never matches. Squash,
-// rebase and merge commit are all that rule, and an unreviewed extra change is no match. The
-// patch id only stands in for a reviewed commit that is missing: it drops whitespace and
-// reads context, so it is wrong in both directions.
+enum Judged {
+    Match,
+    NoMatch,
+    Cannot(String),
+}
+
+fn judged(is: bool) -> Judged {
+    if is { Judged::Match } else { Judged::NoMatch }
+}
+
+// With the reviewed commit here, trees decide, in this order: (1) the reviewed commit itself
+// matches only as a fast-forward, that is on the first-parent line of the base: as the second
+// parent of a merge (a merge with an extra change, a merge of nothing) it is no match; (2) a
+// commit at or before the fork never matches, even when it made the same change (a reverted
+// squash that a later commit re-applies correctly does match); (3) the reviewed commit merged
+// onto the first parent must give exactly the commit's tree, and that tree must differ from the
+// parent's, so a commit that brings nothing never matches. Squash, rebase and merge commit are
+// all that rule, and an unreviewed extra change is no match. A re-applied reverted merge (a
+// revert of the revert) is no match either: merging the reviewed commit onto its parent gives the
+// parent's own tree, not the commit's, so the owner ships it with --unmatched. The patch id
+// only stands in for a reviewed commit that is
+// missing: it drops whitespace and reads context, so it is wrong in both directions.
 fn is_the_reviewed_change(
     git: &Git,
     base_ref: &BaseRef,
     commit: &Oid,
     (key, reviewed): (&str, &str),
-) -> Result<bool, Failure> {
+) -> Result<Judged, Failure> {
     match reviewed_here(git, reviewed) {
         Some(here) => matches_by_trees(git, base_ref, commit, &here),
-        None => matches_by_patch_id(git, commit, key),
+        None if matches_by_patch_id(git, commit, key)? => Ok(Judged::Match),
+        None => Ok(Judged::Cannot(format!(
+            "the reviewed commit {reviewed} is not in this clone"
+        ))),
     }
 }
 
@@ -339,19 +357,34 @@ fn matches_by_trees(
     base_ref: &BaseRef,
     commit: &Oid,
     reviewed: &Oid,
-) -> Result<bool, Failure> {
+) -> Result<Judged, Failure> {
     if commit == reviewed {
-        return Ok(true);
+        let fast_forward = git
+            .commit_of(OsStr::new(&base_ref.full()))
+            .is_some_and(|tip| on_first_parent_line(git, commit, &tip));
+        return Ok(judged(fast_forward));
     }
     if fork_of(git, base_ref, reviewed).is_some_and(|fork| git.is_ancestor(commit, &fork)) {
-        return Ok(false);
+        return Ok(Judged::NoMatch);
     }
     let Some(first) = parents(git, commit)?.into_iter().next() else {
-        return Ok(false);
+        return Ok(Judged::NoMatch);
     };
     let own = git.tree_of(OsStr::new(commit.as_str()))?;
     let before = git.tree_of(OsStr::new(first.as_str()))?;
-    Ok(merged_tree(git, &first, reviewed).is_some_and(|merged| merged == own && merged != before))
+    Ok(match merged_tree(git, &first, reviewed) {
+        Merged::Tree(merged) => judged(merged == own && merged != before),
+        Merged::Conflict => Judged::NoMatch,
+        Merged::NoMergeBase => Judged::Cannot(format!(
+            "this clone lacks the history that joins {first} and the reviewed commit {reviewed} \
+             (a shallow clone?): fetch the full history and try again"
+        )),
+        Merged::LocalAttributes => Judged::Cannot(
+            ".git/info/attributes has lines, which a merge reads and a commit does not carry: \
+             empty it, or ship with --unmatched --note"
+                .to_owned(),
+        ),
+    })
 }
 
 fn matches_by_patch_id(git: &Git, commit: &Oid, key: &str) -> Result<bool, Failure> {
@@ -596,7 +629,7 @@ fn refuse_before_its_slices(
     )))
 }
 
-// With no patch id match the owner's word stands, but the commit must still come after the point
+// With no tree match the owner's word stands, but the commit must still come after the point
 // where the reviewed change left the base: the root commit is nobody's merge of it.
 fn refuse_a_commit_before_the_change(
     git: &Git,
@@ -662,17 +695,12 @@ fn shipped_merge(
     } else {
         let counted =
             counting.ok_or_else(|| Failure::no(format!("{slice} has no review that counts")))?;
-        if !is_the_reviewed_change(git, base_ref, &commit, counted)? {
-            let refusal =
-                format!("{typed} is not the merge of {slice}'s reviewed change into {base_ref}");
-            return Err(Failure::no(if reviewed_here(git, counted.1).is_some() {
-                refusal
-            } else {
-                format!(
-                    "{refusal}: the reviewed commit {} is not in this clone",
-                    counted.1
-                )
-            }));
+        let refusal =
+            format!("{typed} is not the merge of {slice}'s reviewed change into {base_ref}");
+        match is_the_reviewed_change(git, base_ref, &commit, counted)? {
+            Judged::Match => {}
+            Judged::NoMatch => return Err(Failure::no(refusal)),
+            Judged::Cannot(cause) => return Err(Failure::no(format!("{refusal}: {cause}"))),
         }
     }
     Ok(Entry::ShippedMerge {

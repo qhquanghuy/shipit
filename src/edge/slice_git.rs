@@ -134,13 +134,65 @@ pub(crate) fn patch_id(git: &Git, from: &Oid, to: &Oid) -> Result<Option<Oid>, F
     Ok(text.split_whitespace().next().and_then(Oid::parse))
 }
 
-// The three settings are git's defaults, pinned so that the owner's config cannot change the
-// answer. A conflict is no tree: the owner's hand resolution goes through --unmatched --note.
-// --write-tree leaves the merged blobs and trees as loose objects that nothing references, so
-// git gc removes them.
-pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Option<Oid> {
-    let bytes = git
+// A fast-forward leaves the commit on the first-parent line of the base; a commit that a merge
+// brought in as its second parent is not on it.
+pub(crate) fn on_first_parent_line(git: &Git, commit: &Oid, tip: &Oid) -> bool {
+    git.output(&[
+        OsStr::new("rev-list"),
+        OsStr::new("--first-parent"),
+        OsStr::new(tip.as_str()),
+    ])
+    .is_ok_and(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .any(|line| line == commit.as_str())
+    })
+}
+
+pub(crate) enum Merged {
+    Tree(Oid),
+    Conflict,
+    NoMergeBase,
+    LocalAttributes,
+}
+
+// Lines in .git/info/attributes are the one source of attributes that git cannot be told to
+// ignore, and a merge driver set there (merge=union) could turn a conflict into a clean merge.
+fn local_attributes(git: &Git) -> bool {
+    let Some(empty) = written(git, &["hash-object", "--stdin"], b"") else {
+        return true;
+    };
+    let Ok(path) = git.output(&[
+        OsStr::new("rev-parse"),
+        OsStr::new("--path-format=absolute"),
+        OsStr::new("--git-path"),
+        OsStr::new("info/attributes"),
+    ]) else {
+        return true;
+    };
+    let path = String::from_utf8_lossy(&path);
+    file_hash(git, Path::new(path.trim_end())).is_ok_and(|hash| hash != empty)
+}
+
+// Only committed attributes count: the first parent's tree stands in for the work tree
+// (--attr-source), and the user's attributes file is emptied, so that no merge driver the commit
+// does not carry can settle a conflict. The three merge settings are git's defaults, pinned so
+// that the owner's config cannot change the answer. A conflict is no tree: the owner's hand
+// resolution goes through --unmatched --note. --write-tree leaves the merged blobs and trees as
+// loose objects that nothing references, so git gc removes them.
+pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Merged {
+    if merge_base(git, onto, tip).is_none() {
+        return Merged::NoMergeBase;
+    }
+    if local_attributes(git) {
+        return Merged::LocalAttributes;
+    }
+    let attr_source = format!("--attr-source={onto}");
+    let merged = git
         .output(&[
+            OsStr::new(&attr_source),
+            OsStr::new("-c"),
+            OsStr::new("core.attributesFile=/dev/null"),
             OsStr::new("-c"),
             OsStr::new("merge.renames=true"),
             OsStr::new("-c"),
@@ -153,11 +205,14 @@ pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Option<Oid> {
             OsStr::new(onto.as_str()),
             OsStr::new(tip.as_str()),
         ])
-        .ok()?;
-    String::from_utf8_lossy(&bytes)
-        .lines()
-        .next()
-        .and_then(Oid::parse)
+        .ok()
+        .and_then(|bytes| {
+            String::from_utf8_lossy(&bytes)
+                .lines()
+                .next()
+                .and_then(Oid::parse)
+        });
+    merged.map_or(Merged::Conflict, Merged::Tree)
 }
 
 // How many commits the tip has that the base does not.
