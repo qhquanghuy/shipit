@@ -404,18 +404,17 @@ pub(crate) fn run(
     Ok(())
 }
 
-// The key of the receipt whose finding closes, after the refusals.
-fn close_checks(
+// The receipt's key and the finding, after the refusals every event on a finding shares.
+fn open_finding(
     git: &Git,
     common: &Path,
     (goal, slice, entries): (&GoalName, &SliceName, &[Logged]),
     kind: ReceiptKind,
     finding: &str,
-    answering: bool,
-) -> Result<String, Failure> {
+) -> Result<(Oid, Stored), Failure> {
     let (key, findings) = receipt_findings(git, common, (goal, slice), kind)?;
     let found = findings
-        .iter()
+        .into_iter()
         .find(|stored| stored.id == finding)
         .ok_or_else(|| Failure::no(format!("{} has no finding {finding}", kind.name())))?;
     if closed(entries, slice, kind.name(), key.as_str())
@@ -427,6 +426,19 @@ fn close_checks(
             kind.name()
         )));
     }
+    Ok((key, found))
+}
+
+// The key of the receipt whose finding closes, after the refusals.
+fn close_checks(
+    git: &Git,
+    common: &Path,
+    (goal, slice, entries): (&GoalName, &SliceName, &[Logged]),
+    kind: ReceiptKind,
+    finding: &str,
+    answering: bool,
+) -> Result<String, Failure> {
+    let (key, found) = open_finding(git, common, (goal, slice, entries), kind, finding)?;
     match (answering, found.is_question) {
         (true, false) => {
             // The owner's answer settles a trace the maker disputed.
@@ -457,20 +469,7 @@ fn verdict_checks(
     (goal, slice, entries): (&GoalName, &SliceName, &[Logged]),
     (kind, finding, by, verdict): (ReceiptKind, String, String, Verdict),
 ) -> Result<Entry, Failure> {
-    let (key, findings) = receipt_findings(git, common, (goal, slice), kind)?;
-    let found = findings
-        .iter()
-        .find(|stored| stored.id == finding)
-        .ok_or_else(|| Failure::no(format!("{} has no finding {finding}", kind.name())))?;
-    if closed(entries, slice, kind.name(), key.as_str())
-        .iter()
-        .any(|id| id == &finding)
-    {
-        return Err(Failure::no(format!(
-            "{} {finding} is already closed",
-            kind.name()
-        )));
-    }
+    let (key, found) = open_finding(git, common, (goal, slice, entries), kind, &finding)?;
     if found.class != Class::MustFix || found.proof != Some(Proof::Traced) {
         return Err(Failure::no(format!(
             "{} {finding} is not traced: only a traced must-fix finding is agreed or disputed",
