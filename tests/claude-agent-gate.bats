@@ -189,3 +189,30 @@ receipt() {
   [ "$(decision)" = deny ]
   [ "$(reason)" = 'ShipIt: "shipit-branch: main" must name a local slice branch, not a base branch or another revision.' ]
 }
+
+@test "agent gate: a role starts only on a model of its list or its risky choice" {
+  receipt
+  local prompt=$'shipit-branch: slice/v1/x\nReview it.'
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"fable","effort":"high"}')"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = 'ShipIt: start shipit:work-reviewer on a model of the setup'"'"'s informed_review list (agents.roles.informed_review.models: opus), or on the default (opus:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text "owner model: informed_review <model>:<effort>". For the blind review, write second_opinion as the role in the label.' ]
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"low"}')"
+  [ "$(decision)" != deny ]
+  # a type that is no role is never checked
+  run_hook claude-agent-gate "$(agent_input "$REPO" general-purpose "Look." '{"model":"fable"}')"
+  [ -z "$output" ]
+  # the risky choice of the base setup admits its model at any effort
+  git checkout -q main
+  write_setup "$(ranges_with 'gate.check=[]')"
+  git checkout -q slice/v1/x
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"fable","effort":"low"}')"
+  [ "$(decision)" != deny ]
+  # the base setup is the word, not the slice's: a slice cannot widen its own list
+  git checkout -q main
+  write_setup "$(fixture_with 'gate.check=[]')"
+  git checkout -q slice/v1/x
+  write_setup "$(ranges_with 'gate.check=[]' 'agents.roles.reader.models=["haiku", "fable"]')"
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:reader "Read it." '{"model":"fable"}')"
+  [ "$(decision)" = deny ]
+  [[ $(reason) == *'(agents.roles.reader.models: haiku)'* ]]
+}
