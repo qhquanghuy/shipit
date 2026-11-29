@@ -172,22 +172,3 @@ plain_commit() {
   git add "$1"
   git commit -q -m "plain $1"
 }
-
-# old_author <kind> <model> [fresh]: the receipt and its logbook line of the last receipt of that
-# kind, as the tool wrote them before the author of the work had to be the setup's maker: the
-# author is <model>:high, not the maker, and the rank is "fresh" when asked.
-old_author() {
-  local file rank
-  file=$(find "$(store)/receipts" -name "$1.json" | head -n 1)
-  rank=$(jq -r .rank "$file")
-  [[ ${3:-} == fresh ]] && rank=fresh
-  jq --arg m "$2" --arg r "$rank" \
-    '.author = {model: $m, effort: "high", tier: ({haiku: 1, sonnet: 2, opus: 3, fable: 4}[$m]), stand_in: false} | .author_is_maker = false | .rank = $r' \
-    "$file" >"$file.new"
-  mv "$file.new" "$file"
-  local book
-  book="$(store)/goals/demo/logbook.jsonl"
-  jq -c --arg k "$1" --arg m "$2" --arg r "$rank" \
-    'if .kind == $k then .author = ($m + ":high") | .rank = $r else . end' "$book" >"$book.new"
-  mv "$book.new" "$book"
-}
