@@ -252,14 +252,45 @@ impl Words {
     }
 }
 
-// A table header of a TOML file names a key of its schema (`agents.roles.plan_reviewer`), which
-// the file cannot write in a code span.
-fn is_toml_header(path: &str, line: &str) -> bool {
-    let line = line.trim();
-    let toml = std::path::Path::new(path)
+fn is_toml(path: &str) -> bool {
+    std::path::Path::new(path)
         .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"));
-    toml && line.starts_with('[') && line.ends_with(']')
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"))
+}
+
+// A table header of a TOML file names a key of its schema (`agents.roles.plan_reviewer`), which
+// the file cannot write in a code span; so it is exempt from the bare-plan rule only. Only a whole
+// line of bare keys is a header, so prose in brackets is still read.
+fn is_toml_header(line: &str) -> bool {
+    header_key(line.trim()).is_some_and(|key| {
+        key.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
+    })
+}
+
+fn header_key(line: &str) -> Option<&str> {
+    let inner = line.strip_prefix('[')?.strip_suffix(']')?;
+    Some(
+        inner
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap_or(inner),
+    )
+}
+
+// The multi-line string a TOML line leaves open, if any: an odd count of a delimiter toggles it.
+fn open_string_after(line: &str, open: Option<&'static str>) -> Option<&'static str> {
+    let toggles = |delimiter: &str| line.matches(delimiter).count() % 2 == 1;
+    match open {
+        Some(delimiter) => (!toggles(delimiter)).then_some(delimiter),
+        None => ["\"\"\"", "'''"]
+            .into_iter()
+            .find(|delimiter| toggles(delimiter)),
+    }
 }
 
 // What a file may say: the model pack says models, and a harness file says harness names.
@@ -408,8 +439,14 @@ pub(crate) fn lint(
                 continue;
             }
         };
+        let toml = is_toml(path);
+        let mut open_string = None;
         for (index, line) in read.iter().enumerate() {
-            if !matches!(line.kind, Kind::Prose) || is_toml_header(path, line.text) {
+            let header = toml && open_string.is_none() && is_toml_header(line.text);
+            if toml {
+                open_string = open_string_after(line.text, open_string);
+            }
+            if !matches!(line.kind, Kind::Prose) {
                 continue;
             }
             let next = read
@@ -417,6 +454,9 @@ pub(crate) fn lint(
                 .filter(|next| matches!(next.kind, Kind::Prose))
                 .map(|next| next.text);
             for (column, rule, matched) in line_hits(line.text, next, &words, &report) {
+                if header && matches!(rule, Rule::BarePlan) {
+                    continue;
+                }
                 all.push((path.clone(), index + 1, column, rule, matched));
             }
         }
@@ -698,6 +738,25 @@ mod tests {
     fn a_toml_table_header_is_a_key_and_not_prose() {
         let header = "[agents.roles.plan_reviewer]\n";
         assert_eq!(found("a.toml", header), []);
+        assert_eq!(found("a.toml", "[[plan.steps]]\n"), []);
+        let plan = |line: usize| (line, Rule::BarePlan, "plan".to_owned());
+        assert_eq!(found("a.toml", "[the plan is a pipeline]\n").len(), 2);
+        assert_eq!(
+            found("a.toml", "[agents] # the plan [see the workflow]\n").len(),
+            2
+        );
+        assert_eq!(found("a.toml", "[\"a plan\", \"a task\"]\n").len(), 2);
+        assert_eq!(
+            found(
+                "a.toml",
+                "text = \"\"\"\n[see the plan]\n[see.plan]\n\"\"\"\n[plan]\n"
+            ),
+            [plan(2), plan(3)]
+        );
+        assert_eq!(
+            found("a.toml", "[plan.opus]\n"),
+            [(1, Rule::ModelName, "opus".to_owned())]
+        );
         assert_eq!(
             found("a.toml", "# the plan\n"),
             [(1, Rule::BarePlan, "plan".to_owned())]
