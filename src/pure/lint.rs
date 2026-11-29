@@ -283,14 +283,36 @@ fn header_key(line: &str) -> Option<&str> {
 }
 
 // The multi-line string a TOML line leaves open, if any: an odd count of a delimiter toggles it.
+// A basic string escapes with a backslash, so each escaped pair is dropped before counting `"""`.
 fn open_string_after(line: &str, open: Option<&'static str>) -> Option<&'static str> {
-    let toggles = |delimiter: &str| line.matches(delimiter).count() % 2 == 1;
+    let unescaped = without_escapes(line);
+    let toggles = |delimiter: &str| {
+        let text = if delimiter == "'''" {
+            line
+        } else {
+            unescaped.as_str()
+        };
+        text.matches(delimiter).count() % 2 == 1
+    };
     match open {
         Some(delimiter) => (!toggles(delimiter)).then_some(delimiter),
         None => ["\"\"\"", "'''"]
             .into_iter()
             .find(|delimiter| toggles(delimiter)),
     }
+}
+
+fn without_escapes(line: &str) -> String {
+    let mut kept = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else {
+            kept.push(c);
+        }
+    }
+    kept
 }
 
 // What a file may say: the model pack says models, and a harness file says harness names.
@@ -752,6 +774,13 @@ mod tests {
                 "text = \"\"\"\n[see the plan]\n[see.plan]\n\"\"\"\n[plan]\n"
             ),
             [plan(2), plan(3)]
+        );
+        assert_eq!(
+            found(
+                "a.toml",
+                "text = \"\"\"\na \\\"\"\" quote\n[plan]\n\"\"\"\n[plan]\n"
+            ),
+            [plan(3)]
         );
         assert_eq!(
             found("a.toml", "[plan.opus]\n"),

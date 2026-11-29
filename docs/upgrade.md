@@ -6,7 +6,7 @@
 
 ### Before you start
 
-The rank rule changes with the binary, not with the file. Once you rebuild, every setup ranks by model only. A stored receipt that passed by effort (the same model at a higher effort) or that named an `@<tier>` stand-in no longer counts. It cannot simply be recorded again: `shipit receipt` refuses a second receipt for the same version (`a <kind> receipt for this version already exists (<time>)`). To replace it, make a new version of the work or the plan and review that on a higher model. Easier: finish the open slices first, and rebuild when no open slice holds such a receipt.
+The rank rule changes with the binary, not with the file. Once you rebuild, every setup ranks by model only. A stored receipt that passed by effort (the same model at a higher effort) or that named an `@<tier>` stand-in no longer counts. It cannot simply be recorded again: `shipit receipt` refuses a second receipt for the same version (`a <kind> receipt for this version already exists (<time>)`). To replace it, make a new version of the work or the build plan and review that on a higher model. Easier: finish the open slices first, and rebuild when no open slice holds such a receipt.
 
 ### Steps
 
@@ -14,6 +14,7 @@ The rank rule changes with the binary, not with the file. Once you rebuild, ever
 2. Run `shipit setup >/dev/null`. It is a hidden command (`shipit help setup` describes it). For a 0.1.0 setup it prints, on stderr, this line and then the replacement lines built from your values: `shipit: <label> has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):`
 3. In `.config/shipit.toml`, delete every table whose name starts with `[agents` (also each `[[agents.tiers]]` entry) and paste the printed lines in their place.
 4. Read the derived roles and set the models and defaults you want, for example the ones of the starting setup. Add a `risky` choice to a reviewer role, and `agents.other_vendors`, if you use them.
+   If you copy the starting setup's lists, a work review must outrank `opus`, the highest model of the maker list, so it runs on the `risky` choice (`fable:high`), and the plan reviewer is `fable` alone for the same reason; this holds until a receipt records the model the gate admitted.
 5. Optional: set the `[review]` keys (`docs/setup.md`).
 6. Run `shipit setup` again: it prints the setup and no notice, and exits 0. Commit the file alone on its own branch. `shipit check` marks it a setup change, and the owner approves it by merging.
 
