@@ -1,0 +1,44 @@
+# Dollars per million tokens of each model, and per thousand web searches, as of 2026-11-03.
+# A model that is not here is recorded with its tokens and no dollars; add a model when it appears.
+# The five keys are the input, the output, the 5-minute and the 1-hour cache writes, and the cache
+# reads. A model priced by prompt size has `above_tokens` and an `above` table with the same keys:
+# a message whose prompt is longer than that is priced from it.
+
+[server_tools]
+web_search = 10
+
+[models."claude-fable-5-2"]
+input = 8
+output = 40
+cache_write_5m = 10
+cache_write_1h = 16
+cache_read = 0.2
+
+[models."claude-opus-5-5"]
+input = 4
+output = 20
+cache_write_5m = 5
+cache_write_1h = 8
+cache_read = 0.2
+
+[models."claude-sonnet-5-5"]
+input = 2
+output = 10
+cache_write_5m = 2.5
+cache_write_1h = 4
+cache_read = 0.1
+
+[models."claude-haiku-5-5"]
+input = 0.1
+output = 0.5
+cache_write_5m = 0.125
+cache_write_1h = 0.2
+cache_read = 0.01
+above_tokens = 100000
+
+[models."claude-haiku-5-5".above]
+input = 0.5
+output = 2.5
+cache_write_5m = 0.625
+cache_write_1h = 1
+cache_read = 0.05

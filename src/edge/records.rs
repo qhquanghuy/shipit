@@ -449,6 +449,31 @@ pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>,
         .map_err(|why| Failure::usage(format!("logbook {shown} {why}; fix that line by hand")))
 }
 
+pub(crate) fn runs_path(store: &Path, goal: &GoalName) -> PathBuf {
+    goal_dir(store, goal).join("runs.jsonl")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RunNotRecorded {
+    // The goal was completed: its folder is gone and its metrics are kept.
+    Completed,
+    NotInStore,
+    Write(String),
+}
+
+// A run is told to a goal that is in the store, and no folder is made for one that is not.
+pub(crate) fn append_run(store: &Path, goal: &GoalName, line: &str) -> Result<(), RunNotRecorded> {
+    if !fs::metadata(goal_dir(store, goal)).is_ok_and(|found| found.is_dir()) {
+        return Err(if exists(&metrics_path(store, goal)) {
+            RunNotRecorded::Completed
+        } else {
+            RunNotRecorded::NotInStore
+        });
+    }
+    append_line(&runs_path(store, goal), line)
+        .map_err(|failure| RunNotRecorded::Write(failure.message))
+}
+
 // One write of the whole line, so that lines of parallel writers never interleave.
 pub(crate) fn append_line(path: &Path, text: &str) -> Result<(), Failure> {
     let cannot = || Failure::usage(format!("cannot append to {}", path.display()));

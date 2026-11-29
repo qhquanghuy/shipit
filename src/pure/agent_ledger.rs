@@ -297,16 +297,9 @@ pub(crate) fn admitted(log: &str) -> Vec<Admitted> {
         .collect()
 }
 
-// The model and effort an agent was admitted with: its run line names its session and call, and
-// the admitted line of that call holds them.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ranks-recorded reads it next, to rank by the admitted model"
-    )
-)]
-pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<String>)> {
+// The admitted line of an agent's call: its run line names its session and call, and the admitted
+// line of that call holds the model, the role and the goal.
+pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
     let records = records(log);
     let (session, call) = records.iter().find_map(|record| match record {
         MakerRecord::Run {
@@ -323,7 +316,7 @@ pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<S
     })?;
     records.iter().find_map(|record| match record {
         MakerRecord::Admitted(line) if line.session == *session && line.call == *call => {
-            Some((line.model.clone(), line.effort.clone()))
+            Some(line.clone())
         }
         MakerRecord::Admitted(_)
         | MakerRecord::Run { .. }
@@ -332,6 +325,18 @@ pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<S
         | MakerRecord::Maker { .. }
         | MakerRecord::Failed { .. } => None,
     })
+}
+
+// The model and effort an agent was admitted with.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "ranks-recorded reads it next, to rank by the admitted model"
+    )
+)]
+pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<String>)> {
+    admitted_of(log, agent).map(|line| (line.model, line.effort))
 }
 
 pub(crate) fn record_line(record: &MakerRecord) -> String {
@@ -1046,13 +1051,17 @@ mod tests {
             records.rotate_left(turn);
             let log = log_of(&records);
             for (agent, at) in runs.iter().enumerate() {
-                let wanted = lines
-                    .get(*at)
-                    .filter(|_| !other_session)
-                    .map(|line| (line.model.clone(), line.effort.clone()));
-                prop_assert_eq!(admitted_model(&log, &format!("ag{agent}")), wanted);
+                let line = lines.get(*at).filter(|_| !other_session);
+                let agent = format!("ag{agent}");
+                let found = admitted_of(&log, &agent);
+                prop_assert_eq!(found.as_ref(), line);
+                prop_assert_eq!(
+                    admitted_model(&log, &agent),
+                    line.map(|line| (line.model.clone(), line.effort.clone()))
+                );
             }
             prop_assert_eq!(admitted_model(&log, "nobody"), None);
+            prop_assert_eq!(admitted_of(&log, "nobody"), None);
         }
 
         #[test]

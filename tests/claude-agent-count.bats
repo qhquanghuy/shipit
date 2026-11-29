@@ -3,6 +3,7 @@
 bats_require_minimum_version 1.5.0
 load helpers
 load claude-helpers
+load slice-helpers
 
 # A repo on main whose setup has no checks and the default cap of 4 agents, and a plugin data
 # folder for the ledger.
@@ -284,4 +285,125 @@ log_events() {
   done_call shipit:maker t4 '{"status":"async_launched","agentId":"a4"}' '{"isolation":"worktree"}'
   [ "$(log_events | tail -n 2)" = $'launched t4\nrun t4' ]
   [ "$(wc -l <"$log")" -eq 3 ]
+}
+
+# The transcripts of the run records: $T is the project's transcript folder.
+
+# assistant <file> <id> <time> <input> <output> <writes> <reads> [branch]: one line of a message
+# of claude-sonnet-5-5 whose cache writes are all 5-minute writes.
+assistant() {
+  jq -cn --arg id "$2" --arg time "$3" --argjson i "$4" --argjson o "$5" --argjson w "$6" \
+    --argjson r "$7" --arg branch "${8:-main}" \
+    '{type: "assistant", timestamp: $time, gitBranch: $branch,
+      message: {id: $id, model: "claude-sonnet-5-5", usage: {input_tokens: $i, output_tokens: $o,
+        cache_creation_input_tokens: $w, cache_read_input_tokens: $r,
+        cache_creation: {ephemeral_5m_input_tokens: $w, ephemeral_1h_input_tokens: 0}}}}' >>"$1"
+}
+
+# user_line <file> <time>: a line of another type.
+user_line() {
+  jq -cn --arg time "$2" '{type: "user", timestamp: $time}' >>"$1"
+}
+
+# record_file: the agent record of the repository.
+record_file() {
+  printf '%s/shipit-makers.jsonl\n' "$(git rev-parse --path-format=absolute --git-common-dir)"
+}
+
+# admit <session> <call> <role> <goal> <slice> [agent]: the admitted line of a call in the agent
+# record, and the run line of its agent.
+admit() {
+  jq -cn --arg s "$1" --arg c "$2" --arg role "$3" --arg goal "$4" --arg slice "$5" \
+    '{event: "admitted", session: $s, call: $c, role: $role, model: "sonnet", effort: "medium",
+      label: "\($goal)·\($slice)·\($role)·sonnet:medium", goal: $goal, slice: $slice,
+      owner_model: false, time: "2026-11-29T09:00:00Z"}' >>"$(record_file)"
+  if [[ -n ${6:-} ]]; then
+    jq -cn --arg s "$1" --arg c "$2" --arg a "$6" '{event: "run", session: $s, call: $c, agent: $a}' >>"$(record_file)"
+  fi
+}
+
+# with_transcript <json fields>: the fields and the transcript_path of their session.
+with_transcript() {
+  jq -cn --argjson fields "$1" --arg folder "$T" \
+    '$fields + {transcript_path: "\($folder)/\($fields.session_id).jsonl"}'
+}
+
+# runs_file [goal]: the run lines of a goal.
+runs_file() {
+  printf '%s/goals/%s/runs.jsonl\n' "$(store)" "${1:-demo}"
+}
+
+# agent_return <type> <call> <agent>: the PostToolUse of a role's call that launched an agent.
+agent_return() {
+  run_hook claude-agent-count "$(agent_input "$REPO" "$1" work |
+    jq -c --arg id "$2" --arg agent "$3" --arg path "$T/s1.jsonl" \
+      '.hook_event_name = "PostToolUse" | .tool_use_id = $id
+       | .tool_response = {status: "async_launched", agentId: $agent} | .transcript_path = $path')" "$REPO"
+}
+
+@test "agent count: a role agent's run is recorded from its transcript in runs.jsonl" {
+  add_goal demo
+  local T="$BATS_TEST_TMPDIR/t" runs agent before
+  runs=$(runs_file)
+  agent="$T/s1/subagents"
+  mkdir -p "$agent"
+  admit s1 c1 maker demo alpha a1
+  assistant "$agent/agent-a1.jsonl" m1 2026-11-29T10:00:00.000Z 1000 2000 10000 0
+  assistant "$agent/agent-a1.jsonl" m1 2026-11-29T10:00:00.400Z 1000 2000 10000 0
+  user_line "$agent/agent-a1.jsonl" 2026-11-29T10:00:30.500Z
+  assistant "$agent/agent-a1.jsonl" m2 2026-11-29T10:01:00.000Z 10 1000 0 20000
+  # 1. the stop of a background agent
+  event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a1"}')"
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  tail -n 1 "$runs" | jq -e '.session == "s1" and .agent == "a1" and .role == "maker"
+    and .label == "demo·alpha·maker·sonnet:medium" and .slice == "alpha"
+    and .models == {"claude-sonnet-5-5": {input: 1010, output: 3000, cache_write_5m: 10000,
+      cache_write_1h: 0, cache_read: 20000, searches: 0, dollars: 0.05902}}
+    and .tokens == 34010 and .turns == 2 and .minutes == 1 and .dollars == 0.05902
+    and .unpriced == [] and .unread == 0 and .take == null and .shares == {}
+    and (keys_unsorted | join(",")) == "kind,version,session,agent,role,label,goal,slice,models,tokens,turns,minutes,dollars,unpriced,unread,take,shares,time,tool"'
+  # 2. a role call's return writes its run line, then the run
+  admit s1 c2 informed_review demo beta
+  assistant "$agent/agent-a2.jsonl" m3 2026-11-29T10:05:00.000Z 100 10 0 0
+  agent_return shipit:work-reviewer c2 a2
+  [ -z "$output" ]
+  [ "$(tail -n 1 "$(record_file)" | jq -r '[.event, .call, .agent] | join(" ")')" = "run c2 a2" ]
+  tail -n 1 "$runs" | jq -e '.agent == "a2" and .slice == "beta" and .tokens == 110 and .turns == 1'
+  # 3. a roadmap-level agent has no slice: its line carries the whole run as its take
+  admit s1 c4 planner demo roadmap a4
+  assistant "$agent/agent-a4.jsonl" m4 2026-11-29T10:15:00.000Z 100 0 0 0
+  event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a4"}')"
+  tail -n 1 "$runs" | jq -e '.agent == "a4" and .slice == null and .take.tokens == 100 and .take.turns == 1'
+  # 4. a transcript with lines and no turn
+  admit s1 c5 maker demo alpha a5
+  user_line "$agent/agent-a5.jsonl" 2026-11-29T10:20:00.000Z
+  event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a5"}')"
+  tail -n 1 "$runs" | jq -e '.agent == "a5" and .turns == 0 and .tokens == 0 and .dollars == null'
+  # a background agent's launch with no turn yet writes nothing
+  admit s1 c8 maker demo alpha a8
+  user_line "$agent/agent-a8.jsonl" 2026-11-29T10:21:00.000Z
+  before=$(wc -l <"$runs")
+  agent_return shipit:maker c8 a8
+  [ "$(wc -l <"$runs")" -eq "$before" ]
+  # 5. no transcript
+  admit s1 c6 maker demo alpha a6
+  event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a6"}')"
+  [ "$stderr" = "shipit: agent count: no transcript at $agent/agent-a6.jsonl; the run of agent a6 is not recorded" ]
+  # 6. a goal that is not in the store
+  admit s1 c3 maker nogoal alpha a3
+  assistant "$agent/agent-a3.jsonl" m5 2026-11-29T10:25:00.000Z 1 1 0 0
+  event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a3"}')"
+  [ "$stderr" = "shipit: agent count: goal nogoal is not in the store; the run of agent a3 is not recorded" ]
+  [ ! -e "$(store)/goals/nogoal" ]
+  mkdir -p "$(store)/metrics"
+  : >"$(store)/metrics/nogoal.toml"
+  event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a3"}')"
+  [ -z "$stderr" ]
+  [ ! -e "$(store)/goals/nogoal" ]
+  # 7. an agent no role admitted
+  before=$(wc -l <"$runs")
+  event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a7"}')"
+  [ -z "$stderr" ]
+  [ "$(wc -l <"$runs")" -eq "$before" ]
 }

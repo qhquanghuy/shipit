@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Write;
 
@@ -6,14 +7,20 @@ use serde_json::Value;
 use crate::edge::agent_store::{Ledger, remove_stale};
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
-use crate::edge::hook_process::{input_folder, read_hook_input, settle_project};
-use crate::edge::records::append_line;
+use crate::edge::hook_process::{input_folder, read_hook_input, record_text, settle_project};
+use crate::edge::records::{RunNotRecorded, append_line, append_run, store_dir};
 use crate::pure::agent_ledger::{
-    Change, Entry, MAKERS_LOG, MakerRecord, agent_of_worktree, on_failure, on_start, on_stop,
-    reconcile, record_line, resumed_away, seconds, subagent_context,
+    Change, Entry, MAKERS_LOG, MakerRecord, admitted_of, agent_of_worktree, on_failure, on_start,
+    on_stop, reconcile, record_line, resumed_away, seconds, subagent_context,
 };
 use crate::pure::claude_hook::{HookInput, MAKER, agent_call, gate_role, parse_input, safe_field};
 use crate::pure::failure::Failure;
+use crate::pure::goal::GoalName;
+use crate::pure::review::tool;
+use crate::pure::roadmap::SliceName;
+use crate::pure::run_record::{
+    Scope, Who, agent_transcript, embedded_prices, run_line, run_text, usage, whole,
+};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -89,6 +96,17 @@ fn resume_warning(agent: &str) -> String {
     )
 }
 
+// A role's launch is told on its return: the run line pairs the agent with its call.
+fn role_call(input: &HookInput) -> bool {
+    input
+        .tool_input
+        .as_ref()
+        .filter(|_| agent_call(input))
+        .and_then(|tool_input| tool_input.get("subagent_type"))
+        .and_then(Value::as_str)
+        .is_some_and(|kind| gate_role(kind, None).is_some())
+}
+
 // The lines the commit hook reads, and the run line of every role, written whether or not the
 // session has a ledger. A start of a launched maker that is not in its own worktree is a resume:
 // it works outside the check's sight, and the warning is the text returned. Only a maker in its
@@ -101,14 +119,8 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
         (text("subagent_type") == Some(MAKER) && text("isolation") == Some("worktree"))
             .then_some(())
     };
-    // A role's launch is told on its return: the run line pairs the agent with its call.
-    let role_call = || {
-        let tool_input = input.tool_input.as_ref().filter(|_| agent_call(input))?;
-        let kind = tool_input.get("subagent_type").and_then(Value::as_str)?;
-        gate_role(kind, None).map(|_role| ())
-    };
     let wanted = match input.event.as_str() {
-        "PostToolUse" => role_call().is_some(),
+        "PostToolUse" => role_call(input),
         "PostToolUseFailure" => isolated_call().is_some(),
         "SubagentStart" => input.agent_type.as_deref() == Some(MAKER),
         _ => false,
@@ -141,7 +153,7 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
                     agent: agent.to_owned(),
                 })?;
             }
-            if role_call().is_some() {
+            if role_call(input) {
                 append(&MakerRecord::Run {
                     session: session.to_owned(),
                     call: call.to_owned(),
@@ -175,6 +187,77 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
     }
 }
 
+// The run line of a role agent, read from its transcript: tokens, turns, minutes and dollars. A
+// background agent is told at its stop. A foreground one stops before its call returns, when no
+// run line pairs it with its call yet, so its call's return tells it; the return of a background
+// agent's call comes at its launch, when there is nothing to read yet.
+fn record_run(input: &HookInput) -> Result<(), String> {
+    let launch = match input.event.as_str() {
+        "SubagentStop" => false,
+        "PostToolUse" if role_call(input) => true,
+        _ => return Ok(()),
+    };
+    let Some(git) = input_folder(input) else {
+        return Ok(());
+    };
+    let agent = if launch {
+        let Some(agent) = input.launched_agent.as_deref() else {
+            return Ok(());
+        };
+        safe_field(Some(agent), "agentId")?
+    } else {
+        safe_field(input.agent_id.as_deref(), "agent_id")?
+    };
+    let session = safe_field(input.session_id.as_deref(), "session_id")?;
+    let Some(admitted) = admitted_of(&record_text(&git)?, agent) else {
+        return Ok(());
+    };
+    let Some(goal) = admitted.goal.as_deref().and_then(GoalName::parse) else {
+        return Ok(());
+    };
+    let lost = |why: String| if launch { Ok(()) } else { Err(why) };
+    let Some(path) = agent_transcript(
+        input.agent_transcript_path.as_deref(),
+        input.transcript_path.as_deref(),
+        session,
+        agent,
+    ) else {
+        return lost(format!(
+            "the hook input names no transcript; the run of agent {agent} is not recorded"
+        ));
+    };
+    let Ok(text) = read_text(&path) else {
+        return lost(format!(
+            "no transcript at {}; the run of agent {agent} is not recorded",
+            path.display()
+        ));
+    };
+    let used = usage(session, Scope::Agent, text.lines(), &embedded_prices()?);
+    if used.turns.is_empty() && (launch || used.lines == 0) {
+        return Ok(());
+    }
+    let slice = admitted.slice.as_deref().and_then(SliceName::parse);
+    // A role agent with no slice of its own has no part to share yet.
+    let take = slice.is_none().then(|| whole(&used));
+    let who = Who {
+        session: session.to_owned(),
+        agent: Some(agent.to_owned()),
+        role: admitted.role,
+        label: Some(admitted.label),
+        goal: goal.clone(),
+        slice,
+    };
+    let line = run_line(&used, who, take, BTreeMap::new(), &now_utc(), &tool());
+    let common = git.common_dir().map_err(|failure| failure.message)?;
+    match append_run(&store_dir(&common), &goal, &run_text(&line)?) {
+        Ok(()) | Err(RunNotRecorded::Completed) => Ok(()),
+        Err(RunNotRecorded::NotInStore) => Err(format!(
+            "goal {goal} is not in the store; the run of agent {agent} is not recorded"
+        )),
+        Err(RunNotRecorded::Write(why)) => Err(why),
+    }
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -192,7 +275,17 @@ pub(crate) fn run(
                     writeln!(out, "{}", subagent_context(&text)).ok();
                 }
             });
-            bookkeep(&input).and(settled).and(recorded)
+            let ran = record_run(&input);
+            let mut told: Vec<String> = [bookkeep(&input), settled, recorded, ran]
+                .into_iter()
+                .filter_map(Result::err)
+                .collect();
+            told.dedup();
+            if told.is_empty() {
+                Ok(())
+            } else {
+                Err(told.join("; "))
+            }
         });
     if let Err(why) = done {
         writeln!(err, "shipit: agent count: {why}").ok();

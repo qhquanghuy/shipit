@@ -26,6 +26,8 @@ pub(crate) struct HookInput {
     pub(crate) launched_agent: Option<String>,
     pub(crate) source: Option<String>,
     pub(crate) background_subagents: Option<usize>,
+    pub(crate) transcript_path: Option<PathBuf>,
+    pub(crate) agent_transcript_path: Option<PathBuf>,
 }
 
 // Only the folder is required: every other field is read by the event that needs it, so a
@@ -63,6 +65,8 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
                     .filter(|task| task.get("type").and_then(Value::as_str) == Some("subagent"))
                     .count()
             }),
+        transcript_path: text("transcript_path").map(PathBuf::from),
+        agent_transcript_path: text("agent_transcript_path").map(PathBuf::from),
     })
 }
 
@@ -455,6 +459,8 @@ mod tests {
             launched_agent: None,
             source: None,
             background_subagents: None,
+            transcript_path: None,
+            agent_transcript_path: None,
         }
     }
 
