@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
-use crate::pure::agent_ledger::{MAKERS_LOG, recorded_agents, session_goals};
+use crate::pure::agent_ledger::{MAKERS_LOG, goal_sessions, recorded_agents, session_goals};
 use crate::pure::block::toml_block;
 use crate::pure::complete::Findings;
 use crate::pure::failure::Failure;
@@ -624,10 +624,10 @@ pub(crate) fn goal_runs(common: &Path, store: &Path, goal: &GoalName) -> Vec<Run
     let mut runs = read_runs(&read_text(&runs_path(store, goal)).unwrap_or_default());
     let sessions = read_sessions(&read_text(&sessions_path(store)).unwrap_or_default());
     let record = read_text(&common.join(MAKERS_LOG)).unwrap_or_default();
-    let named = goal.to_string();
+    let naming = goal_sessions(&record, &goal.to_string());
     let chosen = to_fold(
         &sessions,
-        |session| session_goals(&record, session).contains(&named),
+        |session| naming.contains(session),
         &runs,
         changed_at,
         goal,

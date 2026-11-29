@@ -349,6 +349,15 @@ pub(crate) fn session_goals(log: &str, session: &str) -> BTreeSet<String> {
         .collect()
 }
 
+// The sessions with an admitted line of the goal, read in one pass over the record.
+pub(crate) fn goal_sessions(log: &str, goal: &str) -> BTreeSet<String> {
+    admitted(log)
+        .into_iter()
+        .filter(|line| line.goal.as_deref() == Some(goal))
+        .map(|line| line.session)
+        .collect()
+}
+
 // The agents whose run a goal's records hold on their own: the run line of a call whose admitted
 // line has a goal. An agent id is unique, and an agent that outlives its session has its run line
 // under the old one, so the lines of every session are read.
@@ -1424,6 +1433,12 @@ mod tests {
                     goal_agents(&log, goal),
                     by_goal.get(goal).cloned().unwrap_or_default()
                 );
+                let naming: BTreeSet<String> = wanted_goals
+                    .iter()
+                    .filter(|(_session, named)| named.contains(goal))
+                    .map(|(session, _named)| session.clone())
+                    .collect();
+                prop_assert_eq!(goal_sessions(&log, goal), naming);
             }
         }
     }

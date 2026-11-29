@@ -359,10 +359,13 @@ pub(crate) fn run(
                     writeln!(out, "{}", subagent_context(&text)).ok();
                 }
             });
+            // The ledger before the transcript reads: they can take long, and a hook killed by
+            // its timeout must not lose an agent's stop that the cap reads.
+            let booked = bookkeep(&input);
             let ran = record_run(&input);
             let noted = note_session(&input);
             let ended = record_session(&input);
-            let mut told: Vec<String> = [bookkeep(&input), settled, recorded, ran, noted, ended]
+            let mut told: Vec<String> = [booked, settled, recorded, ran, noted, ended]
                 .into_iter()
                 .filter_map(Result::err)
                 .collect();
