@@ -48,8 +48,9 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   - An isolated start whose line names a base branch or another revision, not a local slice branch: `ShipIt: "shipit-branch: <branch>" must name a local slice branch, not a base branch or another revision.`
   - A start at another rank than the setup's maker or its stand-in, with the model and the effort the setup's maker has (`sonnet` and `high` here): `ShipIt: start shipit:maker with model "sonnet" and effort "high", the setup's maker (agents.roles.maker), or its stand-in: the receipts name that rank as the author.`
 
-  A review of the work names the setup's maker as `--author`, else `shipit receipt` refuses it:
-  `shipit: --author <author> is not the setup's maker (<rank>): the work is the maker's, so its review names the setup's maker`
+  A review of the work may name another `--author` than the setup's maker; `shipit receipt` records it, says so in the
+  receipt (`author_is_maker: false`, shown in `shipit status` as a claim) and prints this notice, where the role is the maker:
+  `shipit: --author <author> is not the setup's <role> (tier <tier>, effort <effort>)`
 
 ## Merging, pushing and tags
 

@@ -19,19 +19,19 @@ use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::logbook::{Entry, line};
 use crate::pure::messages::{NOT_A_RESULT, say};
-use crate::pure::rank::{Basis, Worker, rank_verdict, role_notice, role_text};
+use crate::pure::rank::{Basis, Worker, rank_verdict, role_notice};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{Receipt, ReceiptKind, Subject, receipt_time, tool};
 use crate::pure::roadmap::{Element, Roadmap, SliceName};
-use crate::pure::setup::{HEAD, Role};
+use crate::pure::setup::HEAD;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> --author <w> --by <w> --result <r> [--finding <t>]… [--fresh] [--commit <c>] [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, after checking that the reviewer ranks above the author under the base branch's setup. For the work the author must be the setup's maker.";
+pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, after checking that the reviewer ranks above the author under the base branch's setup.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written",
-    "refused: rank rule, a receipt for this version exists, no check receipt for this content, no changes against the base, or the author is not the setup's maker",
+    "refused: rank rule, a receipt for this version exists, no check receipt for this content, or no changes against the base",
     "usage, setup, goal, roadmap or finding error",
     "",
 ];
@@ -267,26 +267,11 @@ fn log_receipt(
     append_line(&logbook_path(store, goal), &text)
 }
 
-// A plan's author may be anyone, with a notice; the author of the work is the setup's maker.
-fn check_author(
-    request: &Request,
-    (role_of, notice): (&Role, Option<&String>),
-    err: &mut dyn Write,
-) -> Result<(), Failure> {
-    if request.kind == ReceiptKind::PlanReview {
-        if let Some(notice) = notice {
-            writeln!(err, "shipit: {notice}").ok();
-        }
-        return Ok(());
+// An author who is not the setup's role is recorded, with a notice; the rank rule alone refuses.
+fn print_notice(notice: Option<&str>, err: &mut dyn Write) {
+    if let Some(notice) = notice {
+        writeln!(err, "shipit: {notice}").ok();
     }
-    if notice.is_some() {
-        return Err(Failure::no(format!(
-            "--author {} is not the setup's maker ({}): the work is the maker's, so its review names the setup's maker",
-            request.author,
-            role_text(role_of)
-        )));
-    }
-    Ok(())
 }
 
 pub(crate) fn run(
@@ -327,7 +312,7 @@ pub(crate) fn run(
         (role, role_of),
     )?;
     let notice = role_notice(role, role_of, &request.author, &author_rank);
-    check_author(&request, (role_of, notice.as_ref()), err)?;
+    print_notice(notice.as_deref(), err);
     let is_role = Some(notice.is_none());
     let is_planner = is_role.filter(|_| request.kind == ReceiptKind::PlanReview);
     let is_maker = is_role.filter(|_| request.kind != ReceiptKind::PlanReview);
