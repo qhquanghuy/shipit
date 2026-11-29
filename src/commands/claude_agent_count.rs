@@ -12,7 +12,7 @@ use crate::pure::agent_ledger::{
     Change, Entry, MAKERS_LOG, MakerRecord, agent_of_worktree, on_failure, on_start, on_stop,
     reconcile, record_line, resumed_away, seconds, subagent_context,
 };
-use crate::pure::claude_hook::{HookInput, MAKER, agent_call, parse_input, safe_field};
+use crate::pure::claude_hook::{HookInput, MAKER, agent_call, gate_role, parse_input, safe_field};
 use crate::pure::failure::Failure;
 
 pub(crate) const HIDDEN: bool = true;
@@ -89,10 +89,11 @@ fn resume_warning(agent: &str) -> String {
     )
 }
 
-// The lines the commit hook reads, written whether or not the session has a ledger. A start of a
-// launched maker that is not in its own worktree is a resume: it works outside the check's sight,
-// and the warning is the text returned. Only a maker in its own worktree is recorded as one: a
-// maker started in any other folder never had a worktree to check.
+// The lines the commit hook reads, and the run line of every role, written whether or not the
+// session has a ledger. A start of a launched maker that is not in its own worktree is a resume:
+// it works outside the check's sight, and the warning is the text returned. Only a maker in its
+// own worktree is recorded as one: a maker started in any other folder never had a worktree to
+// check.
 fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
     let isolated_call = || {
         let tool_input = input.tool_input.as_ref().filter(|_| agent_call(input))?;
@@ -100,8 +101,15 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
         (text("subagent_type") == Some(MAKER) && text("isolation") == Some("worktree"))
             .then_some(())
     };
+    // A role's launch is told on its return: the run line pairs the agent with its call.
+    let role_call = || {
+        let tool_input = input.tool_input.as_ref().filter(|_| agent_call(input))?;
+        let kind = tool_input.get("subagent_type").and_then(Value::as_str)?;
+        gate_role(kind, None).map(|_role| ())
+    };
     let wanted = match input.event.as_str() {
-        "PostToolUse" | "PostToolUseFailure" => isolated_call().is_some(),
+        "PostToolUse" => isolated_call().is_some() || role_call().is_some(),
+        "PostToolUseFailure" => isolated_call().is_some(),
         "SubagentStart" => input.agent_type.as_deref() == Some(MAKER),
         _ => false,
     };
@@ -124,11 +132,22 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
             let Some(agent) = input.launched_agent.as_deref() else {
                 return Ok(None);
             };
-            append(&MakerRecord::Launched {
-                session: session.to_owned(),
-                call: safe_field(input.tool_use_id.as_deref(), "tool_use_id")?.to_owned(),
-                agent: safe_field(Some(agent), "agentId")?.to_owned(),
-            })?;
+            let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id")?;
+            let agent = safe_field(Some(agent), "agentId")?;
+            if isolated_call().is_some() {
+                append(&MakerRecord::Launched {
+                    session: session.to_owned(),
+                    call: call.to_owned(),
+                    agent: agent.to_owned(),
+                })?;
+            }
+            if role_call().is_some() {
+                append(&MakerRecord::Run {
+                    session: session.to_owned(),
+                    call: call.to_owned(),
+                    agent: agent.to_owned(),
+                })?;
+            }
             Ok(None)
         }
         "PostToolUseFailure" => {

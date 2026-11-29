@@ -130,7 +130,7 @@ commit_here() {
   [ -z "$output" ]
   maker_started n1 "$REPO/.shipit/wt/x"
   [ -z "$output" ]
-  [ ! -e "$(makers_log)" ] || ! grep -q 'n1' "$(makers_log)"
+  [ ! -e "$(makers_log)" ] || ! grep -E '"event":"(launched|maker)"[^}]*"n1"' "$(makers_log)"
 }
 
 @test "pre-commit: a launch that failed no longer leaves its start unpaired" {

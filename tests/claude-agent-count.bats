@@ -260,3 +260,28 @@ entries() {
     '{hook_event_name: "SessionStart", cwd: $cwd, session_id: "s2", source: "startup"}')")"
   [ ! -e "$other/.git/shipit" ]
 }
+
+# done <type> <call> <response-json> [extra tool_input]: the PostToolUse of an Agent call.
+done_call() {
+  run_hook claude-agent-count "$(agent_input "$REPO" "$1" "work" "${4:-}" |
+    jq -c --arg id "$2" --argjson response "$3" '.hook_event_name = "PostToolUse" | .tool_use_id = $id | .tool_response = $response')" "$REPO"
+}
+
+# log_events: the event and call of every line of the record, in order.
+log_events() {
+  jq -r '[.event, .call // .agent] | join(" ")' "$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+}
+
+@test "agent count: the launch of every role's agent is recorded with its call" {
+  local log
+  log="$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  done_call shipit:work-reviewer t1 '{"status":"async_launched","agentId":"a1"}'
+  [ -z "$output" ]
+  [ "$(cat "$log")" = '{"event":"run","session":"s1","call":"t1","agent":"a1"}' ]
+  done_call general-purpose t2 '{"status":"async_launched","agentId":"a2"}'
+  done_call shipit:tester t3 '{"status":"completed"}'
+  [ "$(wc -l <"$log")" -eq 1 ]
+  done_call shipit:maker t4 '{"status":"async_launched","agentId":"a4"}' '{"isolation":"worktree"}'
+  [ "$(log_events | tail -n 2)" = $'launched t4\nrun t4' ]
+  [ "$(wc -l <"$log")" -eq 3 ]
+}
