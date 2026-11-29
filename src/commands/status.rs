@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
@@ -23,7 +23,7 @@ use crate::pure::coverage_map::parse_map;
 use crate::pure::failure::Failure;
 use crate::pure::finding::{Class, Outcome};
 use crate::pure::flags::{goal_flag, once, unknown_argument};
-use crate::pure::goal::{DoneWhen, GoalName, goal_item_texts};
+use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, goal_item_texts};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Event, Logged, closed};
 use crate::pure::metric::{history, outlier, read_record};
@@ -823,6 +823,13 @@ fn summary_for(
 ) -> String {
     let reading = Reading { common, fact };
     let (known, answers) = known_issues(&reading);
+    let item_texts = match newest_goal_items(&store_dir(common), goal) {
+        Ok(Some((_, items))) => items
+            .into_iter()
+            .map(|(id, text)| (QualifiedDoneWhen::of(goal, id), text))
+            .collect(),
+        Ok(None) | Err(_) => BTreeMap::new(),
+    };
     let state = match &judged.merge_note {
         Some(note) => format!("{} (merge not matched: {note})", judged.state),
         None => judged.state.to_string(),
@@ -832,6 +839,7 @@ fn summary_for(
         state,
         map_path: map_path(goal, &fact.name),
         done_when: judged.items.clone(),
+        item_texts,
         check: check_row(&reading),
         rows: rows_of(&reading),
         open: judged.open,

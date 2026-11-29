@@ -239,6 +239,8 @@ The two goal rows run only on the machine that has the store, for the slice unde
 
 `shipit start` commits the skeleton as the first commit of the new branch: one commit on the base's tip that adds only `.shipit/coverage/<goal>/<slice>.toml`, an item for each id of the slice's `meets`, its `text` the item's line from the newest goal version in the store (no `text` when the store has no goal version or that version has no such item) and `tests = []`. It writes no file in a working copy and moves no HEAD. A goal version that cannot be read stops the start (exit 2) before anything is made. `shipit status` counts a branch whose change is only that skeleton as not made yet. A map already on the base at that path is replaced in the commit, so the change does not add it and the check names it missing.
 
+`shipit status --summary` lists each item the slice meets on its own line, with how it is confirmed and, after ` — `, its line from the newest goal version in the store (none when there is no goal version or it cannot be read).
+
 | Message | When |
 |---|---|
 | `usage: shipit format map <file>` | other arguments |

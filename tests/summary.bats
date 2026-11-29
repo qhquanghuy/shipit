@@ -24,7 +24,7 @@ load slice-helpers
   local key
   key=$(git diff --binary --full-index main HEAD | git patch-id --stable | cut -c1-12)
   [ "$(sed -n 1p <<<"$output")" = "### ShipIt: beta is checked" ]
-  [[ $output == *"Done-when (.shipit/coverage/demo/beta.toml): demo:DW2 ✓ local (2 tests)"* ]]
+  [[ $output == *$'Done-when (.shipit/coverage/demo/beta.toml):\n- demo:DW2 ✓ local (2 tests)\n'* ]]
   [[ $output == *"| check | $(git rev-parse 'HEAD^{tree}' | cut -c1-12) (current) | shipit | | | pass, size 1 files (cap 60), base main |"* ]]
   [[ $output == *"| second-opinion | $key (current) | opus high | sonnet high | tier | approve-after-fixes (must fix 2, nice to fix 1) |"* ]]
   [[ $output == *"| informed-review | $key (current) | opus high | sonnet high | tier | approve (must answer 1) |"* ]]
@@ -54,6 +54,18 @@ load slice-helpers
   run --separate-stderr "$SHIPIT_BIN" status --summary alpha
   [ "$status" -eq 0 ]
   [ "$(sed -n 1p <<<"$output")" = "### ShipIt: alpha is planned" ]
-  [[ $output == *"Done-when (.shipit/coverage/demo/alpha.toml): demo:DW1 ✗ not confirmed for this version"* ]]
+  [[ $output == *$'Done-when (.shipit/coverage/demo/alpha.toml):\n- demo:DW1 ✗ not confirmed for this version\n'* ]]
   [[ $output == *"Known issues: none"* ]]
+}
+
+@test "summary: each done-when item shows its line from the newest goal" {
+  make_slice_repo
+  printf '## Done-when\n\n1. The first item, reworded.\n2. The second item.\n' >"$(store)/goals/demo/goal.v1.md"
+  run --separate-stderr "$SHIPIT_BIN" status --summary alpha
+  [ "$status" -eq 0 ]
+  [[ $output == *$'\n- demo:DW1 ✗ not confirmed for this version — The first item, reworded.\n\n'* ]]
+  printf '## Done-when\n\n1. a\n1. b\n' >"$(store)/goals/demo/goal.v2.md"
+  run --separate-stderr "$SHIPIT_BIN" status --summary alpha
+  [ "$status" -eq 0 ]
+  [[ $output == *$'\n- demo:DW1 ✗ not confirmed for this version\n'* ]]
 }
