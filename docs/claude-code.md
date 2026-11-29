@@ -82,10 +82,11 @@ table above (`owner model: maker opus:high`). Any other note is only a note. The
 start of that role on that model for that slice (the effort is not compared): the gate counts the
 notes of the slice's logbook and the `admitted` lines of the record that used one, and a note is left
 when the uses are fewer than the notes. When no note is left the start is refused, before the agent
-cap is read. The record shows `"owner_model":true` for that start. A roadmap-level run has no slice to log to, so it cannot use a note. Known limits:
-- Two sessions that start on one note in the same instant can both start (each holds its own
-  session lock); both lines show it.
-- A start that the gate admits and whose call then fails still used its note; the lead logs the note again.
+cap is read. The gate counts again, and writes the `admitted` line, while it holds the lock of the
+record file, which every session of the repository shares: starts at the same instant, from any
+sessions, never share a note. The record shows `"owner_model":true` for that start. A roadmap-level
+run has no slice to log to, so it cannot use a note. Known limit: a start that the gate admits and
+whose call then fails still used its note; the lead logs the note again.
 
 **The label.** `<goal>·<slice>·<role>·<model>:<effort>` is the description of the Agent call; with
 no place it is `<role>·<model>:<effort>`. The place `(goal, slice)` is a slice branch. A maker without

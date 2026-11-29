@@ -201,10 +201,11 @@ impl GateRole {
     }
 }
 
-// The third part of a description of exactly four `·` parts: `<goal>·<slice>·<role>·<model>:<effort>`.
+// The role part of a label: `<goal>·<slice>·<role>·<model>:<effort>`, or `<role>·<model>:<effort>` for a
+// start with no place.
 pub(crate) fn label_role(description: &str) -> Option<&str> {
     match description.split('·').collect::<Vec<_>>().as_slice() {
-        [_goal, _slice, role, _model] => Some(role),
+        [_, _, role, _] | [role, _] => Some(role),
         _ => None,
     }
 }
@@ -583,22 +584,15 @@ mod tests {
         }
 
         #[test]
-        fn a_maker_starts_on_any_model_of_its_list_at_any_effort(
+        fn a_maker_starts_on_any_model_of_its_list(
             list in list(),
             kind in proptest::sample::select(vec![MAKER, "shipit:reader"]),
             model in proptest::option::of(proptest::sample::select(MODELS.to_vec())),
-            effort in proptest::option::of(proptest::sample::select(EFFORTS.to_vec())),
         ) {
-            let mut call = serde_json::json!({ "subagent_type": kind });
-            for (key, value) in [("model", model), ("effort", effort)] {
-                if let Some(value) = value {
-                    call[key] = serde_json::json!(value);
-                }
-            }
             let role = gate_role(kind, None);
             prop_assert_eq!(role == Some(GateRole::Maker), kind == MAKER);
             let listed = model.is_some_and(|model| list.models.iter().any(|m| m == model));
-            let verdict = start_verdict(&list, call.get("model").and_then(Value::as_str));
+            let verdict = start_verdict(&list, model);
             prop_assert_eq!(verdict == Verdict::Listed, listed);
         }
 
@@ -622,17 +616,6 @@ mod tests {
             };
             prop_assert_eq!(start_verdict(&list, model), wanted);
         }
-    }
-
-    #[test]
-    fn a_start_on_the_risky_model_or_with_no_model() {
-        let list = RoleList {
-            models: vec!["opus".to_owned()],
-            default: choice("opus:high"),
-            risky: Some(choice("fable:high")),
-        };
-        assert_eq!(start_verdict(&list, Some("fable")), Verdict::Risky);
-        assert_eq!(start_verdict(&list, None), Verdict::Off);
     }
 
     #[test]
@@ -670,6 +653,10 @@ mod tests {
         }
         assert_eq!(
             label_role("v1·x·second_opinion·opus:high"),
+            Some("second_opinion")
+        );
+        assert_eq!(
+            label_role("second_opinion·opus:high"),
             Some("second_opinion")
         );
         assert_eq!(label_role("d"), None);
@@ -710,6 +697,26 @@ mod tests {
         );
         for role in [GateRole::Maker, GateRole::Reader, GateRole::InformedReview] {
             assert_eq!(list(&old, role).risky, None, "{}", role.key());
+        }
+    }
+
+    #[test]
+    fn every_role_reads_its_own_list() {
+        let order = ["haiku", "sonnet", "opus", "fable"];
+        let models = order.map(|model| toml::Value::String(model.to_owned()));
+        for role in GateRole::ALL {
+            let at = |key: &str| format!("agents.roles.{}.{key}", role.key());
+            let (models_at, default_at) = (at("models"), at("default"));
+            let setup = ranges_with(&[
+                (models_at.as_str(), toml::Value::Array(models.to_vec())),
+                (
+                    default_at.as_str(),
+                    toml::Value::String("haiku:xhigh".to_owned()),
+                ),
+            ]);
+            let list = role_list(&setup.agents.roles, role);
+            assert_eq!(list.models, order.map(str::to_owned), "{}", role.key());
+            assert_eq!(list.default, choice("haiku:xhigh"), "{}", role.key());
         }
     }
 

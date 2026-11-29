@@ -212,12 +212,15 @@ pub(crate) fn slice_notes(
     Ok(logged
         .into_iter()
         .filter(|line| line.slice == *slice)
-        .filter_map(|line| {
-            if let Entry::Note { text } = line.entry {
-                Some(text)
-            } else {
-                None
-            }
+        .filter_map(|line| match line.entry {
+            Entry::Note { text } => Some(text),
+            Entry::Receipt { .. }
+            | Entry::KnownIssue { .. }
+            | Entry::Answer { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => None,
         })
         .collect())
 }

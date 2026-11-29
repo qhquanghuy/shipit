@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::commands::setup::load_setup_table;
 use crate::commands::verify::verify_at;
-use crate::edge::agent_store::Ledger;
+use crate::edge::agent_store::{Ledger, lock_record};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::hook_process::{
@@ -114,8 +114,14 @@ fn review_gate(git: &Git, input: &HookInput) -> Option<Answer> {
 }
 
 // The cap and each role's models are the base branch's word, as every other limit is: a slice
-// cannot raise its own.
+// cannot raise its own. The setup is read as committed: one that is only in the working tree says
+// nothing yet.
 fn policy_of(git: &Git) -> Result<Setup, Failure> {
+    if !git.file_exists(OsStr::new(HEAD), SETUP_PATH) && exists(&git.top().join(SETUP_PATH)) {
+        return Err(Failure::usage(
+            "the setup file .config/shipit.toml is not committed, and the setup is read as committed: commit it first",
+        ));
+    }
     let (head, _table) = load_setup_table(git, OsStr::new(HEAD))?;
     let mut ignored = Vec::new();
     let (policy, _base) = load_policy(git, head, &mut ignored)?;
@@ -273,16 +279,11 @@ fn append_admitted(git: &Git, session: &str, call: &str, start: &Start) -> Resul
 }
 
 // The text of the denial when the start is not admitted. A start on the owner's note counts the
-// notes again under the lock, so that two starts of one session never share a note.
+// notes again under the record's lock, which every session of the repository shares, and holds it
+// until its admitted line is written: two starts never share a note.
 fn admit_start(git: &Git, input: &HookInput, start: Option<&Start>) -> Result<(), String> {
     let session = safe_field(input.session_id.as_deref(), "session_id").map_err(cannot_start)?;
     let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id").map_err(cannot_start)?;
-    // The cap is read as committed: a setup that is only in the working tree says nothing yet.
-    if !git.file_exists(OsStr::new(HEAD), SETUP_PATH) && exists(&git.top().join(SETUP_PATH)) {
-        return Err(cannot_start(
-            "the setup file .config/shipit.toml is not committed, and the setup is read as committed: commit it first",
-        ));
-    }
     let cap = agent_cap(git).map_err(|failure| cannot_start(failure.message))?;
     let now = seconds(&now_utc()).ok_or_else(|| cannot_start("cannot read the clock"))?;
     let ledger = Ledger::open(session, true)
@@ -290,15 +291,25 @@ fn admit_start(git: &Git, input: &HookInput, start: Option<&Start>) -> Result<()
         .ok_or_else(|| cannot_start("the ledger is missing"))?;
     let held = ledger.locked().map_err(cannot_start)?;
     admit(&held.entries(), now, cap)?;
-    if let Some((start, refusal)) = start.and_then(|start| Some((start, start.by_note.as_ref()?))) {
-        let left = match start.place.as_ref() {
-            Some(place) => note_left(git, place, start.role, &start.model).map_err(cannot_start)?,
-            None => false,
-        };
-        if !left {
-            return Err(refusal.clone());
+    let _record = match start.and_then(|start| Some((start, start.by_note.as_ref()?))) {
+        None => None,
+        Some((start, refusal)) => {
+            let common = git
+                .common_dir()
+                .map_err(|failure| cannot_start(failure.message))?;
+            let lock = lock_record(&common.join(MAKERS_LOG)).map_err(cannot_start)?;
+            let left = match start.place.as_ref() {
+                Some(place) => {
+                    note_left(git, place, start.role, &start.model).map_err(cannot_start)?
+                }
+                None => false,
+            };
+            if !left {
+                return Err(refusal.clone());
+            }
+            Some(lock)
         }
-    }
+    };
     let reserved = Entry::Reserved {
         tool_use_id: call.to_owned(),
         at: now,

@@ -297,6 +297,43 @@ pub(crate) fn admitted(log: &str) -> Vec<Admitted> {
         .collect()
 }
 
+// The model and effort an agent was admitted with: its run line names its session and call, and
+// the admitted line of that call holds them.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "ranks-recorded reads it next, to rank by the admitted model"
+    )
+)]
+pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<String>)> {
+    let records = records(log);
+    let (session, call) = records.iter().find_map(|record| match record {
+        MakerRecord::Run {
+            session,
+            call,
+            agent: ran,
+        } if ran == agent => Some((session, call)),
+        MakerRecord::Run { .. }
+        | MakerRecord::Start { .. }
+        | MakerRecord::Launched { .. }
+        | MakerRecord::Maker { .. }
+        | MakerRecord::Failed { .. }
+        | MakerRecord::Admitted(_) => None,
+    })?;
+    records.iter().find_map(|record| match record {
+        MakerRecord::Admitted(line) if line.session == *session && line.call == *call => {
+            Some((line.model.clone(), line.effort.clone()))
+        }
+        MakerRecord::Admitted(_)
+        | MakerRecord::Run { .. }
+        | MakerRecord::Start { .. }
+        | MakerRecord::Launched { .. }
+        | MakerRecord::Maker { .. }
+        | MakerRecord::Failed { .. } => None,
+    })
+}
+
 pub(crate) fn record_line(record: &MakerRecord) -> String {
     // Strings and nothing else are serialized, which cannot fail.
     let mut line = serde_json::to_string(record).unwrap_or_default();
@@ -984,6 +1021,38 @@ mod tests {
             };
             prop_assert_eq!(admitted(&log), wanted);
             prop_assert_eq!(parse_record(unknown.trim_end()), None);
+        }
+
+        #[test]
+        fn an_agent_gets_the_model_of_the_admitted_line_of_its_call(
+            lines in proptest::collection::vec(admitted_line(), 0..4),
+            runs in proptest::collection::vec(0_usize..6, 0..4),
+            other_session in any::<bool>(),
+            turn in 0_usize..8,
+        ) {
+            let lines: Vec<Admitted> = lines
+                .into_iter()
+                .enumerate()
+                .map(|(at, line)| Admitted { session: "s".to_owned(), call: format!("t{at}"), ..line })
+                .collect();
+            let mut records: Vec<MakerRecord> =
+                lines.iter().cloned().map(MakerRecord::Admitted).collect();
+            records.extend(runs.iter().enumerate().map(|(agent, at)| MakerRecord::Run {
+                session: if other_session { "s9".to_owned() } else { "s".to_owned() },
+                call: format!("t{at}"),
+                agent: format!("ag{agent}"),
+            }));
+            let turn = turn % (records.len() + 1);
+            records.rotate_left(turn);
+            let log = log_of(&records);
+            for (agent, at) in runs.iter().enumerate() {
+                let wanted = lines
+                    .get(*at)
+                    .filter(|_| !other_session)
+                    .map(|line| (line.model.clone(), line.effort.clone()));
+                prop_assert_eq!(admitted_model(&log, &format!("ag{agent}")), wanted);
+            }
+            prop_assert_eq!(admitted_model(&log, "nobody"), None);
         }
 
         #[test]

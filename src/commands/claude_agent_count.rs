@@ -108,7 +108,7 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
         gate_role(kind, None).map(|_role| ())
     };
     let wanted = match input.event.as_str() {
-        "PostToolUse" => isolated_call().is_some() || role_call().is_some(),
+        "PostToolUse" => role_call().is_some(),
         "PostToolUseFailure" => isolated_call().is_some(),
         "SubagentStart" => input.agent_type.as_deref() == Some(MAKER),
         _ => false,

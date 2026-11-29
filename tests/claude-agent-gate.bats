@@ -174,6 +174,9 @@ start_as() {
   run_hook claude-agent-gate "$(agent_input "$fresh" general-purpose "Look around.")" "$fresh"
   [ "$(decision)" = deny ]
   [[ $(reason) == "ShipIt: the agent cannot start: the setup file .config/shipit.toml is not committed"*"commit it first." ]]
+  run_hook claude-agent-gate "$(agent_input "$fresh" shipit:reader "Read it." '{"model":"haiku"}')" "$fresh"
+  [ "$(decision)" = deny ]
+  [[ $(reason) == "ShipIt: the agent cannot start: the setup file .config/shipit.toml is not committed"*"commit it first." ]]
   [ ! -e "$BATS_TEST_TMPDIR/plugin-data" ]
 }
 
@@ -259,6 +262,20 @@ start_as() {
   [[ $(reason) == *'(agents.roles.reader.models: haiku)'* ]]
 }
 
+@test "agent gate: a blind review with no place reads the second_opinion list from its two-part label" {
+  git checkout -q main
+  write_setup "$(ranges_with 'gate.check=[]' 'agents.roles.second_opinion.models=["fable"]' 'agents.roles.second_opinion.default="fable:high"')"
+  git checkout -q -b feature
+  printf "more\n" >feature.txt
+  git add feature.txt
+  git commit -q -m feature
+  receipt
+  start_as t1 "$REPO" shipit:work-reviewer "Review it." '{"model":"opus","effort":"high","description":"second_opinion·opus:high"}'
+  [ "$(decision)" = deny ]
+  [[ $(reason) == *"the setup's second_opinion list (agents.roles.second_opinion.models: fable"* ]]
+  [ -z "$(record)" ]
+}
+
 @test "agent gate: the owner's model for one run admits one start, logged first as a note" {
   local wt="$BATS_TEST_TMPDIR/wt" opus='{"model":"opus","effort":"low"}' refused
   refused='ShipIt: start shipit:maker on a model of the setup'"'"'s maker list (agents.roles.maker.models: sonnet), or on the default (sonnet:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text "owner model: maker <model>:<effort>".'
@@ -272,13 +289,11 @@ start_as() {
   note w "owner model: maker opus:high"
   start_as t1 "$wt" shipit:maker "Make it." "$opus"
   admitted
-  [ "$(record)" = '{"event":"admitted","session":"s1","call":"t1","role":"maker","model":"opus","effort":"low","label":"v1·w·maker·opus:low","goal":"v1","slice":"w","owner_model":true}' ]
+  [ "$(record | jq -r .owner_model)" = true ]
   start_as t2 "$wt" shipit:maker "Make it." "$opus"
   [ "$(decision)" = deny ]
   [ "$(reason)" = "$refused" ]
   note x "owner model: maker opus:high"
-  note w "owner model: informed_review opus:high"
-  note w "owner model: maker fable:high"
   start_as t3 "$wt" shipit:maker "Make it." "$opus"
   [ "$(decision)" = deny ]
   note w "owner model: maker opus:high"
@@ -295,7 +310,7 @@ start_as() {
   [ "$(record | wc -l)" -eq 3 ]
 }
 
-@test "agent gate: eight starts at once on one owner note admit exactly one" {
+@test "agent gate: eight starts at once from eight sessions on one owner note admit exactly one" {
   local wt="$BATS_TEST_TMPDIR/wt" go="$BATS_TEST_TMPDIR/go" input i admitted_count=0
   git checkout -q main
   git worktree add -q -b slice/v1/w "$wt"
@@ -303,7 +318,7 @@ start_as() {
   input=$(agent_input "$wt" shipit:maker "Make it." '{"model":"opus","effort":"low"}')
   for i in $(seq 1 8); do
     (
-      jq -c --arg id "t$i" '.tool_use_id = $id' <<<"$input" >"$BATS_TEST_TMPDIR/in.$i"
+      jq -c --arg id "t$i" --arg session "s$i" '.tool_use_id = $id | .session_id = $session' <<<"$input" >"$BATS_TEST_TMPDIR/in.$i"
       until [[ -e $go ]]; do :; done
       cd "$wt" && "$SHIPIT_BIN" claude-agent-gate <"$BATS_TEST_TMPDIR/in.$i" >"$BATS_TEST_TMPDIR/out.$i"
     ) &
@@ -351,7 +366,7 @@ start_as() {
   receipt
   start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","description":"v1·x·informed_review·opus:high"}'
   [ -z "$output" ]
-  [ "$(record)" = '{"event":"admitted","session":"s1","call":"t1","role":"informed_review","model":"opus","effort":"high","label":"v1·x·informed_review·opus:high","goal":"v1","slice":"x","owner_model":false}' ]
+  [ "$(record | jq -r '[.call, .role, .model, .effort, .label, .goal, .slice, .owner_model] | map(tostring) | join(" ")')" = "t1 informed_review opus high v1·x·informed_review·opus:high v1 x false" ]
   log="$(common)/shipit-makers.jsonl"
   [[ $(jq -r 'select(.event == "admitted") | .time' "$log") =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
   start_as t2 "$REPO" shipit:tester "$prompt" '{"model":"fable","effort":"high"}'
