@@ -363,3 +363,22 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ "$status" -eq 0 ]
   [[ $stderr != *"trailer"* ]]
 }
+
+@test "receipt: each finding keeps the proof level it names, and a blocking one without a level gets a notice" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  local pid
+  pid=$(patch_id_of slice/demo/beta)
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking, shown): a test fails" --finding "issue (blocking, traced, security): a race" \
+    --finding "issue (blocking): no level" --finding "question (opinion): why?" --finding "nitpick: a name"
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: F3 names no proof level: a blocking finding is shown or traced" ]
+  [ "$(jq -c '[.findings[] | [.id, .class, .proof]]' "$(store)/receipts/review/$pid/second-opinion.json")" = '[["F1","must fix","shown"],["F2","must fix","traced"],["F3","must fix",null],["F4","must answer","opinion"],["F5","nice to fix",null]]' ]
+  write_build_plan beta "the plan"
+  rec plan-review beta --author opus:high --by fable:high --result approve-after-fixes \
+    --finding "issue (blocking): no level"
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}

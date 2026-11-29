@@ -71,6 +71,8 @@ messages! {
     NEED_BLOCKING = "issue and suggestion need (blocking) or (non-blocking)";
     NITPICK_BLOCKING = "a nitpick is never blocking";
     QUESTION_FLAG = "a question is neither blocking nor non-blocking";
+    TWO_PROOFS = "a finding names at most one proof level: shown, traced or opinion";
+    OPINION_BLOCKING = "an opinion is never blocking";
     EMPTY_TEXT = "the text after \": \" is empty";
 
     IS_TEST_DRIVE = "<result> is a test-drive result";

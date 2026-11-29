@@ -229,8 +229,9 @@ coverage`. It prints the map as compact JSON in number order (`{"DW2": […], "D
 ## Findings
 
 A finding is one line, `<label> [(<decorations>)]: <text>` (Conventional Comments), with no control character in it.
-Labels: `issue`, `suggestion`, `question`, `nitpick`. Decorations are comma-separated: `blocking`, `non-blocking`, or a
-perspective (lowercase letters and `-`, such as `security`).
+Labels: `issue`, `suggestion`, `question`, `nitpick`. Decorations are comma-separated: `blocking`, `non-blocking`, a
+proof level (`shown`, `traced` or `opinion`), or a perspective (any other word of lowercase letters and `-`, such as
+`security`).
 
 | Label | Decoration | Class |
 |---|---|---|
@@ -238,6 +239,16 @@ perspective (lowercase letters and `-`, such as `security`).
 | `issue`, `suggestion` | exactly one `non-blocking` | nice to fix |
 | `nitpick` | no `blocking` | nice to fix |
 | `question` | neither | must answer |
+
+**Proof levels.** A must-fix finding names how it is proved:
+
+| Level | What the reviewer gives | What it does |
+|---|---|---|
+| `shown` | a command that fails today (a test, then a small script, then a search or lint output), what it printed and what was expected | blocks as a must fix; the maker commits the failing test first, then the fix |
+| `traced` | the steps from an input to the wrong result, each with its file and line, and why no test can show it | blocks; status asks the maker to agree or dispute it |
+| `opinion` | no steps | a question or nice to fix; never blocking, so never a fix round on its own |
+
+A finding names at most one level. A finding with no level is kept without one and counts by its class, as before proof levels; `shipit receipt` names each blocking one of an informed review or a second opinion on stderr. A receipt written before proof levels reads the same way. The receipt keeps the level as `"proof"`, and `shipit format findings` prints it when the finding names one.
 
 Ids are `F1…Fn` in the order given. Every refusal is `finding "<finding>": <why>` (a control character in the finding is
 shown escaped, so a refusal is one line); the `<why>` is one of:
@@ -247,7 +258,9 @@ shown escaped, so a refusal is one line); the `<why>` is one of:
 | `finding "<finding>": <why>` | the form of every refusal below |
 | `a finding is one line, without control characters` | a newline, tab or other control character |
 | `must start with issue, suggestion, question or nitpick, then ": "` | no known label, or no `: ` after it and its decorations |
-| `"<word>" is not a decoration` | a decoration that is not `blocking`, `non-blocking` or a perspective |
+| `"<word>" is not a decoration` | a decoration that is not `blocking`, `non-blocking`, a proof level or a perspective |
+| `a finding names at most one proof level: shown, traced or opinion` | two or more of `shown`, `traced`, `opinion` |
+| `an opinion is never blocking` | `opinion` with `blocking` |
 | `issue and suggestion need (blocking) or (non-blocking)` | neither, or both |
 | `a nitpick is never blocking` | `nitpick (blocking)` |
 | `a question is neither blocking nor non-blocking` | `question (blocking)` or `question (non-blocking)` |

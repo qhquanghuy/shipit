@@ -13,7 +13,7 @@ use crate::edge::slice_git::{branch_tip, file_hash, load_policy, tip_of};
 use crate::edge::store::read_json;
 use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
-use crate::pure::finding::{Finding, Outcome, outcome_problems, parse_finding};
+use crate::pure::finding::{Class, Finding, Outcome, outcome_problems, parse_finding};
 use crate::pure::flags::{goal_flag, once, take_value, unknown_argument, worker_flag};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_named, which_goal};
@@ -274,6 +274,26 @@ fn print_notice(notice: Option<&str>, err: &mut dyn Write) {
     }
 }
 
+// A blocking finding with no level is recorded and counted as before: the review skill asks for one, the tool does not refuse.
+fn print_no_level_notices(kind: ReceiptKind, findings: &[Finding], err: &mut dyn Write) {
+    match kind {
+        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion => {
+            for finding in findings
+                .iter()
+                .filter(|finding| finding.class == Class::MustFix && finding.proof.is_none())
+            {
+                writeln!(
+                    err,
+                    "shipit: {} names no proof level: a blocking finding is shown or traced",
+                    finding.id
+                )
+                .ok();
+            }
+        }
+        ReceiptKind::PlanReview | ReceiptKind::TestDrive => {}
+    }
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -347,6 +367,7 @@ pub(crate) fn run(
         Err(WriteNew::Cannot(failure)) => return Err(failure),
     }
     log_receipt(&store, &goal, (&request, &target), (basis, &time))?;
+    print_no_level_notices(request.kind, &request.findings, err);
     let short = target.key.as_str().get(..12).unwrap_or(target.key.as_str());
     writeln!(
         out,

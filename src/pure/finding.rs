@@ -4,7 +4,8 @@ use serde::{Serialize, Serializer};
 
 use crate::pure::messages::{
     ALLOWS_NO_MUST_FIX, BAD_START, EMPTY_TEXT, FINDING_REFUSED, IS_REVIEW, IS_TEST_DRIVE,
-    NEED_BLOCKING, NEEDS_MUST_FIX, NITPICK_BLOCKING, NOT_DECORATION, ONE_LINE, QUESTION_FLAG, say,
+    NEED_BLOCKING, NEEDS_MUST_FIX, NITPICK_BLOCKING, NOT_DECORATION, ONE_LINE, OPINION_BLOCKING,
+    QUESTION_FLAG, TWO_PROOFS, say,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -51,11 +52,47 @@ impl Serialize for Class {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Proof {
+    Shown,
+    Traced,
+    Opinion,
+}
+
+impl Proof {
+    pub(crate) fn parse(word: &str) -> Option<Self> {
+        match word {
+            "shown" => Some(Self::Shown),
+            "traced" => Some(Self::Traced),
+            "opinion" => Some(Self::Opinion),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Proof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Shown => "shown",
+            Self::Traced => "traced",
+            Self::Opinion => "opinion",
+        })
+    }
+}
+
+impl Serialize for Proof {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Finding {
     pub(crate) id: String,
     pub(crate) label: Label,
     pub(crate) class: Class,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) proof: Option<Proof>,
     pub(crate) perspectives: Vec<String>,
     pub(crate) text: String,
 }
@@ -112,16 +149,25 @@ pub(crate) fn parse_finding(index: usize, text: &str) -> Result<Finding, String>
     let mut blocking = 0;
     let mut non_blocking = 0;
     let mut perspectives = Vec::new();
+    let mut levels = Vec::new();
     for word in decorations.into_iter().flat_map(|all| all.split(',')) {
         let word = word.trim();
         match word {
             "blocking" => blocking += 1,
             "non-blocking" => non_blocking += 1,
+            _ if Proof::parse(word).is_some() => levels.extend(Proof::parse(word)),
             _ if is_perspective(word) => perspectives.push(word.to_owned()),
             _ => return Err(refuse(&say(NOT_DECORATION, &[("word", &word)]))),
         }
     }
     let class = class_of(label, blocking, non_blocking).map_err(refuse)?;
+    if levels.len() > 1 {
+        return Err(refuse(TWO_PROOFS));
+    }
+    let proof = levels.first().copied();
+    if class == Class::MustFix && proof == Some(Proof::Opinion) {
+        return Err(refuse(OPINION_BLOCKING));
+    }
     let body = body.trim();
     if body.is_empty() {
         return Err(refuse(EMPTY_TEXT));
@@ -130,6 +176,7 @@ pub(crate) fn parse_finding(index: usize, text: &str) -> Result<Finding, String>
         id: format!("F{}", index + 1),
         label,
         class,
+        proof,
         perspectives,
         text: body.to_owned(),
     })
@@ -249,7 +296,9 @@ mod tests {
             body in "[A-Za-z0-9][A-Za-z0-9 ,:]{0,12}",
             index in 0_usize..50,
         ) {
-            prop_assume!(perspectives.iter().all(|word| word != "blocking" && word != "non-blocking"));
+            prop_assume!(perspectives.iter().all(|word| {
+                word != "blocking" && word != "non-blocking" && Proof::parse(word).is_none()
+            }));
             let (word, label) = LABELS[which];
             let mut decorations: Vec<String> = Vec::new();
             if blocking {
@@ -283,6 +332,7 @@ mod tests {
                         id: format!("F{}", index + 1),
                         label,
                         class,
+                        proof: None,
                         perspectives,
                         text: body.trim().to_owned(),
                     }
@@ -295,6 +345,50 @@ mod tests {
                     prop_assert!(false, "{}", shown);
                 }
             }
+        }
+
+        #[test]
+        fn a_finding_names_at_most_one_proof_level(
+            which in 0_usize..4,
+            blocking in any::<bool>(),
+            non_blocking in any::<bool>(),
+            levels in proptest::collection::vec(
+                prop::sample::select(vec!["shown", "traced", "opinion"]),
+                0..4,
+            ),
+            security in any::<bool>(),
+            body in "[A-Za-z0-9][A-Za-z0-9 ,:]{0,12}",
+        ) {
+            let (word, label) = LABELS[which];
+            let mut decorations: Vec<&str> = Vec::new();
+            if blocking {
+                decorations.push("blocking");
+            }
+            if non_blocking {
+                decorations.push("non-blocking");
+            }
+            decorations.extend(levels.iter().copied());
+            if security {
+                decorations.push("security");
+            }
+            let text = if decorations.is_empty() {
+                format!("{word}: {body}")
+            } else {
+                format!("{word} ({}): {body}", decorations.join(", "))
+            };
+            let refused = |why: &str| Err(format!("finding \"{text}\": {why}"));
+            let perspectives: Vec<String> = if security { vec!["security".to_owned()] } else { Vec::new() };
+            let expected = match class_of(label, usize::from(blocking), usize::from(non_blocking)) {
+                Err(why) => refused(why),
+                Ok(_) if levels.len() > 1 => refused(TWO_PROOFS),
+                Ok(Class::MustFix) if levels.first() == Some(&"opinion") => {
+                    refused(OPINION_BLOCKING)
+                }
+                Ok(class) => Ok((class, levels.first().and_then(|level| Proof::parse(level)), perspectives)),
+            };
+            let found = parse_finding(0, &text)
+                .map(|found| (found.class, found.proof, found.perspectives));
+            prop_assert_eq!(found, expected);
         }
 
         #[test]
@@ -377,6 +471,14 @@ mod tests {
         assert_eq!(
             refused("issue (blocking, Loud): x"),
             "finding \"issue (blocking, Loud): x\": \"Loud\" is not a decoration"
+        );
+        assert_eq!(
+            refused("issue (blocking, opinion): x"),
+            "finding \"issue (blocking, opinion): x\": an opinion is never blocking"
+        );
+        assert_eq!(
+            refused("nitpick (shown, traced): x"),
+            "finding \"nitpick (shown, traced): x\": a finding names at most one proof level: shown, traced or opinion"
         );
         assert_eq!(
             refused("issue (blocking,): x"),
