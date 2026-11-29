@@ -36,6 +36,7 @@ Never: edit code, push, merge, or review the work itself as the lead. Post to th
 8. Hand over: to `shipit-slice` as a file; to the owner as the file and one decision point written with `shipit template decision-point` and a ```` ```example ```` block where it helps the owner decide, checked with `shipit validate decision-point <file>`. If missing: by hand, as step 5.
 
 Anyone who finds that a light slice needs the full review (the lead, the informed reviewer, the maker) raises it with `shipit log <slice> raise --reason <why>`, and the review goes on at full; nothing lowers it but a setup-only change to `[review]` that the owner merges.
+Proof levels (both reviewers, and the merged review keeps them): a must-fix finding is `shown` or `traced`, as the forms say; a reviewer tries a test, then a small script, then a search or lint output before a trace. A reviewer may write a test or script only in a scratch worktree it makes outside the slice's worktree (`git worktree add --detach <dir> <commit>`, removed after with git worktree remove), never in the slice's worktree, and never a commit: it gives the maker the failing test, and the maker commits it first. Any other finding is an opinion and never blocks.
 ## Cases
 | Case | How it is told | Agents | Skipped, listed in the review with why | Outputs go to |
 |---|---|---|---|---|

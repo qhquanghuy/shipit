@@ -837,3 +837,50 @@ check_run_modes() {
   grep -qF '`git checkout slice/<goal>/<old-slice> -- <paths>`' "$slice"
   grep -qF '80%' "$SHIPIT_SRC/agents/maker.md"
 }
+
+@test "skills: a reviewer tries a test, a script, then a search before a trace" {
+  local review=$SHIPIT_SRC/skills/shipit-review/SKILL.md reviewer=$SHIPIT_SRC/agents/work-reviewer.md steps phrase
+  steps=$(section "$review" Steps)
+  for phrase in '`shown`' '`traced`' 'tries a test, then a small script, then a search' 'only in a scratch worktree' \
+    'git worktree add --detach' "never in the slice's worktree" 'never a commit'; do
+    grep -qF -- "$phrase" <<<"$steps"
+  done
+  for phrase in '`shown`' '`traced`' "only in a scratch worktree outside the slice's worktree" "never in the slice's worktree" 'never commit'; do
+    grep -qF -- "$phrase" "$reviewer"
+  done
+}
+
+@test "skills: the maker commits a shown finding's test first and runs tests in the foreground with a timeout" {
+  local maker=$SHIPIT_SRC/agents/maker.md slice=$SHIPIT_SRC/skills/shipit-slice/SKILL.md step phrase
+  for phrase in 'For a shown finding, commit the failing test first, then the fix.' 'adds a check that makes the bug impossible' \
+    'in the foreground with a timeout and never poll a background run' 'only the test files it touches' \
+    'the full suite runs only in `shipit check`'; do
+    grep -qF -- "$phrase" "$maker"
+  done
+  grep -qF 'in the foreground with a timeout and never polls a background run' "$slice"
+  step=$(step_line "$slice" 6)
+  for phrase in traced agree dispute owner 'makes the bug impossible'; do
+    grep -qF -- "$phrase" <<<"$step"
+  done
+}
+
+@test "skills: the agree and dispute commands of shipit-slice run against the binary" {
+  local word span cmd
+  make_slice_repo
+  make_work "slice/demo/beta" 1
+  check_here
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking, traced): F1 text"
+  [ "$status" -eq 0 ]
+  for word in dispute agree; do
+    span=$(step_line "$SHIPIT_SRC/skills/shipit-slice/SKILL.md" 6 | grep -oE "\`shipit log <slice> $word[^\`]*\`" | tr -d '`')
+    [ -n "$span" ]
+    cmd=$(sed -e 's/<slice>/beta/' -e 's/<Fn>/F1/' -e 's/<model>:<effort>/sonnet:high/' \
+      -e 's/<kind>/second-opinion/' -e 's/<why>/because/' <<<"$span")
+    [[ $cmd != *"<"* ]]
+    read -ra words <<<"$cmd"
+    run --separate-stderr "$SHIPIT_BIN" "${words[@]:1}"
+    [ "$status" -eq 0 ]
+    [ "$output" = "logged $word for beta" ]
+  done
+}

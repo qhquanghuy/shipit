@@ -42,3 +42,14 @@ setup() {
   [ "$status" -eq 2 ]
   [ "$stderr" = 'shipit: usage: shipit template [kind]' ]
 }
+
+@test "template: each review form asks a must-fix finding for its proof level" {
+  for kind in review informed-review second-opinion; do
+    run --separate-stderr "$SHIPIT_BIN" template "$kind"
+    [ "$status" -eq 0 ]
+    [[ $output == *'`shown`'* ]]
+    [[ $output == *'`traced`'* ]]
+    [[ $output == *'`opinion`'* ]]
+    [[ $output == *'try a test, then a small script, then a search or lint output'* ]]
+  done
+}
