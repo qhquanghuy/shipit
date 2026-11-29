@@ -140,34 +140,374 @@ a_review() {
   [ "$status" -eq 0 ]
 }
 
-@test "log: a squash after a nearby base change is refused, then passes with --unmatched --note" {
-  make_slice_repo
+# shared_work <slice> <line> <word>: slice/demo/<slice> from main with line <line> of shared.txt set
+# to <word>, checked and with an informed review; the repo is back on main.
+shared_work() {
+  git checkout -q -b "slice/demo/$1" main
+  sed -i "$2s/.*/$3/" shared.txt
+  git commit -q -am "change line $2"
+  check_here
+  "$SHIPIT_BIN" receipt informed-review "$1" --author sonnet:high --by opus:high --result approve >/dev/null
+  git checkout -q main
+}
+
+# shared_file: shared.txt with nine lines, committed on main.
+shared_file() {
   seq 1 9 >shared.txt
   git add shared.txt
   git commit -q -m "a shared file"
-  git checkout -q -b slice/demo/beta
-  sed -i '5s/.*/five/' shared.txt
-  git commit -q -am "change line five"
-  check_here
-  "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve
-  git checkout -q main
+}
+
+@test "log: a squash or a merge commit after a nearby base change matches by trees, also after a rebase" {
+  make_slice_repo
+  shared_file
+  shared_work beta 5 five
+  shared_work gamma 8 eight
   sed -i '3s/.*/three/' shared.txt
   git commit -q -am "change line three"
+  git rebase -q main slice/demo/beta
+  git checkout -q main
   git merge -q --squash slice/demo/beta
   git commit -q -m "squash beta"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 0 ]
+  git rebase -q main slice/demo/gamma
+  git checkout -q main
+  git merge -q --no-ff slice/demo/gamma -m "merge gamma"
+  lg gamma shipped --merge HEAD
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+    "$(printf 'beta true\ngamma true')" ]
+}
+
+@test "log: a conflict is refused even when the squash keeps the file as git printed it, then passes with --unmatched --note" {
+  make_slice_repo
+  shared_file
+  git checkout -q -b slice/demo/beta main
+  git rm -q shared.txt
+  printf 'new\n' >new.txt
+  git add new.txt
+  git commit -q -m "beta deletes the shared file and adds one"
+  check_here
+  "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve >/dev/null
+  git checkout -q main
+  sed -i '5s/.*/FIVE/' shared.txt
+  git commit -q -am "change line five on main"
+  git merge -q --squash slice/demo/beta || true
+  git add shared.txt
+  git commit -q -m "squash beta, keeping the shared file"
+  [ "$(git merge-tree --write-tree --no-messages HEAD~1 slice/demo/beta | head -n 1)" = "$(git rev-parse 'HEAD^{tree}')" ]
   lg beta shipped --merge HEAD
   [ "$status" -eq 1 ]
   [[ $stderr == *"is not the merge of beta's reviewed change into main" ]]
   lg beta shipped --merge HEAD --unmatched
   [ "$status" -eq 2 ]
-  lg beta shipped --merge HEAD --unmatched --note "line three moved"
+  lg beta shipped --merge HEAD --unmatched --note "the shared file kept by hand"
   [ "$status" -eq 0 ]
   [ "$(jq -r 'select(.event == "shipped") | [.matched, .note] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
-    "false line three moved" ]
+    "false the shared file kept by hand" ]
   st
-  [[ $output == *"shipped (demo): beta (merge not matched: line three moved)"* ]]
+  [[ $output == *"shipped (demo): beta (merge not matched: the shared file kept by hand)"* ]]
   run --separate-stderr "$SHIPIT_BIN" status --summary beta
-  [ "$(sed -n 1p <<<"$output")" = "### ShipIt: beta is shipped (merge not matched: line three moved)" ]
+  [ "$(sed -n 1p <<<"$output")" = "### ShipIt: beta is shipped (merge not matched: the shared file kept by hand)" ]
+}
+
+@test "log: a commit before the reviewed change left the base is no match, even with the same change" {
+  make_slice_repo
+  printf 'slice/demo/beta 1\n' >beta-1
+  git add beta-1
+  git commit -q -m "the same change on main"
+  local first
+  first=$(git rev-parse HEAD)
+  git rm -q beta-1
+  git commit -q -m "take it away"
+  reviewed beta
+  lg beta shipped --merge "$first"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $first is not the merge of beta's reviewed change into main" ]
+}
+
+@test "log: a merge commit that adds an unreviewed file is refused" {
+  make_slice_repo
+  reviewed beta
+  git merge -q --no-ff --no-commit slice/demo/beta
+  printf 'extra\n' >extra.txt
+  git add extra.txt
+  git commit -q -m "merge beta"
+  local merged
+  merged=$(git rev-parse HEAD)
+  lg beta shipped --merge "$merged"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $merged is not the merge of beta's reviewed change into main" ]
+}
+
+@test "log: an empty commit after the merge is refused" {
+  make_slice_repo
+  reviewed beta
+  git merge -q --no-ff slice/demo/beta -m "merge beta"
+  local merged after
+  merged=$(git rev-parse HEAD)
+  git commit -q --allow-empty -m "after"
+  after=$(git rev-parse HEAD)
+  lg beta shipped --merge "$after"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $after is not the merge of beta's reviewed change into main" ]
+  lg beta shipped --merge "$merged"
+  [ "$status" -eq 0 ]
+}
+
+@test "log: the reviewed tip named is a match only as a fast-forward" {
+  make_slice_repo
+  reviewed beta
+  local tip before
+  tip=$(git rev-parse slice/demo/beta)
+  before=$(git rev-parse main)
+  git merge -q --no-ff --no-commit slice/demo/beta
+  printf 'extra\n' >extra.txt
+  git add extra.txt
+  git commit -q -m "merge beta with an extra file"
+  lg beta shipped --merge "$tip"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $tip is not the merge of beta's reviewed change into main" ]
+  git reset -q --hard "$before"
+  git merge -q -s ours slice/demo/beta -m "merge beta, taking nothing"
+  lg beta shipped --merge "$tip"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $tip is not the merge of beta's reviewed change into main" ]
+  git reset -q --hard "$before"
+  git checkout -q -b side main
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta on a side branch"
+  git revert --no-edit HEAD
+  git checkout -q main
+  git merge -q --no-ff side -m "merge the side branch"
+  lg beta shipped --merge "$tip"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $tip is not a commit on main" ]
+  git reset -q --hard "$before"
+  git checkout -q -B side main
+  git merge -q --no-ff slice/demo/beta -m "merge beta on a side branch"
+  git revert -m 1 --no-edit HEAD
+  git checkout -q main
+  git merge -q --no-ff side -m "merge the side branch"
+  lg beta shipped --merge "$tip"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $tip is not the merge of beta's reviewed change into main" ]
+}
+
+@test "log: every commit named is on the base's own line, not only the reviewed tip" {
+  make_slice_repo
+  reviewed beta
+  git checkout -q -b side main
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta on a side branch"
+  local squash
+  squash=$(git rev-parse HEAD)
+  git revert --no-edit HEAD
+  printf 'extra\n' >extra.txt
+  git add extra.txt
+  git commit -q -m "an unreviewed file"
+  git checkout -q main
+  git merge -q --no-ff side -m "merge the side branch"
+  lg beta shipped --merge "$squash"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $squash is not on main's own line (its first parents)" ]
+  lg beta shipped --merge "$squash" --unmatched --note "on the owner's word"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $squash is not on main's own line (its first parents)" ]
+}
+
+@test "log: a fast-forward matches, also once the base has moved on" {
+  make_slice_repo
+  reviewed beta
+  git merge -q --ff-only slice/demo/beta
+  printf 'later\n' >later.txt
+  git add later.txt
+  git commit -q -m "a later change"
+  lg beta shipped --merge slice/demo/beta
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "beta true" ]
+}
+
+@test "log: a squash that dedents an added line is refused while the reviewed commit is here" {
+  make_slice_repo
+  git checkout -q -b slice/demo/beta main
+  printf '  indented\n' >text.txt
+  git add text.txt
+  git commit -q -m "add an indented line"
+  check_here
+  "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve >/dev/null
+  git checkout -q main
+  printf 'indented\n' >text.txt
+  git add text.txt
+  git commit -q -m "squash beta, dedented"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: HEAD is not the merge of beta's reviewed change into main" ]
+}
+
+@test "log: --unmatched reads the newest review that counts, not the newest review" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  rec informed-review beta --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  git checkout -q main
+  printf 'later\n' >later.txt
+  git add later.txt
+  git commit -q -m "a change on main after beta forked"
+  local later
+  later=$(git rev-parse HEAD)
+  git checkout -q slice/demo/beta
+  git rebase -q main
+  check_here
+  rec second-opinion beta --author sonnet:high --by opus:high --result rework \
+    --finding "issue (blocking, shown): F1 text"
+  [ "$status" -eq 0 ]
+  git checkout -q main
+  lg beta shipped --merge "$later" --unmatched --note "merged on the owner's word"
+  [ "$status" -eq 0 ]
+}
+
+@test "log: a merge reads no attributes that a commit does not carry" {
+  make_slice_repo
+  shared_file
+  shared_work beta 5 five
+  local before
+  sed -i '5s/.*/FIVE/' shared.txt
+  git commit -q -am "change line five on main"
+  before=$(git rev-parse HEAD)
+  printf 'shared.txt merge=union\n' >.gitattributes
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta, with the union driver"
+  [ "$(cat shared.txt | grep -c -e five -e FIVE)" -eq 2 ]
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: HEAD is not the merge of beta's reviewed change into main" ]
+  git reset -q --hard "$before"
+  rm .gitattributes
+  mkdir -p "$(dirname "$(git rev-parse --git-path info/attributes)")"
+  printf 'shared.txt merge=union\n' >"$(git rev-parse --git-path info/attributes)"
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta, with the union driver in info/attributes"
+  [ "$(grep -c -e five -e FIVE shared.txt)" -eq 2 ]
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: HEAD is not the merge of beta's reviewed change into main: .git/info/attributes has lines, which a merge reads and a commit does not carry: empty it, or ship with --unmatched --note" ]
+  git reset -q --hard "$before"
+  : >"$(git rev-parse --git-path info/attributes)"
+  printf 'shared.txt merge=union\n' >"$BATS_TEST_TMPDIR/attributes"
+  git config core.attributesFile "$BATS_TEST_TMPDIR/attributes"
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta, with the union driver in core.attributesFile"
+  [ "$(grep -c -e five -e FIVE shared.txt)" -eq 2 ]
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: HEAD is not the merge of beta's reviewed change into main" ]
+}
+
+@test "log: a clone without the merge base says so and does not call it a conflict" {
+  make_slice_repo
+  reviewed beta
+  printf 'one\n' >one.txt
+  git add one.txt
+  git commit -q -m "main moves on"
+  printf 'two\n' >two.txt
+  git add two.txt
+  git commit -q -m "main moves on again"
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta"
+  local squashed
+  squashed=$(git rev-parse HEAD)
+  git clone -q --depth 2 --no-single-branch "file://$PWD" "$BATS_TEST_TMPDIR/shallow"
+  cp -r "$(store)" "$BATS_TEST_TMPDIR/shallow/.git/shipit"
+  cd "$BATS_TEST_TMPDIR/shallow"
+  lg beta shipped --merge "$squashed"
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: $squashed is not the merge of beta's reviewed change into origin/main: "*"fetch the full history"* ]]
+}
+
+
+@test "log: with the reviewed commit missing from this clone, only the patch id matches, and the refusal says so" {
+  make_slice_repo
+  shared_file
+  shared_work beta 5 five
+  reviewed gamma
+  local tip squashed_beta squashed_gamma
+  tip=$(git rev-parse slice/demo/beta)
+  sed -i '3s/.*/three/' shared.txt
+  git commit -q -am "change line three"
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta"
+  squashed_beta=$(git rev-parse HEAD)
+  git merge -q --squash slice/demo/gamma
+  git commit -q -m "squash gamma"
+  squashed_gamma=$(git rev-parse HEAD)
+  git branch -q -D slice/demo/beta slice/demo/gamma
+  git reflog expire --expire=now --all
+  git gc -q --prune=now
+  ! git cat-file -e "$tip"
+  lg beta shipped --merge "$squashed_beta"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $squashed_beta is not the merge of beta's reviewed change into main: the reviewed commit $tip is not in this clone" ]
+  lg gamma shipped --merge "$squashed_gamma"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "gamma true" ]
+}
+
+@test "log: the newest counting review of either kind names the reviewed change" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  rec informed-review beta --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  printf 'two\n' >two.txt
+  git add two.txt
+  git commit -q -m "second version"
+  check_here
+  rec second-opinion beta --author sonnet:high --by opus:high --result rework \
+    --finding "issue (blocking, shown): F1 text"
+  [ "$status" -eq 0 ]
+  printf 'three\n' >three.txt
+  git add three.txt
+  git commit -q -m "third version"
+  check_here
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  local v2 v3
+  v2=$(git rev-parse HEAD~1)
+  v3=$(git rev-parse HEAD)
+  git checkout -q main
+  git merge -q --squash "$v2"
+  git commit -q -m "squash the second version"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: HEAD is not the merge of beta's reviewed change into main" ]
+  git reset -q --hard HEAD~1
+  git merge -q --squash "$v3"
+  git commit -q -m "squash the third version"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .commit, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+    "beta $(git rev-parse HEAD) true" ]
+}
+
+@test "log: with no review that counts, only --unmatched --note ships" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  rec informed-review beta --author sonnet:high --by opus:high --result rework \
+    --finding "issue (blocking, shown): F1 text"
+  [ "$status" -eq 0 ]
+  git checkout -q main
+  git merge -q --no-ff slice/demo/beta -m "merge beta"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: beta has no review that counts" ]
+  lg beta shipped --merge HEAD --unmatched --note "merged on the owner's word"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.matched, .note] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+    "false merged on the owner's word" ]
 }
 
 @test "log: a proof step ships only after every slice it follows has shipped" {

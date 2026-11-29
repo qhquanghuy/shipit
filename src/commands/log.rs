@@ -8,7 +8,10 @@ use crate::edge::git::Git;
 use crate::edge::records::{
     append_line, goal_names, load_goal, logbook_path, read_logbook, receipt_path, store_dir,
 };
-use crate::edge::slice_git::{current_key, load_policy, merge_base, parents, patch_id};
+use crate::edge::slice_git::{
+    Merged, current_key, load_policy, merge_base, merged_tree, on_first_parent_line, parents,
+    patch_id,
+};
 use crate::edge::store::read_json;
 use crate::pure::base::BaseRef;
 use crate::pure::failure::Failure;
@@ -19,7 +22,8 @@ use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
-    ReceiptKind, Stored, TraceVerdict, Verdict, latest_verdict, stored_findings, tool,
+    ReceiptKind, Stored, TraceVerdict, Verdict, counts, latest_verdict, read_receipt,
+    stored_findings, tool,
 };
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::setup::{HEAD, Setup};
@@ -280,7 +284,7 @@ fn receipt_findings(
     Ok((key, findings.ok_or_else(refused)?))
 }
 
-// Every check of `shipped --merge` but the patch id of the merge.
+// Every check of `shipped --merge` but the trees of the merge.
 fn merge_is_of_the_base(
     git: &Git,
     base_ref: &BaseRef,
@@ -299,16 +303,111 @@ fn merge_is_of_the_base(
     }
 }
 
-// (a) a merge commit whose second parent holds the reviewed change, (b) a squash commit that is
-// the reviewed change on its parent, (c) the reviewed commit itself (a fast-forward).
+// A commit that came in through a merged branch is no commit of the base itself: only its own
+// line, the first parents, holds what was merged there.
+fn on_the_base_line(git: &Git, base_ref: &BaseRef, commit: &Oid) -> Result<(), Failure> {
+    let on_line = git
+        .commit_of(OsStr::new(&base_ref.full()))
+        .is_some_and(|tip| on_first_parent_line(git, commit, &tip));
+    if on_line {
+        Ok(())
+    } else {
+        Err(Failure::no(format!(
+            "{commit} is not on {base_ref}'s own line (its first parents)"
+        )))
+    }
+}
+
+// Where the reviewed change left the base: the newest commit both share.
+fn fork_of(git: &Git, base_ref: &BaseRef, reviewed: &Oid) -> Option<Oid> {
+    let tip = git.commit_of(OsStr::new(&base_ref.full()))?;
+    merge_base(git, reviewed, &tip)
+}
+
+// The text is never resolved as a ref name: only a full object id that is a commit here.
+fn reviewed_here(git: &Git, reviewed: &str) -> Option<Oid> {
+    let id = Oid::parse(reviewed)?;
+    git.commit_of(OsStr::new(id.as_str()))
+}
+
+enum Judged {
+    Match,
+    NoMatch,
+    Cannot(String),
+}
+
+fn judged(is: bool) -> Judged {
+    if is { Judged::Match } else { Judged::NoMatch }
+}
+
+// With the reviewed commit here, trees decide, in this order: (1) the reviewed commit itself
+// matches only as a fast-forward, that is on the first-parent line of the base: as the second
+// parent of a merge (a merge with an extra change, a merge of nothing) it is no match; (2) a
+// commit at or before the fork never matches, even when it made the same change (a reverted
+// squash that a later commit re-applies correctly does match); (3) the reviewed commit merged
+// onto the first parent must give exactly the commit's tree, and that tree must differ from the
+// parent's, so a commit that brings nothing never matches. Squash, rebase and merge commit are
+// all that rule, and an unreviewed extra change is no match. A re-applied reverted merge (a
+// revert of the revert) is no match either: merging the reviewed commit onto its parent gives the
+// parent's own tree, not the commit's, so the owner ships it with --unmatched. The patch id
+// only stands in for a reviewed commit that is missing: it drops whitespace and reads context,
+// so it is wrong in both directions.
 fn is_the_reviewed_change(
     git: &Git,
+    base_ref: &BaseRef,
     commit: &Oid,
     (key, reviewed): (&str, &str),
-) -> Result<bool, Failure> {
-    if commit.as_str() == reviewed {
-        return Ok(true);
+) -> Result<Judged, Failure> {
+    if let Some(here) = reviewed_here(git, reviewed) {
+        return matches_by_trees(git, base_ref, commit, &here);
     }
+    on_the_base_line(git, base_ref, commit)?;
+    Ok(if matches_by_patch_id(git, commit, key)? {
+        Judged::Match
+    } else {
+        Judged::Cannot(format!(
+            "the reviewed commit {reviewed} is not in this clone"
+        ))
+    })
+}
+
+fn matches_by_trees(
+    git: &Git,
+    base_ref: &BaseRef,
+    commit: &Oid,
+    reviewed: &Oid,
+) -> Result<Judged, Failure> {
+    if commit == reviewed {
+        let fast_forward = git
+            .commit_of(OsStr::new(&base_ref.full()))
+            .is_some_and(|tip| on_first_parent_line(git, commit, &tip));
+        return Ok(judged(fast_forward));
+    }
+    on_the_base_line(git, base_ref, commit)?;
+    if fork_of(git, base_ref, reviewed).is_some_and(|fork| git.is_ancestor(commit, &fork)) {
+        return Ok(Judged::NoMatch);
+    }
+    let Some(first) = parents(git, commit)?.into_iter().next() else {
+        return Ok(Judged::NoMatch);
+    };
+    let own = git.tree_of(OsStr::new(commit.as_str()))?;
+    let before = git.tree_of(OsStr::new(first.as_str()))?;
+    Ok(match merged_tree(git, &first, reviewed) {
+        Merged::Tree(merged) => judged(merged == own && merged != before),
+        Merged::Conflict => Judged::NoMatch,
+        Merged::NoMergeBase => Judged::Cannot(format!(
+            "this clone lacks the history that joins {first} and the reviewed commit {reviewed} \
+             (a shallow clone?): fetch the full history and try again"
+        )),
+        Merged::LocalAttributes => Judged::Cannot(
+            ".git/info/attributes has lines, which a merge reads and a commit does not carry: \
+             empty it, or ship with --unmatched --note"
+                .to_owned(),
+        ),
+    })
+}
+
+fn matches_by_patch_id(git: &Git, commit: &Oid, key: &str) -> Result<bool, Failure> {
     let same = |id: Option<Oid>| id.is_some_and(|id| id.as_str() == key);
     match parents(git, commit)?.as_slice() {
         [] => Ok(false),
@@ -320,7 +419,12 @@ fn is_the_reviewed_change(
     }
 }
 
-fn newest_review<'a>(entries: &'a [Logged], slice: &SliceName) -> Option<(&'a str, &'a str)> {
+// Both kinds of review name the reviewed change; a plan review or a test drive never does.
+fn newest_review<'a>(
+    entries: &'a [Logged],
+    slice: &SliceName,
+    counting: impl Fn(ReceiptKind, &str) -> bool,
+) -> Option<(&'a str, &'a str)> {
     entries
         .iter()
         .rev()
@@ -331,7 +435,15 @@ fn newest_review<'a>(entries: &'a [Logged], slice: &SliceName) -> Option<(&'a st
                 key,
                 commit: Some(commit),
                 ..
-            } if kind == "informed-review" => Some((key.as_str(), commit.as_str())),
+            } => {
+                let kind = ReceiptKind::parse(kind)?;
+                match kind {
+                    ReceiptKind::InformedReview | ReceiptKind::SecondOpinion => {
+                        counting(kind, key).then_some((key.as_str(), commit.as_str()))
+                    }
+                    ReceiptKind::PlanReview | ReceiptKind::TestDrive => None,
+                }
+            }
             Entry::Receipt { .. }
             | Entry::Note { .. }
             | Entry::KnownIssue { .. }
@@ -537,7 +649,7 @@ fn refuse_before_its_slices(
     )))
 }
 
-// With no patch id match the owner's word stands, but the commit must still come after the point
+// With no tree match the owner's word stands, but the commit must still come after the point
 // where the reviewed change left the base: the root commit is nobody's merge of it.
 fn refuse_a_commit_before_the_change(
     git: &Git,
@@ -545,9 +657,7 @@ fn refuse_a_commit_before_the_change(
     commit: &Oid,
     (typed, reviewed): (&str, &str),
 ) -> Result<(), Failure> {
-    let fork = Oid::parse(reviewed)
-        .zip(git.commit_of(OsStr::new(&base_ref.full())))
-        .and_then(|(reviewed, tip)| merge_base(git, &reviewed, &tip));
+    let fork = Oid::parse(reviewed).and_then(|reviewed| fork_of(git, base_ref, &reviewed));
     match fork {
         Some(fork) if git.is_ancestor(commit, &fork) => Err(Failure::no(format!(
             "{typed} is not after the reviewed change left {base_ref}"
@@ -556,18 +666,41 @@ fn refuse_a_commit_before_the_change(
     }
 }
 
+// The receipt's rank must hold under the base's policy at log time, as status judges it.
+fn review_counts(
+    store: &Path,
+    policy: &Setup,
+    (slice, entries): (&SliceName, &[Logged]),
+    kind: ReceiptKind,
+    key: &str,
+) -> bool {
+    Oid::parse(key).is_some_and(|oid| {
+        let docs = read_json(&receipt_path(store, kind, &oid));
+        read_receipt(docs.as_deref()).is_some_and(|view| {
+            counts(
+                &view,
+                policy,
+                key,
+                &closed(entries, slice, kind.name(), key),
+            )
+        })
+    })
+}
+
 fn shipped_merge(
-    git: &Git,
-    base_ref: &BaseRef,
+    (git, store, policy, base_ref): (&Git, &Path, &Setup, &BaseRef),
     (slice, entries): (&SliceName, &[Logged]),
     (typed, unmatched, note): (&str, bool, Option<String>),
 ) -> Result<Entry, Failure> {
     refuse_second_shipping(entries, slice)?;
-    let (key, reviewed) = newest_review(entries, slice).ok_or_else(|| {
+    let any = newest_review(entries, slice, |_kind, _key| true).ok_or_else(|| {
         Failure::no(format!(
             "{slice} has no review receipt: nothing was reviewed to ship"
         ))
     })?;
+    let counting = newest_review(entries, slice, |kind, key| {
+        review_counts(store, policy, (slice, entries), kind, key)
+    });
     let not_on_base = || Failure::no(format!("{typed} is not a commit on {base_ref}"));
     let commit = git.commit_of(OsStr::new(typed)).ok_or_else(not_on_base)?;
     merge_is_of_the_base(git, base_ref, &commit, typed)?;
@@ -577,11 +710,19 @@ fn shipped_merge(
         )));
     }
     if unmatched {
+        on_the_base_line(git, base_ref, &commit)?;
+        let (_key, reviewed) = counting.unwrap_or(any);
         refuse_a_commit_before_the_change(git, base_ref, &commit, (typed, reviewed))?;
-    } else if !is_the_reviewed_change(git, &commit, (key, reviewed))? {
-        return Err(Failure::no(format!(
-            "{typed} is not the merge of {slice}'s reviewed change into {base_ref}"
-        )));
+    } else {
+        let counted =
+            counting.ok_or_else(|| Failure::no(format!("{slice} has no review that counts")))?;
+        let refusal =
+            format!("{typed} is not the merge of {slice}'s reviewed change into {base_ref}");
+        match is_the_reviewed_change(git, base_ref, &commit, counted)? {
+            Judged::Match => {}
+            Judged::NoMatch => return Err(Failure::no(refusal)),
+            Judged::Cannot(cause) => return Err(Failure::no(format!("{refusal}: {cause}"))),
+        }
     }
     Ok(Entry::ShippedMerge {
         commit: commit.to_string(),
@@ -688,9 +829,87 @@ fn entry_for(
             },
             Element::Slice(_),
         ) => {
-            let (_policy, base_ref) = load_policy(git, head, err)?;
-            shipped_merge(git, &base_ref, (slice, entries), (&merge, unmatched, note))?
+            let (policy, base_ref) = load_policy(git, head, err)?;
+            let store = store_dir(common);
+            let at = (git, store.as_path(), &policy, &base_ref);
+            shipped_merge(at, (slice, entries), (&merge, unmatched, note))?
         }
     };
     Ok(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use proptest::collection::{btree_set, vec};
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const KINDS: [&str; 4] = [
+        "plan-review",
+        "informed-review",
+        "second-opinion",
+        "test-drive",
+    ];
+
+    fn slice(index: u8) -> SliceName {
+        SliceName::parse(if index == 0 { "beta" } else { "gamma" }).expect("a slice name")
+    }
+
+    fn logged(place: usize, (of, kind, key, has_commit): (u8, u8, u8, bool)) -> Logged {
+        let entry = match KINDS.get(usize::from(kind)) {
+            Some(name) => Entry::Receipt {
+                kind: (*name).to_owned(),
+                key: format!("{key:040}"),
+                tree: None,
+                commit: has_commit.then(|| format!("c{place}")),
+                result: "approve".to_owned(),
+                findings: 0,
+                author: "sonnet:high".to_owned(),
+                by: "opus:high".to_owned(),
+                rank: "ok".to_owned(),
+            },
+            None => Entry::Note {
+                text: "a note".to_owned(),
+            },
+        };
+        Logged {
+            slice: slice(of),
+            entry,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn the_reviewed_change_is_the_newest_counting_review_of_either_kind(
+            shape in vec((0_u8..2, 0_u8..5, 0_u8..4, any::<bool>()), 0..12),
+            counting in btree_set((0_u8..4, 0_u8..4), 0..8),
+        ) {
+            let entries: Vec<Logged> = shape
+                .iter()
+                .enumerate()
+                .map(|(place, one)| logged(place, *one))
+                .collect();
+            let set: &BTreeSet<(u8, u8)> = &counting;
+            let found = newest_review(&entries, &slice(0), |kind, key| {
+                let kind_index = KINDS.iter().position(|name| *name == kind.name());
+                let key_index = key.parse::<u8>().ok();
+                kind_index
+                    .zip(key_index)
+                    .is_some_and(|(k, n)| u8::try_from(k).is_ok_and(|k| set.contains(&(k, n))))
+            });
+            let expected = shape.iter().enumerate().rev().find_map(
+                |(place, &(of, kind, key, has_commit))| {
+                    (of == 0 && (kind == 1 || kind == 2) && has_commit && set.contains(&(kind, key)))
+                        .then(|| (format!("{key:040}"), format!("c{place}")))
+                },
+            );
+            prop_assert_eq!(
+                found.map(|(key, commit)| (key.to_owned(), commit.to_owned())),
+                expected
+            );
+        }
+    }
 }
