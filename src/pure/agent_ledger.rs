@@ -3,6 +3,7 @@
 // edge's; what an entry means, what each hook event does to the entries, and what a commit in a
 // maker's worktree may do, is decided here.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -337,6 +338,52 @@ pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
 )]
 pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<String>)> {
     admitted_of(log, agent).map(|line| (line.model, line.effort))
+}
+
+// The goals of the admitted lines of one session.
+pub(crate) fn session_goals(log: &str, session: &str) -> BTreeSet<String> {
+    admitted(log)
+        .into_iter()
+        .filter(|line| line.session == session)
+        .filter_map(|line| line.goal)
+        .collect()
+}
+
+// The agents whose run a goal's records hold on their own: the run line of a call whose admitted
+// line has a goal. An agent id is unique, and an agent that outlives its session has its run line
+// under the old one, so the lines of every session are read.
+pub(crate) fn recorded_agents(log: &str) -> BTreeSet<String> {
+    let records = records(log);
+    let with_goal: BTreeSet<(&str, &str)> = records
+        .iter()
+        .filter_map(|record| match record {
+            MakerRecord::Admitted(line) if line.goal.is_some() => {
+                Some((line.session.as_str(), line.call.as_str()))
+            }
+            MakerRecord::Admitted(_)
+            | MakerRecord::Run { .. }
+            | MakerRecord::Start { .. }
+            | MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. } => None,
+        })
+        .collect();
+    records
+        .iter()
+        .filter_map(|record| match record {
+            MakerRecord::Run {
+                session,
+                call,
+                agent,
+            } if with_goal.contains(&(session.as_str(), call.as_str())) => Some(agent.clone()),
+            MakerRecord::Run { .. }
+            | MakerRecord::Admitted(_)
+            | MakerRecord::Start { .. }
+            | MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. } => None,
+        })
+        .collect()
 }
 
 pub(crate) fn record_line(record: &MakerRecord) -> String {
@@ -1288,6 +1335,113 @@ mod tests {
             Err("ShipIt: 2 agents are already running in this session; the setup allows 2 ([agents.parallel] agents). Wait for one to finish, then start it again.".to_owned())
         );
         assert_eq!(admit(&entries, 5, 3), Ok(()));
+    }
+
+    fn admitted_of_call(session: &str, call: &str, goal: Option<&str>) -> MakerRecord {
+        MakerRecord::Admitted(Admitted {
+            session: session.to_owned(),
+            call: call.to_owned(),
+            role: "maker".to_owned(),
+            model: "sonnet".to_owned(),
+            effort: None,
+            label: "l".to_owned(),
+            goal: goal.map(str::to_owned),
+            slice: None,
+            owner_model: false,
+            time: "2026-11-29T09:00:00Z".to_owned(),
+        })
+    }
+
+    fn run_of_call(session: &str, call: &str) -> MakerRecord {
+        MakerRecord::Run {
+            session: session.to_owned(),
+            call: call.to_owned(),
+            agent: format!("ag-{session}-{call}"),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_session_names_the_goals_and_agents_of_its_own_admitted_lines(
+            calls in proptest::collection::btree_map(
+                (0_usize..3, 0_usize..4),
+                (proptest::option::of(0_usize..3), any::<bool>(), any::<bool>()),
+                0..10,
+            ),
+        ) {
+            let goals = ["demo", "w2", "old"];
+            let mut records = Vec::new();
+            let mut wanted_goals: std::collections::BTreeMap<String, BTreeSet<String>> =
+                std::collections::BTreeMap::new();
+            let mut wanted_agents = BTreeSet::new();
+            for ((session, call), (goal, admitted, ran)) in &calls {
+                let (session, call) = (format!("s{session}"), format!("c{call}"));
+                let goal = goal.map(|at| goals[at]);
+                if *admitted {
+                    records.push(admitted_of_call(&session, &call, goal));
+                    if let Some(goal) = goal {
+                        wanted_goals.entry(session.clone()).or_default().insert(goal.to_owned());
+                    }
+                }
+                if *ran {
+                    records.push(run_of_call(&session, &call));
+                    if *admitted && goal.is_some() {
+                        wanted_agents.insert(format!("ag-{session}-{call}"));
+                    }
+                }
+            }
+            records.reverse();
+            let log = format!("not a record\n{}", log_of(&records));
+            for session in ["s0", "s1", "s2"] {
+                prop_assert_eq!(
+                    session_goals(&log, session),
+                    wanted_goals.get(session).cloned().unwrap_or_default()
+                );
+            }
+            prop_assert_eq!(recorded_agents(&log), wanted_agents);
+        }
+    }
+
+    #[test]
+    fn an_agent_that_ran_across_a_continuation_is_left_to_its_own_record() {
+        let log = log_of(&[
+            admitted_of_call("s9", "c7", Some("demo")),
+            admitted_of_call("s8", "c8", Some("w2")),
+            admitted_of_call("s9", "c10", None),
+            MakerRecord::Run {
+                session: "s9".to_owned(),
+                call: "c7".to_owned(),
+                agent: "a7".to_owned(),
+            },
+            MakerRecord::Run {
+                session: "s9".to_owned(),
+                call: "c9".to_owned(),
+                agent: "a9".to_owned(),
+            },
+            MakerRecord::Run {
+                session: "s9".to_owned(),
+                call: "c10".to_owned(),
+                agent: "a10".to_owned(),
+            },
+            MakerRecord::Run {
+                session: "s8".to_owned(),
+                call: "c8".to_owned(),
+                agent: "a8".to_owned(),
+            },
+        ]);
+        assert_eq!(
+            session_goals(&log, "s9"),
+            BTreeSet::from(["demo".to_owned()])
+        );
+        assert_eq!(
+            recorded_agents(&log),
+            BTreeSet::from(["a7".to_owned(), "a8".to_owned()])
+        );
     }
 
     // Ledger files written while the clock went through chrono still read, to the same second.

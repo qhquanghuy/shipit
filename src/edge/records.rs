@@ -474,6 +474,37 @@ pub(crate) fn append_run(store: &Path, goal: &GoalName, line: &str) -> Result<()
         .map_err(|failure| RunNotRecorded::Write(failure.message))
 }
 
+pub(crate) fn sessions_path(store: &Path) -> PathBuf {
+    store.join("sessions.jsonl")
+}
+
+// A session is noted only in a store that is there: the hook never makes the folder for it.
+pub(crate) fn append_session(store: &Path, line: &str) -> Result<(), String> {
+    if !fs::metadata(store).is_ok_and(|found| found.is_dir()) {
+        return Ok(());
+    }
+    append_line(&sessions_path(store), line).map_err(|failure| failure.message)
+}
+
+// The transcripts of the agents of a session: `agent-<id>.jsonl` files, links included, by id.
+pub(crate) fn agent_transcripts(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let id = name.strip_prefix("agent-")?.strip_suffix(".jsonl")?;
+            fs::metadata(entry.path())
+                .is_ok_and(|kind| kind.is_file())
+                .then(|| (id.to_owned(), entry.path()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 // One write of the whole line, so that lines of parallel writers never interleave.
 pub(crate) fn append_line(path: &Path, text: &str) -> Result<(), Failure> {
     let cannot = || Failure::usage(format!("cannot append to {}", path.display()));

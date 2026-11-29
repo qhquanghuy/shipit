@@ -11,6 +11,7 @@ use serde_json::Value;
 use toml::{Table, Value as Toml};
 
 use crate::pure::agent_ledger::seconds;
+use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
 use crate::pure::init::embedded;
 use crate::pure::roadmap::SliceName;
@@ -293,6 +294,10 @@ pub(crate) struct Turn {
     pub(crate) tokens: Tokens,
     pub(crate) cost: Cost,
     pub(crate) minutes: f64,
+    // The first time a line of the message was written.
+    pub(crate) at: Option<i64>,
+    // The slice branch the message was written on; any other branch, or none, is no slice's.
+    pub(crate) branch: Option<(GoalName, SliceName)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -309,15 +314,17 @@ pub(crate) struct Usage {
 pub(crate) enum Scope {
     // A role agent's own file: every line is its own but a copy a continued session marks.
     Agent,
+    // A session's files: an agent that ran across a continuation is linked into both sessions'
+    // folders, and each session counts only the lines that carry its own id (or none).
+    Session,
 }
 
 impl Scope {
     fn skips(self, session: &str, head: &Head) -> bool {
+        let other = |id: &Option<String>| id.as_deref().is_some_and(|found| found != session);
         match self {
-            Self::Agent => head
-                .request_session
-                .as_deref()
-                .is_some_and(|other| other != session),
+            Self::Agent => other(&head.request_session),
+            Self::Session => other(&head.request_session) || other(&head.session_id),
         }
     }
 }
@@ -340,6 +347,10 @@ struct Head {
     timestamp: Option<String>,
     #[serde(rename = "requestSessionId", default, deserialize_with = "lenient")]
     request_session: Option<String>,
+    #[serde(rename = "sessionId", default, deserialize_with = "lenient")]
+    session_id: Option<String>,
+    #[serde(rename = "gitBranch", default, deserialize_with = "lenient")]
+    git_branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -477,6 +488,8 @@ fn read_message(line: &str, prices: &Prices) -> Read {
             tokens,
             cost,
             minutes: 0.0,
+            at: None,
+            branch: None,
         },
     )
 }
@@ -521,46 +534,90 @@ pub(crate) fn usage<'a>(
     lines: impl Iterator<Item = &'a str>,
     prices: &Prices,
 ) -> Usage {
-    let mut turns: BTreeMap<String, Turn> = BTreeMap::new();
-    let mut times: Vec<(i64, Option<String>)> = Vec::new();
-    let (mut unread, mut seen) = (0_u64, 0_u64);
-    for line in lines.filter(|line| !line.trim().is_empty()) {
-        seen += 1;
-        let Ok(head) = serde_json::from_str::<Head>(line) else {
-            unread += 1;
-            continue;
-        };
-        if scope.skips(session, &head) {
-            continue;
-        }
-        let at = head.timestamp.as_deref().and_then(transcript_millis);
-        let mut own_id = None;
-        if head.kind.as_deref() == Some("assistant") {
-            match read_message(line, prices) {
-                Read::Counted(id, turn) => {
-                    own_id = Some(id.clone());
-                    turns.insert(id, turn);
-                }
-                Read::Synthetic => {}
-                Read::Unread => unread += 1,
-            }
-        }
-        if let Some(at) = at {
-            times.push((at, own_id));
+    let mut fold = Fold::new(session, scope, prices);
+    fold.feed(lines);
+    fold.finish()
+}
+
+// The same fold over several files, one text at a time, so that a session's files need not all
+// be in memory together.
+pub(crate) struct Fold<'p> {
+    session: &'p str,
+    scope: Scope,
+    prices: &'p Prices,
+    turns: BTreeMap<String, Turn>,
+    times: Vec<(i64, Option<String>)>,
+    unread: u64,
+    seen: u64,
+}
+
+impl<'p> Fold<'p> {
+    pub(crate) const fn new(session: &'p str, scope: Scope, prices: &'p Prices) -> Self {
+        Self {
+            session,
+            scope,
+            prices,
+            turns: BTreeMap::new(),
+            times: Vec::new(),
+            unread: 0,
+            seen: 0,
         }
     }
-    let minutes = credit_minutes(times);
-    let turns = turns
-        .into_iter()
-        .map(|(id, turn)| Turn {
-            minutes: minutes.get(&id).copied().unwrap_or(0.0),
-            ..turn
-        })
-        .collect();
-    Usage {
-        turns,
-        unread,
-        lines: seen,
+
+    pub(crate) fn feed<'a>(&mut self, lines: impl Iterator<Item = &'a str>) {
+        for line in lines.filter(|line| !line.trim().is_empty()) {
+            self.seen += 1;
+            let Ok(head) = serde_json::from_str::<Head>(line) else {
+                self.unread += 1;
+                continue;
+            };
+            if self.scope.skips(self.session, &head) {
+                continue;
+            }
+            let at = head.timestamp.as_deref().and_then(transcript_millis);
+            let mut own_id = None;
+            if head.kind.as_deref() == Some("assistant") {
+                match read_message(line, self.prices) {
+                    Read::Counted(id, turn) => {
+                        own_id = Some(id.clone());
+                        self.count(id, turn, at, head.git_branch.as_deref());
+                    }
+                    Read::Synthetic => {}
+                    Read::Unread => self.unread += 1,
+                }
+            }
+            if let Some(at) = at {
+                self.times.push((at, own_id));
+            }
+        }
+    }
+
+    // A later copy of a message replaces an earlier one, but the message keeps its first time.
+    fn count(&mut self, id: String, turn: Turn, at: Option<i64>, branch: Option<&str>) {
+        let first = self.turns.get(&id).and_then(|earlier| earlier.at);
+        let at = match (first, at) {
+            (Some(early), Some(late)) => Some(early.min(late)),
+            (early, late) => early.or(late),
+        };
+        let branch = branch.and_then(parse_slice_branch);
+        self.turns.insert(id, Turn { at, branch, ..turn });
+    }
+
+    pub(crate) fn finish(self) -> Usage {
+        let minutes = credit_minutes(self.times);
+        let turns = self
+            .turns
+            .into_iter()
+            .map(|(id, turn)| Turn {
+                minutes: minutes.get(&id).copied().unwrap_or(0.0),
+                ..turn
+            })
+            .collect();
+        Usage {
+            turns,
+            unread: self.unread,
+            lines: self.seen,
+        }
     }
 }
 
@@ -637,6 +694,242 @@ pub(crate) fn whole(usage: &Usage) -> Amounts {
         minutes: round_minutes(usage.turns.iter().map(|turn| turn.minutes).sum()),
         dollars: usage.dollars(&sums).map(round_dollars),
     }
+}
+
+// The time a slice was open: from its first `started` entry to the first `shipped` one after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub(crate) from: i64,
+    pub(crate) to: Option<i64>,
+}
+
+impl Span {
+    fn open_at(&self, at: i64) -> bool {
+        self.from <= at && self.to.is_none_or(|end| at < end)
+    }
+}
+
+#[derive(Deserialize)]
+struct Logged {
+    #[serde(default, deserialize_with = "lenient")]
+    slice: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    event: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    time: Option<String>,
+}
+
+// Only the slice, the event and the time of each line are read; a line that cannot be read, and
+// a slice that was never started (a proof step, a slice started by hand), have no span.
+pub(crate) fn open_spans(logbook: &str) -> BTreeMap<SliceName, Span> {
+    let mut started: BTreeMap<SliceName, i64> = BTreeMap::new();
+    let mut shipped: BTreeMap<SliceName, Vec<i64>> = BTreeMap::new();
+    for line in logbook.lines() {
+        let Ok(Logged {
+            slice: Some(slice),
+            event: Some(event),
+            time: Some(time),
+        }) = serde_json::from_str(line)
+        else {
+            continue;
+        };
+        let (Some(slice), Some(at)) = (SliceName::parse(&slice), seconds(&time)) else {
+            continue;
+        };
+        let at = at * 1000;
+        match event.as_str() {
+            "started" => {
+                let first = started.entry(slice).or_insert(at);
+                *first = (*first).min(at);
+            }
+            "shipped" => shipped.entry(slice).or_default().push(at),
+            _ => {}
+        }
+    }
+    started
+        .into_iter()
+        .map(|(slice, from)| {
+            let to = shipped
+                .get(&slice)
+                .and_then(|times| times.iter().copied().filter(|at| *at >= from).min());
+            (slice, Span { from, to })
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Part {
+    tokens: u64,
+    turns: f64,
+    minutes: f64,
+    dollars: f64,
+}
+
+impl Part {
+    fn add(&mut self, tokens: u64, weight: f64, turn: &Turn, dollars: f64) {
+        self.tokens = self.tokens.saturating_add(tokens);
+        self.turns += weight;
+        self.minutes += turn.minutes * weight;
+        self.dollars += dollars * weight;
+    }
+}
+
+// Rounded down, so that the parts never add up to more than the whole; the small push keeps a
+// sum that a float wrote as 0.9999999999999999 from losing its last place.
+fn round_down(value: f64, scale: f64) -> f64 {
+    (value * scale + 1e-6).floor() / scale
+}
+
+fn amounts(part: &Part, priced: bool) -> Amounts {
+    Amounts {
+        tokens: part.tokens,
+        turns: round_down(part.turns, 10_000.0),
+        minutes: round_down(part.minutes, 10_000.0),
+        dollars: priced.then(|| round_down(part.dollars, PER_MILLION)),
+    }
+}
+
+// What one goal of a run takes of it, and what each of that goal's slices takes of that. A turn on
+// a slice branch of one of the run's goals goes wholly to that slice. Every other turn is split
+// equally among the run's goals that have a slice open at its time (among all of them when none
+// has), and a goal's piece equally among its open slices; what no open slice takes stays on the
+// goal. Whole tokens never get lost: an integer split gives its remainder to the goals in name
+// order, then to the goal's rest.
+pub(crate) fn split(
+    usage: &Usage,
+    goal: &GoalName,
+    goals: &BTreeSet<GoalName>,
+    spans: &BTreeMap<GoalName, BTreeMap<SliceName, Span>>,
+) -> (Amounts, BTreeMap<SliceName, Amounts>) {
+    let priced = usage.dollars(&usage.model_sums()).is_some();
+    let open = |of: &GoalName, at: Option<i64>| -> Vec<SliceName> {
+        at.zip(spans.get(of))
+            .map(|(at, slices)| {
+                slices
+                    .iter()
+                    .filter(|(_slice, span)| span.open_at(at))
+                    .map(|(slice, _span)| slice.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut take = Part::default();
+    let mut shares: BTreeMap<SliceName, Part> = BTreeMap::new();
+    for turn in &usage.turns {
+        let tokens = turn.tokens.total();
+        let dollars = match &turn.cost {
+            Cost::Priced(found) => *found,
+            Cost::Unpriced(_entry) => 0.0,
+        };
+        if let Some((on, slice)) = turn
+            .branch
+            .as_ref()
+            .filter(|(on, _slice)| goals.contains(on))
+        {
+            if on == goal {
+                take.add(tokens, 1.0, turn, dollars);
+                shares
+                    .entry(slice.clone())
+                    .or_default()
+                    .add(tokens, 1.0, turn, dollars);
+            }
+            continue;
+        }
+        let with_open: Vec<&GoalName> = goals
+            .iter()
+            .filter(|of| !open(of, turn.at).is_empty())
+            .collect();
+        let named: Vec<&GoalName> = if with_open.is_empty() {
+            goals.iter().collect()
+        } else {
+            with_open
+        };
+        let Some(rank) = named.iter().position(|of| *of == goal) else {
+            continue;
+        };
+        let count = u64::try_from(named.len()).unwrap_or(u64::MAX);
+        let first = u64::try_from(rank).unwrap_or(u64::MAX) < tokens % count;
+        let piece = tokens / count + u64::from(first);
+        let weight = 1.0 / count_to_f64(count);
+        take.add(piece, weight, turn, dollars);
+        let slices = open(goal, turn.at);
+        let each = u64::try_from(slices.len()).unwrap_or(u64::MAX);
+        for slice in slices {
+            shares.entry(slice).or_default().add(
+                piece / each,
+                weight / count_to_f64(each),
+                turn,
+                dollars,
+            );
+        }
+    }
+    let shares: BTreeMap<SliceName, Amounts> = shares
+        .iter()
+        .map(|(slice, part)| (slice.clone(), amounts(part, priced)))
+        .collect();
+    let mut whole = amounts(&take, priced);
+    // The sums of floats may differ in the last place: the take is never below its shares.
+    let added = |pick: fn(&Amounts) -> f64| shares.values().map(pick).sum::<f64>();
+    whole.turns = whole.turns.max(added(|got| got.turns));
+    whole.minutes = whole.minutes.max(added(|got| got.minutes));
+    whole.dollars = whole
+        .dollars
+        .map(|dollars| dollars.max(added(|got| got.dollars.unwrap_or(0.0))));
+    (whole, shares)
+}
+
+// The goals a session names that are in the store: the goals of its own admitted lines and the
+// goals of the slice branches its turns ran on.
+pub(crate) fn session_goals_of(
+    admitted: &BTreeSet<String>,
+    turns: &[Turn],
+    in_store: &BTreeSet<GoalName>,
+) -> BTreeSet<GoalName> {
+    admitted
+        .iter()
+        .filter_map(|name| GoalName::parse(name))
+        .chain(
+            turns
+                .iter()
+                .filter_map(|turn| turn.branch.as_ref().map(|(on, _slice)| on.clone())),
+        )
+        .filter(|goal| in_store.contains(goal))
+        .collect()
+}
+
+pub(crate) const SLICE_LEAD: &str = "slice_lead";
+pub(crate) const LEAD: &str = "lead";
+
+// A session whose every turn is on one slice branch of the goal is that slice's lead.
+pub(crate) fn session_role(turns: &[Turn], goal: &GoalName) -> (&'static str, Option<SliceName>) {
+    let mut slices = turns.iter().map(|turn| {
+        turn.branch
+            .as_ref()
+            .filter(|(on, _slice)| on == goal)
+            .map(|(_on, slice)| slice)
+    });
+    match slices.next() {
+        Some(Some(first)) if slices.all(|slice| slice == Some(first)) => {
+            (SLICE_LEAD, Some(first.clone()))
+        }
+        Some(_) | None => (LEAD, None),
+    }
+}
+
+// One line of `sessions.jsonl`: where a session's transcript is, so that a session that has not
+// ended can still be counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SessionLine {
+    pub(crate) session: String,
+    pub(crate) transcript: PathBuf,
+    pub(crate) branch: Option<String>,
+    pub(crate) time: String,
+}
+
+pub(crate) fn session_text(line: &SessionLine) -> Result<String, String> {
+    let mut text = serde_json::to_string(line).map_err(|why| why.to_string())?;
+    text.push('\n');
+    Ok(text)
 }
 
 pub(crate) struct Who {
@@ -790,6 +1083,7 @@ mod tests {
         off: Option<(&'static str, &'static str)>,
         time: i64,
         marked: bool,
+        session: Option<&'static str>,
     }
 
     fn message(id: &str, model: &str, input: u32, output: u32) -> Message {
@@ -805,6 +1099,7 @@ mod tests {
             off: None,
             time: 1_000_000,
             marked: false,
+            session: None,
         }
     }
 
@@ -830,6 +1125,9 @@ mod tests {
         });
         if message.marked {
             line["requestSessionId"] = json!("old");
+        }
+        if let Some(session) = message.session {
+            line["sessionId"] = json!(session);
         }
         line.to_string()
     }
@@ -1314,6 +1612,8 @@ mod tests {
                     |k| Cost::Priced(f64::from(k) / 1e6),
                 ),
                 minutes: f64::from(minutes) / 1e3,
+                at: None,
+                branch: None,
             })
     }
 
@@ -1353,6 +1653,402 @@ mod tests {
             let other = text.replacen("\"kind\":\"run\"", "\"kind\":\"sum\"", 1);
             prop_assert_eq!(read_run(other.trim_end()), None);
         }
+    }
+
+    #[test]
+    fn a_session_folds_only_its_own_lines_of_an_agent_that_ran_across_a_continuation() {
+        let mut lines = Vec::new();
+        for (id, input, session) in [
+            ("m4", 3, Some("s1")),
+            ("m5", 4, Some("s2")),
+            ("m6", 1, None),
+        ] {
+            let mut next = message(id, "claude-sonnet-5-5", input, 0);
+            next.session = session;
+            lines.push(line_of(&next));
+        }
+        let table = prices();
+        let input_of = |session: &str, scope: Scope| {
+            let got = usage(session, scope, lines.iter().map(String::as_str), &table);
+            (
+                got.turns.len(),
+                got.turns.iter().map(|turn| turn.tokens.input).sum::<u64>(),
+            )
+        };
+        assert_eq!(input_of("s2", Scope::Session), (2, 5));
+        assert_eq!(input_of("s1", Scope::Session), (2, 4));
+        assert_eq!(input_of("s1", Scope::Agent), (3, 8));
+    }
+
+    fn day(clock: &str) -> i64 {
+        seconds(&format!("2026-11-29T{clock}Z")).expect("a time") * 1000
+    }
+
+    fn turn_on(tokens: u64, at: Option<i64>, branch: Option<&str>) -> Turn {
+        Turn {
+            model: ModelId::parse("claude-a").expect("a model id"),
+            tokens: Tokens {
+                input: tokens,
+                ..Tokens::default()
+            },
+            cost: Cost::Priced(count_to_f64(tokens) / 1e6),
+            minutes: 1.0,
+            at,
+            branch: branch.and_then(parse_slice_branch),
+        }
+    }
+
+    fn used(turns: Vec<Turn>) -> Usage {
+        Usage {
+            turns,
+            unread: 0,
+            lines: 1,
+        }
+    }
+
+    fn goal(name: &str) -> GoalName {
+        GoalName::parse(name).expect("a goal name")
+    }
+
+    fn slice(name: &str) -> SliceName {
+        SliceName::parse(name).expect("a slice name")
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_slice_is_open_from_its_start_to_its_shipped_entry(
+            lines in proptest::collection::vec(
+                (0_usize..3, 0_usize..4, 0_i64..40_000),
+                0..14,
+            ),
+            broken in proptest::collection::vec(("[a-z ]{0,8}", 0_usize..16), 0..3),
+        ) {
+            let names = ["alpha", "beta", "gamma"];
+            let events = ["started", "shipped", "note", "receipt"];
+            let mut book: Vec<String> = lines
+                .iter()
+                .map(|(at, event, time)| {
+                    json!({"slice": names[*at], "event": events[*event], "time": utc_text(*time)})
+                        .to_string()
+                })
+                .collect();
+            for (text, at) in &broken {
+                book.insert(at % (book.len() + 1), text.clone());
+            }
+            let got = open_spans(&book.join("\n"));
+            for (at, name) in names.iter().enumerate() {
+                let times = |event: usize| -> Vec<i64> {
+                    lines
+                        .iter()
+                        .filter(|(slice, found, _time)| *slice == at && *found == event)
+                        .map(|(_slice, _found, time)| time * 1000)
+                        .collect()
+                };
+                let from = times(0).into_iter().min();
+                let wanted = from.map(|from| Span {
+                    from,
+                    to: times(1).into_iter().filter(|time| *time >= from).min(),
+                });
+                prop_assert_eq!(got.get(&slice(name)).copied(), wanted);
+            }
+            prop_assert_eq!(got.len(), got.keys().count());
+        }
+    }
+
+    #[test]
+    fn a_slice_with_only_a_shipped_line_has_no_span() {
+        let book = [
+            r#"{"slice":"alpha","event":"started","time":"2026-11-29T09:00:00Z"}"#,
+            r#"{"slice":"alpha","event":"shipped","time":"2026-11-29T10:30:00Z"}"#,
+            r#"{"slice":"beta","event":"shipped","time":"2026-11-29T11:00:00Z"}"#,
+            r#"{"slice":"gamma","event":"started","time":"2026-11-29T10:00:00Z"}"#,
+            "not json",
+        ]
+        .join("\n");
+        assert_eq!(
+            open_spans(&book),
+            BTreeMap::from([
+                (
+                    slice("alpha"),
+                    Span {
+                        from: day("09:00:00"),
+                        to: Some(day("10:30:00"))
+                    }
+                ),
+                (
+                    slice("gamma"),
+                    Span {
+                        from: day("10:00:00"),
+                        to: None
+                    }
+                ),
+            ])
+        );
+    }
+
+    fn spans_of_goal(
+        alpha: Option<(i64, Option<i64>)>,
+        beta: Option<(i64, Option<i64>)>,
+    ) -> BTreeMap<SliceName, Span> {
+        [("alpha", alpha), ("beta", beta)]
+            .into_iter()
+            .filter_map(|(name, span)| {
+                span.map(|(from, to)| {
+                    (
+                        slice(name),
+                        Span {
+                            from: from * 60_000,
+                            to: to.map(|to| to * 60_000),
+                        },
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn some_span() -> impl Strategy<Value = Option<(i64, Option<i64>)>> {
+        proptest::option::of((0_i64..720, proptest::option::of(0_i64..800)))
+            .prop_map(|span| span.map(|(from, to)| (from, to.map(|to| to.max(from)))))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn each_turn_goes_to_its_slice_branch_or_is_shared_among_the_slices_open_then(
+            sent in proptest::collection::vec(
+                (0_u64..5_000, proptest::option::of(0_i64..800), 0_usize..5),
+                0..12,
+            ),
+            both in any::<bool>(),
+            unpriced in any::<bool>(),
+            spans in proptest::array::uniform4(some_span()),
+        ) {
+            let branches = [
+                None,
+                Some("slice/demo/alpha"),
+                Some("slice/demo/gamma"),
+                Some("slice/w2/alpha"),
+                Some("slice/other/y"),
+            ];
+            let mut turns: Vec<Turn> = sent
+                .iter()
+                .map(|(tokens, at, branch)| {
+                    turn_on(*tokens, at.map(|at| at * 60_000), branches[*branch])
+                })
+                .collect();
+            if unpriced {
+                for turn in turns.iter_mut().take(1) {
+                    turn.cost = Cost::Unpriced("claude-a (fast)".to_owned());
+                }
+            }
+            let run = used(turns);
+            let goals: BTreeSet<GoalName> = if both {
+                BTreeSet::from([goal("demo"), goal("w2")])
+            } else {
+                BTreeSet::from([goal("demo")])
+            };
+            let all = BTreeMap::from([
+                (goal("demo"), spans_of_goal(spans[0], spans[1])),
+                (goal("w2"), spans_of_goal(spans[2], spans[3])),
+            ]);
+            let sent_tokens: u64 = sent.iter().map(|(tokens, _at, _branch)| tokens).sum();
+            let mut taken = 0;
+            for name in &goals {
+                let (take, shares) = split(&run, name, &goals, &all);
+                taken += take.tokens;
+                let shared: u64 = shares.values().map(|got| got.tokens).sum();
+                prop_assert!(shared <= take.tokens, "{shared} {take:?}");
+                // Read back from the text a line is written as.
+                let line = run_line(&run, who(), Some(take.clone()), shares.clone(), "t", "shipit");
+                let back = read_run(run_text(&line).expect("serializes").trim_end()).expect("reads");
+                let (take, shares) = (back.take.expect("a take"), back.shares);
+                for pick in [
+                    (|got: &Amounts| got.turns) as fn(&Amounts) -> f64,
+                    |got| got.minutes,
+                    |got| got.dollars.unwrap_or(0.0),
+                ] {
+                    let added: f64 = shares.values().map(pick).sum();
+                    prop_assert!(added <= pick(&take) + 1e-9, "{added} {take:?}");
+                }
+                prop_assert_eq!(take.dollars.is_some(), !unpriced && !sent.is_empty());
+                prop_assert!(shares.values().all(|got| got.dollars.is_some() == take.dollars.is_some()));
+                // A turn on a slice branch of this goal is wholly in that slice's share.
+                for branch in ["alpha", "gamma"] {
+                    let wanted: u64 = sent
+                        .iter()
+                        .filter(|(_tokens, _at, found)| {
+                            branches[*found] == Some(format!("slice/{name}/{branch}").as_str())
+                        })
+                        .map(|(tokens, _at, _found)| tokens)
+                        .sum();
+                    let share = shares.get(branch).map_or(0, |got| got.tokens);
+                    prop_assert!(share >= wanted, "{branch} {share} {wanted}");
+                }
+            }
+            prop_assert_eq!(taken, sent_tokens);
+        }
+
+        #[test]
+        fn a_branch_turn_and_a_slice_open_for_every_turn_take_the_whole_turn(
+            sent in proptest::collection::vec((0_u64..5_000, 0_i64..700), 1..10),
+            on_branch in any::<bool>(),
+        ) {
+            let branch = on_branch.then_some("slice/demo/alpha");
+            let turns: Vec<Turn> = sent
+                .iter()
+                .map(|(tokens, at)| turn_on(*tokens, Some(at * 60_000), branch))
+                .collect();
+            let run = used(turns);
+            let goals = BTreeSet::from([goal("demo")]);
+            let all = BTreeMap::from([(goal("demo"), spans_of_goal(Some((0, None)), None))]);
+            let (take, shares) = split(&run, &goal("demo"), &goals, &all);
+            let share = shares.get(&slice("alpha")).expect("alpha has a share");
+            prop_assert_eq!(share.tokens, take.tokens);
+            prop_assert!(close(share.turns, take.turns));
+            prop_assert_eq!(shares.len(), 1);
+        }
+    }
+
+    #[test]
+    fn the_turns_of_a_goal_are_split_as_the_slices_were_open() {
+        let alpha = (day("09:00:00"), Some(day("10:30:00")));
+        let beta = (day("10:00:00"), None);
+        let spans = |extra: Option<BTreeMap<SliceName, Span>>| {
+            let mut all = BTreeMap::from([(
+                goal("demo"),
+                BTreeMap::from([
+                    (
+                        slice("alpha"),
+                        Span {
+                            from: alpha.0,
+                            to: alpha.1,
+                        },
+                    ),
+                    (
+                        slice("beta"),
+                        Span {
+                            from: beta.0,
+                            to: beta.1,
+                        },
+                    ),
+                ]),
+            )]);
+            all.extend(extra.map(|found| (goal("w2"), found)));
+            all
+        };
+        let run = used(vec![
+            turn_on(100, Some(day("08:00:00")), Some("main")),
+            turn_on(200, Some(day("09:30:00")), Some("main")),
+            turn_on(301, Some(day("10:15:00")), Some("main")),
+            turn_on(400, Some(day("11:00:00")), Some("main")),
+            turn_on(50, Some(day("11:30:00")), Some("slice/demo/gamma")),
+        ]);
+        let demo = goal("demo");
+        let one = BTreeSet::from([demo.clone()]);
+        let (take, shares) = split(&run, &demo, &one, &spans(None));
+        assert_eq!((take.tokens, take.turns), (1051, 5.0));
+        let part = |name: &str| shares.get(&slice(name)).map(|got| (got.tokens, got.turns));
+        assert_eq!(part("alpha"), Some((350, 1.5)));
+        assert_eq!(part("beta"), Some((550, 1.5)));
+        assert_eq!(part("gamma"), Some((50, 1.0)));
+        assert_eq!(shares.len(), 3);
+        assert!(close(take.dollars.expect("priced"), 0.001_051));
+
+        // A second goal with no slice open takes only the turn when no goal has a slice open.
+        let two = BTreeSet::from([demo.clone(), goal("w2")]);
+        let tokens_of = |all: &BTreeMap<GoalName, BTreeMap<SliceName, Span>>, name: &GoalName| {
+            let (take, shares) = split(&run, name, &two, all);
+            (
+                take.tokens,
+                shares.values().map(|got| got.tokens).sum::<u64>(),
+            )
+        };
+        assert_eq!(tokens_of(&spans(None), &demo), (1001, 950));
+        assert_eq!(tokens_of(&spans(None), &goal("w2")), (50, 0));
+        // With a slice of w2 open from 09:00 on, every turn from 09:30 is split between the goals.
+        let open = BTreeMap::from([(
+            slice("x"),
+            Span {
+                from: day("09:00:00"),
+                to: None,
+            },
+        )]);
+        assert_eq!(
+            tokens_of(&spans(Some(open.clone())), &goal("w2")),
+            (500, 450)
+        );
+        assert_eq!(tokens_of(&spans(Some(open)), &demo), (551, 500));
+    }
+
+    fn some_branch() -> impl Strategy<Value = Option<(usize, usize)>> {
+        proptest::option::of((0_usize..3, 0_usize..2))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_session_belongs_to_the_goals_in_the_store_that_it_names(
+            named in proptest::collection::btree_set(0_usize..5, 0..4),
+            branches in proptest::collection::vec(some_branch(), 0..6),
+            stored in proptest::collection::btree_set(0_usize..3, 0..4),
+        ) {
+            let goals = ["demo", "w2", "x", "old", "Bad name"];
+            let slices = ["gamma", "delta"];
+            let admitted: BTreeSet<String> = named.iter().map(|at| goals[*at].to_owned()).collect();
+            let turns: Vec<Turn> = branches
+                .iter()
+                .map(|branch| {
+                    let text = branch.map(|(on, at)| format!("slice/{}/{}", goals[on], slices[at]));
+                    turn_on(1, Some(0), text.as_deref())
+                })
+                .collect();
+            let in_store: BTreeSet<GoalName> = stored.iter().map(|at| goal(goals[*at])).collect();
+            let wanted: BTreeSet<GoalName> = named
+                .iter()
+                .map(|at| goals[*at])
+                .chain(branches.iter().flatten().map(|(on, _slice)| goals[*on]))
+                .filter_map(GoalName::parse)
+                .filter(|found| in_store.contains(found))
+                .collect();
+            prop_assert_eq!(session_goals_of(&admitted, &turns, &in_store), wanted);
+            // The slice lead: every turn on one slice branch of the goal.
+            let demo = goal("demo");
+            let first = branches.first().copied().flatten();
+            let alone = first.is_some_and(|(_on, at)| {
+                branches.iter().all(|branch| *branch == Some((0, at)))
+            });
+            let (role, on) = session_role(&turns, &demo);
+            if let (true, Some((_on, at))) = (alone, first) {
+                prop_assert_eq!((role, on), (SLICE_LEAD, Some(slice(slices[at]))));
+            } else {
+                prop_assert_eq!((role, on), (LEAD, None));
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_on_one_slice_branch_is_its_lead_and_another_turn_ends_that() {
+        let on_gamma = turn_on(1, Some(0), Some("slice/demo/gamma"));
+        let on_main = turn_on(1, Some(0), Some("main"));
+        let demo = goal("demo");
+        assert_eq!(
+            session_role(std::slice::from_ref(&on_gamma), &demo),
+            (SLICE_LEAD, Some(slice("gamma")))
+        );
+        assert_eq!(session_role(&[on_gamma, on_main], &demo), (LEAD, None));
     }
 
     #[test]
