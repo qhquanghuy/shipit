@@ -453,17 +453,16 @@ session_end() {
     jq -c --arg t "$T/s13.jsonl" '.hook_event_name = "PostToolUse" | .tool_use_id = "c1" | .session_id = "s13"
       | .tool_response = {status: "async_launched", agentId: "a13"} | .transcript_path = $t')" "$REPO"
   jq -e --arg path "$T/s13.jsonl" 'select(.session == "s13") | .transcript == $path' "$sessions"
-  # 2. the end of a session: its own turns and the agents that have no record of their own
+  # 2. the end of a session: its own turns and the agents that have no record of their own; the
+  # slices open by the logbook and the branch share it (the numbers of the split are proven in
+  # the_turns_of_a_goal_are_split_as_the_slices_were_open)
   session_end s9
   [ -z "$output" ]
   [ -z "$stderr" ]
   [ "$(grep -c '"session":"s9"' "$runs")" -eq 1 ]
   tail -n 1 "$runs" | jq -e '.session == "s9" and .agent == null and .role == "lead" and .label == null
     and .slice == null and .turns == 5 and .take.tokens == 1051 and .take.turns == 5
-    and .shares.alpha.tokens == 350 and .shares.alpha.turns == 1.5
-    and .shares.beta.tokens == 550 and .shares.beta.turns == 1.5
-    and .shares.gamma.tokens == 50 and .shares.gamma.turns == 1
-    and (.shares | length) == 3'
+    and (.shares | keys) == ["alpha", "beta", "gamma"]'
   # 3. a session whose every turn is on one slice branch is that slice's lead
   assistant "$T/s10.jsonl" m1 2026-11-29T11:30:00.000Z 50 0 0 0 slice/demo/gamma
   assistant "$T/s10.jsonl" m2 2026-11-29T11:31:00.000Z 60 0 0 0 slice/demo/gamma

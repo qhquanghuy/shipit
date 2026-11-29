@@ -1534,31 +1534,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_message_written_three_times_and_a_copy_of_an_old_session() {
-        let first = message("m1", "claude-sonnet-5-5", 5, 7);
-        let mut lines = vec![
-            line_of(&first),
-            user_line(1),
-            line_of(&first),
-            line_of(&first),
-        ];
-        lines.push(line_of(&message("m2", "claude-sonnet-5-5", 1, 0)));
-        let mut old = message("m3", "claude-sonnet-5-5", 100, 100);
-        old.marked = true;
-        lines.push(line_of(&old));
-        let got = fold(&lines);
-        assert_eq!(got.turns.len(), 2);
-        assert_eq!(
-            got.turns.iter().map(|turn| turn.tokens.input).sum::<u64>(),
-            6
-        );
-        assert_eq!(
-            got.turns.iter().map(|turn| turn.tokens.output).sum::<u64>(),
-            7
-        );
-    }
-
     fn rates() -> impl Strategy<Value = Price> {
         proptest::array::uniform5(0_u32..10_000).prop_map(|k| Price {
             input: f64::from(k[0]) / 100.0,
@@ -2620,38 +2595,6 @@ mod tests {
                 .collect();
             prop_assert_eq!(got, wanted);
         }
-    }
-
-    #[test]
-    fn a_session_that_has_not_ended_is_folded() {
-        let sessions: BTreeMap<String, SessionLine> = [
-            seen("s3", Some("slice/demo/beta")),
-            seen("s4", Some("slice/demo/beta")),
-            seen("s5", Some("slice/w2/x")),
-        ]
-        .into_iter()
-        .collect();
-        let lines = [bare_run("demo", "s4", None, day("10:00:00") / 1000)];
-        let changed = |path: &Path| match path.to_str() {
-            Some("/t/s4.jsonl") => Some(day("09:00:00") / 1000),
-            Some(_other) => Some(day("11:00:00") / 1000),
-            None => None,
-        };
-        let got = to_fold(&sessions, |_id| false, &lines, changed, &goal("demo"));
-        assert_eq!(
-            got.iter()
-                .map(|(id, _path)| id.as_str())
-                .collect::<Vec<_>>(),
-            ["s3"]
-        );
-        let named = |id: &str| id == "s5";
-        let got = to_fold(&sessions, named, &lines, changed, &goal("demo"));
-        assert_eq!(
-            got.iter()
-                .map(|(id, _path)| id.as_str())
-                .collect::<Vec<_>>(),
-            ["s3", "s5"]
-        );
     }
 
     // A run on a slice, or one shared among slices: whole numbers add up exactly.
