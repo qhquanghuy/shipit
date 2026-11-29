@@ -45,6 +45,15 @@ pub(crate) struct Answered {
     pub(crate) finding: String,
     pub(crate) by: String,
     pub(crate) text: String,
+    pub(crate) disputed: Option<Disputed>,
+}
+
+// A traced finding the maker disputed and the owner answered stays in view like a known issue.
+#[derive(Debug)]
+pub(crate) struct Disputed {
+    pub(crate) class: Class,
+    pub(crate) text: String,
+    pub(crate) reason: String,
 }
 
 #[derive(Debug)]
@@ -231,6 +240,26 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
             .join(" · ")
     };
     writeln!(out, "Metrics (outliers from local history): {metrics}\n").ok();
+    issue_sections(input, &mut out);
+    out
+}
+
+// A disputed trace the owner answered is listed with the known issues, so it stays in view.
+fn issue_sections(input: &SummaryInput, out: &mut String) {
+    let disputed = input.answers.iter().filter_map(|answer| {
+        answer.disputed.as_ref().map(|trace| {
+            format!(
+                "{} {} ({}), disputed: {}. Dispute: {}. Answered by {}: {}",
+                answer.kind,
+                answer.finding,
+                trace.class,
+                trace.text,
+                trace.reason,
+                answer.by,
+                answer.text
+            )
+        })
+    });
     section(
         "Known issues:",
         input
@@ -242,8 +271,9 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
                     issue.kind, issue.finding, issue.class, issue.by, issue.text, issue.reason
                 )
             })
+            .chain(disputed)
             .collect(),
-        &mut out,
+        out,
     );
     out.push('\n');
     section(
@@ -253,7 +283,7 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
             .iter()
             .map(|nice| format!("{} {}: {}", nice.kind, nice.finding, nice.text))
             .collect(),
-        &mut out,
+        out,
     );
     out.push('\n');
     section(
@@ -261,6 +291,7 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
         input
             .answers
             .iter()
+            .filter(|answer| answer.disputed.is_none())
             .map(|answer| {
                 format!(
                     "{} {}, answered by {}: {}",
@@ -268,9 +299,8 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
                 )
             })
             .collect(),
-        &mut out,
+        out,
     );
-    out
 }
 
 #[cfg(test)]
@@ -474,6 +504,40 @@ Answers: none
         assert!(
             summary_md(&shown)
                 .contains("\n\nReview level (estimate from owns): light: one ranked review.\n\n")
+        );
+    }
+
+    #[test]
+    fn an_answered_disputed_trace_stays_with_the_known_issues() {
+        let mut shown = input(Vec::new());
+        shown.answers = vec![
+            Answered {
+                kind: "second-opinion".to_owned(),
+                finding: "F3".to_owned(),
+                by: "fable:high".to_owned(),
+                text: "owner: not a bug".to_owned(),
+                disputed: Some(Disputed {
+                    class: Class::MustFix,
+                    text: "a race".to_owned(),
+                    reason: "the lock is held".to_owned(),
+                }),
+            },
+            Answered {
+                kind: "second-opinion".to_owned(),
+                finding: "F4".to_owned(),
+                by: "fable:high".to_owned(),
+                text: "owner: yes".to_owned(),
+                disputed: None,
+            },
+        ];
+        let text = summary_md(&shown);
+        assert!(text.contains(
+            "Known issues:\n\
+             - second-opinion F1 (must fix), logged by sonnet:high: a problem. Reason: later\n\
+             - second-opinion F3 (must fix), disputed: a race. Dispute: the lock is held. Answered by fable:high: owner: not a bug\n\n"
+        ));
+        assert!(
+            text.ends_with("Answers:\n- second-opinion F4, answered by fable:high: owner: yes\n")
         );
     }
 }
