@@ -321,19 +321,33 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ ! -e "$(store)/receipts/review" ]
 }
 
-@test "receipt: the author of the work is the setup's maker" {
+@test "receipt: a review records an author who is not the setup's maker or planner, with a notice, when the reviewer ranks above it" {
   make_slice_repo
   make_work slice/demo/beta 1
   check_here
-  rec second-opinion beta --author opus:high --by fable:high --result approve
+  local pid
+  pid=$(patch_id_of slice/demo/beta)
+  rec second-opinion beta --author opus:medium --by sonnet:high --result approve
   [ "$status" -eq 1 ]
-  [[ $stderr == *"shipit: --author opus:high is not the setup's maker (tier 2, effort high): the work is the maker's, so its review names the setup's maker" ]]
+  [ "$stderr" = "shipit: sonnet:high does not rank above opus:medium (tier 3, effort medium): use a higher tier or effort" ]
   [ ! -e "$(store)/receipts/review" ]
-  rec second-opinion beta --author sonnet:high --by opus:high --result approve
+  rec second-opinion beta --author opus:medium --by fable:high --result approve
   [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: --author opus:medium is not the setup's maker (tier 2, effort high)" ]
+  [ "$output" = "receipt written: second-opinion for beta (${pid:0:12}), fable:high above opus:medium by tier" ]
+  [ "$(jq -c '[.author_is_maker, .author.tier, .author.effort, .by.tier]' "$(store)/receipts/review/$pid/second-opinion.json")" = '[false,3,"medium",4]' ]
+  rec informed-review beta --author sonnet:medium --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: --author sonnet:medium is not the setup's maker (tier 2, effort high)" ]
+  [ "$(jq -r '.author_is_maker' "$(store)/receipts/review/$pid/informed-review.json")" = "false" ]
+  [ "$(jq -r 'select(.event == "receipt") | .author' "$(store)/goals/demo/logbook.jsonl" | paste -sd' ')" = "opus:medium sonnet:medium" ]
   write_build_plan beta "the plan"
-  rec plan-review beta "${PLAN[@]}"
+  local key
+  key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
+  rec plan-review beta --author sonnet:high --by fable:high --result approve
   [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: --author sonnet:high is not the setup's planner (tier 3, effort high)" ]
+  [ "$(jq -r '.author_is_planner' "$(store)/receipts/plan-review/$key.json")" = "false" ]
 }
 
 @test "receipt: a commit without a trailer is no refusal" {
