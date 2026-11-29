@@ -147,8 +147,8 @@ pub(crate) struct MakerRank {
     pub(crate) models: Vec<String>,
 }
 
-pub(crate) fn maker_rank(setup: &Setup) -> Option<MakerRank> {
-    let models: Vec<String> = setup
+pub(crate) fn maker_rank(setup: &Setup) -> MakerRank {
+    let models = setup
         .agents
         .roles
         .maker
@@ -156,7 +156,7 @@ pub(crate) fn maker_rank(setup: &Setup) -> Option<MakerRank> {
         .iter()
         .map(|model| model.as_str().to_owned())
         .collect();
-    (!models.is_empty()).then_some(MakerRank { models })
+    MakerRank { models }
 }
 
 fn not_listed(maker: &MakerRank) -> String {
@@ -375,8 +375,13 @@ mod tests {
 
     #[test]
     fn the_maker_rank_is_the_maker_list_of_either_shape() {
-        let models = |setup: &Setup| maker_rank(setup).map(|rank| rank.models);
-        let named = |names: &[&str]| Some(names.iter().map(|name| (*name).to_owned()).collect());
+        let models = |setup: &Setup| maker_rank(setup).models;
+        let named = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(models(&ranges_with(&[])), named(&["sonnet", "opus"]));
         assert_eq!(models(&setup_with(&[])), named(&["sonnet"]));
         let top = setup_with(&[("agents.roles.maker.tier", toml::Value::Integer(4))]);

@@ -128,8 +128,9 @@ fn maker_gate(git: &Git, input: &HookInput) -> Result<Option<String>, Answer> {
         return Ok(None);
     };
     let Some(started) = maker_start(tool_input, || {
-        let policy = policy_of(git).map_err(|failure| cannot_start(failure.message))?;
-        maker_rank(&policy).ok_or_else(|| cannot_start("the setup has no tier for the maker"))
+        policy_of(git)
+            .map(|policy| maker_rank(&policy))
+            .map_err(|failure| cannot_start(failure.message))
     }) else {
         return Ok(None);
     };
