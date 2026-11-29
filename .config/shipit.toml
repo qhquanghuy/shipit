@@ -78,46 +78,75 @@ setup_files = [
 [gate.environment]
 prefix = ["nix", "develop", "--command"]
 
+# The models and choices of the goal's table (goal v0-2, Default models); rank is by model only,
+# in this order. Until slice ranks-recorded, a receipt does not record which model of a role's
+# list ran, so a review must outrank the highest model of the author role's list: opus, for the
+# planner and for the maker. Until then these entries are refused for a receipt and kept for after
+# it: informed_review and second_opinion on their default (each runs on its risky choice instead),
+# and a test drive by the tester.
 [agents]
 max_fix_rounds = 2
-effort_cap = "high"
+order = ["haiku", "sonnet", "opus", "fable"]
 
-[[agents.tiers]]
-tier = 1
-model = "haiku"
+[agents.roles.lead]
+models = ["opus"]
+default = "opus:medium"
 
-[[agents.tiers]]
-tier = 2
-model = "sonnet"
-
-[[agents.tiers]]
-tier = 3
-model = "opus"
-
-[[agents.tiers]]
-tier = 4
-model = "fable"
-stand_in = { model = "opus", effort = "high" }
-
-[agents.roles.scout]
-tier = 1
-retries = 1
-escalate_to = { tier = 2 }
+[agents.roles.slice_lead]
+models = ["sonnet"]
+default = "sonnet:medium"
 
 [agents.roles.planner]
-tier = 3
-effort = "high"
+models = ["opus"]
+default = "opus:high"
 
+# Its second model, opus, is refused while the planner is opus: a review must outrank its author
+# (the author rule in src/pure/rank.rs).
+[agents.roles.build_plan_reviewer]
+models = ["fable", "opus"]
+default = "fable:medium"
+risky = "fable:high"
+
+# The review of the build plan may advise more effort; after two failed checks or one shown
+# must-fix it is raised to high, then to opus:medium.
 [agents.roles.maker]
-tier = 2
-effort = "high"
+models = ["sonnet", "opus"]
+default = "sonnet:medium"
 
-[agents.roles.tester]
-tier = 3
-effort = "medium"
+# The default is refused until ranks-recorded (opus does not outrank the maker's opus), so every
+# work review runs on the risky choice until then.
+[agents.roles.informed_review]
+models = ["opus"]
+default = "opus:high"
+risky = "fable:high"
 
+# As informed_review: the default is refused until ranks-recorded.
+[agents.roles.second_opinion]
+models = ["opus"]
+default = "opus:high"
+risky = "fable:high"
+
+# Runs at the full level only.
 [agents.roles.reader]
-tier = 1
+models = ["haiku"]
+default = "haiku:high"
+risky = "sonnet:medium"
+
+# A test drive receipt by the tester is refused until ranks-recorded (opus does not outrank the
+# maker's opus); no slice of goal v0-2 has a test drive.
+[agents.roles.tester]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.scout]
+models = ["haiku", "sonnet"]
+default = "haiku:high"
+retries = 1
+escalate_to = "sonnet:medium"
+
+[agents.roles.model_scout]
+models = ["sonnet"]
+default = "sonnet:high"
 
 [packs]
 skill = "superpowers"
@@ -127,3 +156,26 @@ model = "claude"
 [owner]
 max_lines = 30
 status_update_max_lines = 10
+
+# The setup file and gate.setup_files are always risky, so they are not repeated here. These add
+# the gate and hook files, rank and risk, the receipt, recheck, store and pre-commit commands,
+# hooks/, action.yml, data/git-hooks/, skills/ and docs/ (owner, 2026-11-24, Q3).
+# No lock file is added to the built-in list.
+[review]
+full_paths = [
+  "src/commands/claude_*.rs",
+  "src/pure/claude_hook.rs",
+  "src/pure/install_gate.rs",
+  "src/pure/rank.rs",
+  "src/pure/model_order.rs",
+  "src/pure/risk.rs",
+  "src/commands/receipt.rs",
+  "src/commands/recheck.rs",
+  "src/commands/store.rs",
+  "src/commands/pre_commit.rs",
+  "hooks/",
+  "action.yml",
+  "data/git-hooks/",
+  "skills/",
+  "docs/",
+]
