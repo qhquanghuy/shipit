@@ -555,13 +555,18 @@ mod tests {
             let entries: Vec<Logged> = logged
                 .iter()
                 .map(|(s, kind, key, tree, approved)| {
-                    receipt(
+                    let mut logged = receipt(
                         slices[*s],
                         kinds[*kind],
                         &format!("k{key}"),
                         &format!("t{tree}"),
                         if *approved { "approve" } else { "rework" },
-                    )
+                    );
+                    // The entry's own count, which stands for a receipt that cannot be read.
+                    if let Entry::Receipt { findings, .. } = &mut logged.entry {
+                        *findings = u64::try_from(*key).expect("a small key") + 2;
+                    }
+                    logged
                 })
                 .collect();
             let mut findings = Findings::new();
@@ -593,11 +598,18 @@ mod tests {
                     (Some(Proof::Opinion), "findings-opinion"),
                     (None, "findings-unlevelled"),
                 ] {
-                    let wanted: usize = reviews
+                    let read: usize = reviews
                         .iter()
                         .filter_map(|(kind, key)| levels.iter().rev().find(|(k, n, _f)| k == kind && n == key))
                         .map(|(_k, _n, found)| found.iter().filter(|proof| proofs[**proof] == level).count())
                         .sum();
+                    // A receipt that cannot be read counts its entry's findings as unlevelled.
+                    let lost: usize = reviews
+                        .iter()
+                        .filter(|(kind, key)| !levels.iter().any(|(k, n, _f)| k == kind && n == key))
+                        .map(|(_kind, key)| key + 2)
+                        .sum();
+                    let wanted = read + if level.is_none() { lost } else { 0 };
                     prop_assert_eq!(count(&got, name, label), Some(wanted.to_string()), "{}", label);
                 }
                 let trees: BTreeSet<usize> = own

@@ -137,6 +137,23 @@ admitted_agent() {
   [[ $output == *"run-count 1, run-dollars 0.05902"* ]]
 }
 
+@test "metric: --runs skips a goal with no roadmap and counts a receipt it cannot read as unlevelled findings" {
+  make_slice_repo
+  local key tree
+  key=$(printf '%040d' 3)
+  tree=$(printf '%040d' 4)
+  mkdir -p "$(store)/goals/alpha-goal" "$(store)/goals/demo"
+  printf 'a goal\n' >"$(store)/goals/alpha-goal/goal.v1.md"
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","tree":"%s","result":"rework","findings":2,"author":"sonnet:high","by":"opus:high","rank":"fresh","time":"2026-11-29T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$key" "$tree" >"$(store)/goals/demo/logbook.jsonl"
+  metric --runs
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: no roadmap in $(store)/goals/alpha-goal; skipped
+shipit: receipt informed-review $key cannot be read; its 2 findings count as findings-unlevelled" ]
+  [ "$output" = "goal demo (open):
+  alpha: findings-opinion 0, findings-shown 0, findings-traced 0, findings-unlevelled 2, fix-rounds 1" ]
+}
+
 @test "metric: --runs reads a completed goal from its kept file" {
   make_slice_repo
   mkdir -p "$(store)/metrics"
