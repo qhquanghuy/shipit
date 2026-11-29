@@ -494,6 +494,18 @@ session_end() {
   session_end s12
   [ -z "$stderr" ]
   [ ! -e "$(store)/goals/gone" ]
+  # 7. a byte that is not UTF-8 makes its one line unread, and an agent file that cannot be read one more
+  admit s15 c1 maker demo alpha a15
+  assistant "$T/s15.jsonl" m1 2026-11-29T11:30:00.000Z 50 0 0 0
+  printf '{"type":"user","text":"\xff"}\n' >>"$T/s15.jsonl"
+  assistant "$T/s15.jsonl" m2 2026-11-29T11:31:00.000Z 60 0 0 0
+  mkdir -p "$T/s15/subagents"
+  assistant "$T/s15/subagents/agent-x2.jsonl" m3 2026-11-29T11:32:00.000Z 70 0 0 0
+  chmod 000 "$T/s15/subagents/agent-x2.jsonl"
+  session_end s15
+  [ -z "$stderr" ]
+  tail -n 1 "$runs" | jq -e '.session == "s15" and .tokens == 110 and .turns == 2 and .unread == 2
+    and .dollars == null'
 }
 
 @test "agent count: a start in a project with no store folder notes no session and makes no folder" {

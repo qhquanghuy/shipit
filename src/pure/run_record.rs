@@ -1543,9 +1543,14 @@ mod tests {
                 next.off = Some(("service_tier", "priority".to_owned()));
                 (next, Some("claude-a (priority)".to_owned()))
             }
-            _ => {
+            4 => {
                 next.off = Some(("inference_geo", "us".to_owned()));
                 (next, Some("claude-a (us)".to_owned()))
+            }
+            // A model id of another provider's form keeps its tokens.
+            _ => {
+                next.model = "us.anthropic.claude-a-v1:0@2026/x".to_owned();
+                (next, Some("us.anthropic.claude-a-v1:0@2026/x".to_owned()))
             }
         }
     }
@@ -1562,7 +1567,7 @@ mod tests {
             above in proptest::option::of((0_u64..2_000_000, rates())),
             search in 0_u32..5_000,
             sent in proptest::collection::vec(
-                (proptest::array::uniform6(0_u32..1_000_000), 0_u32..5, 0_u8..5),
+                (proptest::array::uniform6(0_u32..1_000_000), 0_u32..5, 0_u8..6),
                 1..8,
             ),
         ) {
@@ -1704,8 +1709,21 @@ mod tests {
             .to_string(),
             2 => model(&"m".repeat(65)),
             3 => model("a b"),
-            _ => json!({"type": "assistant", "message": {"model": "claude-sonnet-5-5",
-                "usage": {"input_tokens": 1, "output_tokens": 1}}})
+            4 => json!({"type": "assistant", "message": {"model": "claude-sonnet-5-5",
+                "usage": {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0}}})
+            .to_string(),
+            // The cache counts under other names: the reads, most of the tokens, would be lost.
+            5 => json!({"type": "assistant", "message": {"id": "b",
+                "model": "claude-sonnet-5-5", "usage": {"input_tokens": 1, "output_tokens": 1,
+                    "cache_read": 9000}}})
+            .to_string(),
+            // The counts only under the iterations of the message.
+            _ => json!({"type": "assistant", "message": {"id": "b",
+                "model": "claude-sonnet-5-5", "usage": {"input_tokens": 0, "output_tokens": 0,
+                    "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+                    "iterations": [{"input_tokens": 2, "output_tokens": 1339,
+                        "cache_read_input_tokens": 391_619}]}}})
             .to_string(),
         }
     }
@@ -1719,7 +1737,7 @@ mod tests {
         #[test]
         fn a_line_that_cannot_be_read_is_counted_and_drops_the_dollars(
             good in 1_usize..4,
-            bad in proptest::collection::vec((0_u8..5, 0_usize..8), 0..5),
+            bad in proptest::collection::vec((0_u8..7, 0_usize..8), 0..5),
         ) {
             let clean: Vec<String> = (0..good)
                 .map(|at| line_of(&message(&format!("m{at}"), "claude-sonnet-5-5", 10, 20)))
