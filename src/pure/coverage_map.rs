@@ -161,7 +161,6 @@ fn parse_from(table: &Table, source: Source) -> Parsed<CoverageMap> {
     problems.finish(|| Some(CoverageMap { items }))
 }
 
-// A build plan's block, and `shipit format map`, which also reads one.
 pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
     parse_from(table, Source::PlanBlock)
 }

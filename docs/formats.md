@@ -210,7 +210,7 @@ text = "A slice with a done-when item that no named test confirms is never ready
 tests = ["the_state_is_the_longest_chain_that_holds"]
 ```
 
-Each key is a done-when id; each value is a bare item or a table item. A bare item is a non-empty array of test names. A table item has `tests` (an array of test names, which may be empty: the skeleton `shipit start` writes; the check refuses it until the item names a test) and, optionally, `text`: the item's line from the goal. The build plan's block is compared with the map by its tests only, so it may stay bare. Only the committed map may have empty `tests`: in the build plan's block, and in `shipit format map`, such an item is `.DW4: must be an array of non-empty strings`. Test names are distinct and non-empty. A test name must not
+Each key is a done-when id; each value is a bare item or a table item. A bare item is a non-empty array of test names. A table item has `tests` (an array of test names, which may be empty: the skeleton `shipit start` writes; the check refuses it until the item names a test) and, optionally, `text`: the item's line from the goal. The build plan's block is compared with the map by its tests only, so it may stay bare. Only the committed map may have empty `tests` (`shipit format map` reads it so too): in the build plan's block, such an item is `.DW4: must be an array of non-empty strings`. Test names are distinct and non-empty. A test name must not
 carry a done-when id: `dw` in any case followed at once by a digit (`dw4`, `DW12`; not `dw 4` or `DW-4`). Ids live in the
 plan, not in the code. An empty table is valid: it says the change meets no done-when item. Problems are in file order.
 

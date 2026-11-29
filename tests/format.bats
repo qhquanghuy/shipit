@@ -144,6 +144,19 @@ DW3: no slice' ]
   [ "$stderr" = 'shipit: plan.md has no toml block under "## Done-when coverage"' ]
 }
 
+@test "format map: a committed skeleton with empty tests reads, a plan block with empty tests is refused" {
+  printf '[DW1]\ntext = "The first item."\ntests = []\n' >skeleton.toml
+  run --separate-stderr "$SHIPIT_BIN" format map skeleton.toml
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"DW1":{"text":"The first item.","tests":[]}}' ]
+
+  printf '## Done-when coverage\n\n```toml\n[DW1]\ntests = []\n```\n' >plan.md
+  run --separate-stderr "$SHIPIT_BIN" format map plan.md
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: plan.md is invalid:
+.DW1: must be an array of non-empty strings' ]
+}
+
 @test "format findings: prints the result and the parsed findings" {
   run --separate-stderr "$SHIPIT_BIN" format findings review approve-after-fixes \
     "issue (blocking, security): a hole" "question: why?"
