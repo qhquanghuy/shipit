@@ -1795,6 +1795,61 @@ mod tests {
         }
     }
 
+    fn line_in(session: &str, kind: &str, time: i64) -> String {
+        json!({"type": kind, "timestamp": stamp(time), "sessionId": session}).to_string()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_continued_session_counts_nothing_of_the_lines_it_copied(
+            copied in proptest::collection::vec((0_usize..4, 0_i64..100_000_000), 0..10),
+            last in 0_i64..100_000_000,
+            own in proptest::collection::vec((any::<bool>(), 0_i64..100_000_000), 1..10),
+        ) {
+            // The copies come first: only the assistant copies name the old session; the copied
+            // lines of other types carry the new session's id.
+            let marked = |id: String, time: i64| {
+                let mut next = message(&id, "claude-sonnet-5-5", 7, 3);
+                (next.time, next.marked, next.session) = (time, true, Some("s1"));
+                line_of(&next)
+            };
+            let mut prefix: Vec<String> = copied
+                .iter()
+                .enumerate()
+                .map(|(at, (kind, time))| match kind {
+                    0 => marked(format!("c{at}"), *time),
+                    other => line_in("s1", ["user", "system", "attachment"][other % 3], *time),
+                })
+                .collect();
+            prefix.push(marked("c-last".to_owned(), last));
+            let mine: Vec<String> = own
+                .iter()
+                .enumerate()
+                .map(|(at, (is_turn, time))| {
+                    if *is_turn {
+                        let mut next = message(&format!("m{at}"), "claude-sonnet-5-5", 1, 1);
+                        (next.time, next.session) = (*time, Some("s1"));
+                        line_of(&next)
+                    } else {
+                        line_in("s1", "user", *time)
+                    }
+                })
+                .collect();
+            let table = prices();
+            let fold_of = |lines: &[String]| {
+                usage("s1", Scope::Session, lines.iter().map(String::as_str), &table)
+            };
+            let alone = fold_of(&mine);
+            prefix.extend(mine);
+            prop_assert_eq!(fold_of(&prefix).turns, alone.turns);
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
