@@ -5,9 +5,13 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::pure::agent_ledger::{branch_line, safe_id};
+use crate::pure::agent_ledger::{Admitted, branch_line, safe_id};
+use crate::pure::branch::parse_slice_branch;
+use crate::pure::goal::GoalName;
 use crate::pure::model_order::{Choice, Model};
-use crate::pure::setup::{Role, Roles};
+use crate::pure::rank::effort_name;
+use crate::pure::roadmap::SliceName;
+use crate::pure::setup::{Effort, Role, Roles};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HookInput {
@@ -66,11 +70,24 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
 pub(crate) enum Answer {
     Pass,
     Deny(String),
+    // Text for the lead's model; Claude Code decides as it would with no output.
+    Warn(String),
 }
 
 pub(crate) fn answer_json(answer: &Answer) -> Option<String> {
     let (decision, reason) = match answer {
         Answer::Pass => return None,
+        Answer::Warn(text) => {
+            return Some(
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "additionalContext": text,
+                    }
+                })
+                .to_string(),
+            );
+        }
         Answer::Deny(reason) => ("deny", reason),
     };
     Some(
@@ -157,6 +174,18 @@ pub(crate) enum GateRole {
 }
 
 impl GateRole {
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Planner,
+        Self::BuildPlanReviewer,
+        Self::Maker,
+        Self::InformedReview,
+        Self::SecondOpinion,
+        Self::Reader,
+        Self::Tester,
+        Self::Scout,
+        Self::ModelScout,
+    ];
+
     pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::Planner => "planner",
@@ -259,16 +288,13 @@ pub(crate) fn start_verdict(list: &RoleList, model: Option<&str>) -> Verdict {
 
 const BLIND_HINT: &str = " For the blind review, write second_opinion as the role in the label.";
 
-fn blind_hint(agent_type: &str, label_role: Option<&str>) -> &'static str {
+// A work-reviewer whose label names neither review role has not said whether it is blind.
+pub(crate) fn blind_review_unnamed(agent_type: &str, label_role: Option<&str>) -> bool {
     let review = [
         GateRole::InformedReview.key(),
         GateRole::SecondOpinion.key(),
     ];
-    if agent_type == WORK_REVIEWER && !label_role.is_some_and(|written| review.contains(&written)) {
-        BLIND_HINT
-    } else {
-        ""
-    }
+    agent_type == WORK_REVIEWER && !label_role.is_some_and(|written| review.contains(&written))
 }
 
 pub(crate) fn role_refusal(
@@ -287,7 +313,123 @@ pub(crate) fn role_refusal(
         "ShipIt: start {agent_type} on a model of the setup's {key} list (agents.roles.{key}.models: {}{risky}), or on the default ({}), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: {key} <model>:<effort>\".{}",
         list.models.join(", "),
         list.default,
-        blind_hint(agent_type, label_role),
+        if blind_review_unnamed(agent_type, label_role) {
+            BLIND_HINT
+        } else {
+            ""
+        },
+    )
+}
+
+// The owner's model for one run is a note of the slice's logbook, in this one fixed text; any
+// other note is just a note. The role is named by its key, never by an agent type.
+pub(crate) fn owner_note(text: &str) -> Option<(GateRole, Choice)> {
+    let (key, choice) = text.trim().strip_prefix("owner model: ")?.split_once(' ')?;
+    let role = GateRole::ALL.into_iter().find(|role| role.key() == key)?;
+    Some((role, Choice::parse(choice)?))
+}
+
+// The goal and the slice of a start. `roadmap` is goal-level work and has no logbook entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) goal: String,
+    pub(crate) slice: String,
+}
+
+fn place_of_branch(branch: Option<&str>) -> Option<Place> {
+    let (goal, slice) = parse_slice_branch(branch?)?;
+    Some(Place {
+        goal: goal.to_string(),
+        slice: slice.to_string(),
+    })
+}
+
+fn place_of_label(written: &str) -> Option<Place> {
+    match written.split('·').collect::<Vec<_>>().as_slice() {
+        [goal, slice, _role, _model] => {
+            let goal = GoalName::parse(goal)?;
+            (SliceName::parse(slice).is_some() || *slice == "roadmap").then(|| Place {
+                goal: goal.to_string(),
+                slice: (*slice).to_owned(),
+            })
+        }
+        _ => None,
+    }
+}
+
+// A maker in the session's folder works on the session's branch, so that branch wins; any other
+// start is about the branch its prompt names. The written label is the last resort.
+pub(crate) fn place_of(
+    maker_in_folder: bool,
+    branch_line: Option<&str>,
+    session_branch: Option<&str>,
+    written: &str,
+) -> Option<Place> {
+    let (first, second) = if maker_in_folder {
+        (session_branch, branch_line)
+    } else {
+        (branch_line, session_branch)
+    };
+    place_of_branch(first)
+        .or_else(|| place_of_branch(second))
+        .or_else(|| place_of_label(written))
+}
+
+// A note is left while the starts that used it are fewer than the notes that name this role and
+// model. The note's effort is not compared: effort is never checked.
+pub(crate) fn owner_note_left(
+    notes: &[String],
+    admitted: &[Admitted],
+    place: &Place,
+    role: GateRole,
+    model: &str,
+) -> bool {
+    let named = notes
+        .iter()
+        .filter_map(|text| owner_note(text))
+        .filter(|(noted, choice)| *noted == role && choice.model.as_str() == model)
+        .count();
+    let used = admitted
+        .iter()
+        .filter(|line| {
+            line.owner_model
+                && line.goal.as_deref() == Some(place.goal.as_str())
+                && line.slice.as_deref() == Some(place.slice.as_str())
+                && line.role == role.key()
+                && line.model == model
+        })
+        .count();
+    used < named
+}
+
+// A call with no effort, or one off the scale, runs at an effort the gate cannot see.
+pub(crate) fn label_of(
+    place: Option<&Place>,
+    role: GateRole,
+    model: &str,
+    effort: Option<Effort>,
+) -> String {
+    let mut label = String::new();
+    if let Some(place) = place {
+        label.push_str(&place.goal);
+        label.push('·');
+        label.push_str(&place.slice);
+        label.push('·');
+    }
+    label.push_str(role.key());
+    label.push('·');
+    label.push_str(model);
+    if let Some(effort) = effort {
+        label.push(':');
+        label.push_str(effort_name(effort));
+    }
+    label
+}
+
+pub(crate) fn label_context(label: &str, blind_hint: bool) -> String {
+    format!(
+        "ShipIt: this agent's label is {label}; give it as the description of the Agent call next time.{}",
+        if blind_hint { BLIND_HINT } else { "" }
     )
 }
 
@@ -523,17 +665,7 @@ mod tests {
             assert_eq!(gate_role(agent_type, None), None, "{agent_type}");
         }
         let table = serde_json::to_value(&ranges_with(&[]).agents.roles).expect("JSON");
-        for role in [
-            GateRole::Planner,
-            GateRole::BuildPlanReviewer,
-            GateRole::Maker,
-            GateRole::InformedReview,
-            GateRole::SecondOpinion,
-            GateRole::Reader,
-            GateRole::Tester,
-            GateRole::Scout,
-            GateRole::ModelScout,
-        ] {
+        for role in GateRole::ALL {
             assert!(table.get(role.key()).is_some(), "{}", role.key());
         }
         assert_eq!(
@@ -679,5 +811,209 @@ mod tests {
             }})
         );
         assert!(!text.contains('\n'));
+        let warn = answer_json(&Answer::Warn("w".to_owned())).expect("a decision");
+        assert_eq!(
+            serde_json::from_str::<Value>(&warn).expect("JSON"),
+            json!({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "additionalContext": "w",
+            }})
+        );
+        assert!(!warn.contains('\n'));
+    }
+
+    fn noted(place: &Place, role: GateRole, model: &str, owner_model: bool) -> Admitted {
+        Admitted {
+            session: "s1".to_owned(),
+            call: "t1".to_owned(),
+            role: role.key().to_owned(),
+            model: model.to_owned(),
+            effort: None,
+            label: "l".to_owned(),
+            goal: Some(place.goal.clone()),
+            slice: Some(place.slice.clone()),
+            owner_model,
+            time: "2026-11-29T00:00:00Z".to_owned(),
+        }
+    }
+
+    fn here() -> Place {
+        Place {
+            goal: "v1".to_owned(),
+            slice: "w".to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_owner_note_is_read_only_in_its_fixed_form() {
+        let maker_on_opus = Some((GateRole::Maker, choice("opus:high")));
+        assert_eq!(owner_note("owner model: maker opus:high"), maker_on_opus);
+        assert_eq!(owner_note("  owner model: maker opus:high "), maker_on_opus);
+        for text in [
+            "owner model: maker opus",
+            "owner model: boss opus:high",
+            "Owner model: maker opus:high",
+            "owner model: maker opus:high because",
+            "owner model: shipit:maker opus:high",
+            "owner model:  maker opus:high",
+            "an ordinary note",
+        ] {
+            assert_eq!(owner_note(text), None, "{text}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn an_owner_note_names_its_role_by_key(
+            role in proptest::sample::select(GateRole::ALL.to_vec()),
+            model in proptest::sample::select(MODELS.to_vec()),
+            effort in proptest::sample::select(EFFORTS.to_vec()),
+            pad in "[ \t]{0,3}",
+        ) {
+            let text = format!("{pad}owner model: {} {model}:{effort}{pad}", role.key());
+            prop_assert_eq!(owner_note(&text), Some((role, choice(&format!("{model}:{effort}")))));
+        }
+
+        #[test]
+        fn the_owners_notes_admit_as_many_starts_as_were_logged(
+            role in proptest::sample::select(GateRole::ALL.to_vec()),
+            notes in 0_usize..4,
+            used in 0_usize..4,
+            noise in 0_usize..3,
+        ) {
+            let place = here();
+            let other_role = GateRole::ALL
+                .into_iter()
+                .find(|other| *other != role)
+                .expect("nine roles");
+            let elsewhere = Place { goal: "v1".to_owned(), slice: "x".to_owned() };
+            let mut texts = vec![format!("owner model: {} opus:high", role.key()); notes];
+            let mut lines = vec![noted(&place, role, "opus", true); used];
+            for _ in 0..noise {
+                texts.push(format!("owner model: {} opus:high", other_role.key()));
+                texts.push(format!("owner model: {} fable:high", role.key()));
+                texts.push("a plain note".to_owned());
+                lines.push(noted(&place, other_role, "opus", true));
+                lines.push(noted(&place, role, "fable", true));
+                lines.push(noted(&elsewhere, role, "opus", true));
+                lines.push(noted(&place, role, "opus", false));
+            }
+            prop_assert_eq!(owner_note_left(&texts, &lines, &place, role, "opus"), used < notes);
+        }
+
+        #[test]
+        fn the_true_label_comes_from_the_place_the_role_and_the_call(
+            names in proptest::collection::vec(
+                ("[a-z][a-z0-9-]{0,8}", "[a-z][a-z0-9-]{0,8}"), 3,
+            ),
+            present in proptest::collection::vec(any::<bool>(), 3),
+            in_folder in any::<bool>(),
+            free in "[a-z ]{0,12}",
+            role in proptest::sample::select(GateRole::ALL.to_vec()),
+            model in proptest::sample::select(MODELS.to_vec()),
+            effort in proptest::option::of(proptest::sample::select(vec![
+                Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max,
+            ])),
+        ) {
+            prop_assume!(names.iter().all(|(_goal, slice)| slice != "roadmap"));
+            let branch = |at: usize| format!("slice/{}/{}", names[at].0, names[at].1);
+            let line = present[0].then(|| branch(0));
+            let session = present[1].then(|| branch(1));
+            let written = if present[2] {
+                format!("{}·{}·tester·haiku:low", names[2].0, names[2].1)
+            } else {
+                free
+            };
+            let place = place_of(in_folder, line.as_deref(), session.as_deref(), &written);
+            let at = if in_folder {
+                [present[1].then_some(1), present[0].then_some(0), present[2].then_some(2)]
+            } else {
+                [present[0].then_some(0), present[1].then_some(1), present[2].then_some(2)]
+            }
+            .into_iter()
+            .flatten()
+            .next();
+            let wanted = at.map(|at| Place {
+                goal: names[at].0.clone(),
+                slice: names[at].1.clone(),
+            });
+            prop_assert_eq!(&place, &wanted);
+            let label = label_of(place.as_ref(), role, model, effort);
+            let tail = effort.map_or(String::new(), |effort| format!(":{}", effort_name(effort)));
+            let head = place
+                .as_ref()
+                .map_or(String::new(), |place| format!("{}·{}·", place.goal, place.slice));
+            prop_assert_eq!(label, format!("{head}{}·{model}{tail}", role.key()));
+        }
+    }
+
+    #[test]
+    fn the_true_label_names_the_slice_of_a_goal_level_start() {
+        let sonnet =
+            |place: Option<&Place>, effort| label_of(place, GateRole::Maker, "sonnet", effort);
+        assert_eq!(
+            place_of(
+                false,
+                Some("slice/v1/x"),
+                Some("slice/v1/w"),
+                "v9·y·tester·haiku:low"
+            ),
+            Some(Place {
+                goal: "v1".to_owned(),
+                slice: "x".to_owned()
+            })
+        );
+        assert_eq!(
+            place_of(true, Some("slice/v1/x"), Some("slice/v1/w"), "d"),
+            Some(Place {
+                goal: "v1".to_owned(),
+                slice: "w".to_owned()
+            })
+        );
+        let roadmap = place_of(false, None, Some("main"), "v0-2·roadmap·anything·x");
+        assert_eq!(
+            roadmap,
+            Some(Place {
+                goal: "v0-2".to_owned(),
+                slice: "roadmap".to_owned()
+            })
+        );
+        assert_eq!(
+            label_of(
+                roadmap.as_ref(),
+                GateRole::BuildPlanReviewer,
+                "fable",
+                Some(Effort::Medium)
+            ),
+            "v0-2·roadmap·build_plan_reviewer·fable:medium"
+        );
+        assert_eq!(place_of(false, None, None, "d"), None);
+        assert_eq!(
+            label_of(
+                None,
+                GateRole::BuildPlanReviewer,
+                "fable",
+                Some(Effort::Medium)
+            ),
+            "build_plan_reviewer·fable:medium"
+        );
+        let x = place_of(false, Some("slice/v1/x"), None, "");
+        assert_eq!(
+            sonnet(x.as_ref(), Some(Effort::Low)),
+            "v1·x·maker·sonnet:low"
+        );
+        assert_eq!(sonnet(x.as_ref(), None), "v1·x·maker·sonnet");
+        assert_eq!(
+            label_context("v1·x·maker·sonnet:high", false),
+            "ShipIt: this agent's label is v1·x·maker·sonnet:high; give it as the description of the Agent call next time."
+        );
+        assert!(
+            label_context("l", true).ends_with("write second_opinion as the role in the label.")
+        );
     }
 }

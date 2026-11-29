@@ -8,20 +8,27 @@ use crate::commands::verify::verify_at;
 use crate::edge::agent_store::Ledger;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
-use crate::edge::hook_process::{base_names, exists, gate_folder, on_slice_branch, run_gate};
+use crate::edge::hook_process::{
+    base_names, exists, gate_folder, on_slice_branch, record_text, run_gate, slice_notes,
+};
 use crate::edge::records::append_line;
 use crate::edge::slice_git::load_policy;
 use crate::pure::agent_ledger::{
-    Change, Entry, MAKERS_LOG, MakerRecord, admit, branch_line, record_line, seconds,
+    Admitted, Change, Entry, MAKERS_LOG, MakerRecord, admit, admitted, branch_line, record_line,
+    seconds,
 };
 use crate::pure::base::BranchName;
 use crate::pure::branch::is_slice_branch;
 use crate::pure::claude_hook::{
-    Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Target, Verdict, agent_call, gate_role,
-    label_role, review_target, role_list, role_refusal, safe_field, start_verdict,
+    Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Place, Target, Verdict, agent_call,
+    blind_review_unnamed, gate_role, label_context, label_of, label_role, owner_note_left,
+    place_of, review_target, role_list, role_refusal, safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
-use crate::pure::setup::{HEAD, SETUP_PATH, Setup};
+use crate::pure::goal::GoalName;
+use crate::pure::rank::effort_name;
+use crate::pure::roadmap::SliceName;
+use crate::pure::setup::{Effort, HEAD, SETUP_PATH, Setup};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -119,9 +126,41 @@ fn agent_cap(git: &Git) -> Result<u64, Failure> {
     Ok(u64::from(&policy_of(git)?.agents.parallel.agents))
 }
 
-// Every agent of a role starts on a model of the role's list, or on its risky choice, as the base
-// setup says; the call's effort is never checked. An agent that is no role is not judged here.
-fn role_gate(git: &Git, input: &HookInput) -> Result<Option<GateRole>, Answer> {
+// An admitted start of a role: what the record and the label say of it.
+struct Start {
+    role: GateRole,
+    model: String,
+    effort: Option<Effort>,
+    place: Option<Place>,
+    label: String,
+    // Some when the owner's note admitted the start: the refusal if the note is used up by then.
+    by_note: Option<String>,
+    // Some when the description is not the true label: what the lead is told.
+    told: Option<String>,
+}
+
+// The owner's notes of a slice that no admitted start has used yet.
+fn note_left(git: &Git, place: &Place, role: GateRole, model: &str) -> Result<bool, String> {
+    let (Some(goal), Some(slice)) = (GoalName::parse(&place.goal), SliceName::parse(&place.slice))
+    else {
+        return Ok(false);
+    };
+    let notes = slice_notes(git, &goal, &slice)?;
+    let record = record_text(git)?;
+    Ok(owner_note_left(
+        &notes,
+        &admitted(&record),
+        place,
+        role,
+        model,
+    ))
+}
+
+// Every agent of a role starts on a model of the role's list, on its risky choice, or on the
+// owner's model for one run, as the base setup and the slice's logbook say; the call's effort is
+// never checked. An agent that is no role is not judged here. The call is never changed: a wrong
+// description is only told.
+fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
     };
@@ -129,16 +168,53 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<GateRole>, Answer> {
     let Some(agent_type) = text("subagent_type") else {
         return Ok(None);
     };
-    let written = label_role(text("description").unwrap_or_default());
+    let description = text("description").unwrap_or_default();
+    let written = label_role(description);
     let Some(role) = gate_role(agent_type, written) else {
         return Ok(None);
     };
     let policy = policy_of(git).map_err(|failure| deny(cannot_start(failure.message)))?;
     let list = role_list(&policy.agents.roles, role);
-    match start_verdict(&list, text("model")) {
-        Verdict::Listed | Verdict::Risky => Ok(Some(role)),
-        Verdict::Off => Err(deny(role_refusal(agent_type, role, &list, written))),
-    }
+    let in_folder = role == GateRole::Maker && text("isolation") != Some("worktree");
+    let line = branch_line(text("prompt").unwrap_or_default())
+        .ok()
+        .flatten();
+    let place = place_of(
+        in_folder,
+        line,
+        git.current_branch().as_deref(),
+        description,
+    );
+    let refusal = role_refusal(agent_type, role, &list, written);
+    let by_note = match start_verdict(&list, text("model")) {
+        Verdict::Listed | Verdict::Risky => None,
+        Verdict::Off => {
+            let left = match (text("model"), place.as_ref()) {
+                (Some(model), Some(place)) => {
+                    note_left(git, place, role, model).map_err(|why| deny(cannot_start(why)))?
+                }
+                _ => false,
+            };
+            if !left {
+                return Err(deny(refusal));
+            }
+            Some(refusal)
+        }
+    };
+    let model = text("model").unwrap_or_default().to_owned();
+    let effort = text("effort").and_then(Effort::parse);
+    let label = label_of(place.as_ref(), role, &model, effort);
+    let told = (description != label)
+        .then(|| label_context(&label, blind_review_unnamed(agent_type, written)));
+    Ok(Some(Start {
+        role,
+        model,
+        effort,
+        place,
+        label,
+        by_note,
+        told,
+    }))
 }
 
 // Without isolation a maker works in the session's folder, which must be a working copy on a
@@ -177,8 +253,28 @@ fn cannot_start(why: impl std::fmt::Display) -> String {
     format!("ShipIt: the agent cannot start: {why}.")
 }
 
-// The text of the denial when the start is not admitted.
-fn admit_start(git: &Git, input: &HookInput) -> Result<(), String> {
+// The proof of an admitted start. It is read later as proof, so a line that cannot be written
+// refuses the start.
+fn append_admitted(git: &Git, session: &str, call: &str, start: &Start) -> Result<(), String> {
+    let common = git.common_dir().map_err(|failure| failure.message)?;
+    let line = record_line(&MakerRecord::Admitted(Admitted {
+        session: session.to_owned(),
+        call: call.to_owned(),
+        role: start.role.key().to_owned(),
+        model: start.model.clone(),
+        effort: start.effort.map(|effort| effort_name(effort).to_owned()),
+        label: start.label.clone(),
+        goal: start.place.as_ref().map(|place| place.goal.clone()),
+        slice: start.place.as_ref().map(|place| place.slice.clone()),
+        owner_model: start.by_note.is_some(),
+        time: now_utc(),
+    }));
+    append_line(&common.join(MAKERS_LOG), &line).map_err(|failure| failure.message)
+}
+
+// The text of the denial when the start is not admitted. A start on the owner's note counts the
+// notes again under the lock, so that two starts of one session never share a note.
+fn admit_start(git: &Git, input: &HookInput, start: Option<&Start>) -> Result<(), String> {
     let session = safe_field(input.session_id.as_deref(), "session_id").map_err(cannot_start)?;
     let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id").map_err(cannot_start)?;
     // The cap is read as committed: a setup that is only in the working tree says nothing yet.
@@ -194,11 +290,28 @@ fn admit_start(git: &Git, input: &HookInput) -> Result<(), String> {
         .ok_or_else(|| cannot_start("the ledger is missing"))?;
     let held = ledger.locked().map_err(cannot_start)?;
     admit(&held.entries(), now, cap)?;
-    held.apply(&[Change::Write(Entry::Reserved {
+    if let Some((start, refusal)) = start.and_then(|start| Some((start, start.by_note.as_ref()?))) {
+        let left = match start.place.as_ref() {
+            Some(place) => note_left(git, place, start.role, &start.model).map_err(cannot_start)?,
+            None => false,
+        };
+        if !left {
+            return Err(refusal.clone());
+        }
+    }
+    let reserved = Entry::Reserved {
         tool_use_id: call.to_owned(),
         at: now,
-    })])
-    .map_err(cannot_start)
+    };
+    held.apply(&[Change::Write(reserved.clone())])
+        .map_err(cannot_start)?;
+    if let Some(start) = start
+        && let Err(why) = append_admitted(git, session, call, start)
+    {
+        held.apply(&[Change::Remove(reserved)]).ok();
+        return Err(cannot_start(why));
+    }
+    Ok(())
 }
 
 // A record that cannot be written stops nothing: the maker's own check then finds its slice
@@ -232,20 +345,25 @@ fn decide(input: &Result<HookInput, String>) -> Answer {
     if !agent_call(input) {
         return Answer::Pass;
     }
-    let role = match role_gate(&git, input) {
-        Ok(role) => role,
+    let start = match role_gate(&git, input) {
+        Ok(start) => start,
         Err(answer) => return answer,
     };
-    let recorded = match role.map_or(Ok(None), |role| maker_gate(&git, input, role)) {
+    let recorded = match start
+        .as_ref()
+        .map_or(Ok(None), |start| maker_gate(&git, input, start.role))
+    {
         Ok(branch) => branch,
         Err(answer) => return answer,
     };
-    match admit_start(&git, input) {
+    match admit_start(&git, input, start.as_ref()) {
         Ok(()) => {
             if let Some(branch) = recorded {
                 record_start(&git, input, &branch);
             }
-            Answer::Pass
+            start
+                .and_then(|start| start.told)
+                .map_or(Answer::Pass, Answer::Warn)
         }
         Err(text) => deny(text),
     }

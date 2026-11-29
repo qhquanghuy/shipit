@@ -9,12 +9,17 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::check::settle_base;
 use crate::commands::setup::load_setup_table;
+use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::input::read_stdin;
-use crate::edge::records::store_dir;
+use crate::edge::records::{read_logbook, store_dir};
+use crate::pure::agent_ledger::MAKERS_LOG;
 use crate::pure::branch::is_slice_branch;
 use crate::pure::claude_hook::{Answer, HookInput, answer_json, parse_input};
 use crate::pure::failure::Failure;
+use crate::pure::goal::GoalName;
+use crate::pure::logbook::Entry;
+use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{HEAD, SETUP_PATH};
 
 // Larger than any command a person types, and as much as the hook is asked to hold.
@@ -194,4 +199,37 @@ fn is_slice_working_copy(git: &Git) -> bool {
 pub(crate) fn on_slice_branch(dir: &Path) -> Option<Git> {
     let git = Git::at(dir).ok().filter(shipit_project)?;
     is_slice_working_copy(&git).then_some(git)
+}
+
+// The texts of the notes of one slice's logbook; a goal with no logbook has none.
+pub(crate) fn slice_notes(
+    git: &Git,
+    goal: &GoalName,
+    slice: &SliceName,
+) -> Result<Vec<String>, String> {
+    let common = git.common_dir().map_err(|failure| failure.message)?;
+    let logged = read_logbook(&store_dir(&common), goal).map_err(|failure| failure.message)?;
+    Ok(logged
+        .into_iter()
+        .filter(|line| line.slice == *slice)
+        .filter_map(|line| {
+            if let Entry::Note { text } = line.entry {
+                Some(text)
+            } else {
+                None
+            }
+        })
+        .collect())
+}
+
+// The agent record of the repository; empty before the first line.
+pub(crate) fn record_text(git: &Git) -> Result<String, String> {
+    let path = git
+        .common_dir()
+        .map_err(|failure| failure.message)?
+        .join(MAKERS_LOG);
+    if !exists(&path) {
+        return Ok(String::new());
+    }
+    read_text(&path).map_err(|failure| failure.message)
 }

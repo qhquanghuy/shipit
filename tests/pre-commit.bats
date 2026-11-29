@@ -27,7 +27,7 @@ maker_call() {
 # start_maker <tool_use_id> <branch>: the agent gate admits the call, which records its start.
 start_maker() {
   run_hook claude-agent-gate "$(maker_call "$1" "$2")" "$REPO"
-  [ -z "$output" ]
+  [ "$(decision)" != deny ]
 }
 
 # launched <tool_use_id> <agent_id> <branch>: the call returns at once with the agent's id.
