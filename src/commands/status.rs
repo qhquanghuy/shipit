@@ -134,7 +134,7 @@ fn read_maps(
                     .and_then(|bytes| toml_table(&bytes).ok())
                     .and_then(|table| parse_map(&table).ok());
                 match map {
-                    Some(map) => mapped.extend(map.items.into_values().flatten()),
+                    Some(map) => mapped.extend(map.items.into_values().flat_map(|item| item.tests)),
                     None => {
                         unreadable.insert(path);
                     }

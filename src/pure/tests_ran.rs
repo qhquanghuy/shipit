@@ -119,7 +119,14 @@ pub(crate) fn verdict(maps: &Maps, passed: &BTreeSet<String>) -> Result<Vec<Cove
     let mut covered = Vec::new();
     for (goal, slice, map) in maps {
         let mut items = Vec::new();
-        for (id, names) in &map.items {
+        for (id, item) in &map.items {
+            let names = &item.tests;
+            if names.is_empty() {
+                problems.push(format!(
+                    "{id}: names no test yet: list its tests in {}",
+                    map_path(goal, slice)
+                ));
+            }
             for named in names {
                 match find(named, passed) {
                     Found::Ran => {}
@@ -201,7 +208,7 @@ pub(crate) fn local_problems(
             problems.push(format!("{id}: in the map but not in meets"));
         }
     }
-    if plan_block.is_some_and(|block| block != map) {
+    if plan_block.is_some_and(|block| block.tests() != map.tests()) {
         problems.push(
             "the map differs from the build plan's \"## Done-when coverage\" block".to_owned(),
         );
@@ -248,7 +255,7 @@ pub(crate) struct CoverageRecord<'a> {
     version: u8,
     key: String,
     check: &'a str,
-    maps: BTreeMap<String, &'a CoverageMap>,
+    maps: BTreeMap<String, BTreeMap<DoneWhen, &'a [String]>>,
     time: String,
     tool: String,
 }
@@ -267,7 +274,7 @@ impl<'a> CoverageRecord<'a> {
             check,
             maps: maps
                 .iter()
-                .map(|(goal, slice, map)| (format!("{goal}/{slice}"), map))
+                .map(|(goal, slice, map)| (format!("{goal}/{slice}"), map.tests()))
                 .collect(),
             time,
             tool,
@@ -280,6 +287,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::coverage_map::MapItem;
 
     fn goal(text: &str) -> GoalName {
         GoalName::parse(text).expect("a goal name")
@@ -292,7 +300,13 @@ mod tests {
     fn map_of(names: &[&str]) -> CoverageMap {
         let mut items = BTreeMap::new();
         if let Some(id) = parse_done_when("DW4") {
-            items.insert(id, names.iter().map(|name| (*name).to_owned()).collect());
+            items.insert(
+                id,
+                MapItem {
+                    text: None,
+                    tests: names.iter().map(|name| (*name).to_owned()).collect(),
+                },
+            );
         }
         CoverageMap { items }
     }
@@ -435,7 +449,9 @@ mod tests {
                 .iter()
                 .filter_map(|(n, count)| {
                     let id = parse_done_when(&format!("DW{n}"))?;
-                    Some((id, (0..*count).map(|i| format!("test_{i}")).collect()))
+                    let text = (n % 2 == 1).then(|| format!("line {n}"));
+                    let tests = (0..*count).map(|i| format!("test_{i}")).collect();
+                    Some((id, MapItem { text, tests }))
                 })
                 .collect(),
         }
@@ -464,8 +480,10 @@ mod tests {
             let items = map_from(&mine)
                 .items
                 .iter()
-                .map(|(id, names)| (*id, names.len()))
+                .map(|(id, item)| (*id, item.tests.len()))
                 .collect();
+            let shown = doc["maps"]["demo/beta"].as_object().expect("a map of arrays");
+            prop_assert!(shown.values().all(Value::is_array));
             prop_assert_eq!(recorded(&doc, &demo, &beta), Some(Tested { key: key.clone(), check: check.clone(), items }));
             let elsewhere = recorded(&doc, &demo, &slice("delta")).map(|tested| tested.items);
             prop_assert_eq!(elsewhere, Some(BTreeMap::new()));
@@ -531,6 +549,36 @@ mod tests {
             "coverage demo/beta: no done-when item"
         );
         let meets = [QualifiedDoneWhen::parse("demo:DW2").expect("an id")];
+        let skeleton = CoverageMap {
+            items: BTreeMap::from([(
+                parse_done_when("DW4").expect("an id"),
+                MapItem {
+                    text: Some("x".to_owned()),
+                    tests: Vec::new(),
+                },
+            )]),
+        };
+        assert_eq!(
+            verdict(&[(goal("demo"), slice("beta"), skeleton)], &passed),
+            Err(vec![
+                "DW4: names no test yet: list its tests in .shipit/coverage/demo/beta.toml"
+                    .to_owned()
+            ])
+        );
+        let texted = CoverageMap {
+            items: BTreeMap::from([(
+                parse_done_when("DW4").expect("an id"),
+                MapItem {
+                    text: Some("x".to_owned()),
+                    tests: vec!["one".to_owned()],
+                },
+            )]),
+        };
+        let meets_dw4 = [QualifiedDoneWhen::parse("demo:DW4").expect("an id")];
+        assert_eq!(
+            local_problems(&texted, &meets_dw4, Some(&map_of(&["one"]))),
+            Vec::<String>::new()
+        );
         let problems = local_problems(&map_of(&["one"]), &meets, Some(&map_of(&["two"])));
         assert_eq!(
             problems,
