@@ -353,13 +353,23 @@ pub(crate) enum Scope {
     Session,
 }
 
+fn other(id: Option<&str>, session: &str) -> bool {
+    id.is_some_and(|found| found != session)
+}
+
 impl Scope {
     fn skips(self, session: &str, head: &Head) -> bool {
-        let other = |id: &Option<String>| id.as_deref().is_some_and(|found| found != session);
         match self {
-            Self::Agent => other(&head.request_session),
-            Self::Session => other(&head.request_session) || other(&head.session_id),
+            Self::Agent => false,
+            Self::Session => other(head.session_id.as_deref(), session),
         }
+    }
+}
+
+impl Head {
+    // A line copied from the session this one continues.
+    fn marked_copy(&self, session: &str) -> bool {
+        other(self.request_session.as_deref(), session)
     }
 }
 
@@ -599,13 +609,21 @@ impl<'p> Fold<'p> {
         }
     }
 
+    // One file. A continued session's file starts with copies of the old session, and only the
+    // assistant copies are marked: every line up to the last marked copy is a copy, and its time
+    // counts no minutes.
     pub(crate) fn feed<'a>(&mut self, lines: impl Iterator<Item = &'a str>) {
+        let mut times = Vec::new();
         for line in lines.filter(|line| !line.trim().is_empty()) {
             self.seen += 1;
             let Ok(head) = serde_json::from_str::<Head>(line) else {
                 self.unread += 1;
                 continue;
             };
+            if head.marked_copy(self.session) {
+                times.clear();
+                continue;
+            }
             if self.scope.skips(self.session, &head) {
                 continue;
             }
@@ -622,9 +640,10 @@ impl<'p> Fold<'p> {
                 }
             }
             if let Some(at) = at {
-                self.times.push((at, own_id));
+                times.push((at, own_id));
             }
         }
+        self.times.extend(times);
     }
 
     // A later copy of a message replaces an earlier one, but the message keeps its first time.
