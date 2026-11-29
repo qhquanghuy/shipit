@@ -100,14 +100,15 @@ default = "sonnet:medium"
 models = ["opus"]
 default = "opus:high"
 
-# Its second model, opus, is refused until ranks-recorded: it does not outrank the planner.
+# Its second model, opus, is refused while the planner is opus: a review must outrank its author
+# (the author rule in src/pure/rank.rs).
 [agents.roles.build_plan_reviewer]
 models = ["fable", "opus"]
 default = "fable:medium"
 risky = "fable:high"
 
-# The review of the build plan may advise more effort; after two failed checks or one shown must-fix the lead
-# raises it to high, then to opus:medium.
+# The review of the build plan may advise more effort; after two failed checks or one shown
+# must-fix it is raised to high, then to opus:medium.
 [agents.roles.maker]
 models = ["sonnet", "opus"]
 default = "sonnet:medium"
@@ -157,9 +158,9 @@ max_lines = 30
 status_update_max_lines = 10
 
 # The setup file and gate.setup_files are always risky, so they are not repeated here. These add
-# the gate and security code (the agent and install gates, rank, the model order, the risk rule,
-# receipts, the recheck, the store, the commit hook), the plugin's hooks, the CI action, the git
-# hooks, the skills and the docs (owner, 2026-11-24, Q3). No lock file is added to the built-in list.
+# the gate and hook files, rank and risk, the receipt, recheck, store and pre-commit commands,
+# hooks/, action.yml, data/git-hooks/, skills/ and docs/ (owner, 2026-11-24, Q3).
+# No lock file is added to the built-in list.
 [review]
 full_paths = [
   "src/commands/claude_*.rs",
