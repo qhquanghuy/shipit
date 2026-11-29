@@ -303,6 +303,21 @@ fn merge_is_of_the_base(
     }
 }
 
+// A commit that came in through a merged branch is no commit of the base itself: only its own
+// line, the first parents, holds what was merged there.
+fn on_the_base_line(git: &Git, base_ref: &BaseRef, commit: &Oid) -> Result<(), Failure> {
+    let on_line = git
+        .commit_of(OsStr::new(&base_ref.full()))
+        .is_some_and(|tip| on_first_parent_line(git, commit, &tip));
+    if on_line {
+        Ok(())
+    } else {
+        Err(Failure::no(format!(
+            "{commit} is not on {base_ref}'s own line (its first parents)"
+        )))
+    }
+}
+
 // Where the reviewed change left the base: the newest commit both share.
 fn fork_of(git: &Git, base_ref: &BaseRef, reviewed: &Oid) -> Option<Oid> {
     let tip = git.commit_of(OsStr::new(&base_ref.full()))?;
@@ -335,21 +350,25 @@ fn judged(is: bool) -> Judged {
 // all that rule, and an unreviewed extra change is no match. A re-applied reverted merge (a
 // revert of the revert) is no match either: merging the reviewed commit onto its parent gives the
 // parent's own tree, not the commit's, so the owner ships it with --unmatched. The patch id
-// only stands in for a reviewed commit that is
-// missing: it drops whitespace and reads context, so it is wrong in both directions.
+// only stands in for a reviewed commit that is missing: it drops whitespace and reads context,
+// so it is wrong in both directions.
 fn is_the_reviewed_change(
     git: &Git,
     base_ref: &BaseRef,
     commit: &Oid,
     (key, reviewed): (&str, &str),
 ) -> Result<Judged, Failure> {
-    match reviewed_here(git, reviewed) {
-        Some(here) => matches_by_trees(git, base_ref, commit, &here),
-        None if matches_by_patch_id(git, commit, key)? => Ok(Judged::Match),
-        None => Ok(Judged::Cannot(format!(
-            "the reviewed commit {reviewed} is not in this clone"
-        ))),
+    if let Some(here) = reviewed_here(git, reviewed) {
+        return matches_by_trees(git, base_ref, commit, &here);
     }
+    on_the_base_line(git, base_ref, commit)?;
+    Ok(if matches_by_patch_id(git, commit, key)? {
+        Judged::Match
+    } else {
+        Judged::Cannot(format!(
+            "the reviewed commit {reviewed} is not in this clone"
+        ))
+    })
 }
 
 fn matches_by_trees(
@@ -364,6 +383,7 @@ fn matches_by_trees(
             .is_some_and(|tip| on_first_parent_line(git, commit, &tip));
         return Ok(judged(fast_forward));
     }
+    on_the_base_line(git, base_ref, commit)?;
     if fork_of(git, base_ref, reviewed).is_some_and(|fork| git.is_ancestor(commit, &fork)) {
         return Ok(Judged::NoMatch);
     }
@@ -690,6 +710,7 @@ fn shipped_merge(
         )));
     }
     if unmatched {
+        on_the_base_line(git, base_ref, &commit)?;
         let (_key, reviewed) = counting.unwrap_or(any);
         refuse_a_commit_before_the_change(git, base_ref, &commit, (typed, reviewed))?;
     } else {

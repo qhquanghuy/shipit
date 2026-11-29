@@ -295,6 +295,28 @@ shared_file() {
   [ "$stderr" = "shipit: $tip is not the merge of beta's reviewed change into main" ]
 }
 
+@test "log: every commit named is on the base's own line, not only the reviewed tip" {
+  make_slice_repo
+  reviewed beta
+  git checkout -q -b side main
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta on a side branch"
+  local squash
+  squash=$(git rev-parse HEAD)
+  git revert --no-edit HEAD
+  printf 'extra\n' >extra.txt
+  git add extra.txt
+  git commit -q -m "an unreviewed file"
+  git checkout -q main
+  git merge -q --no-ff side -m "merge the side branch"
+  lg beta shipped --merge "$squash"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $squash is not on main's own line (its first parents)" ]
+  lg beta shipped --merge "$squash" --unmatched --note "on the owner's word"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $squash is not on main's own line (its first parents)" ]
+}
+
 @test "log: a fast-forward matches, also once the base has moved on" {
   make_slice_repo
   reviewed beta
@@ -371,6 +393,7 @@ shared_file() {
   [ "$(grep -c -e five -e FIVE shared.txt)" -eq 2 ]
   lg beta shipped --merge HEAD
   [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: HEAD is not the merge of beta's reviewed change into main: .git/info/attributes has lines, which a merge reads and a commit does not carry: empty it, or ship with --unmatched --note" ]
   git reset -q --hard "$before"
   : >"$(git rev-parse --git-path info/attributes)"
   printf 'shared.txt merge=union\n' >"$BATS_TEST_TMPDIR/attributes"
