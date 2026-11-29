@@ -19,7 +19,8 @@ use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
-    ReceiptKind, Stored, TraceVerdict, Verdict, latest_verdict, stored_findings, tool,
+    ReceiptKind, Stored, TraceVerdict, Verdict, counts, latest_verdict, read_receipt,
+    stored_findings, tool,
 };
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::setup::{HEAD, Setup};
@@ -320,7 +321,12 @@ fn is_the_reviewed_change(
     }
 }
 
-fn newest_review<'a>(entries: &'a [Logged], slice: &SliceName) -> Option<(&'a str, &'a str)> {
+// Both kinds of review name the reviewed change; a plan review or a test drive never does.
+fn newest_review<'a>(
+    entries: &'a [Logged],
+    slice: &SliceName,
+    counting: impl Fn(ReceiptKind, &str) -> bool,
+) -> Option<(&'a str, &'a str)> {
     entries
         .iter()
         .rev()
@@ -331,7 +337,15 @@ fn newest_review<'a>(entries: &'a [Logged], slice: &SliceName) -> Option<(&'a st
                 key,
                 commit: Some(commit),
                 ..
-            } if kind == "informed-review" => Some((key.as_str(), commit.as_str())),
+            } => {
+                let kind = ReceiptKind::parse(kind)?;
+                match kind {
+                    ReceiptKind::InformedReview | ReceiptKind::SecondOpinion => {
+                        counting(kind, key).then_some((key.as_str(), commit.as_str()))
+                    }
+                    ReceiptKind::PlanReview | ReceiptKind::TestDrive => None,
+                }
+            }
             Entry::Receipt { .. }
             | Entry::Note { .. }
             | Entry::KnownIssue { .. }
@@ -556,18 +570,41 @@ fn refuse_a_commit_before_the_change(
     }
 }
 
+// The receipt's rank must hold under the base's policy at log time, as status judges it.
+fn review_counts(
+    store: &Path,
+    policy: &Setup,
+    (slice, entries): (&SliceName, &[Logged]),
+    kind: ReceiptKind,
+    key: &str,
+) -> bool {
+    Oid::parse(key).is_some_and(|oid| {
+        let docs = read_json(&receipt_path(store, kind, &oid));
+        read_receipt(docs.as_deref()).is_some_and(|view| {
+            counts(
+                &view,
+                policy,
+                key,
+                &closed(entries, slice, kind.name(), key),
+            )
+        })
+    })
+}
+
 fn shipped_merge(
-    git: &Git,
-    base_ref: &BaseRef,
+    (git, store, policy, base_ref): (&Git, &Path, &Setup, &BaseRef),
     (slice, entries): (&SliceName, &[Logged]),
     (typed, unmatched, note): (&str, bool, Option<String>),
 ) -> Result<Entry, Failure> {
     refuse_second_shipping(entries, slice)?;
-    let (key, reviewed) = newest_review(entries, slice).ok_or_else(|| {
+    let any = newest_review(entries, slice, |_kind, _key| true).ok_or_else(|| {
         Failure::no(format!(
             "{slice} has no review receipt: nothing was reviewed to ship"
         ))
     })?;
+    let counting = newest_review(entries, slice, |kind, key| {
+        review_counts(store, policy, (slice, entries), kind, key)
+    });
     let not_on_base = || Failure::no(format!("{typed} is not a commit on {base_ref}"));
     let commit = git.commit_of(OsStr::new(typed)).ok_or_else(not_on_base)?;
     merge_is_of_the_base(git, base_ref, &commit, typed)?;
@@ -577,11 +614,16 @@ fn shipped_merge(
         )));
     }
     if unmatched {
+        let (_key, reviewed) = counting.unwrap_or(any);
         refuse_a_commit_before_the_change(git, base_ref, &commit, (typed, reviewed))?;
-    } else if !is_the_reviewed_change(git, &commit, (key, reviewed))? {
-        return Err(Failure::no(format!(
-            "{typed} is not the merge of {slice}'s reviewed change into {base_ref}"
-        )));
+    } else {
+        let counted =
+            counting.ok_or_else(|| Failure::no(format!("{slice} has no review that counts")))?;
+        if !is_the_reviewed_change(git, &commit, counted)? {
+            return Err(Failure::no(format!(
+                "{typed} is not the merge of {slice}'s reviewed change into {base_ref}"
+            )));
+        }
     }
     Ok(Entry::ShippedMerge {
         commit: commit.to_string(),
@@ -688,9 +730,87 @@ fn entry_for(
             },
             Element::Slice(_),
         ) => {
-            let (_policy, base_ref) = load_policy(git, head, err)?;
-            shipped_merge(git, &base_ref, (slice, entries), (&merge, unmatched, note))?
+            let (policy, base_ref) = load_policy(git, head, err)?;
+            let store = store_dir(common);
+            let at = (git, store.as_path(), &policy, &base_ref);
+            shipped_merge(at, (slice, entries), (&merge, unmatched, note))?
         }
     };
     Ok(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use proptest::collection::{btree_set, vec};
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const KINDS: [&str; 4] = [
+        "plan-review",
+        "informed-review",
+        "second-opinion",
+        "test-drive",
+    ];
+
+    fn slice(index: u8) -> SliceName {
+        SliceName::parse(if index == 0 { "beta" } else { "gamma" }).expect("a slice name")
+    }
+
+    fn logged(place: usize, (of, kind, key, has_commit): (u8, u8, u8, bool)) -> Logged {
+        let entry = match KINDS.get(usize::from(kind)) {
+            Some(name) => Entry::Receipt {
+                kind: (*name).to_owned(),
+                key: format!("{key:040}"),
+                tree: None,
+                commit: has_commit.then(|| format!("c{place}")),
+                result: "approve".to_owned(),
+                findings: 0,
+                author: "sonnet:high".to_owned(),
+                by: "opus:high".to_owned(),
+                rank: "ok".to_owned(),
+            },
+            None => Entry::Note {
+                text: "a note".to_owned(),
+            },
+        };
+        Logged {
+            slice: slice(of),
+            entry,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn the_reviewed_change_is_the_newest_counting_review_of_either_kind(
+            shape in vec((0_u8..2, 0_u8..5, 0_u8..4, any::<bool>()), 0..12),
+            counting in btree_set((0_u8..4, 0_u8..4), 0..8),
+        ) {
+            let entries: Vec<Logged> = shape
+                .iter()
+                .enumerate()
+                .map(|(place, one)| logged(place, *one))
+                .collect();
+            let set: &BTreeSet<(u8, u8)> = &counting;
+            let found = newest_review(&entries, &slice(0), |kind, key| {
+                let kind_index = KINDS.iter().position(|name| *name == kind.name());
+                let key_index = key.parse::<u8>().ok();
+                kind_index
+                    .zip(key_index)
+                    .is_some_and(|(k, n)| u8::try_from(k).is_ok_and(|k| set.contains(&(k, n))))
+            });
+            let expected = shape.iter().enumerate().rev().find_map(
+                |(place, &(of, kind, key, has_commit))| {
+                    (of == 0 && (kind == 1 || kind == 2) && has_commit && set.contains(&(kind, key)))
+                        .then(|| (format!("{key:040}"), format!("c{place}")))
+                },
+            );
+            prop_assert_eq!(
+                found.map(|(key, commit)| (key.to_owned(), commit.to_owned())),
+                expected
+            );
+        }
+    }
 }

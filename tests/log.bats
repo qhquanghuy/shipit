@@ -170,6 +170,61 @@ a_review() {
   [ "$(sed -n 1p <<<"$output")" = "### ShipIt: beta is shipped (merge not matched: line three moved)" ]
 }
 
+@test "log: the newest counting review of either kind names the reviewed change" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  rec informed-review beta --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  printf 'two\n' >two.txt
+  git add two.txt
+  git commit -q -m "second version"
+  check_here
+  rec second-opinion beta --author sonnet:high --by opus:high --result rework \
+    --finding "issue (blocking, shown): F1 text"
+  [ "$status" -eq 0 ]
+  printf 'three\n' >three.txt
+  git add three.txt
+  git commit -q -m "third version"
+  check_here
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  local v2 v3
+  v2=$(git rev-parse HEAD~1)
+  v3=$(git rev-parse HEAD)
+  git checkout -q main
+  git merge -q --squash "$v2"
+  git commit -q -m "squash the second version"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: HEAD is not the merge of beta's reviewed change into main" ]
+  git reset -q --hard HEAD~1
+  git merge -q --squash "$v3"
+  git commit -q -m "squash the third version"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .commit, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+    "beta $(git rev-parse HEAD) true" ]
+}
+
+@test "log: with no review that counts, only --unmatched --note ships" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  rec informed-review beta --author sonnet:high --by opus:high --result rework \
+    --finding "issue (blocking, shown): F1 text"
+  [ "$status" -eq 0 ]
+  git checkout -q main
+  git merge -q --no-ff slice/demo/beta -m "merge beta"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: beta has no review that counts" ]
+  lg beta shipped --merge HEAD --unmatched --note "merged on the owner's word"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped") | [.matched, .note] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+    "false merged on the owner's word" ]
+}
+
 @test "log: a proof step ships only after every slice it follows has shipped" {
   make_slice_repo
   lg proof shipped --note "too early"
