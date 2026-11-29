@@ -1762,6 +1762,9 @@ mod tests {
         let mut capped = ranges();
         put(&mut capped, "/agents/effort_cap", text("high"));
         assert_eq!(lines_of(&capped), [".agents.effort_cap: unknown key"]);
+        let mut cap_alone = fixture();
+        remove(&mut cap_alone, "/agents/tiers");
+        assert_eq!(lines_of(&cap_alone), [".agents.tiers: missing"]);
         let mut ordered = fixture();
         put(
             &mut ordered,

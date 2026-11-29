@@ -2,6 +2,8 @@ DW7 = [
   "the_place_is_the_position_in_the_order_and_the_top_is_last",
   "a_name_in_both_lists_is_refused_at_each_place",
   "each_role_rule_is_reported_with_its_path",
+  "only_the_four_reviewer_roles_have_a_risky_choice",
+  "the_scouts_next_choice_is_one_of_its_models_and_above_its_default",
   "the_pack_values_reach_the_setup",
   "setup: a setup in the model-order shape is printed as compact JSON with no notice",
 ]
