@@ -114,7 +114,7 @@ fn table_changes(name: &str, base: &Table, branch: &Table, changes: &mut Vec<Str
     }
 }
 
-// The changed field paths: a table is compared key by key, one level deep (`agents.tiers` is
+// The changed field paths: a table is compared key by key, one level deep (`agents.roles` is
 // one field). A table present on one side only is compared with an empty one; if it has no
 // keys, its own name is the change, so an empty table added or removed never hides. Any other
 // value is compared whole.
@@ -234,8 +234,9 @@ mod tests {
     use super::*;
 
     // Every field path of the schema, then one unknown key inside `gate` (placed after its
-    // schema keys) and one at the top; `zzz` is a top-level table with no keys.
-    const PATHS: [&str; 22] = [
+    // schema keys), the two 0.1.0 keys of `agents` (outside the schema, so by name) and one at the
+    // top; `zzz` is a top-level table with no keys.
+    const PATHS: [&str; 24] = [
         "version",
         "gate.base",
         "gate.max_files",
@@ -244,10 +245,12 @@ mod tests {
         "gate.setup_files",
         "gate.extra",
         "agents.max_fix_rounds",
+        "agents.order",
+        "agents.roles",
+        "agents.other_vendors",
+        "agents.parallel",
         "agents.effort_cap",
         "agents.tiers",
-        "agents.roles",
-        "agents.parallel",
         "packs.skill",
         "packs.domain",
         "packs.model",

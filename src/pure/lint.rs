@@ -3,6 +3,7 @@ use std::fmt;
 
 use crate::pure::markdown::{Kind, lines};
 use crate::pure::markdown_parts::without_code_spans;
+use crate::pure::model_order::Model;
 use crate::pure::setup::Setup;
 
 pub(crate) const SCAN_ROOTS: [&str; 3] = ["agents", "data", "skills"];
@@ -41,17 +42,14 @@ pub(crate) fn rejected_terms(vocab: &str) -> Option<Vec<String>> {
 
 pub(crate) fn model_names(setup: &Setup) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    let tiers = setup.agents.tiers.iter();
-    let given = tiers.flat_map(|tier| {
-        [
-            Some(tier.model.as_str()),
-            tier.stand_in
-                .as_ref()
-                .map(|stand_in| stand_in.model.as_str()),
-        ]
-    });
+    let given = setup
+        .agents
+        .order
+        .models()
+        .iter()
+        .chain(&setup.agents.other_vendors)
+        .map(Model::as_str);
     for name in given
-        .flatten()
         .chain([setup.packs.model.as_str()])
         .map(str::to_lowercase)
     {
@@ -429,7 +427,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::testing::setup_with;
+    use crate::pure::testing::{ranges_with, setup_with};
 
     const VOCAB_LINE: &str = "- Not framework terms: task, unit, artifact, workflow, pipeline, milestone (GitHub's), release.";
 
@@ -687,10 +685,18 @@ mod tests {
     }
 
     #[test]
-    fn the_models_are_the_setups_tiers_stand_ins_and_the_model_pack() {
+    fn the_models_are_the_order_the_other_vendors_and_the_model_pack() {
         assert_eq!(
             model_names(&setup_with(&[])),
             ["haiku", "sonnet", "opus", "fable", "claude"]
+        );
+        let vendors = ranges_with(&[(
+            "agents.other_vendors",
+            toml::Value::Array(vec![toml::Value::String("GPT-x".to_owned())]),
+        )]);
+        assert_eq!(
+            model_names(&vendors),
+            ["haiku", "sonnet", "opus", "fable", "gpt-x", "claude"]
         );
     }
 

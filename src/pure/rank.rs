@@ -1,10 +1,10 @@
-use std::cmp::Ordering;
 use std::fmt;
 
 use serde::Serialize;
 
 use crate::pure::failure::Failure;
-use crate::pure::setup::{Effort, Role, Setup, Tier};
+use crate::pure::model_order::Model;
+use crate::pure::setup::{Effort, Role, Setup};
 
 pub(crate) const fn effort_name(effort: Effort) -> &'static str {
     match effort {
@@ -16,7 +16,7 @@ pub(crate) const fn effort_name(effort: Effort) -> &'static str {
     }
 }
 
-// `<model>:<effort>`, or `<model>:<effort>@<tier>` for a stand-in.
+// `<model>:<effort>`, or `<model>:<effort>@<tier>` as old receipts wrote a stand-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Worker {
     pub(crate) model: String,
@@ -53,6 +53,8 @@ pub(crate) fn parse_worker(text: &str) -> Option<Worker> {
     })
 }
 
+// `tier` holds the model's place in the order and `stand_in` is always false: receipts keep the
+// fields they were written with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Rank {
     pub(crate) model: String,
@@ -65,7 +67,6 @@ pub(crate) struct Rank {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Basis {
     Tier,
-    Effort,
     Fresh,
 }
 
@@ -73,75 +74,41 @@ impl fmt::Display for Basis {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Tier => "tier",
-            Self::Effort => "effort",
             Self::Fresh => "fresh",
         })
     }
 }
 
 fn rank_of(policy: &Setup, worker: &Worker) -> Result<Rank, Failure> {
-    let holders: Vec<&Tier> = policy
-        .agents
-        .tiers
-        .iter()
-        .filter(|tier| tier.model.as_str() == worker.model)
-        .collect();
-    let own = match holders.as_slice() {
-        [] => {
-            return Err(Failure::usage(format!(
-                "model \"{}\" is not in the setup's tiers",
-                worker.model
-            )));
-        }
-        [only] => only,
-        [_, _, ..] => {
-            return Err(Failure::usage(format!(
-                "model \"{}\" is in several tiers",
-                worker.model
-            )));
-        }
-    };
-    let (tier, stand_in) = match worker.stands_in {
-        None => (u64::from(&own.tier), false),
-        Some(number) => {
-            let is_it = policy.agents.tiers.iter().any(|tier| {
-                u64::from(&tier.tier) == number
-                    && tier.stand_in.as_ref().is_some_and(|stand_in| {
-                        stand_in.model.as_str() == worker.model && stand_in.effort == worker.effort
-                    })
-            });
-            if !is_it {
-                return Err(Failure::usage(format!(
-                    "{}:{} is not the stand-in for tier {number}",
-                    worker.model,
-                    effort_name(worker.effort)
-                )));
-            }
-            (number, true)
-        }
-    };
+    if worker.stands_in.is_some() {
+        return Err(Failure::usage(format!(
+            "{worker}: the setup has no stand-ins; name the model that ran"
+        )));
+    }
+    let place = policy.agents.order.place(&worker.model).ok_or_else(|| {
+        Failure::usage(format!(
+            "\"{}\" is not a model in the setup's order",
+            worker.model
+        ))
+    })?;
     Ok(Rank {
         model: worker.model.clone(),
         effort: worker.effort,
-        tier,
-        stand_in,
+        tier: place,
+        stand_in: false,
     })
 }
 
-fn fresh_allowed(policy: &Setup, author: &Rank, by: &Rank) -> bool {
-    let top = policy
+fn fresh_allowed(policy: &Setup, author: &Worker, by: &Worker) -> bool {
+    policy
         .agents
-        .tiers
-        .iter()
-        .map(|tier| u64::from(&tier.tier))
-        .max();
-    author.tier == by.tier
-        && author.effort == by.effort
-        && Some(author.tier) == top
-        && author.effort == policy.agents.effort_cap
+        .order
+        .top()
+        .is_some_and(|top| top.as_str() == author.model && top.as_str() == by.model)
 }
 
-// The order of the rules is the order of the messages a worker sees (docs: `shipit help receipt`).
+// Rank is the model's place in the order; effort never counts. The order of the rules is the order
+// of the messages a worker sees (docs: `shipit help receipt`).
 pub(crate) fn rank_verdict(
     policy: &Setup,
     author: &Worker,
@@ -151,85 +118,51 @@ pub(crate) fn rank_verdict(
 ) -> Result<(Rank, Rank, Basis), Failure> {
     let author_rank = rank_of(policy, author)?;
     let by_rank = rank_of(policy, by)?;
-    let cap = policy.agents.effort_cap;
-    for rank in [&author_rank, &by_rank] {
-        if rank.effort > cap {
-            return Err(Failure::no(format!(
-                "effort {} is above the setup's effort cap ({})",
-                effort_name(rank.effort),
-                effort_name(cap)
-            )));
-        }
-    }
-    if fresh && !fresh_allowed(policy, &author_rank, &by_rank) {
+    if fresh && !fresh_allowed(policy, author, by) {
         return Err(Failure::usage(
-            "--fresh is only for a reviewer at the author's rank when the author is at the top \
-             tier and the effort cap",
+            "--fresh is only for a reviewer on the author's model when that model is the top of \
+             the setup's order",
         ));
     }
-    if author.model == by.model && author.effort == by.effort {
-        return if fresh {
-            Ok((author_rank, by_rank, Basis::Fresh))
-        } else {
-            Err(Failure::no(format!(
-                "{by} is the same model and effort as the author ({author}): use another model \
-                 or a higher effort"
-            )))
-        };
+    if author.model == by.model && fresh {
+        return Ok((author_rank, by_rank, Basis::Fresh));
     }
-    let basis = match (
-        by_rank.tier.cmp(&author_rank.tier),
-        by_rank.effort.cmp(&author_rank.effort),
-    ) {
-        (Ordering::Greater, _) => Some(Basis::Tier),
-        (Ordering::Equal, Ordering::Greater) => Some(Basis::Effort),
-        (Ordering::Equal, Ordering::Equal) if fresh => Some(Basis::Fresh),
-        (Ordering::Equal, Ordering::Equal | Ordering::Less) | (Ordering::Less, _) => None,
-    };
-    let Some(basis) = basis else {
+    if by_rank.tier <= author_rank.tier {
         return Err(Failure::no(format!(
-            "{by} does not rank above {author} (tier {}, effort {}): use a higher tier or effort",
-            author_rank.tier,
-            effort_name(author_rank.effort)
+            "{by} does not rank above {author} (rank {} in the setup's order): use a model \
+             higher in the order",
+            author_rank.tier
         )));
-    };
+    }
     // A false `--author` gains nothing: the reviewer also outranks the setup's own role.
-    if !outranks_role(&by_rank, role) {
+    let (name, role) = role;
+    if policy
+        .agents
+        .order
+        .place(role.default.model.as_str())
+        .is_none_or(|default| by_rank.tier <= default)
+    {
         return Err(Failure::no(format!(
-            "{by} does not rank above the setup's {} ({}): use a higher tier or effort",
-            role.0,
-            role_text(role.1)
+            "{by} does not rank above the setup's {name} ({}): use a model higher in the order",
+            role.default
         )));
     }
-    Ok((author_rank, by_rank, basis))
+    Ok((author_rank, by_rank, Basis::Tier))
 }
 
-pub(crate) fn role_text(role: &Role) -> String {
-    let tier = u64::from(&role.tier);
-    match role.effort {
-        Some(effort) => format!("tier {tier}, effort {}", effort_name(effort)),
-        None => format!("tier {tier}"),
-    }
-}
-
-// A role without an effort is any effort of its tier, so only a higher tier is above it.
-fn outranks_role(by: &Rank, (_, role): (&str, &Role)) -> bool {
-    let tier = u64::from(&role.tier);
-    by.tier > tier || (by.tier == tier && role.effort.is_some_and(|effort| by.effort > effort))
-}
-
-// The author is the setup's role when it has the role's tier, and its effort when the role sets one.
+// The author is the setup's role when its model is one the role lists.
 pub(crate) fn role_notice(name: &str, role: &Role, author: &Worker, rank: &Rank) -> Option<String> {
-    let tier = u64::from(&role.tier);
-    if rank.tier == tier && role.effort.is_none_or(|effort| effort == rank.effort) {
+    if role.models.iter().any(|model| model.as_str() == rank.model) {
         return None;
     }
-    let effort = role
-        .effort
-        .map(|effort| format!(", effort {}", effort_name(effort)))
-        .unwrap_or_default();
+    let models = role
+        .models
+        .iter()
+        .map(Model::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
     Some(format!(
-        "--author {author} is not the setup's {name} (tier {tier}{effort})"
+        "--author {author} is not the setup's {name} (models {models})"
     ))
 }
 
@@ -239,25 +172,20 @@ mod tests {
     use toml::Value;
 
     use super::*;
-    use crate::pure::setup::{parse_setup, toml_table};
-    use crate::pure::testing::setup_with;
+    use crate::pure::testing::{ranges_with, setup_with};
 
     const MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
-    const EFFORTS: [&str; 3] = ["low", "medium", "high"];
+    const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
     fn worker(text: &str) -> Worker {
         parse_worker(text).expect("a worker")
     }
 
-    fn tier_of(model: &str) -> u64 {
+    fn place_of(model: &str) -> u64 {
         MODELS
             .iter()
             .position(|name| *name == model)
             .map_or(0, |index| u64::try_from(index).unwrap_or(0) + 1)
-    }
-
-    fn effort_rank(effort: &str) -> usize {
-        EFFORTS.iter().position(|name| *name == effort).unwrap_or(0)
     }
 
     fn some_worker() -> impl Strategy<Value = String> {
@@ -265,8 +193,29 @@ mod tests {
             .prop_map(|(model, effort)| format!("{}:{}", MODELS[model], EFFORTS[effort]))
     }
 
+    fn model_of(text: &str) -> &str {
+        text.split_once(':').map_or(text, |(model, _)| model)
+    }
+
+    fn with_effort(text: &str, effort: &str) -> String {
+        format!("{}:{effort}", model_of(text))
+    }
+
     fn exit_of(failure: &Failure) -> u8 {
         failure.exit.code()
+    }
+
+    fn all_models() -> Value {
+        Value::Array(
+            MODELS
+                .iter()
+                .map(|model| Value::String((*model).to_owned()))
+                .collect(),
+        )
+    }
+
+    fn text(value: &str) -> Value {
+        Value::String(value.to_owned())
     }
 
     // The verdict for a work review: the setup's maker is the role.
@@ -285,11 +234,6 @@ mod tests {
         )
     }
 
-    // `by` is above the role `(tier, effort)`.
-    fn above(by: (u64, usize), role: (u64, usize)) -> bool {
-        by > role
-    }
-
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -297,129 +241,96 @@ mod tests {
         })]
 
         #[test]
-        fn rank_is_tier_then_effort(
+        fn rank_is_the_place_in_the_order_and_effort_never_counts(
             author in some_worker(),
             by in some_worker(),
-            role_tier in 1..=4_i64,
-            role_effort in 0..EFFORTS.len(),
+            role_model in 0..MODELS.len(),
+            role_name in proptest::sample::select(vec!["planner", "maker"]),
         ) {
-            let policy = setup_with(&[
-                ("agents.roles.maker.tier", Value::Integer(role_tier)),
-                ("agents.roles.maker.effort", Value::String(EFFORTS[role_effort].to_owned())),
+            let default = format!("{}:low", MODELS[role_model]);
+            let policy = ranges_with(&[
+                (&format!("agents.roles.{role_name}.models"), all_models()),
+                (&format!("agents.roles.{role_name}.default"), text(&default)),
             ]);
-            let (author_model, author_effort) = author.split_once(':').expect("a pair");
-            let (by_model, by_effort) = by.split_once(':').expect("a pair");
-            let author_key = (tier_of(author_model), effort_rank(author_effort));
-            let by_key = (tier_of(by_model), effort_rank(by_effort));
-            let role_key = (u64::try_from(role_tier).expect("a tier"), role_effort);
-            let verdict = judged(&policy, &worker(&author), &worker(&by), false);
-            if by_key > author_key && above(by_key, role_key) {
-                let expected = if by_key.0 > author_key.0 { Basis::Tier } else { Basis::Effort };
-                prop_assert_eq!(verdict.map(|(_, _, basis)| basis), Ok(expected));
+            let role = if role_name == "planner" {
+                &policy.agents.roles.planner
             } else {
-                prop_assert_eq!(verdict.map_err(|failure| exit_of(&failure)), Err(1));
+                &policy.agents.roles.maker
+            };
+            let judge = |author: &str, by: &str| {
+                rank_verdict(&policy, &worker(author), &worker(by), false, (role_name, role))
+            };
+            let by_place = place_of(model_of(&by));
+            let passes = by_place > place_of(model_of(&author)) && by_place > place_of(MODELS[role_model]);
+            match judge(&author, &by) {
+                Ok((_, by_rank, basis)) => {
+                    prop_assert!(passes);
+                    prop_assert_eq!((basis, by_rank.tier, by_rank.stand_in), (Basis::Tier, by_place, false));
+                }
+                Err(failure) => {
+                    prop_assert!(!passes);
+                    prop_assert_eq!(exit_of(&failure), 1);
+                }
+            }
+            for effort in EFFORTS {
+                let moved = judge(&with_effort(&author, effort), &with_effort(&by, effort));
+                prop_assert_eq!(moved.is_ok(), passes);
             }
         }
 
         #[test]
         fn a_plan_reviewer_at_or_below_the_planners_rank_is_refused(
             by in some_worker(),
-            planner_tier in 1..=4_i64,
-            planner_effort in 0..EFFORTS.len(),
+            planner_model in 0..MODELS.len(),
             author in some_worker(),
         ) {
-            let policy = setup_with(&[
-                ("agents.roles.planner.tier", Value::Integer(planner_tier)),
-                ("agents.roles.planner.effort", Value::String(EFFORTS[planner_effort].to_owned())),
+            let policy = ranges_with(&[
+                ("agents.roles.planner.models", all_models()),
+                (
+                    "agents.roles.planner.default",
+                    text(&format!("{}:high", MODELS[planner_model])),
+                ),
             ]);
-            let (by_model, by_effort) = by.split_once(':').expect("a pair");
-            let by_key = (tier_of(by_model), effort_rank(by_effort));
-            let planner_key = (u64::try_from(planner_tier).expect("a tier"), planner_effort);
-            let verdict = rank_verdict(
-                &policy,
-                &worker(&author),
-                &worker(&by),
-                false,
-                ("planner", &policy.agents.roles.planner),
-            );
-            // Whatever the author says, a reviewer that is not above the planner never passes.
-            if !above(by_key, planner_key) {
-                let failure = verdict.expect_err("not above the planner");
+            let judge = |author: &str| {
+                rank_verdict(
+                    &policy,
+                    &worker(author),
+                    &worker(&by),
+                    false,
+                    ("planner", &policy.agents.roles.planner),
+                )
+            };
+            let by_place = place_of(model_of(&by));
+            let above_planner = by_place > place_of(MODELS[planner_model]);
+            if !above_planner {
+                let failure = judge(&author).expect_err("not above the planner");
                 prop_assert_eq!(exit_of(&failure), 1);
             }
-            // The lowest possible author gains nothing either.
-            let lowest = rank_verdict(
-                &policy,
-                &worker("haiku:low"),
-                &worker(&by),
-                false,
-                ("planner", &policy.agents.roles.planner),
-            );
-            prop_assert_eq!(lowest.is_ok(), above(by_key, planner_key) && by_key > (1, 0));
+            prop_assert_eq!(judge("haiku:low").is_ok(), above_planner && by_place > 1);
         }
 
         #[test]
-        fn any_effort_above_the_cap_is_refused(
-            high in prop_oneof![Just("xhigh"), Just("max")],
+        fn a_pass_on_the_authors_model_needs_fresh_and_the_top_model(
             model in 0..MODELS.len(),
-            other in some_worker(),
-            first in any::<bool>(),
+            author_effort in 0..EFFORTS.len(),
+            by_effort in 0..EFFORTS.len(),
+            other in 0..MODELS.len(),
         ) {
             let policy = setup_with(&[]);
-            let loud = format!("{}:{high}", MODELS[model]);
-            let (author, by) = if first { (loud, other) } else { (other, loud) };
-            let verdict = judged(&policy, &worker(&author), &worker(&by), false);
-            let failure = verdict.expect_err("above the cap");
-            prop_assert_eq!(exit_of(&failure), 1);
-            prop_assert!(failure.message.contains("is above the setup's effort cap (high)"));
-        }
-
-        #[test]
-        fn a_pass_with_the_same_real_model_and_effort_needs_fresh_top_tier_and_cap(
-            same in some_worker(),
-            author_tag in any::<bool>(),
-            by_tag in any::<bool>(),
-        ) {
-            let policy = setup_with(&[]);
-            // Only the setup's stand-in, `opus:high`, may carry a tier tag.
-            let tagged = |tag: bool| if tag && same == "opus:high" { format!("{same}@4") } else { same.clone() };
-            let (author, by) = (worker(&tagged(author_tag)), worker(&tagged(by_tag)));
-            let plain = judged(&policy, &author, &by, false).expect_err("same real model and effort");
+            let author = worker(&format!("{}:{}", MODELS[model], EFFORTS[author_effort]));
+            let by = worker(&format!("{}:{}", MODELS[model], EFFORTS[by_effort]));
+            let plain = judged(&policy, &author, &by, false).expect_err("the same model");
             prop_assert_eq!(exit_of(&plain), 1);
-            prop_assert!(plain.message.contains("is the same model and effort as the author"));
             let fresh = judged(&policy, &author, &by, true);
-            let both_stand_in = same == "opus:high" && author_tag && by_tag;
-            if both_stand_in || same == "fable:high" {
+            if MODELS[model] == "fable" {
                 prop_assert_eq!(fresh.map(|(_, _, basis)| basis), Ok(Basis::Fresh));
             } else {
                 prop_assert_eq!(fresh.map_err(|failure| exit_of(&failure)), Err(2));
             }
-        }
-
-        #[test]
-        fn fresh_needs_the_authors_exact_rank_at_top_tier_and_cap(
-            author in prop_oneof![some_worker(), Just("opus:high@4".to_owned())],
-            by in prop_oneof![some_worker(), Just("opus:high@4".to_owned())],
-        ) {
-            let policy = setup_with(&[]);
-            let verdict = judged(&policy, &worker(&author), &worker(&by), true);
-            let at_the_top = |text: &str| text == "fable:high" || text == "opus:high@4";
-            if at_the_top(&author) && at_the_top(&by) {
-                prop_assert_eq!(verdict.map(|(_, _, basis)| basis), Ok(Basis::Fresh));
-            } else {
-                prop_assert_eq!(verdict.map_err(|failure| exit_of(&failure)), Err(2));
-            }
-        }
-
-        #[test]
-        fn a_stand_in_counts_as_its_tier_and_is_recorded(
-            author in (0..2_usize, 0..EFFORTS.len())
-                .prop_map(|(model, effort)| format!("{}:{}", MODELS[model], EFFORTS[effort])),
-        ) {
-            let policy = setup_with(&[]);
-            let (_, by, basis) = judged(&policy, &worker(&author), &worker("opus:high@4"), false)
-                .expect("a tier 4 stand-in is above tier 1 and 2");
-            prop_assert_eq!((by.tier, by.stand_in, basis), (4, true, Basis::Tier));
+            prop_assume!(other != model);
+            let apart = worker(&format!("{}:{}", MODELS[other], EFFORTS[by_effort]));
+            let mixed = judged(&policy, &author, &apart, true);
+            prop_assert_eq!(mixed.map_err(|failure| exit_of(&failure)).err(), Some(2));
         }
 
         #[test]
@@ -443,76 +354,85 @@ mod tests {
     }
 
     #[test]
-    fn a_model_in_two_tiers_is_refused() {
-        let text = include_str!("../../tests/fixtures/setup-valid.toml")
-            .replace("model = \"fable\"", "model = \"opus\"");
-        let table = toml_table(text.as_bytes()).expect("toml");
-        let policy = parse_setup(&table).expect("a valid setup");
-        let failure = judged(&policy, &worker("opus:low"), &worker("sonnet:low"), false)
-            .expect_err("two tiers");
-        assert_eq!(
-            failure,
-            Failure::usage("model \"opus\" is in several tiers")
-        );
-        let none = judged(
-            &setup_with(&[]),
-            &worker("gpt:low"),
-            &worker("opus:low"),
-            false,
-        );
-        assert_eq!(
-            none.expect_err("no tier"),
-            Failure::usage("model \"gpt\" is not in the setup's tiers")
-        );
-    }
-
-    #[test]
-    fn only_the_setups_stand_in_may_use_a_tier_tag() {
+    fn the_examples_on_the_0_1_0_fixture() {
         let policy = setup_with(&[]);
-        for text in ["opus:medium@4", "opus:high@3", "sonnet:high@4"] {
-            let failure = judged(&policy, &worker("haiku:low"), &worker(text), false)
-                .expect_err("not a stand-in");
-            assert_eq!(exit_of(&failure), 2, "{text}");
-        }
-        let failure = judged(
-            &policy,
-            &worker("haiku:low"),
-            &worker("opus:medium@4"),
-            false,
-        )
-        .expect_err("not a stand-in");
+        let refused = |author: &str, by: &str| {
+            judged(&policy, &worker(author), &worker(by), false).expect_err("refused")
+        };
         assert_eq!(
-            failure.message,
-            "opus:medium is not the stand-in for tier 4"
-        );
-    }
-
-    #[test]
-    fn the_notice_for_an_author_who_is_not_the_planner() {
-        let policy = setup_with(&[]);
-        let author = worker("sonnet:high");
-        let (rank, _, _) =
-            judged(&policy, &author, &worker("fable:low"), false).expect("fable ranks above");
-        assert_eq!(
-            role_notice("planner", &policy.agents.roles.planner, &author, &rank),
-            Some(
-                "--author sonnet:high is not the setup's planner (tier 3, effort high)".to_owned()
+            refused("opus:high", "sonnet:high"),
+            Failure::no(
+                "sonnet:high does not rank above opus:high (rank 3 in the setup's order): use a model higher in the order"
             )
         );
-        let planner = worker("opus:high");
-        let (rank, _, _) =
-            judged(&policy, &planner, &worker("fable:low"), false).expect("fable ranks above");
         assert_eq!(
-            role_notice("planner", &policy.agents.roles.planner, &planner, &rank),
-            None
+            refused("haiku:low", "sonnet:max"),
+            Failure::no(
+                "sonnet:max does not rank above the setup's maker (sonnet:high): use a model higher in the order"
+            )
         );
-        let loose = setup_with(&[("agents.roles.reader.tier", Value::Integer(2))]);
-        let (rank, _, _) =
-            judged(&loose, &author, &worker("fable:low"), false).expect("fable ranks above");
+        let (_, _, basis) = judged(&policy, &worker("sonnet:high"), &worker("opus:low"), false)
+            .expect("a later model");
+        assert_eq!(basis, Basis::Tier);
+    }
+
+    #[test]
+    fn a_setup_refuses_a_model_outside_its_order_and_any_tier_tag() {
+        let policy = setup_with(&[]);
+        let outside = judged(&policy, &worker("gpt:low"), &worker("opus:low"), false);
         assert_eq!(
-            role_notice("reader", &loose.agents.roles.reader, &author, &rank),
-            None,
-            "a role without an effort takes any effort of its tier"
+            outside.expect_err("not in the order"),
+            Failure::usage("\"gpt\" is not a model in the setup's order")
+        );
+        let tagged = judged(&policy, &worker("haiku:low"), &worker("opus:high@4"), false);
+        assert_eq!(
+            tagged.expect_err("a stand-in"),
+            Failure::usage("opus:high@4: the setup has no stand-ins; name the model that ran")
+        );
+    }
+
+    #[test]
+    fn a_fresh_pass_skips_the_role_check_on_a_role_at_the_top() {
+        let policy = ranges_with(&[
+            (
+                "agents.roles.planner.models",
+                Value::Array(vec![text("fable")]),
+            ),
+            ("agents.roles.planner.default", text("fable:high")),
+        ]);
+        let judge = |fresh: bool| {
+            rank_verdict(
+                &policy,
+                &worker("fable:high"),
+                &worker("fable:high"),
+                fresh,
+                ("planner", &policy.agents.roles.planner),
+            )
+        };
+        assert_eq!(judge(true).map(|(_, _, basis)| basis), Ok(Basis::Fresh));
+        assert_eq!(
+            judge(false).map_err(|failure| exit_of(&failure)).err(),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_notice_names_the_roles_models() {
+        let policy = ranges_with(&[]);
+        let notice = |name: &str, role: &Role, author: &str| {
+            let author = worker(author);
+            let rank = rank_of(&policy, &author).expect("in the order");
+            role_notice(name, role, &author, &rank)
+        };
+        let roles = &policy.agents.roles;
+        assert_eq!(
+            notice("maker", &roles.maker, "fable:high"),
+            Some("--author fable:high is not the setup's maker (models sonnet, opus)".to_owned())
+        );
+        assert_eq!(notice("maker", &roles.maker, "opus:low"), None);
+        assert_eq!(
+            notice("planner", &roles.planner, "sonnet:high"),
+            Some("--author sonnet:high is not the setup's planner (models opus)".to_owned())
         );
     }
 }

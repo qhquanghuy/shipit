@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::pure::agent_ledger::{branch_line, safe_id};
-use crate::pure::rank::effort_name;
 use crate::pure::setup::Setup;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,49 +140,35 @@ pub(crate) const MAKER: &str = "shipit:maker";
 
 pub(crate) const NO_SLICE_FOLDER: &str = "ShipIt: start shipit:maker with isolation \"worktree\" and a line \"shipit-branch: <slice branch>\" in its prompt, or from a session opened in the slice's worktree (docs/claude-code.md, Parallel makers).";
 
-// The setup's maker as a start is judged: its model, its effort when the setup gives one, and the
-// stand-in of its tier. The effort is the receipt's word when the setup gives none.
+// The models a maker may start on: the setup's maker list. The effort is free: the receipts name
+// the model that ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MakerRank {
-    pub(crate) model: String,
-    pub(crate) effort: Option<String>,
-    pub(crate) stand_in: Option<(String, String)>,
+    pub(crate) models: Vec<String>,
 }
 
 pub(crate) fn maker_rank(setup: &Setup) -> Option<MakerRank> {
-    let role = &setup.agents.roles.maker;
-    let tier = setup
+    let models: Vec<String> = setup
         .agents
-        .tiers
+        .roles
+        .maker
+        .models
         .iter()
-        .find(|tier| u64::from(&tier.tier) == u64::from(&role.tier))?;
-    Some(MakerRank {
-        model: tier.model.as_str().to_owned(),
-        effort: role.effort.map(|effort| effort_name(effort).to_owned()),
-        stand_in: tier.stand_in.as_ref().map(|stand_in| {
-            (
-                stand_in.model.as_str().to_owned(),
-                effort_name(stand_in.effort).to_owned(),
-            )
-        }),
-    })
+        .map(|model| model.as_str().to_owned())
+        .collect();
+    (!models.is_empty()).then_some(MakerRank { models })
 }
 
-fn not_at_rank(maker: &MakerRank) -> String {
-    let effort = maker
-        .effort
-        .as_ref()
-        .map(|effort| format!(" and effort \"{effort}\""))
-        .unwrap_or_default();
+fn not_listed(maker: &MakerRank) -> String {
     format!(
-        "ShipIt: start shipit:maker with model \"{}\"{effort}, the setup's maker (agents.roles.maker), or its stand-in: the receipts name that rank as the author.",
-        maker.model
+        "ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: {}); the receipts name that model as the author.",
+        maker.models.join(", ")
     )
 }
 
-// None for an agent that is not the maker. For a maker: Ok when it starts at the setup's maker rank
-// or its stand-in, else the denial. The call's `cwd` is not read. The rank is read only for a
-// maker, and a setup that cannot be read is that denial.
+// None for an agent that is not the maker. For a maker: Ok when it starts on a model of the
+// setup's maker list, at any effort, else the denial. The call's `cwd` is not read. The list is
+// read only for a maker, and a setup that cannot be read is that denial.
 pub(crate) fn maker_start(
     tool_input: &Value,
     maker: impl FnOnce() -> Result<MakerRank, String>,
@@ -193,20 +178,11 @@ pub(crate) fn maker_start(
         return None;
     }
     Some(maker().and_then(|rank| {
-        let (model, effort) = (text("model"), text("effort"));
-        let own = model == Some(rank.model.as_str())
-            && rank
-                .effort
-                .as_deref()
-                .is_none_or(|want| effort == Some(want));
-        let stand_in = rank
-            .stand_in
-            .as_ref()
-            .is_some_and(|(m, e)| model == Some(m.as_str()) && effort == Some(e.as_str()));
-        if own || stand_in {
+        let listed = text("model").is_some_and(|model| rank.models.iter().any(|m| m == model));
+        if listed {
             Ok(())
         } else {
-            Err(not_at_rank(&rank))
+            Err(not_listed(&rank))
         }
     }))
 }
@@ -216,6 +192,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::testing::{ranges_with, setup_with};
 
     fn bare(tool: &str, tool_input: Value) -> HookInput {
         HookInput {
@@ -237,18 +214,10 @@ mod tests {
     const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
     fn rank() -> impl Strategy<Value = MakerRank> {
-        (
-            proptest::sample::select(MODELS.to_vec()),
-            proptest::option::of(proptest::sample::select(EFFORTS.to_vec())),
-            proptest::option::of((
-                proptest::sample::select(MODELS.to_vec()),
-                proptest::sample::select(EFFORTS.to_vec()),
-            )),
-        )
-            .prop_map(|(model, effort, stand_in)| MakerRank {
-                model: model.to_owned(),
-                effort: effort.map(str::to_owned),
-                stand_in: stand_in.map(|(model, effort)| (model.to_owned(), effort.to_owned())),
+        proptest::sample::subsequence(MODELS.to_vec(), 1..=MODELS.len())
+            .prop_shuffle()
+            .prop_map(|models| MakerRank {
+                models: models.into_iter().map(str::to_owned).collect(),
             })
     }
 
@@ -359,7 +328,7 @@ mod tests {
         }
 
         #[test]
-        fn a_maker_starts_at_the_setups_maker_rank_or_its_stand_in(
+        fn a_maker_starts_on_any_model_of_its_list_at_any_effort(
             rank in rank(),
             kind in proptest::sample::select(vec![MAKER, "shipit:reader"]),
             model in proptest::option::of(proptest::sample::select(MODELS.to_vec())),
@@ -372,24 +341,46 @@ mod tests {
                 }
             }
             call["cwd"] = serde_json::json!("/anywhere");
-            let own = model == Some(rank.model.as_str())
-                && rank.effort.as_deref().is_none_or(|want| effort == Some(want));
-            let stand_in = rank
-                .stand_in
-                .as_ref()
-                .is_some_and(|(m, e)| model == Some(m.as_str()) && effort == Some(e.as_str()));
+            let listed = model.is_some_and(|model| rank.models.iter().any(|m| m == model));
             let wanted = if kind != MAKER {
                 None
-            } else if own || stand_in {
+            } else if listed {
                 Some(Ok(()))
             } else {
-                Some(Err(not_at_rank(&rank)))
+                Some(Err(not_listed(&rank)))
             };
             let loaded = rank.clone();
             prop_assert_eq!(maker_start(&call, move || Ok(loaded)), wanted);
             let unread = maker_start(&call, || Err("no setup".to_owned()));
             prop_assert_eq!(unread, (kind == MAKER).then(|| Err("no setup".to_owned())));
         }
+    }
+
+    #[test]
+    fn a_maker_off_its_list_is_denied_with_the_list() {
+        let list = MakerRank {
+            models: vec!["sonnet".to_owned(), "opus".to_owned()],
+        };
+        let call = |model: &str, effort: &str| json!({"subagent_type": MAKER, "model": model, "effort": effort});
+        let ranks = list.clone();
+        assert_eq!(
+            maker_start(&call("opus", "low"), move || Ok(ranks)),
+            Some(Ok(()))
+        );
+        assert_eq!(
+            maker_start(&call("fable", "high"), move || Ok(list)),
+            Some(Err("ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: sonnet, opus); the receipts name that model as the author.".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_maker_rank_is_the_maker_list_of_either_shape() {
+        let models = |setup: &Setup| maker_rank(setup).map(|rank| rank.models);
+        let named = |names: &[&str]| Some(names.iter().map(|name| (*name).to_owned()).collect());
+        assert_eq!(models(&ranges_with(&[])), named(&["sonnet", "opus"]));
+        assert_eq!(models(&setup_with(&[])), named(&["sonnet"]));
+        let top = setup_with(&[("agents.roles.maker.tier", toml::Value::Integer(4))]);
+        assert_eq!(models(&top), named(&["fable"]));
     }
 
     #[test]
