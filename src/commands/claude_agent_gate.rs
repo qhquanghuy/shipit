@@ -17,8 +17,8 @@ use crate::pure::agent_ledger::{
 use crate::pure::base::BranchName;
 use crate::pure::branch::is_slice_branch;
 use crate::pure::claude_hook::{
-    Answer, HookInput, MAKER, NO_SLICE_FOLDER, Target, agent_call, maker_rank, maker_start,
-    review_target, safe_field,
+    Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Target, Verdict, agent_call, gate_role,
+    label_role, review_target, role_list, role_refusal, safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::setup::{HEAD, SETUP_PATH, Setup};
@@ -106,8 +106,8 @@ fn review_gate(git: &Git, input: &HookInput) -> Option<Answer> {
     }
 }
 
-// The cap and the maker's rank are the base branch's word, as every other limit is: a slice cannot
-// raise its own.
+// The cap and each role's models are the base branch's word, as every other limit is: a slice
+// cannot raise its own.
 fn policy_of(git: &Git) -> Result<Setup, Failure> {
     let (head, _table) = load_setup_table(git, OsStr::new(HEAD))?;
     let mut ignored = Vec::new();
@@ -119,22 +119,39 @@ fn agent_cap(git: &Git) -> Result<u64, Failure> {
     Ok(u64::from(&policy_of(git)?.agents.parallel.agents))
 }
 
-// A maker starts at the setup's maker rank. Without isolation it works in the session's folder,
-// which must be a working copy on a slice branch; the call's own `cwd` is not read: this Claude
-// Code ignores it. With isolation it works in a worktree of its own, and its prompt names the
-// slice branch it switches to: that branch is the Ok of an admitted isolated maker.
-fn maker_gate(git: &Git, input: &HookInput) -> Result<Option<String>, Answer> {
+// Every agent of a role starts on a model of the role's list, or on its risky choice, as the base
+// setup says; the call's effort is never checked. An agent that is no role is not judged here.
+fn role_gate(git: &Git, input: &HookInput) -> Result<Option<GateRole>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
     };
-    let Some(started) = maker_start(tool_input, || {
-        policy_of(git)
-            .map(|policy| maker_rank(&policy))
-            .map_err(|failure| cannot_start(failure.message))
-    }) else {
+    let text = |key: &str| tool_input.get(key).and_then(Value::as_str);
+    let Some(agent_type) = text("subagent_type") else {
         return Ok(None);
     };
-    started.map_err(deny)?;
+    let written = label_role(text("description").unwrap_or_default());
+    let Some(role) = gate_role(agent_type, written) else {
+        return Ok(None);
+    };
+    let policy = policy_of(git).map_err(|failure| deny(cannot_start(failure.message)))?;
+    let list = role_list(&policy.agents.roles, role);
+    match start_verdict(&list, text("model")) {
+        Verdict::Listed | Verdict::Risky => Ok(Some(role)),
+        Verdict::Off => Err(deny(role_refusal(agent_type, role, &list, written))),
+    }
+}
+
+// Without isolation a maker works in the session's folder, which must be a working copy on a
+// slice branch; the call's own `cwd` is not read: this Claude Code ignores it. With isolation it
+// works in a worktree of its own, and its prompt names the slice branch it switches to: that
+// branch is the Ok of an admitted isolated maker.
+fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<String>, Answer> {
+    let Some(tool_input) = input.tool_input.as_ref() else {
+        return Ok(None);
+    };
+    if role != GateRole::Maker {
+        return Ok(None);
+    }
     if tool_input.get("isolation").and_then(Value::as_str) != Some("worktree") {
         return on_slice_branch(&input.cwd)
             .map(|_git| None)
@@ -215,7 +232,11 @@ fn decide(input: &Result<HookInput, String>) -> Answer {
     if !agent_call(input) {
         return Answer::Pass;
     }
-    let recorded = match maker_gate(&git, input) {
+    let role = match role_gate(&git, input) {
+        Ok(role) => role,
+        Err(answer) => return answer,
+    };
+    let recorded = match role.map_or(Ok(None), |role| maker_gate(&git, input, role)) {
         Ok(branch) => branch,
         Err(answer) => return answer,
     };

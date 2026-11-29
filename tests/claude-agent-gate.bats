@@ -16,9 +16,21 @@ setup() {
   git commit -q -m "work"
 }
 
-# agent <subagent_type> <prompt>: the review gate on an Agent call in the repo.
+# model_of <subagent_type>: a model of that role's list in the 0.1.0 fixture, or nothing.
+model_of() {
+  case $1 in
+    shipit:work-reviewer | shipit:tester) printf 'opus\n' ;;
+    shipit:plan-reviewer) printf 'fable\n' ;;
+    *) ;;
+  esac
+}
+
+# agent <subagent_type> <prompt> [folder]: the gates on an Agent call in the repo, on a listed model.
 agent() {
-  run_hook claude-agent-gate "$(agent_input "$REPO" "$1" "$2")" "${3:-}"
+  local model extra='{}'
+  model=$(model_of "$1")
+  [[ -z $model ]] || extra="{\"model\": \"$model\"}"
+  run_hook claude-agent-gate "$(agent_input "$REPO" "$1" "$2" "$extra")" "${3:-}"
 }
 
 receipt() {
@@ -110,7 +122,7 @@ receipt() {
 
 @test "the review gate answers in under one second" {
   local start end input
-  input=$(agent_input "$REPO" shipit:work-reviewer $'shipit-branch: slice/v1/x\nReview it.')
+  input=$(agent_input "$REPO" shipit:work-reviewer $'shipit-branch: slice/v1/x\nReview it.' '{"model":"opus"}')
   start=$(date +%s%N)
   run_hook claude-agent-gate "$input"
   end=$(date +%s%N)
@@ -154,10 +166,10 @@ receipt() {
   [ "$(reason)" = "$denied" ]
   run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." "{$rank}")"
   [ -z "$output" ]
-  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:reader "Read it.")"
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:reader "Read it." '{"model":"haiku"}')"
   [ -z "$output" ]
   local extra not_listed
-  not_listed='ShipIt: start shipit:maker on a model of the setup'"'"'s maker list (agents.roles.maker.models: sonnet); the receipts name that model as the author.'
+  not_listed='ShipIt: start shipit:maker on a model of the setup'"'"'s maker list (agents.roles.maker.models: sonnet), or on the default (sonnet:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text "owner model: maker <model>:<effort>".'
   for extra in '"model": "opus", "effort": "high"' '"effort": "high"' '"model": "fable", "effort": "low"'; do
     run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." "{$extra}")"
     [ "$(decision)" = deny ]
