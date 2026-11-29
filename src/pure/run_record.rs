@@ -450,25 +450,20 @@ fn read_message(line: &str, prices: &Prices) -> Read {
     let (Some(input), Some(output)) = (usage.input_tokens, usage.output_tokens) else {
         return Read::Unread;
     };
-    let one_hour = usage
-        .cache_creation
-        .as_ref()
-        .and_then(|creation| creation.ephemeral_1h_input_tokens)
-        .unwrap_or(0);
-    let five_minutes = usage
-        .cache_creation
-        .as_ref()
-        .and_then(|creation| creation.ephemeral_5m_input_tokens)
-        .unwrap_or_else(|| {
-            usage
-                .cache_creation_input_tokens
-                .unwrap_or(0)
-                .saturating_sub(one_hour)
-        });
+    let part = |pick: fn(&Creation) -> Option<u64>| {
+        usage.cache_creation.as_ref().and_then(pick).unwrap_or(0)
+    };
+    let one_hour = part(|creation| creation.ephemeral_1h_input_tokens);
+    let five_minutes = part(|creation| creation.ephemeral_5m_input_tokens);
+    // A total above its two parts counts whole; the rest takes the 5-minute price, the lower one.
+    let rest = usage
+        .cache_creation_input_tokens
+        .unwrap_or(0)
+        .saturating_sub(five_minutes.saturating_add(one_hour));
     let tokens = Tokens {
         input,
         output,
-        cache_write_5m: five_minutes,
+        cache_write_5m: five_minutes.saturating_add(rest),
         cache_write_1h: one_hour,
         cache_read: usage.cache_read_input_tokens.unwrap_or(0),
         searches: usage
