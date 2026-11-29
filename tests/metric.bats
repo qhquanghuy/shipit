@@ -89,3 +89,105 @@ other_slices() {
   [ "$status" -eq 2 ]
   [ ! -e "$(store)/receipts/metric" ]
 }
+
+# runs_text: the run lines of the tests of --runs: A is a role agent's run on slice alpha, B a
+# session whose models have no price, shared with alpha.
+runs_text() {
+  cat <<'RUNS'
+{"kind":"run","version":1,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0,"dollars":0.05902}},"tokens":34010,"turns":2,"minutes":1,"dollars":0.05902,"unpriced":[],"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.1.0"}
+{"kind":"run","version":1,"session":"s2","agent":null,"role":"lead","label":null,"goal":"demo","slice":null,"models":{"claude-zz-9":{"input":1000,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"searches":0,"dollars":null}},"tokens":1000,"turns":4,"minutes":3,"dollars":null,"unpriced":["claude-zz-9"],"unread":0,"take":{"tokens":1000,"turns":4,"minutes":3,"dollars":null},"shares":{"alpha":{"tokens":500,"turns":2,"minutes":1.5,"dollars":null}},"time":"2026-11-29T11:00:00Z","tool":"shipit 0.1.0"}
+RUNS
+}
+
+# admitted_agent <call> <agent>: the admitted line of a role call of goal demo and the run line of
+# its agent, in the agent record.
+admitted_agent() {
+  local log
+  log="$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  printf '{"event":"admitted","session":"s1","call":"%s","role":"maker","model":"sonnet","effort":"medium","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","owner_model":false,"time":"2026-11-29T09:00:00Z"}\n' "$1" >>"$log"
+  printf '{"event":"run","session":"s1","call":"%s","agent":"%s"}\n' "$1" "$2" >>"$log"
+}
+
+@test "metric: --runs prints each slice's sums, models, findings per proof level and what has no price" {
+  make_slice_repo
+  local key tree
+  key=$(printf '%040d' 1)
+  tree=$(printf '%040d' 2)
+  mkdir -p "$(store)/goals/demo" "$(store)/receipts/review/$key"
+  runs_text >"$(store)/goals/demo/runs.jsonl"
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","tree":"%s","result":"rework","findings":2,"author":"sonnet:high","by":"opus:high","rank":"fresh","time":"2026-11-29T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$key" "$tree" >"$(store)/goals/demo/logbook.jsonl"
+  printf '{"kind":"informed-review","findings":[{"id":"F1","label":"problem","class":"must fix","text":"a problem","proof":"shown"},{"id":"F2","label":"problem","class":"nice to fix","text":"a nit"}]}\n' \
+    >"$(store)/receipts/review/$key/informed-review.json"
+  admitted_agent c1 a1
+  admitted_agent c5 a5
+  printf 'more\n' >>.config/shipit.toml
+  metric --runs
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "goal demo (open):
+  alpha: findings-opinion 0, findings-shown 1, findings-traced 0, findings-unlevelled 1, fix-rounds 1, run-count 1, run-dollars 0.05902, run-minutes 2.5, run-tokens 34510, run-turns 4, run-unpriced 1; models: lead claude-zz-9, maker claude-sonnet-5-5
+  no slice: run-dollars 0, run-minutes 1.5, run-tokens 500, run-turns 2, run-unpriced 1
+  not priced: claude-zz-9
+  admitted agents with no run record yet: 1" ]
+  # a broken line is skipped, and a line of another kind is not a run
+  printf 'not json\n{"kind":"sum"}\n' >>"$(store)/goals/demo/runs.jsonl"
+  metric --runs --goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *"run-count 1, run-dollars 0.05902"* ]]
+}
+
+@test "metric: --runs skips a goal with no roadmap and counts a receipt it cannot read as unlevelled findings" {
+  make_slice_repo
+  local key tree
+  key=$(printf '%040d' 3)
+  tree=$(printf '%040d' 4)
+  mkdir -p "$(store)/goals/alpha-goal" "$(store)/goals/demo"
+  printf 'a goal\n' >"$(store)/goals/alpha-goal/goal.v1.md"
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","tree":"%s","result":"rework","findings":2,"author":"sonnet:high","by":"opus:high","rank":"fresh","time":"2026-11-29T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$key" "$tree" >"$(store)/goals/demo/logbook.jsonl"
+  metric --runs
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: no roadmap in $(store)/goals/alpha-goal; skipped
+shipit: receipt informed-review $key cannot be read; its 2 findings count as findings-unlevelled" ]
+  [ "$output" = "goal demo (open):
+  alpha: findings-opinion 0, findings-shown 0, findings-traced 0, findings-unlevelled 2, fix-rounds 1" ]
+}
+
+@test "metric: --runs reads a completed goal from its kept file" {
+  make_slice_repo
+  mkdir -p "$(store)/metrics"
+  printf '[slices.s1]\nrun-dollars = 1.5\n[models.s1]\nmaker = "claude-sonnet-5-5"\n' >"$(store)/metrics/old.toml"
+  metric --runs --goal old
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal old (completed):
+  s1: run-dollars 1.5; models: maker claude-sonnet-5-5" ]
+  metric --runs
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo (open):
+goal old (completed):
+  s1: run-dollars 1.5; models: maker claude-sonnet-5-5" ]
+  metric --runs --goal nope
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: no goal named "nope" in the store' ]
+  metric --runs --goal
+  [ "$status" -eq 2 ]
+  printf 'not toml [\n' >"$(store)/metrics/broken.toml"
+  metric --runs --goal broken
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$stderr" = "shipit: metrics/broken.toml is not a metrics file; skipped" ]
+  rm -r "$(store)/goals" "$(store)/metrics"
+  metric --runs
+  [ "$output" = "no run records and no kept metrics" ]
+}
+
+@test "metric: a name kept by the run records is refused" {
+  make_slice_repo
+  metric run-dollars 3
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: 'run-dollars' is kept by the run records (names that start with run- or findings-, and fix-rounds); usage: "* ]]
+  metric fix-rounds 1
+  [ "$status" -eq 2 ]
+  [ ! -e "$(store)/receipts/metric" ]
+}

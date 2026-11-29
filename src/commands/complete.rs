@@ -6,16 +6,14 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
 use crate::edge::records::{
-    kept_files, load_goal, metric_records, metrics_path, read_logbook, receipt_doc, remove_goal,
-    store_dir, write_text_atomic,
+    goal_runs, kept_files, load_goal, metric_records, metrics_path, read_logbook, receipt_findings,
+    remove_goal, store_dir, write_text_atomic,
 };
-use crate::pure::complete::{Findings, metrics_toml, plan, recorded_issues};
+use crate::pure::complete::{lost_receipts, metrics_toml, plan, recorded_issues};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::GoalName;
-use crate::pure::logbook::{Entry, Logged};
 use crate::pure::metric::read_record;
-use crate::pure::review::stored_findings;
 use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::text::comma_list;
 
@@ -49,21 +47,6 @@ fn parse_args(args: &[OsString]) -> Result<(GoalName, bool), Failure> {
     }
 }
 
-// The findings that the known issues name, read from their receipts.
-fn findings_of(store: &Path, entries: &[Logged]) -> Findings {
-    let mut found = Findings::new();
-    for logged in entries {
-        if let Entry::KnownIssue { kind, key, .. } = &logged.entry
-            && let Some(all) = receipt_doc(store, kind, key)
-                .as_ref()
-                .and_then(stored_findings)
-        {
-            found.insert((kind.clone(), key.clone()), all);
-        }
-    }
-    found
-}
-
 // The issues a half-done run made. A kept file that is not one is somebody else's.
 fn recorded_so_far(store: &Path, goal: &GoalName) -> Result<Option<Vec<String>>, Failure> {
     let Some((_, text)) = kept_files(store).into_iter().find(|(name, _)| name == goal) else {
@@ -83,7 +66,7 @@ fn recorded_so_far(store: &Path, goal: &GoalName) -> Result<Option<Vec<String>>,
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
-    _err: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let git = Git::find()?;
     let (_head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
@@ -96,14 +79,13 @@ pub(crate) fn run(
         .iter()
         .filter_map(read_record)
         .collect();
-    let planned = plan(
-        &goal,
-        &roadmap,
-        &entries,
-        &findings_of(&store, &entries),
-        &records,
-    )
-    .map_err(|names| {
+    // The session that runs this command has not ended, so its turns so far are read now.
+    let runs = goal_runs(&common, &store, &goal);
+    let findings = receipt_findings(&store, &entries);
+    for lost in lost_receipts(&entries, &findings) {
+        writeln!(err, "shipit: {lost}").ok();
+    }
+    let planned = plan(&goal, &roadmap, &entries, &findings, &records, &runs).map_err(|names| {
         Failure::no(format!(
             "goal {goal} is not complete: {} not shipped",
             comma_list(names)
@@ -133,7 +115,7 @@ pub(crate) fn run(
             "goal {goal} is complete. Keeps: metrics of {} slices (metrics/{goal}.toml). GitHub \
              issues to create ({}): {titles}. Deletes: goals/{goal}/. Owner: confirm, then run it \
              again with --confirm.",
-            planned.kept.len(),
+            planned.kept.numbers.len(),
             remaining.len()
         )
         .ok();

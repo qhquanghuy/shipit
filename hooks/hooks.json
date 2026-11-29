@@ -118,6 +118,19 @@
           }
         ]
       }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/shipit",
+            "args": ["claude-agent-count"],
+            "timeout": 60,
+            "onFailure": "continue"
+          }
+        ]
+      }
     ]
   }
 }

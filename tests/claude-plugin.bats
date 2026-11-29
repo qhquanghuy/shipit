@@ -228,6 +228,12 @@ STUB
   [[ $output == "lint: "*" files clean" ]]
 }
 
+@test "plugin: the model scout reads the run records first" {
+  grep -q 'shipit metric --runs' "$PLUGIN/agents/model-scout.md"
+  grep -q "order of models and each role's models" "$PLUGIN/agents/model-scout.md"
+  run ! grep -q 'tiers' "$PLUGIN/agents/model-scout.md"
+}
+
 @test "the harness list matches files, and lists every file of the plugin" {
   local glob file listed
   while IFS= read -r glob; do
@@ -273,7 +279,7 @@ post_tool_use_ok() {
   [ "$(hook_table)" = '[["Agent|Task",["claude-agent-gate"]],["Bash|Monitor",["claude-install-gate"]]]' ]
   # No other event: PermissionRequest and UserPromptSubmit can refuse or block, and have no hook; PostToolUse
   # runs only the agent count, on Agent|Task, and never blocks.
-  [ "$(jq -c '.hooks | keys' "$hooks")" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
+  [ "$(jq -c '.hooks | keys' "$hooks")" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
   post_tool_use_ok "$hooks"
   jq '.hooks.PostToolUse[0].hooks[0].args = ["claude-form-gate"]' "$hooks" >"$broken"
   run post_tool_use_ok "$broken"
@@ -281,11 +287,11 @@ post_tool_use_ok() {
   jq '.hooks.PostToolUse[0].hooks[0].onFailure = "block"' "$hooks" >"$broken"
   run post_tool_use_ok "$broken"
   [ "$status" -ne 0 ]
-  # Stop and SubagentStop can block too: there only the agent count runs, and it never blocks.
-  jq -e '[.hooks.Stop[], .hooks.SubagentStop[] | .hooks[] | .args[0] == "claude-agent-count" and .onFailure == "continue"] | all' "$hooks"
+  # Stop, SubagentStop and SessionEnd can block too: there only the agent count runs, and it never blocks.
+  jq -e '[.hooks.Stop[], .hooks.SubagentStop[], .hooks.SessionEnd[] | .hooks[] | .args[0] == "claude-agent-count" and .onFailure == "continue"] | all' "$hooks"
   # A gate added with no matcher runs on every tool: the table shows it.
   jq '.hooks.PreToolUse += [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
   [ "$(hook_table "$broken")" != '[["Agent|Task",["claude-agent-gate"]],["Bash|Monitor",["claude-install-gate"]]]' ]
   jq '.hooks.PermissionRequest = [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
-  [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
+  [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
 }

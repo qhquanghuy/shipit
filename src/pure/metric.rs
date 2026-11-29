@@ -24,6 +24,14 @@ impl MetricName {
     }
 }
 
+impl MetricName {
+    // The names the run records and the review counts keep: a number typed under one would be
+    // replaced by the computed one.
+    pub(crate) fn reserved(&self) -> bool {
+        self.0.starts_with("run-") || self.0.starts_with("findings-") || self.0 == "fix-rounds"
+    }
+}
+
 impl fmt::Display for MetricName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -120,13 +128,38 @@ fn number(value: &toml::Value) -> Option<MetricValue> {
     MetricValue::parse(&text)
 }
 
+// The model ids of each role on each slice, as text: the one other text in the file besides the
+// issues, kept apart under `[models.<slice>]`.
+pub(crate) type Models = BTreeMap<SliceName, BTreeMap<String, String>>;
+
+// A value that is not text is left out.
+pub(crate) fn kept_models(table: &Table) -> Models {
+    let Some(models) = table.get("models").and_then(toml::Value::as_table) else {
+        return Models::new();
+    };
+    models
+        .iter()
+        .filter_map(|(slice, roles)| {
+            let roles = roles.as_table()?;
+            Some((
+                SliceName::parse(slice)?,
+                roles
+                    .iter()
+                    .filter_map(|(role, ids)| Some((role.clone(), ids.as_str()?.to_owned())))
+                    .collect(),
+            ))
+        })
+        .collect()
+}
+
 // The numbers are under `[slices.<name>]`, so that no slice name can meet `[complete]`, which
-// holds the issues made on the way out (text, not numbers). Any other key is not a metrics file.
+// holds the issues made on the way out (text, not numbers), nor `[models.<name>]`. Any other key
+// is not a metrics file.
 pub(crate) fn parse_kept(goal: GoalName, table: &Table) -> Option<KeptMetrics> {
     let mut slices = SliceMetrics::new();
     for (key, value) in table {
         match key.as_str() {
-            "complete" => {}
+            "complete" | "models" => {}
             "slices" => {
                 for (slice, kept) in value.as_table()? {
                     let mut numbers = BTreeMap::new();
@@ -290,5 +323,48 @@ mod tests {
             parse_kept(GoalName::parse("v1").expect("a goal"), &bad),
             None
         );
+    }
+
+    #[test]
+    fn a_kept_file_with_models_reads_as_before_and_gives_its_models() {
+        let table: Table = toml::from_str(
+            "[slices.alpha]\nrun-count = 1\n[models.alpha]\nmaker = \"claude-sonnet-5-5\"\nbad = 3\n[models.Not-a-slice]\nmaker = \"x\"\n",
+        )
+        .expect("toml");
+        let kept = parse_kept(GoalName::parse("v1").expect("a goal"), &table).expect("kept");
+        assert_eq!(kept.slices.len(), 1);
+        let alpha = SliceName::parse("alpha").expect("a slice name");
+        assert_eq!(
+            kept_models(&table),
+            Models::from([(
+                alpha,
+                BTreeMap::from([("maker".to_owned(), "claude-sonnet-5-5".to_owned())])
+            )])
+        );
+        let none: Table = toml::from_str("[slices.alpha]\nrun-count = 1\n").expect("toml");
+        assert_eq!(kept_models(&none), Models::new());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_names_of_the_run_records_and_the_review_counts_are_reserved(
+            tail in "[a-z0-9-]{0,8}",
+            other in "[a-z][a-z0-9-]{0,8}",
+        ) {
+            let reserved = |text: &str| MetricName::parse(text).expect("a name").reserved();
+            let (run, findings) = (format!("run-{tail}"), format!("findings-{tail}"));
+            prop_assert!(reserved(&run));
+            prop_assert!(reserved(&findings));
+            prop_assert!(reserved("fix-rounds"));
+            prop_assume!(
+                !other.starts_with("run-") && !other.starts_with("findings-") && other != "fix-rounds"
+            );
+            prop_assert!(!reserved(&other));
+        }
     }
 }
