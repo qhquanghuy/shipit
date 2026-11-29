@@ -100,10 +100,10 @@ default = "sonnet:medium"
 models = ["opus"]
 default = "opus:high"
 
-# Its second model, opus, is refused while the planner is opus: a review must outrank its author
+# Its model opus is refused while the planner is opus: a review must outrank its author
 # (the author rule in src/pure/rank.rs).
 [agents.roles.build_plan_reviewer]
-models = ["fable", "opus"]
+models = ["opus", "fable"]
 default = "fable:medium"
 risky = "fable:high"
 
@@ -116,19 +116,19 @@ default = "sonnet:medium"
 # The default is refused until ranks-recorded (opus does not outrank the maker's opus), so every
 # work review runs on the risky choice until then.
 [agents.roles.informed_review]
-models = ["opus"]
+models = ["opus", "fable"]
 default = "opus:high"
 risky = "fable:high"
 
 # As informed_review: the default is refused until ranks-recorded.
 [agents.roles.second_opinion]
-models = ["opus"]
+models = ["opus", "fable"]
 default = "opus:high"
 risky = "fable:high"
 
 # Runs at the full level only.
 [agents.roles.reader]
-models = ["haiku"]
+models = ["haiku", "sonnet"]
 default = "haiku:high"
 risky = "sonnet:medium"
 
