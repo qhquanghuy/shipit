@@ -19,7 +19,7 @@ use crate::edge::slice_git::{
 use crate::edge::store::{check_receipt_path, read_history, read_json, versions};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::{parse_slice_branch, slice_branch};
-use crate::pure::coverage_map::parse_map;
+use crate::pure::coverage_map::parse_map_file;
 use crate::pure::failure::Failure;
 use crate::pure::finding::{Class, Outcome};
 use crate::pure::flags::{goal_flag, once, unknown_argument};
@@ -132,7 +132,7 @@ fn read_maps(
                 let map = git
                     .show_file(rev, &path)
                     .and_then(|bytes| toml_table(&bytes).ok())
-                    .and_then(|table| parse_map(&table).ok());
+                    .and_then(|table| parse_map_file(&table).ok());
                 match map {
                     Some(map) => mapped.extend(map.items.into_values().flat_map(|item| item.tests)),
                     None => {
@@ -240,7 +240,7 @@ fn diff_facts(
     })
 }
 
-// The start's skeleton is the branch's one commit, and it adds only the slice's own map with no
+// The start's skeleton is the branch's one commit, and it changes at most the slice's own map, with no
 // test named: that is not work yet. A read that fails counts as work.
 fn only_the_skeleton(
     git: &Git,
@@ -261,7 +261,7 @@ fn only_the_skeleton(
     let map = git
         .show_file(OsStr::new(tip.as_str()), &own)
         .and_then(|bytes| toml_table(&bytes).ok())
-        .and_then(|table| parse_map(&table).ok());
+        .and_then(|table| parse_map_file(&table).ok());
     is_start_skeleton(&changes, &own, map.as_ref())
 }
 

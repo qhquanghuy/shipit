@@ -240,15 +240,19 @@ pub(crate) fn text_problems(
         .collect()
 }
 
-// The change since the fork is the start's skeleton: the slice's own map added, and no test named
-// in it yet. Anything more, or less, is work.
+// The change since the fork is the start's skeleton: the slice's own map added, or the base's map at
+// that path replaced or kept as it was, and no test named in it yet. Anything more is work.
 pub(crate) fn is_start_skeleton(
     changes: &[(char, String)],
     own: &str,
     map: Option<&CoverageMap>,
 ) -> bool {
-    matches!(changes, [('A', path)] if path == own)
-        && map.is_some_and(|map| map.items.values().all(|item| item.tests.is_empty()))
+    let only_own = match changes {
+        [] => true,
+        [(status, path)] => matches!(status, 'A' | 'M') && path == own,
+        _ => false,
+    };
+    only_own && map.is_some_and(|map| map.items.values().all(|item| item.tests.is_empty()))
 }
 
 // The coverage record of one version for one slice: its key, the check line that wrote it, and how many tests each item of the slice's map named.
@@ -398,7 +402,7 @@ mod tests {
         }
 
         #[test]
-        fn only_an_added_own_map_naming_no_test_is_the_start_skeleton(
+        fn a_change_of_only_the_own_map_naming_no_test_is_the_start_skeleton(
             changes in proptest::collection::vec(
                 (
                     prop_oneof![Just('A'), Just('M'), Just('D')],
@@ -427,7 +431,7 @@ mod tests {
                     })
                     .collect(),
             });
-            let wanted = changes == [('A', own.to_owned())]
+            let wanted = (changes.is_empty() || changes == [('A', own.to_owned())] || changes == [('M', own.to_owned())])
                 && items.is_some_and(|items| items.values().all(Vec::is_empty));
             prop_assert_eq!(is_start_skeleton(&changes, own, map.as_ref()), wanted);
         }

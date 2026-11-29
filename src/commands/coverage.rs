@@ -17,7 +17,7 @@ use crate::edge::store::write_json_atomic;
 use crate::pure::baseline::parse_baseline;
 use crate::pure::block::toml_block;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
-use crate::pure::coverage_map::{CoverageMap, parse_map};
+use crate::pure::coverage_map::{CoverageMap, parse_map, parse_map_file};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::element_named;
@@ -77,7 +77,7 @@ fn committed_maps(git: &Git) -> Result<Vec<(GoalName, SliceName, CoverageMap)>, 
         let table = toml_table(&bytes)
             .map_err(|why| Failure::usage(say(NOT_TOML, &[("file", &path), ("why", &why)])))?;
         let map =
-            parse_map(&table).map_err(|problems| Failure::usage(invalid(&path, &problems)))?;
+            parse_map_file(&table).map_err(|problems| Failure::usage(invalid(&path, &problems)))?;
         maps.push((goal, slice, map));
     }
     Ok(maps)

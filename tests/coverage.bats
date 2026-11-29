@@ -212,6 +212,7 @@ run_check() {
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
   git checkout -q -b slice/demo/beta
   commit_map demo beta $'[DW2]\ntext = "The second item."\ntests = ["one"]'
+  commit_map demo gamma $'[DW3]\ntext = "Not the line of the goal."\ntests = ["one"]'
   run_check
   [ "$status" -eq 0 ]
   commit_map demo beta $'[DW2]\ntext = "The 2nd item."\ntests = ["one"]'

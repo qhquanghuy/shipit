@@ -88,7 +88,15 @@ fn parse_names(value: &Value, path: &str, may_be_empty: bool) -> Parsed<Vec<Stri
     }
 }
 
-fn parse_item(table: &Table, path: &str) -> Parsed<MapItem> {
+// Empty tests are the skeleton `shipit start` commits, so only the committed map file may hold
+// them; a build plan's block always names its tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    MapFile,
+    PlanBlock,
+}
+
+fn parse_item(table: &Table, path: &str, source: Source) -> Parsed<MapItem> {
     let mut problems = Problems::default();
     problems.add(shape(path, table, &["tests"], &["text"]));
     let text = match table.get("text") {
@@ -102,9 +110,18 @@ fn parse_item(table: &Table, path: &str) -> Parsed<MapItem> {
             }
         }
     };
-    let tests = table
-        .get("tests")
-        .and_then(|value| problems.take(parse_names(value, &format!("{path}.tests"), true)));
+    let tests = table.get("tests").and_then(|value| {
+        let skeleton = value.as_array().is_some_and(Vec::is_empty);
+        match source {
+            Source::PlanBlock if skeleton => {
+                problems.push(Problem::new(path, MAP_ARRAY));
+                None
+            }
+            Source::PlanBlock | Source::MapFile => {
+                problems.take(parse_names(value, &format!("{path}.tests"), true))
+            }
+        }
+    });
     problems.finish(|| {
         Some(MapItem {
             text: text?,
@@ -113,9 +130,9 @@ fn parse_item(table: &Table, path: &str) -> Parsed<MapItem> {
     })
 }
 
-fn parse_value(value: &Value, path: &str) -> Parsed<MapItem> {
+fn parse_value(value: &Value, path: &str, source: Source) -> Parsed<MapItem> {
     match value {
-        Value::Table(table) => parse_item(table, path),
+        Value::Table(table) => parse_item(table, path, source),
         Value::String(_)
         | Value::Integer(_)
         | Value::Float(_)
@@ -127,7 +144,7 @@ fn parse_value(value: &Value, path: &str) -> Parsed<MapItem> {
     }
 }
 
-pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
+fn parse_from(table: &Table, source: Source) -> Parsed<CoverageMap> {
     let mut problems = Problems::default();
     let mut items = BTreeMap::new();
     for (key, value) in table {
@@ -135,13 +152,22 @@ pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
         match parse_done_when(key) {
             None => problems.push(Problem::new(path, MAP_KEY)),
             Some(id) => {
-                if let Some(item) = problems.take(parse_value(value, &path)) {
+                if let Some(item) = problems.take(parse_value(value, &path, source)) {
                     items.insert(id, item);
                 }
             }
         }
     }
     problems.finish(|| Some(CoverageMap { items }))
+}
+
+// A build plan's block, and `shipit format map`, which also reads one.
+pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
+    parse_from(table, Source::PlanBlock)
+}
+
+pub(crate) fn parse_map_file(table: &Table) -> Parsed<CoverageMap> {
+    parse_from(table, Source::MapFile)
 }
 
 // JSON leaves U+007F raw, and TOML does not allow it in a string.
@@ -227,10 +253,27 @@ mod tests {
                 }
             }
             let printed = toml::to_string(&table).expect("a table prints");
-            let parsed = parse_map(&toml_table(printed.as_bytes()).expect("it prints valid toml"))
-                .expect("a valid map parses");
+            let table = toml_table(printed.as_bytes()).expect("it prints valid toml");
+            let parsed = parse_map_file(&table).expect("a valid map parses");
             prop_assert_eq!(&parsed.items, &wanted);
             prop_assert_eq!(serde_json::to_value(&parsed).expect("json"), serde_json::Value::Object(json));
+            let mut skeletons: Vec<String> = items
+                .iter()
+                .filter(|(_, (_, _, tests))| tests.is_empty())
+                .map(|(n, _)| format!(".DW{n}: must be an array of non-empty strings"))
+                .collect();
+            skeletons.sort();
+            let mut in_plan: Vec<String> = parse_map(&table)
+                .err()
+                .unwrap_or_default()
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            in_plan.sort();
+            prop_assert_eq!(&in_plan, &skeletons);
+            if skeletons.is_empty() {
+                prop_assert_eq!(parse_map(&table).expect("a plan block parses"), parsed);
+            }
         }
         #[test]
         fn a_printed_map_parses_back_to_itself(
@@ -253,22 +296,7 @@ mod tests {
             };
             let printed = to_toml(&map);
             let table = toml_table(printed.as_bytes()).expect("it prints valid toml");
-            prop_assert_eq!(parse_map(&table).expect("a printed map parses"), map);
-
-            let example = CoverageMap {
-                items: [
-                    ("DW10", MapItem { text: None, tests: vec!["one".to_owned()] }),
-                    ("DW2", MapItem { text: Some("a".to_owned()), tests: Vec::new() }),
-                ]
-                .into_iter()
-                .filter_map(|(key, item)| Some((parse_done_when(key)?, item)))
-                .collect(),
-            };
-            prop_assert_eq!(
-                to_toml(&example),
-                "[DW2]\ntext = \"a\"\ntests = []\n\n[DW10]\ntests = [\"one\"]\n"
-            );
-            prop_assert_eq!(to_toml(&CoverageMap { items: BTreeMap::new() }), "");
+            prop_assert_eq!(parse_map_file(&table).expect("a printed map parses"), map);
         }
         #[test]
         fn a_name_with_a_done_when_id_is_refused(
@@ -297,6 +325,60 @@ mod tests {
         }
     }
 
+    fn map_of(items: Vec<(&str, MapItem)>) -> CoverageMap {
+        CoverageMap {
+            items: items
+                .into_iter()
+                .filter_map(|(key, item)| Some((parse_done_when(key)?, item)))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_printed_map_escapes_u007f_and_keeps_its_shape() {
+        let escaped = map_of(vec![(
+            "DW1",
+            MapItem {
+                text: Some("say \"hi\" \\ \u{7f}".to_owned()),
+                tests: Vec::new(),
+            },
+        )]);
+        let printed = to_toml(&escaped);
+        assert_eq!(
+            printed,
+            "[DW1]\ntext = \"say \\\"hi\\\" \\\\ \\u007F\"\ntests = []\n"
+        );
+        assert_eq!(
+            parse_map_file(&toml_table(printed.as_bytes()).expect("toml")).expect("a map"),
+            escaped
+        );
+        let two = map_of(vec![
+            (
+                "DW10",
+                MapItem {
+                    text: None,
+                    tests: vec!["one".to_owned()],
+                },
+            ),
+            (
+                "DW2",
+                MapItem {
+                    text: Some("a".to_owned()),
+                    tests: Vec::new(),
+                },
+            ),
+        ]);
+        assert_eq!(
+            to_toml(&two),
+            "[DW2]\ntext = \"a\"\ntests = []\n\n[DW10]\ntests = [\"one\"]\n"
+        );
+        assert_eq!(
+            to_toml(&CoverageMap {
+                items: BTreeMap::new()
+            }),
+            ""
+        );
+    }
     #[test]
     fn the_problems_of_a_broken_map() {
         let table = toml_table(

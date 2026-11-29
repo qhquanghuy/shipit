@@ -79,7 +79,8 @@ fn refuse_used_goal(git: &Git, store: &Path, goal: &GoalName) -> Result<(), Fail
     }
 }
 
-// One item for each id the slice meets: the goal's line when the goal has the id, and no test yet.
+// One item for each id the slice meets: the goal's line when the goal has the id and the line has
+// words (a map's text is never empty), and no test yet.
 fn skeleton_of(meets: &[QualifiedDoneWhen], items: &[(DoneWhen, String)]) -> CoverageMap {
     CoverageMap {
         items: meets
@@ -87,7 +88,7 @@ fn skeleton_of(meets: &[QualifiedDoneWhen], items: &[(DoneWhen, String)]) -> Cov
             .map(|item| {
                 let text = items
                     .iter()
-                    .find(|(id, _)| *id == item.id)
+                    .find(|(id, line)| *id == item.id && !line.is_empty())
                     .map(|(_, line)| line.clone());
                 (
                     item.id,
@@ -207,4 +208,46 @@ pub(crate) fn run(
     )
     .ok();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use crate::pure::goal::parse_done_when;
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_skeleton_item_carries_the_goal_line_when_it_has_words(
+            meets in proptest::collection::btree_set(1_u64..8, 0..5),
+            goal in proptest::collection::btree_map(1_u64..8, "( ?[a-z]{1,4}){0,3}", 0..6),
+        ) {
+            let id = |n: &u64| parse_done_when(&format!("DW{n}")).expect("an id");
+            let name = GoalName::parse("demo").expect("a goal name");
+            let meets: Vec<QualifiedDoneWhen> =
+                meets.iter().map(|n| QualifiedDoneWhen::of(&name, id(n))).collect();
+            let items: Vec<(DoneWhen, String)> =
+                goal.iter().map(|(n, line)| (id(n), line.clone())).collect();
+            let skeleton = skeleton_of(&meets, &items);
+            let wanted: BTreeMap<DoneWhen, MapItem> = meets
+                .iter()
+                .map(|item| {
+                    let text = items
+                        .iter()
+                        .find(|(known, line)| *known == item.id && !line.is_empty())
+                        .map(|(_, line)| line.clone());
+                    (item.id, MapItem { text, tests: Vec::new() })
+                })
+                .collect();
+            prop_assert_eq!(skeleton.items, wanted);
+        }
+    }
 }

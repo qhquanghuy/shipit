@@ -5,6 +5,7 @@ use toml::Table;
 
 use crate::commands::setup::load_setup_table;
 use crate::edge::base::base_ref;
+use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::run::run_check;
@@ -13,11 +14,13 @@ use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_noti
 use crate::pure::baseline::{
     Diffs, Flow, Judgement, Touched, judge_diff, parse_baseline, setup_changes, setup_only,
 };
+use crate::pure::branch::parse_slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid};
 use crate::pure::rules::invalid;
 use crate::pure::setup::{CheckCommand, HEAD, SETUP_PATH, Setup, setup_label, toml_table};
 use crate::pure::size::size_verdict;
+use crate::pure::tests_ran::map_path;
 use crate::pure::text::{comma_list, plain};
 use crate::pure::work::{
     UNCOMMITTED, WorkChange, WorkFacts, change_verdict, dirty_paths, first_five, hidden_paths,
@@ -189,9 +192,18 @@ fn approve_setup_change(
     Ok(touched.fields)
 }
 
+// The slice's own done-when map belongs to its plan, not to the checks: `shipit start` commits it
+// on every slice, a setup-only one too.
+fn without_own_map(names: Vec<Vec<u8>>, own: Option<&str>) -> Vec<Vec<u8>> {
+    names
+        .into_iter()
+        .filter(|name| own.is_none_or(|own| name.as_slice() != own.as_bytes()))
+        .collect()
+}
+
 fn judge_setup(
     git: &Git,
-    slice: &Flow,
+    (slice, own_map): (&Flow, Option<&str>),
     (tip, base): (Option<&Flow>, &BranchName),
     (base_ref, merge_base, base_commit): (&BaseRef, &Oid, &Oid),
     err: &mut dyn Write,
@@ -199,7 +211,10 @@ fn judge_setup(
     let Some(tip) = tip else {
         // A base with no setup file is the adoption: it vouches for nothing, so only the setup
         // file alone may come with it, or a slice could name an old branch to skip every check.
-        if setup_only(&git.changed_names(merge_base)?, &[]) {
+        if setup_only(
+            &without_own_map(git.changed_names(merge_base)?, own_map),
+            &[],
+        ) {
             return Ok(None);
         }
         return Err(changed_setup(
@@ -214,8 +229,8 @@ fn judge_setup(
         .flatten();
     let diffs = || {
         Ok(Diffs {
-            since_fork: git.changed_names(merge_base)?,
-            since_tip: git.changed_names(base_commit)?,
+            since_fork: without_own_map(git.changed_names(merge_base)?, own_map),
+            since_tip: without_own_map(git.changed_names(base_commit)?, own_map),
         })
     };
     match judge_diff(tip, forked.as_ref(), slice, diffs)? {
@@ -338,9 +353,12 @@ pub(crate) fn run(
     let merge_base = git
         .merge_base_with_head(OsStr::new(&base_ref.full()))
         .ok_or_else(|| Failure::usage(format!("no shared history with {base_ref}")))?;
+    let own_map = branch_name(&git)
+        .and_then(|branch| parse_slice_branch(&branch))
+        .map(|(goal, slice)| map_path(&goal, &slice));
     let setup_fields = judge_setup(
         &git,
-        &slice,
+        (&slice, own_map.as_deref()),
         (tip.as_ref(), &base),
         (&base_ref, &merge_base, &base_commit),
         err,
