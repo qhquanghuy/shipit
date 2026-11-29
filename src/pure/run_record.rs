@@ -35,13 +35,47 @@ const STANDARD_GEO: &str = "global";
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct ModelId(String);
 
+// 1 to 64 letters, digits, `.`, `-`, `_` and the extra characters: no space, line break or escape.
+fn short_word(text: &str, extra: &[char]) -> bool {
+    (1..=64).contains(&text.len())
+        && text.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') || extra.contains(&c)
+        })
+}
+
 impl ModelId {
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        let fits = (1..=64).contains(&text.len())
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-        fits.then(|| Self(text.to_owned()))
+        short_word(text, &[]).then(|| Self(text.to_owned()))
+    }
+}
+
+// The value of a price field of a transcript (`fast`, `priority`, `us`); anything else is no value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Word(String);
+
+impl Word {
+    fn parse(text: &str) -> Option<Self> {
+        short_word(text, &[]).then(|| Self(text.to_owned()))
+    }
+}
+
+// Why a message has no price: its id is not in the prices, or these price fields are not the
+// standard ones. Only parsed text goes in, so no other text of a transcript reaches a run line.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Unpriced {
+    pub(crate) model: ModelId,
+    pub(crate) off: Vec<Word>,
+}
+
+impl fmt::Display for Unpriced {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.model)?;
+        let words: Vec<&str> = self.off.iter().map(|word| word.0.as_str()).collect();
+        if words.is_empty() {
+            Ok(())
+        } else {
+            write!(f, " ({})", words.join(", "))
+        }
     }
 }
 
@@ -285,8 +319,7 @@ impl Tokens {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Cost {
     Priced(f64),
-    // The entry that says why: an id with no price, or a price that is not the standard one.
-    Unpriced(String),
+    Unpriced(Unpriced),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -394,23 +427,24 @@ struct ServerTools {
 }
 
 enum Read {
-    Counted(String, Turn),
+    Counted(String, Box<Turn>),
     // Claude Code's own messages (a model id that starts with `<`) cost nothing.
     Synthetic,
     Unread,
 }
 
-// What is not the standard price of a message: a speed, a tier or a region of another kind.
-fn off_standard(usage: &RawUsage) -> Option<String> {
-    let odd: Vec<&str> = [
+// What is not the standard price of a message: a speed, a tier or a region of another kind. None
+// when a value is not a short word: the line is then not read.
+fn off_standard(usage: &RawUsage) -> Option<Vec<Word>> {
+    [
         (usage.speed.as_deref(), STANDARD_SPEED),
         (usage.service_tier.as_deref(), STANDARD_TIER),
         (usage.inference_geo.as_deref(), STANDARD_GEO),
     ]
     .into_iter()
     .filter_map(|(value, standard)| value.filter(|found| *found != standard))
-    .collect();
-    (!odd.is_empty()).then(|| odd.join(", "))
+    .map(Word::parse)
+    .collect()
 }
 
 fn dollars_of(price: &ModelPrice, tokens: &Tokens, search: f64) -> f64 {
@@ -472,21 +506,26 @@ fn read_message(line: &str, prices: &Prices) -> Read {
             .and_then(|tools| tools.web_search_requests)
             .unwrap_or(0),
     };
-    let cost = match (off_standard(&usage), prices.models.get(&model)) {
-        (Some(odd), _) => Cost::Unpriced(format!("{model} ({odd})")),
-        (None, None) => Cost::Unpriced(model.to_string()),
-        (None, Some(price)) => Cost::Priced(dollars_of(price, &tokens, prices.search)),
+    let Some(off) = off_standard(&usage) else {
+        return Read::Unread;
+    };
+    let cost = match prices.models.get(&model) {
+        Some(price) if off.is_empty() => Cost::Priced(dollars_of(price, &tokens, prices.search)),
+        Some(_) | None => Cost::Unpriced(Unpriced {
+            model: model.clone(),
+            off,
+        }),
     };
     Read::Counted(
         id,
-        Turn {
+        Box::new(Turn {
             model,
             tokens,
             cost,
             minutes: 0.0,
             at: None,
             branch: None,
-        },
+        }),
     )
 }
 
@@ -576,7 +615,7 @@ impl<'p> Fold<'p> {
                 match read_message(line, self.prices) {
                     Read::Counted(id, turn) => {
                         own_id = Some(id.clone());
-                        self.count(id, turn, at, head.git_branch.as_deref());
+                        self.count(id, *turn, at, head.git_branch.as_deref());
                     }
                     Read::Synthetic => {}
                     Read::Unread => self.unread += 1,
@@ -655,7 +694,7 @@ impl Usage {
         self.turns
             .iter()
             .filter_map(|turn| match &turn.cost {
-                Cost::Unpriced(entry) => Some(entry.clone()),
+                Cost::Unpriced(entry) => Some(entry.to_string()),
                 Cost::Priced(_dollars) => None,
             })
             .collect()
@@ -1832,7 +1871,12 @@ mod tests {
                     searches: u64::from(kinds[5] % 4),
                 },
                 cost: cost.map_or_else(
-                    || Cost::Unpriced("claude-zz-9".to_owned()),
+                    || {
+                        Cost::Unpriced(Unpriced {
+                            model: ModelId::parse("claude-zz-9").expect("a model id"),
+                            off: Vec::new(),
+                        })
+                    },
                     |k| Cost::Priced(f64::from(k) / 1e6),
                 ),
                 minutes: f64::from(minutes) / 1e3,
@@ -2071,7 +2115,7 @@ mod tests {
                 .collect();
             if unpriced {
                 for turn in turns.iter_mut().take(1) {
-                    turn.cost = Cost::Unpriced("claude-a (fast)".to_owned());
+                    turn.cost = Cost::Unpriced(Unpriced { model: turn.model.clone(), off: vec![Word::parse("fast").expect("a word")] });
                 }
             }
             let run = used(turns);
