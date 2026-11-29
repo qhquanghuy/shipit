@@ -34,7 +34,7 @@ pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str =
     "usage: shipit claude-agent-gate (the hook input is read from stdin)";
-pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin and prints nothing or one deny decision; it allows everything outside a ShipIt project.";
+pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin and prints nothing, one deny decision, or an additionalContext note that tells the lead the true label of an agent; it allows everything outside a ShipIt project.";
 pub(crate) const EXITS: [&str; 4] = [
     "no decision, or one decision printed",
     "",
