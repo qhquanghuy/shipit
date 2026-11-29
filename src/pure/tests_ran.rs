@@ -240,6 +240,17 @@ pub(crate) fn text_problems(
         .collect()
 }
 
+// The change since the fork is the start's skeleton: the slice's own map added, and no test named
+// in it yet. Anything more, or less, is work.
+pub(crate) fn is_start_skeleton(
+    changes: &[(char, String)],
+    own: &str,
+    map: Option<&CoverageMap>,
+) -> bool {
+    matches!(changes, [('A', path)] if path == own)
+        && map.is_some_and(|map| map.items.values().all(|item| item.tests.is_empty()))
+}
+
 // The coverage record of one version for one slice: its key, the check line that wrote it, and how many tests each item of the slice's map named.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Tested {
@@ -384,6 +395,41 @@ mod tests {
             let mut with_exact = passed;
             with_exact.insert(leaf.clone());
             prop_assert_eq!(find(&leaf, &with_exact), Found::Ran);
+        }
+
+        #[test]
+        fn only_an_added_own_map_naming_no_test_is_the_start_skeleton(
+            changes in proptest::collection::vec(
+                (
+                    prop_oneof![Just('A'), Just('M'), Just('D')],
+                    prop_oneof![
+                        Just(".shipit/coverage/demo/alpha.toml".to_owned()),
+                        Just("src/x.rs".to_owned()),
+                    ],
+                ),
+                0..3,
+            ),
+            items in proptest::option::of(proptest::collection::btree_map(
+                1_u64..5,
+                proptest::collection::vec("[a-z]{1,5}", 0..2),
+                0..3,
+            )),
+        ) {
+            let own = ".shipit/coverage/demo/alpha.toml";
+            let map = items.as_ref().map(|items| CoverageMap {
+                items: items
+                    .iter()
+                    .filter_map(|(n, tests)| {
+                        Some((
+                            parse_done_when(&format!("DW{n}"))?,
+                            MapItem { text: None, tests: tests.clone() },
+                        ))
+                    })
+                    .collect(),
+            });
+            let wanted = changes == [('A', own.to_owned())]
+                && items.is_some_and(|items| items.values().all(Vec::is_empty));
+            prop_assert_eq!(is_start_skeleton(&changes, own, map.as_ref()), wanted);
         }
 
         #[test]

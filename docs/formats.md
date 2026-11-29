@@ -237,6 +237,8 @@ coverage`. It prints the map as compact JSON in number order: a bare item as its
 
 The two goal rows run only on the machine that has the store, for the slice under check, when the store has a goal version; CI (no store) checks only that each named test ran. A bare item has no text to compare; its id is still checked.
 
+`shipit start` commits the skeleton as the first commit of the new branch: one commit on the base's tip that adds only `.shipit/coverage/<goal>/<slice>.toml`, an item for each id of the slice's `meets`, its `text` the item's line from the newest goal version in the store (no `text` when the store has no goal version or that version has no such item) and `tests = []`. It writes no file in a working copy and moves no HEAD. A goal version that cannot be read stops the start (exit 2) before anything is made. `shipit status` counts a branch whose change is only that skeleton as not made yet. A map already on the base at that path is replaced in the commit, so the change does not add it and the check names it missing.
+
 | Message | When |
 |---|---|
 | `usage: shipit format map <file>` | other arguments |

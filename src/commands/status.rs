@@ -14,7 +14,7 @@ use crate::edge::records::{
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
-    map_paths_at, slice_branches, tip_of,
+    map_paths_at, merge_base, slice_branches, tip_of,
 };
 use crate::edge::store::{check_receipt_path, read_history, read_json, versions};
 use crate::pure::base::BaseRef;
@@ -44,7 +44,7 @@ use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
     Answered, CheckRow, Disputed, Known, MetricLine, Row, SummaryInput, Unfixed, summary_md,
 };
-use crate::pure::tests_ran::{map_path, recorded};
+use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
@@ -240,6 +240,31 @@ fn diff_facts(
     })
 }
 
+// The start's skeleton is the branch's one commit, and it adds only the slice's own map with no
+// test named: that is not work yet. A read that fails counts as work.
+fn only_the_skeleton(
+    git: &Git,
+    base_ref: &BaseRef,
+    tip: &Oid,
+    (goal, slice): (&GoalName, &SliceName),
+) -> bool {
+    let own = map_path(goal, slice);
+    let Some(base) = git.commit_of(OsStr::new(&base_ref.full())) else {
+        return false;
+    };
+    let Some(fork) = merge_base(git, &base, tip) else {
+        return false;
+    };
+    let Ok(changes) = changed_with_status(git, &fork, OsStr::new(tip.as_str())) else {
+        return false;
+    };
+    let map = git
+        .show_file(OsStr::new(tip.as_str()), &own)
+        .and_then(|bytes| toml_table(&bytes).ok())
+        .and_then(|table| parse_map(&table).ok());
+    is_start_skeleton(&changes, &own, map.as_ref())
+}
+
 // A shipped slice keeps its work, but its diff is never judged: status reads no diff for it.
 fn work_of(
     git: &Git,
@@ -252,7 +277,12 @@ fn work_of(
     let Some(commit) = branch_tip(git, branch) else {
         return Ok(None);
     };
-    let commits = commits_beyond(git, &commit, base_ref)?;
+    let beyond = commits_beyond(git, &commit, base_ref)?;
+    let commits = if beyond == 1 && only_the_skeleton(git, base_ref, &commit, (goal, slice)) {
+        0
+    } else {
+        beyond
+    };
     let tip = tip_of(git, common, commit)?;
     let patch = tip
         .checked

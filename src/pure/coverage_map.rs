@@ -7,6 +7,7 @@ use crate::pure::goal::{DoneWhen, parse_done_when};
 use crate::pure::messages::{
     LISTED_TWICE, MAP_ARRAY, MAP_KEY, MAP_NONE, NAME_HAS_ID, NOT_EMPTY, say,
 };
+use crate::pure::quote::json_string;
 use crate::pure::rules::{Parsed, Problem, Problems, fail, non_empty, shape};
 
 // The goal's line is optional: a bare item has none. The tests of a table item may be empty: that is the skeleton `shipit start` writes.
@@ -143,6 +144,34 @@ pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
     problems.finish(|| Some(CoverageMap { items }))
 }
 
+// JSON leaves U+007F raw, and TOML does not allow it in a string.
+fn toml_string(text: &str) -> String {
+    json_string(text).replace('\u{7f}', "\\u007F")
+}
+
+// Every item as a table, so that a text and an empty list of tests print; a bare map is never
+// printed, only read.
+pub(crate) fn to_toml(map: &CoverageMap) -> String {
+    map.items
+        .iter()
+        .map(|(id, item)| {
+            let text = item
+                .text
+                .as_deref()
+                .map(|line| format!("text = {}\n", toml_string(line)))
+                .unwrap_or_default();
+            let tests = item
+                .tests
+                .iter()
+                .map(|name| toml_string(name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{id}]\n{text}tests = [{tests}]\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -202,6 +231,44 @@ mod tests {
                 .expect("a valid map parses");
             prop_assert_eq!(&parsed.items, &wanted);
             prop_assert_eq!(serde_json::to_value(&parsed).expect("json"), serde_json::Value::Object(json));
+        }
+        #[test]
+        fn a_printed_map_parses_back_to_itself(
+            items in proptest::collection::btree_map(
+                1_u64..40,
+                (
+                    proptest::option::of(any::<String>().prop_filter("non-empty", |s| !s.is_empty())),
+                    names_or_empty(),
+                ),
+                0..6,
+            ),
+        ) {
+            let map = CoverageMap {
+                items: items
+                    .into_iter()
+                    .filter_map(|(n, (text, tests))| {
+                        Some((parse_done_when(&format!("DW{n}"))?, MapItem { text, tests }))
+                    })
+                    .collect(),
+            };
+            let printed = to_toml(&map);
+            let table = toml_table(printed.as_bytes()).expect("it prints valid toml");
+            prop_assert_eq!(parse_map(&table).expect("a printed map parses"), map);
+
+            let example = CoverageMap {
+                items: [
+                    ("DW10", MapItem { text: None, tests: vec!["one".to_owned()] }),
+                    ("DW2", MapItem { text: Some("a".to_owned()), tests: Vec::new() }),
+                ]
+                .into_iter()
+                .filter_map(|(key, item)| Some((parse_done_when(key)?, item)))
+                .collect(),
+            };
+            prop_assert_eq!(
+                to_toml(&example),
+                "[DW2]\ntext = \"a\"\ntests = []\n\n[DW10]\ntests = [\"one\"]\n"
+            );
+            prop_assert_eq!(to_toml(&CoverageMap { items: BTreeMap::new() }), "");
         }
         #[test]
         fn a_name_with_a_done_when_id_is_refused(

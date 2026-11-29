@@ -24,12 +24,37 @@ sh_start() {
   sh_start alpha
   [ "$status" -eq 0 ]
   [ "$output" = "started alpha on slice/demo/alpha; for one session per slice make its working copy: git worktree add $(git rev-parse --show-toplevel)/.shipit/wt/alpha slice/demo/alpha; an isolated maker needs none (it switches to slice/demo/alpha)" ]
-  [ "$(git rev-parse slice/demo/alpha)" = "$(git rev-parse main)" ]
+  [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
+  [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntests = []' ]
   [ -z "$(git config --get branch.slice/demo/alpha.remote || true)" ]
   [ "$(jq -r 'select(.event == "started") | [.slice, .branch] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "alpha slice/demo/alpha" ]
   st
   [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha" ]]
   [[ $output == *"started: 1 of 3"* ]]
+}
+
+@test "start: the map skeleton carries each item's line from the newest goal, committed without a checkout" {
+  make_slice_repo
+  an_open_gamma
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  plan_ready alpha
+  plan_ready gamma
+  head=$(git rev-parse HEAD)
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ "$(git rev-parse HEAD)" = "$head" ]
+  [ "$(git symbolic-ref --short HEAD)" = main ]
+  [ -z "$(git status --porcelain --ignore-submodules=none)" ]
+  [ ! -e .shipit/coverage ]
+  [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
+  [ "$(git diff --name-status main slice/demo/alpha)" = $'A\t.shipit/coverage/demo/alpha.toml' ]
+  [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntext = "The first item."\ntests = []' ]
+  printf '## Done-when\n\n1. a\n1. b\n' >"$(store)/goals/demo/goal.v2.md"
+  sh_start gamma
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal v2 cannot be read: goal: DW1 is numbered twice" ]
+  [ -z "$(git branch --list slice/demo/gamma)" ]
+  [ "$(jq -c 'select(.event == "started") | .slice' "$(store)/goals/demo/logbook.jsonl")" = '"alpha"' ]
 }
 
 @test "start: refused at the parallel cap" {
