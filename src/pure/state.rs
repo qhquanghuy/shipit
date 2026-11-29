@@ -915,6 +915,7 @@ mod tests {
             id: id.to_owned(),
             is_question: class == Class::MustAnswer,
             class,
+            proof: None,
             text: "text".to_owned(),
         }
     }

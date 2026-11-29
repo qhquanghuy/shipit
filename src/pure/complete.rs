@@ -241,6 +241,7 @@ mod tests {
             id: id.to_owned(),
             is_question: false,
             class,
+            proof: None,
             text: text.to_owned(),
         }
     }

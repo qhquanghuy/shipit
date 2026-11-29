@@ -250,6 +250,25 @@ proof level (`shown`, `traced` or `opinion`), or a perspective (any other word o
 
 A finding names at most one level. A finding with no level is kept without one and counts by its class, as before proof levels; `shipit receipt` names each blocking one of an informed review or a second opinion on stderr. A receipt written before proof levels reads the same way. The receipt keeps the level as `"proof"`, and `shipit format findings` prints it when the finding names one.
 
+**Verdicts.** The maker answers a traced finding with `shipit log <slice> agree --kind <kind> --finding <Fn> --by <w>` or
+`shipit log <slice> dispute --kind <kind> --finding <Fn> --by <w> --reason <why>`. Each appends a `note` to the logbook
+with a fixed text:
+
+```text
+agree: <kind> <Fn> at <key> by <w>
+dispute: <kind> <Fn> at <key> by <w>: <why>
+```
+
+Each is a plain `note` in the logbook, so a tool built before proof levels reads it as a note. The newest verdict on a finding counts; an `agree` after a `dispute` is the owner ruling for the reviewer, logged by the lead. Only an open traced must-fix finding of the receipt for the slice's current version takes a verdict. `shipit log <slice> answer` closes a finding that is not a question only when it is traced and its newest verdict is a dispute. A note typed by hand in this exact form (`shipit log <slice> note --text …`) also reads as a verdict, without the checks of `agree` and `dispute`: the logbook is a local file and a guardrail, as the coverage record is.
+
+| Refusal | When |
+|---|---|
+| `<kind> <Fn> is not traced: only a traced must-fix finding is agreed or disputed` | the finding is not a must fix, or names no `traced` level |
+| `<kind> <Fn> is already agreed` | the newest verdict is `agree` |
+| `<kind> <Fn> is already disputed` | the newest verdict is `dispute` |
+| `<kind> <Fn> is already closed` | a known issue or an answer closed it |
+| `dispute needs a --reason that is not blank; <usage>` | `--reason` is empty or only spaces |
+
 Ids are `F1…Fn` in the order given. Every refusal is `finding "<finding>": <why>` (a control character in the finding is
 shown escaped, so a refusal is one line); the `<why>` is one of:
 
