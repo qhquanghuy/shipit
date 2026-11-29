@@ -167,7 +167,7 @@ The file is turned into the new shape in memory, and nothing of the 0.1.0 tables
 | `informed_review`, `second_opinion` | `m(min(maker tier + 1, n))` with the maker's effort |
 | `risky` | none |
 
-`shipit check` lists the changed fields of such a file as `agents.max_fix_rounds, agents.roles, agents.effort_cap, agents.tiers`: the 0.1.0 keys are compared as keys outside the new schema, after it. `docs/upgrade.md` (not written yet) will lead an adopter from this shape to the new one.
+`shipit check` lists the changed fields of such a file as `agents.max_fix_rounds, agents.roles, agents.effort_cap, agents.tiers`: the 0.1.0 keys are compared as keys outside the new schema, after it. `shipit setup` writes the notice (its first line, exactly: `shipit: <label> has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):`) and then the replacement lines on stderr; `docs/upgrade.md` has the steps.
 
 ## Loading
 

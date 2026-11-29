@@ -28,13 +28,13 @@ goal → roadmap → build plan → make → check → reviews (and a test drive
 | review of any pull request or branch | `shipit-review` | you, the lead, or `shipit-slice` |
 
 In Claude Code you type `/shipit:shipit`. Start there; it reads `shipit status` and names the next skill.
-In v1 every slice gets the full review: a reader, an informed review and a second opinion.
+Each slice gets the review of its level: light (one informed review) or full (a reader, an informed review and a blind second opinion); see `docs/goal.md`, Review levels.
 
 ## Who does the work
 
 Each agent has a role. On the screen you see the role: `shipit:maker`, `shipit:scout`, `shipit:reader`, `shipit:work-reviewer`, `shipit:plan-reviewer`, `shipit:tester`, `shipit:model-scout` and `shipit:slice` (it writes and reviews a build plan).
 The goal text calls the model advice role the "researcher"; it is `shipit:model-scout`.
-A reviewer is always one tier above the one who made the work; if the author is at the top tier, the same tier at a higher effort. The tool checks this when a receipt is recorded.
+A reviewer ranks above the one who made the work: rank is the model's place in the setup's order (`agents.order`), and effort is not part of it. The tool checks this when a receipt is recorded.
 
 ## Decision points
 
