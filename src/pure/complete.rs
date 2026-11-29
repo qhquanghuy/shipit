@@ -23,7 +23,7 @@ pub(crate) struct IssueDraft {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Plan {
-    pub(crate) kept: SliceMetrics,
+    pub(crate) kept: Kept,
     pub(crate) issues: Vec<IssueDraft>,
 }
 
@@ -210,6 +210,7 @@ pub(crate) fn plan(
     entries: &[Logged],
     findings: &Findings,
     records: &[MetricRecord],
+    runs: &[RunLine],
 ) -> Result<Plan, Vec<SliceName>> {
     let unshipped: Vec<SliceName> = roadmap
         .elements
@@ -256,19 +257,45 @@ pub(crate) fn plan(
         })
         .collect();
     Ok(Plan {
-        kept: kept_numbers(goal, records),
+        kept: kept(goal, records, runs, entries, findings),
         issues,
     })
 }
 
-// Numbers only, one table per slice; the `[complete]` table keeps the issues made on the way out,
-// which is the only text in the file.
-pub(crate) fn metrics_toml(kept: &SliceMetrics, issues: &[String]) -> String {
+// A role is a bare key when it can be one.
+fn role_key(role: &str) -> String {
+    let bare = !role.is_empty()
+        && role
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if bare {
+        role.to_owned()
+    } else {
+        format!("{role:?}")
+    }
+}
+
+// The numbers, one table per slice, then the model ids of each role on each slice; the
+// `[complete]` table keeps the issues made on the way out. The issues and the models are the only
+// text in the file.
+pub(crate) fn metrics_toml(kept: &Kept, issues: &[String]) -> String {
     let mut text = String::new();
-    for (slice, numbers) in kept {
+    for (slice, numbers) in &kept.numbers {
         writeln!(text, "[slices.{slice}]").ok();
         for (name, value) in numbers {
             writeln!(text, "{name} = {value}").ok();
+        }
+        text.push('\n');
+    }
+    for (slice, roles) in kept
+        .models
+        .iter()
+        .filter(|(_slice, roles)| !roles.is_empty())
+    {
+        writeln!(text, "[models.{slice}]").ok();
+        for (role, ids) in roles {
+            let quoted = format!("{ids:?}");
+            writeln!(text, "{} = {quoted}", role_key(role)).ok();
         }
         text.push('\n');
     }
@@ -383,7 +410,7 @@ mod tests {
                 .filter(|(_, done)| **done)
                 .map(|(name, _)| shipped(name))
                 .collect();
-            let planned = plan(&goal(), &roadmap(&names), &entries, &Findings::new(), &[]);
+            let planned = plan(&goal(), &roadmap(&names), &entries, &Findings::new(), &[], &[]);
             if done.iter().all(|done| *done) {
                 prop_assert!(planned.is_ok());
             } else {
@@ -422,7 +449,7 @@ mod tests {
                     },
                 });
             }
-            let planned = plan(&goal(), &roadmap(&["alpha"]), &entries, &Findings::new(), &[])
+            let planned = plan(&goal(), &roadmap(&["alpha"]), &entries, &Findings::new(), &[], &[])
                 .expect("complete");
             prop_assert_eq!(planned.issues.len(), kinds.iter().filter(|kind| **kind == 0).count());
         }
@@ -437,7 +464,7 @@ mod tests {
                 .map(|(index, text)| stored(&format!("F{}", index + 1), Class::NiceToFix, text))
                 .collect();
             let known = Findings::from([(("second-opinion".to_owned(), "k".to_owned()), findings)]);
-            let planned = plan(&goal(), &roadmap(&["alpha"]), &[shipped("alpha")], &known, &[])
+            let planned = plan(&goal(), &roadmap(&["alpha"]), &[shipped("alpha")], &known, &[], &[])
                 .expect("complete");
             prop_assert!(planned.issues.is_empty());
         }
@@ -457,9 +484,9 @@ mod tests {
                     &format!("2026-11-21T0{hour}:00:00Z"),
                 ))
                 .collect();
-            let planned = plan(&goal(), &roadmap(&["alpha"]), &[shipped("alpha")], &Findings::new(), &records)
+            let planned = plan(&goal(), &roadmap(&["alpha"]), &[shipped("alpha")], &Findings::new(), &records, &[])
                 .expect("complete");
-            for (slice_name, numbers) in &planned.kept {
+            for (slice_name, numbers) in &planned.kept.numbers {
                 for (name, value) in numbers {
                     let recorded = records
                         .iter()
@@ -471,7 +498,7 @@ mod tests {
             let table: Table = toml::from_str(&text).expect("TOML");
             prop_assert_eq!(recorded_issues(&table), Some(Vec::new()));
             let back = crate::pure::metric::parse_kept(goal(), &table).expect("kept");
-            prop_assert_eq!(back.slices, planned.kept);
+            prop_assert_eq!(back.slices, planned.kept.numbers);
         }
     }
 
@@ -668,6 +695,7 @@ mod tests {
             &[shipped("alpha"), shipped("beta")],
             &Findings::new(),
             &records,
+            &[],
         )
         .expect("complete");
         assert_eq!(
@@ -688,6 +716,7 @@ mod tests {
             &[shipped("complete")],
             &Findings::new(),
             &records,
+            &[],
         )
         .expect("complete");
         let text = metrics_toml(&planned.kept, &["https://x/1".to_owned()]);
@@ -697,8 +726,53 @@ mod tests {
             Some(vec!["https://x/1".to_owned()])
         );
         let back = crate::pure::metric::parse_kept(goal(), &table).expect("kept");
-        assert_eq!(back.slices, planned.kept);
+        assert_eq!(back.slices, planned.kept.numbers);
         assert_eq!(back.slices.len(), 1);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_models_per_role_round_trip_through_the_metrics_file(
+            numbers in proptest::collection::vec((0_usize..3, 0_usize..3, 0_u32..1000), 0..8),
+            models in proptest::collection::vec((0_usize..3, 0_usize..4, 0_usize..3), 0..8),
+            issues in proptest::collection::vec("[a-z/:.0-9]{1,12}", 0..3),
+        ) {
+            let slices = ["alpha", "complete", "models"];
+            let names = ["clone-ratio", "run-tokens", "findings-shown"];
+            let roles = ["maker", "lead", "slice_lead", "informed_review"];
+            let ids = ["claude-sonnet-5-5", "claude-opus-5-5, claude-zz-9", "claude-fable-5-2"];
+            let mut kept = Kept { numbers: SliceMetrics::new(), models: Models::new() };
+            for (slice_at, name, value) in &numbers {
+                kept.numbers.entry(slice(slices[*slice_at])).or_default().insert(
+                    MetricName::parse(names[*name]).expect("a name"),
+                    MetricValue::parse(&value.to_string()).expect("a number"),
+                );
+            }
+            for (slice_at, role, found) in &models {
+                kept.models
+                    .entry(slice(slices[*slice_at]))
+                    .or_default()
+                    .insert(roles[*role].to_owned(), ids[*found].to_owned());
+            }
+            let text = metrics_toml(&kept, &issues);
+            let table: Table = toml::from_str(&text).expect("TOML with no table twice");
+            let back = crate::pure::metric::parse_kept(goal(), &table).expect("kept");
+            prop_assert_eq!(back.slices, kept.numbers);
+            prop_assert_eq!(crate::pure::metric::kept_models(&table), kept.models);
+            prop_assert_eq!(recorded_issues(&table), Some(issues));
+        }
+    }
+
+    #[test]
+    fn a_role_that_is_not_a_bare_key_is_quoted() {
+        assert_eq!(role_key("maker"), "maker");
+        assert_eq!(role_key("a b"), "\"a b\"");
+        assert_eq!(role_key(""), "\"\"");
     }
 
     #[test]
@@ -715,6 +789,7 @@ mod tests {
                 issue("alpha", "second-opinion", "k", "F1"),
             ],
             &known,
+            &[],
             &[],
         )
         .expect("complete");

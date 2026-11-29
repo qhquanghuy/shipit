@@ -1,3 +1,12 @@
 [DW8]
 text = "Each slice records, read by the tool and not typed: tokens, turns, minutes and dollars per agent run (lead included), and findings per proof level. The model scout reads these first, then the web."
-tests = []
+tests = [
+  "agent count: a role agent's run is recorded from its transcript in runs.jsonl",
+  "agent count: a session is recorded at its end, each turn on its slice branch or shared among the slices open then",
+  "metric: --runs prints each slice's sums, models, findings per proof level and what has no price",
+  "complete: the run records' sums, an open session and the models per role are kept",
+  "plugin: the model scout reads the run records first",
+  "a_message_split_over_lines_counts_once",
+  "dollars_are_tokens_times_prices_and_an_unknown_model_has_none",
+  "each_turn_goes_to_its_slice_branch_or_is_shared_among_the_slices_open_then",
+]

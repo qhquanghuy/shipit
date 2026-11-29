@@ -228,6 +228,12 @@ STUB
   [[ $output == "lint: "*" files clean" ]]
 }
 
+@test "plugin: the model scout reads the run records first" {
+  grep -q 'shipit metric --runs' "$PLUGIN/agents/model-scout.md"
+  grep -q "order of models and each role's models" "$PLUGIN/agents/model-scout.md"
+  run ! grep -q 'tiers' "$PLUGIN/agents/model-scout.md"
+}
+
 @test "the harness list matches files, and lists every file of the plugin" {
   local glob file listed
   while IFS= read -r glob; do

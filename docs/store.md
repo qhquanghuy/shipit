@@ -18,12 +18,14 @@ tracks them:
   goals/<goal>/slices/<slice>/build-plan.md    one build plan per slice
   goals/<goal>/slices/<slice>/plan-review.md   the plan review that approved the build plan
   goals/<goal>/slices/<slice>/reviews/round-<k>/<kind>.md   one file per review of a fix round
-  metrics/<goal>.toml                          kept metrics: one table per slice, numbers only
+  goals/<goal>/runs.jsonl                      appended by the agent hooks; one line per agent run and per session
+  sessions.jsonl                               appended at each session start: the session's transcript
+  metrics/<goal>.toml                          kept metrics: one table per slice, numbers only, and the model of each role
 ```
 
 `shipit check` writes `receipts/check/`; `shipit receipt` writes the review, test-drive and
 plan-review receipts; `shipit receipt`, `shipit log` and `shipit start` append to the logbook of a
-goal; `shipit coverage` writes `receipts/coverage/` and `shipit metric` writes `receipts/metric/`; `shipit complete` writes `metrics/<goal>.toml` and then
+goal; `shipit coverage` writes `receipts/coverage/` and `shipit metric` writes `receipts/metric/`; the agent count (the hook `shipit claude-agent-count`) appends to `goals/<goal>/runs.jsonl` and `sessions.jsonl`; `shipit complete` writes `metrics/<goal>.toml` and then
 deletes the folder `goals/<goal>/`. `shipit store put` puts a goal or roadmap version, recording it in the logbook, and the build plans, plan reviews and reviews (Store put). Later commands add files and never change this layout. Receipts are keyed by the work and not by a goal, so they
 stay at the root. The coverage map of a slice is not here: it is committed in the project, at
 `.shipit/coverage/<goal>/<slice>.toml`.
@@ -189,25 +191,96 @@ branch. `value` is a finite number, not negative. The history an outlier is judg
 record of each other slice that has one, and, for a goal that has completed, the numbers in
 `metrics/<goal>.toml`: one `[<slice>]` table of `<name> = <number>` lines for each slice.
 
+## Run records
+
+`goals/<goal>/runs.jsonl` holds one JSON object per line for each agent run and each session of the goal. The agent count (the hook `shipit claude-agent-count`) writes it from the transcript Claude Code keeps of the run, and nobody types a line. It records the full model id that ran (`claude-sonnet-5-5`) beside the agent's label, and the tokens, turns, minutes and dollars. The records stay in the store: local only, never pushed. A role agent on a slice:
+
+```json
+{"kind":"run","version":1,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0,"dollars":0.05902}},"tokens":34010,"turns":2,"minutes":1,"dollars":0.05902,"unpriced":[],"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.1.0"}
+```
+
+A lead session shared among slices has `agent` and `label` `null`, `role` `lead`, `slice` `null`, and the part each slice takes: `"take":{"tokens":1051,"turns":5,"minutes":12.5,"dollars":0.002102},"shares":{"alpha":{"tokens":350,"turns":1.5,"minutes":4,"dollars":0.0007}}`.
+
+- `models` keeps the tokens of each model id, because a session can change model. `tokens` is the five kinds (input, output, the two cache writes, cache reads) over all models; `turns` counts each message once, however many lines of the transcript it was written in (when copies differ, the last wins); `minutes` is the sum of the gaps between the run's timestamped lines, with a gap of more than 30 minutes counted as idle.
+- `dollars` is each message's counts times the prices of its model, per million tokens, plus web searches at the search price. `null` when a message has no price or a line was not read. A message is priced only at the standard speed, tier and region; a long prompt takes the model's `above` price when the prices file has one.
+- `unpriced` lists, sorted, the models with no price (`claude-zz-9`) and the prices of another speed, tier or region (`claude-sonnet-5-5 (fast)`). `unread` counts the lines that were not read: not JSON, or an assistant line with no message id, model id or token counts. An unknown model or transcript form records its tokens without dollars and says so.
+- The prices are in `data/packs/model/claude/prices.toml` (dollars per million tokens for each full model id, and per thousand searches). A model that is not there is recorded with its tokens and no dollars: add it when it appears. Web searches are priced and other server tools are not.
+- `role` is the role of the agent's admitted line (docs/claude-code.md, The record). For a session it is `slice_lead` when every turn ran on one slice branch of the goal (the line is then a run on that slice), else `lead`.
+
+**When a run is recorded.** A role agent (one the agent gate admitted with a goal) is recorded at its stop and at the return of its call, whichever finds its run line first; a resumed agent writes a newer line. A session is recorded at its end (the hook `SessionEnd`, with a timeout of 60 seconds), once for each goal it names: the goals of its own admitted lines, and the goals of the slice branches its turns ran on, when the goal is in the store. A session that names no goal is not recorded, so a lead session that starts no role agent from `main` does not count. The session's usage is its own transcript and the transcripts of its agents that have no record of their own: helper agents of no role, whose cost is the lead's work. A role agent whose transcript has no turn is recorded with `turns` 0 and `dollars` `null` at its stop, and not at its launch.
+
+**The newest line of a run.** A run is keyed by its goal and, for an agent, its agent id (an agent can outlive its session); for a session, its session id. The newest line of a key wins, so a resumed agent or session, recorded again, replaces its earlier line.
+
+**The split.** A turn on a branch `slice/<goal>/<slice>` of one of the run's goals goes wholly to that slice. Every other turn is shared equally among the run's goals that have a slice open at its time (among all of them only when none has), and a goal's piece equally among its slices open then; a slice is open from its `started` entry to its `shipped` entry. What no open slice takes stays on the goal. Each turn's own tokens and dollars are shared, in whole tokens that never get lost: an integer split gives its remainder to the goals in name order, then to the goal's rest. A run with no slice of its own (a lead session, a roadmap-level role agent) has `take`, what its goal takes, and `shares`, what each slice takes of it, rounded down so that the shares never add up to more than `take`.
+
+**A continued session.** A session continued under a new id starts with copies of the old session's turns, each carrying `requestSessionId`; those lines are skipped. An agent that ran across the continuation is linked into both sessions' folders and counts in each session only for the lines that carry its own id.
+
+**The sessions file.** `sessions.jsonl`, in the store folder, has `{"session":…,"transcript":…,"branch":…,"time":…}` for each session, appended at a session start (`startup` and `resume`) and at the return of a role agent's call, so a session begun with `/clear` is seen too. It is written only when the store folder exists and the hook input names `transcript_path`: the hook never makes the folder for it. `shipit complete` and `shipit metric --runs` fold, for a goal, each session of this file that names the goal (an admitted line, or a seen branch of the goal), whose transcript is there and changed after the session's newest line of the goal, or that has none. The folded line is used for that command and not written, so the session that runs `shipit complete` counts up to now, and so does a session whose end hook was killed.
+
+`shipit complete` deletes `runs.jsonl` with the goal's folder, and keeps the sums (Kept metrics). Lines are only appended, never rewritten.
+
+The known limits: Claude Code's transcript form is not a contract, so a changed form is counted as unread lines; a session is folded while it is open only when the sessions file names it with a branch of the goal, or the agent record holds an admitted line of it for the goal, so a session that starts on `main` (or begins with `/clear`), starts no role agent and then works on a slice branch is recorded at its end but not folded while it is open; a session that ends while an agent still runs does not count that agent, whose own record comes at its stop.
+
+The messages of the hook, each after `shipit: agent count: `:
+
+- `no transcript at <path>; the run of agent <id> is not recorded`
+- `no transcript at <path>; the run of session <id> is not recorded`
+- `goal <goal> is not in the store; the run of agent <id> is not recorded`
+- `goal <goal> is not in the store; the run of session <id> is not recorded`
+- `the hook input names no transcript; the run of agent <id> is not recorded`, and the same for a session
+
+A goal that was completed (its `metrics/<goal>.toml` exists) is told nothing. A failure is told on stderr; the hook never stops the work (exit 0).
+
 ## Kept metrics
 
 `metrics/<goal>.toml`, written by `shipit complete <goal> --confirm` when every slice and proof step of the
 goal has shipped. It is all that stays of the goal in the store: the goal's own folder, with its roadmap,
-build plans and logbook, is deleted after it is written. Receipts and records are keyed by the work, so they
-stay.
+build plans, logbook and run records, is deleted after it is written. Receipts and records are keyed by the work, so they
+stay, and so does `sessions.jsonl`, which is the store's and not a goal's.
 
 ```toml
 [slices.alpha]
 clone-ratio = 3
+run-count = 1
+run-dollars = 0.05902
+run-minutes = 1
+run-tokens = 34010
+run-turns = 2
+run-unpriced = 0
+
+[models.alpha]
+maker = "claude-sonnet-5-5"
 
 [complete]
 issues = ["https://example.invalid/issues/1"]
 ```
 
-Each `[slices.<slice>]` table holds numbers only, the newest record of each metric of that slice. `[complete]`
+Each `[slices.<slice>]` table holds numbers only: the newest record of each metric of that slice, and the numbers the tool computes, which win over a record of the same name. These names are reserved, and `shipit metric <name> <value>` refuses them:
+
+- from the run records (the newest line of each run, and the sessions folded now): `run-count` (runs on the slice), `run-tokens`, `run-turns`, `run-minutes`, `run-dollars` (the priced runs only) and `run-unpriced` (runs without dollars that count on the slice). A run on the slice counts whole; a shared run counts its share. Tokens are summed as whole numbers and are exact up to 2^53.
+- from the logbook and the review receipts: `fix-rounds` (the rounds of `shipit status`) and `findings-shown`, `findings-traced`, `findings-opinion`, `findings-unlevelled`: the findings of each distinct review, second opinion and test drive the slice's logbook names, by their proof level.
+
+`[models.<slice>]` holds, for each role, the sorted distinct model ids of the runs that count on the slice, joined by `, `: the one other text in the file besides the issues. What no slice takes of a goal's runs stays on the goal and is not kept: the file is per slice. `[complete]`
 holds the addresses of the GitHub issues made for the goal's open known issues, in order; it is written
 before anything is deleted, so a rerun after a failure creates only the missing ones. A goal name is
 never used again: `shipit start` refuses a goal whose `metrics/<goal>.toml` exists.
+
+`shipit metric --runs [--goal <name>]` prints these numbers for each goal of the store, or the one named, without writing anything, and works on uncommitted changes. An open goal's numbers are computed now; a completed goal's are read from its file:
+
+```
+goal demo (open):
+  alpha: findings-opinion 0, findings-shown 1, …, run-count 1, run-dollars 0.05902, …, run-unpriced 1; models: lead claude-zz-9, maker claude-sonnet-5-5
+  no slice: run-dollars 0, run-minutes 1.5, run-tokens 500, run-turns 2, run-unpriced 1
+  not priced: claude-zz-9
+  admitted agents with no run record yet: 1
+```
+
+`no slice` is what the goal's shared runs took that no slice took; `not priced` names the models with no price, and `; <n> lines not read` when lines were not read; the last line counts the role agents the agent gate admitted for the goal that have no line of their own yet. With no goal in the store it prints `no run records and no kept metrics`. The messages of `shipit metric`:
+
+- `'<name>' is kept by the run records (names that start with run- or findings-, and fix-rounds); usage: …`
+- `no goal named "<goal>" in the store`
+
+A binary built before this version reads a kept file with `[models.*]` as `metrics/<goal>.toml is not a metrics file; skipped`: rebuild the binary in every worktree.
 
 ## In code
 
