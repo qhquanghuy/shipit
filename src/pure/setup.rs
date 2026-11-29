@@ -6,6 +6,7 @@ use crate::pure::model_order::{
     Choice, Model, NAME as MODEL_NAME, Order, parse_choice, parse_models, parse_order,
     parse_other_vendors,
 };
+use crate::pure::quote::json_string;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::risk::{LockName, RiskPath};
 use crate::pure::rules::{
@@ -1006,6 +1007,83 @@ fn parse_tier_agents(object: &Table) -> Parsed<Agents> {
     })
 }
 
+fn quoted_list<'a>(names: impl Iterator<Item = &'a Model>) -> String {
+    let items: Vec<String> = names.map(|name| json_string(name.as_str())).collect();
+    format!("[{}]", items.join(", "))
+}
+
+fn choice_line(key: &str, choice: &Choice) -> String {
+    format!("{key} = {}", json_string(&choice.to_string()))
+}
+
+fn role_table(name: &str, role: &Role) -> String {
+    let mut lines = vec![
+        format!("[agents.roles.{name}]"),
+        format!("models = {}", quoted_list(role.models.iter())),
+        choice_line("default", &role.default),
+    ];
+    lines.extend(role.risky.iter().map(|risky| choice_line("risky", risky)));
+    lines.join("\n")
+}
+
+fn scout_table(scout: &Scout) -> String {
+    [
+        "[agents.roles.scout]".to_owned(),
+        format!("models = {}", quoted_list(scout.models.iter())),
+        choice_line("default", &scout.default),
+        format!("retries = {}", scout.retries),
+        choice_line("escalate_to", &scout.escalate_to),
+    ]
+    .join("\n")
+}
+
+// The [agents] tables of the model-order shape, each table after a blank line, in the order of
+// docs/setup.md.
+pub(crate) fn agents_lines(agents: &Agents) -> String {
+    let roles = &agents.roles;
+    let head = [
+        "[agents]".to_owned(),
+        format!("max_fix_rounds = {}", agents.max_fix_rounds),
+        format!("order = {}", quoted_list(agents.order.models().iter())),
+        format!(
+            "other_vendors = {}",
+            quoted_list(agents.other_vendors.iter())
+        ),
+    ]
+    .join("\n");
+    let parallel = [
+        "[agents.parallel]".to_owned(),
+        format!("slices = {}", u64::from(&agents.parallel.slices)),
+        format!("agents = {}", u64::from(&agents.parallel.agents)),
+    ]
+    .join("\n");
+    let tables = [
+        head,
+        role_table("lead", &roles.lead),
+        role_table("slice_lead", &roles.slice_lead),
+        role_table("planner", &roles.planner),
+        role_table("plan_reviewer", &roles.plan_reviewer),
+        role_table("maker", &roles.maker),
+        role_table("informed_review", &roles.informed_review),
+        role_table("second_opinion", &roles.second_opinion),
+        role_table("reader", &roles.reader),
+        role_table("tester", &roles.tester),
+        scout_table(&roles.scout),
+        role_table("model_scout", &roles.model_scout),
+        parallel,
+    ];
+    format!("{}\n", tables.join("\n\n"))
+}
+
+pub(crate) fn upgrade_notice(label: &str, table: &Table, setup: &Setup) -> Option<String> {
+    let agents = table.get("agents")?.as_table()?;
+    is_tier_shape(agents).then(|| {
+        format!(
+            "shipit: {label} has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):\n{}",
+            agents_lines(&setup.agents)
+        )
+    })
+}
 // The table and each key are optional: a setup without it means the defaults.
 fn parse_review(value: &Value) -> Parsed<Review> {
     let path = ".review";
@@ -1842,6 +1920,122 @@ mod tests {
             let setup = parse_setup(value.as_table().unwrap()).unwrap();
             prop_assert_eq!(serde_json::to_value(&setup.agents).unwrap(), derived_json(&spec));
         }
+    }
+
+    // The setup file with its [agents] tables replaced by the given lines.
+    fn with_agents_lines(setup_file: &Value, lines: &str) -> Table {
+        let mut rest = setup_file.as_table().unwrap().clone();
+        rest.remove("agents");
+        let written = format!("{}\n{lines}", toml::to_string(&rest).unwrap());
+        toml_table(written.as_bytes()).unwrap()
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn the_lines_of_a_model_order_setup_read_back_as_itself(setup in arb_setup()) {
+            let mut rest = Table::try_from(&setup).unwrap();
+            rest.remove("agents");
+            let written = format!("{}\n{}", toml::to_string(&rest).unwrap(), agents_lines(&setup.agents));
+            let table = toml_table(written.as_bytes()).unwrap();
+            prop_assert_eq!(parse_setup(&table), Ok(setup));
+        }
+
+        #[test]
+        fn the_replacement_lines_read_back_as_the_setup_the_0_1_0_tables_mean(
+            spec in arb_tier_agents(),
+            cap in proptest::sample::select(vec!["high", "max"]),
+        ) {
+            let mut value = fixture();
+            put(&mut value, "/agents", Value::try_from(tier_json(&spec)).unwrap());
+            put(&mut value, "/agents/effort_cap", text(cap));
+            prop_assume!(parse_setup(value.as_table().unwrap()).is_ok());
+            let setup = parse_setup(value.as_table().unwrap()).unwrap();
+            let replaced = with_agents_lines(&value, &agents_lines(&setup.agents));
+            prop_assert_eq!(parse_setup(&replaced), Ok(setup));
+        }
+    }
+
+    #[test]
+    fn the_notice_names_the_file_and_holds_the_lines() {
+        let table = toml_table(FIXTURE.as_bytes()).unwrap();
+        let setup = parse_setup(&table).unwrap();
+        let first = |label: &str| {
+            format!(
+                "shipit: {label} has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):\n"
+            )
+        };
+        let lines = r#"[agents]
+max_fix_rounds = 2
+order = ["haiku", "sonnet", "opus", "fable"]
+other_vendors = []
+
+[agents.roles.lead]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.slice_lead]
+models = ["sonnet"]
+default = "sonnet:high"
+
+[agents.roles.planner]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.plan_reviewer]
+models = ["fable"]
+default = "fable:high"
+
+[agents.roles.maker]
+models = ["sonnet"]
+default = "sonnet:high"
+
+[agents.roles.informed_review]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.second_opinion]
+models = ["opus"]
+default = "opus:high"
+
+[agents.roles.reader]
+models = ["haiku"]
+default = "haiku:medium"
+
+[agents.roles.tester]
+models = ["opus"]
+default = "opus:medium"
+
+[agents.roles.scout]
+models = ["haiku", "sonnet"]
+default = "haiku:medium"
+retries = 1
+escalate_to = "sonnet:medium"
+
+[agents.roles.model_scout]
+models = ["opus"]
+default = "opus:high"
+
+[agents.parallel]
+slices = 3
+agents = 4
+"#;
+        assert_eq!(
+            upgrade_notice(SETUP_PATH, &table, &setup),
+            Some(format!("{}{lines}", first(SETUP_PATH)))
+        );
+        let named = upgrade_notice("main:.config/shipit.toml", &table, &setup).unwrap();
+        assert!(
+            named.starts_with("shipit: main:.config/shipit.toml has the 0.1.0"),
+            "{named}"
+        );
+        let ranges_table = toml_table(RANGES.as_bytes()).unwrap();
+        let ranges_setup = parse_setup(&ranges_table).unwrap();
+        assert_eq!(
+            upgrade_notice(SETUP_PATH, &ranges_table, &ranges_setup),
+            None
+        );
     }
 
     fn arb_effort() -> impl Strategy<Value = Effort> {

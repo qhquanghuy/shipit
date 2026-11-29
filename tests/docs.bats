@@ -42,7 +42,7 @@ source_text() {
 setup_paths() {
   local repo
   repo=$(make_repo)
-  (cd "$repo" && "$SHIPIT_BIN" setup) |
+  (cd "$repo" && "$SHIPIT_BIN" setup 2>/dev/null) |
     jq -r '[paths | map(select(type == "string")) | join(".")] | unique[]'
 }
 

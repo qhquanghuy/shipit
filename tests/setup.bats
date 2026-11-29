@@ -27,7 +27,7 @@ in_repo() {
   in_repo "$(cat "$FIXTURE")"
   stub_run
   [ "$status" -eq 0 ]
-  [ -z "$stderr" ]
+  [ "${stderr%%$'\n'*}" = "shipit: .config/shipit.toml has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):" ]
   [ "$output" = "$PRINTED" ]
 }
 
@@ -155,4 +155,20 @@ in_repo() {
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: empty ref; usage: shipit setup [ref]" ]
   [ -z "$output" ]
+}
+
+@test "setup: the printed lines replace the 0.1.0 tables and the notice goes" {
+  in_repo "$(cat "$FIXTURE")"
+  stub_run
+  [ "$status" -eq 0 ]
+  lines=${stderr#*$'\n'}
+  {
+    awk '/^\[agents\]$/ {skip = 1} /^\[packs\]$/ {skip = 0} !skip' "$FIXTURE"
+    printf '%s\n' "$lines"
+  } >"$BATS_TEST_TMPDIR/upgraded.toml"
+  write_setup "$(cat "$BATS_TEST_TMPDIR/upgraded.toml")"
+  stub_run
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "$PRINTED" ]
 }
