@@ -203,10 +203,14 @@ A committed file `.shipit/coverage/<goal>/<slice>.toml`, and the same table in t
 coverage`. It says which tests prove each done-when item the change meets. Keys are plain `DW<n>`: the goal is in the path.
 
 ```toml
-DW4 = ["status: a slice walks from planned to shipped", "the_state_is_the_longest_chain_that_holds"]
+DW4 = ["status: a slice walks from planned to shipped"]
+
+[DW5]
+text = "A slice with a done-when item that no named test confirms is never ready to ship."
+tests = ["the_state_is_the_longest_chain_that_holds"]
 ```
 
-Each key is a done-when id; each value is a non-empty array of distinct, non-empty test names. A test name must not
+Each key is a done-when id; each value is a bare item or a table item. A bare item is a non-empty array of test names. A table item has `tests` (an array of test names, which may be empty: the skeleton `shipit start` writes; the check refuses it until the item names a test) and, optionally, `text`: the item's line from the goal. The build plan's block is compared with the map by its tests only, so it may stay bare. Only the committed map may have empty `tests` (`shipit format map` reads it so too): in the build plan's block, such an item is `.DW4: must be an array of non-empty strings`. Test names are distinct and non-empty. A test name must not
 carry a done-when id: `dw` in any case followed at once by a digit (`dw4`, `DW12`; not `dw 4` or `DW-4`). Ids live in the
 plan, not in the code. An empty table is valid: it says the change meets no done-when item. Problems are in file order.
 
@@ -216,9 +220,26 @@ plan, not in the code. An empty table is valid: it says the change meets no done
 | `.DW4` | `must be an array of non-empty strings`, `must list at least one test name` |
 | `.DW4[j]` | `must be a non-empty string` |
 | `.DW4[j]` | `a test name must not carry a done-when id` |
+| `.DW4.<key>` | `unknown key` (shared) |
+| `.DW4.tests` | `missing` (shared), `must be an array of non-empty strings` |
+| `.DW4.text` | `must be a non-empty string` |
+| `.DW4.tests[j]` | `must be a non-empty string`, `a test name must not carry a done-when id`, `"<item>" is listed twice` |
 
 `shipit format map <file>` reads a TOML file or, for a name ending `.md` (in any case), the block under `## Done-when
-coverage`. It prints the map as compact JSON in number order (`{"DW2": […], "DW10": […]}`).
+coverage`. It prints the map as compact JSON in number order: a bare item as its array, an item with a text as `{"text": …, "tests": […]}`.
+
+| Refusal | When |
+|---|---|
+| `DW<n>: names no test yet: list its tests in <path>` | an item's `tests` is empty; CI checks it too |
+| `DW<n>: not a done-when item of goal v<N>: ids are never renumbered; ask the owner to restore the item or to rule on the slice` | the store's newest goal version has no item `n` |
+| `DW<n>: text differs from goal v<N>; copy its line: <line>` | the item's `text`, every run of whitespace read as one space, is not the goal's line |
+| `goal v<N> cannot be read[: <why>]` (exit 2) | the newest goal version cannot be read with certainty |
+
+The two goal rows run only on the machine that has the store, for the slice under check, when the store has a goal version; CI (no store) checks only that each named test ran. A bare item has no text to compare; its id is still checked.
+
+`shipit start` commits the skeleton as the first commit of the new branch: one commit on the base's tip that adds only `.shipit/coverage/<goal>/<slice>.toml`, an item for each id of the slice's `meets`, its `text` the item's line from the newest goal version in the store (no `text` when the store has no goal version, that version has no such item, or the item has no words) and `tests = []`. It writes no file in a working copy and moves no HEAD. A goal version that cannot be read stops the start (exit 2) before anything is made. So does an entry of the base in the map's way (`.shipit` as a file, or a folder at the map's path): it is never replaced. The commit needs `user.name` and `user.email`; without them the start stops (exit 2) and says so. `shipit status` counts a branch whose change is only that skeleton as not made yet. A map already on the base at that path is replaced in the commit (or kept, when the base has the same skeleton), and status still reads `build plan ready` right after the start; the change does not add the map, so once the slice has work the check names it missing. When `shipit check` judges whether a change is setup-only, it leaves the slice's own map out, so a setup-only slice started with `shipit start` still passes.
+
+`shipit status --summary` lists each item the slice meets on its own line, with how it is confirmed and, after ` — `, its line from the newest goal version in the store (none when there is no goal version or it cannot be read).
 
 | Message | When |
 |---|---|

@@ -3,6 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
 use crate::commands::setup::load_setup_table;
+use crate::commands::status::newest_goal_items;
 use crate::edge::check_env::{branch_name, check_env};
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
@@ -16,7 +17,7 @@ use crate::edge::store::write_json_atomic;
 use crate::pure::baseline::parse_baseline;
 use crate::pure::block::toml_block;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
-use crate::pure::coverage_map::{CoverageMap, parse_map};
+use crate::pure::coverage_map::{CoverageMap, parse_map, parse_map_file};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::element_named;
@@ -28,7 +29,7 @@ use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, toml_table};
 use crate::pure::tests_ran::{
     CoverageRecord, MapRule, local_problems, map_path, map_rule, parse_map_path, passed_tests,
-    verdict,
+    text_problems, verdict,
 };
 
 pub(crate) const HIDDEN: bool = false;
@@ -76,7 +77,7 @@ fn committed_maps(git: &Git) -> Result<Vec<(GoalName, SliceName, CoverageMap)>, 
         let table = toml_table(&bytes)
             .map_err(|why| Failure::usage(say(NOT_TOML, &[("file", &path), ("why", &why)])))?;
         let map =
-            parse_map(&table).map_err(|problems| Failure::usage(invalid(&path, &problems)))?;
+            parse_map_file(&table).map_err(|problems| Failure::usage(invalid(&path, &problems)))?;
         maps.push((goal, slice, map));
     }
     Ok(maps)
@@ -115,7 +116,11 @@ fn local_check(
             let block = toml_block(&text, COVERAGE_HEADING).ok().flatten()?;
             parse_map(&toml_table(block.as_bytes()).ok()?).ok()
         });
-    let problems = local_problems(own.unwrap_or(&empty), &found.meets, plan_block.as_ref());
+    let own = own.unwrap_or(&empty);
+    let mut problems = local_problems(own, &found.meets, plan_block.as_ref());
+    if let Some((version, items)) = newest_goal_items(&store, &goal).map_err(Failure::usage)? {
+        problems.extend(text_problems(own, version, &items));
+    }
     if problems.is_empty() {
         Ok(())
     } else {

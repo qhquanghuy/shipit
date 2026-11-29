@@ -101,7 +101,7 @@ fn item(line: &str) -> Option<DoneWhen> {
 
 // An item's words run over the prose lines that follow it, at any indent, to a blank line, the
 // next item or a fence; every run of whitespace is one space.
-fn collapse(text: &str) -> String {
+pub(crate) fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

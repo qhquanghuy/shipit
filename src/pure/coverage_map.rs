@@ -1,21 +1,56 @@
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use toml::{Table, Value};
 
 use crate::pure::goal::{DoneWhen, parse_done_when};
 use crate::pure::messages::{
     LISTED_TWICE, MAP_ARRAY, MAP_KEY, MAP_NONE, NAME_HAS_ID, NOT_EMPTY, say,
 };
-use crate::pure::rules::{Parsed, Problem, Problems, fail, non_empty};
+use crate::pure::quote::json_string;
+use crate::pure::rules::{Parsed, Problem, Problems, fail, non_empty, shape};
+
+// The goal's line is optional: a bare item has none. The tests of a table item may be empty: that is the skeleton `shipit start` writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MapItem {
+    pub(crate) text: Option<String>,
+    pub(crate) tests: Vec<String>,
+}
+
+impl Serialize for MapItem {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(untagged)]
+        enum Form<'a> {
+            Bare(&'a [String]),
+            Texted { text: &'a str, tests: &'a [String] },
+        }
+        match &self.text {
+            None => Form::Bare(&self.tests),
+            Some(text) => Form::Texted {
+                text,
+                tests: &self.tests,
+            },
+        }
+        .serialize(serializer)
+    }
+}
 
 // An empty map is valid: the change meets no done-when item.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct CoverageMap {
-    pub(crate) items: BTreeMap<DoneWhen, Vec<String>>,
+    pub(crate) items: BTreeMap<DoneWhen, MapItem>,
 }
 
+impl CoverageMap {
+    pub(crate) fn tests(&self) -> BTreeMap<DoneWhen, &[String]> {
+        self.items
+            .iter()
+            .map(|(id, item)| (*id, item.tests.as_slice()))
+            .collect()
+    }
+}
 // A test name never carries a done-when id: ids live in the plan, not in the code.
 fn carries_done_when_id(name: &str) -> bool {
     name.to_ascii_lowercase()
@@ -24,11 +59,11 @@ fn carries_done_when_id(name: &str) -> bool {
         .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-fn parse_names(value: &Value, path: &str) -> Parsed<Vec<String>> {
+fn parse_names(value: &Value, path: &str, may_be_empty: bool) -> Parsed<Vec<String>> {
     let Some(items) = value.as_array() else {
         return fail(path, MAP_ARRAY);
     };
-    if items.is_empty() {
+    if items.is_empty() && !may_be_empty {
         return fail(path, MAP_NONE);
     }
     let mut problems = Vec::new();
@@ -53,7 +88,63 @@ fn parse_names(value: &Value, path: &str) -> Parsed<Vec<String>> {
     }
 }
 
-pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
+// Empty tests are the skeleton `shipit start` commits, so only the committed map file may hold
+// them; a build plan's block always names its tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    MapFile,
+    PlanBlock,
+}
+
+fn parse_item(table: &Table, path: &str, source: Source) -> Parsed<MapItem> {
+    let mut problems = Problems::default();
+    problems.add(shape(path, table, &["tests"], &["text"]));
+    let text = match table.get("text") {
+        None => Some(None),
+        Some(value) => {
+            if let Some(line) = non_empty(value) {
+                Some(Some(line.to_owned()))
+            } else {
+                problems.push(Problem::new(format!("{path}.text"), NOT_EMPTY));
+                None
+            }
+        }
+    };
+    let tests = table.get("tests").and_then(|value| {
+        let skeleton = value.as_array().is_some_and(Vec::is_empty);
+        match source {
+            Source::PlanBlock if skeleton => {
+                problems.push(Problem::new(path, MAP_ARRAY));
+                None
+            }
+            Source::PlanBlock | Source::MapFile => {
+                problems.take(parse_names(value, &format!("{path}.tests"), true))
+            }
+        }
+    });
+    problems.finish(|| {
+        Some(MapItem {
+            text: text?,
+            tests: tests?,
+        })
+    })
+}
+
+fn parse_value(value: &Value, path: &str, source: Source) -> Parsed<MapItem> {
+    match value {
+        Value::Table(table) => parse_item(table, path, source),
+        Value::String(_)
+        | Value::Integer(_)
+        | Value::Float(_)
+        | Value::Boolean(_)
+        | Value::Datetime(_)
+        | Value::Array(_) => {
+            parse_names(value, path, false).map(|tests| MapItem { text: None, tests })
+        }
+    }
+}
+
+fn parse_from(table: &Table, source: Source) -> Parsed<CoverageMap> {
     let mut problems = Problems::default();
     let mut items = BTreeMap::new();
     for (key, value) in table {
@@ -61,13 +152,49 @@ pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
         match parse_done_when(key) {
             None => problems.push(Problem::new(path, MAP_KEY)),
             Some(id) => {
-                if let Some(names) = problems.take(parse_names(value, &path)) {
-                    items.insert(id, names);
+                if let Some(item) = problems.take(parse_value(value, &path, source)) {
+                    items.insert(id, item);
                 }
             }
         }
     }
     problems.finish(|| Some(CoverageMap { items }))
+}
+
+pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
+    parse_from(table, Source::PlanBlock)
+}
+
+pub(crate) fn parse_map_file(table: &Table) -> Parsed<CoverageMap> {
+    parse_from(table, Source::MapFile)
+}
+
+// JSON leaves U+007F raw, and TOML does not allow it in a string.
+fn toml_string(text: &str) -> String {
+    json_string(text).replace('\u{7f}', "\\u007F")
+}
+
+// Every item as a table, so that a text and an empty list of tests print; a bare map is never
+// printed, only read.
+pub(crate) fn to_toml(map: &CoverageMap) -> String {
+    map.items
+        .iter()
+        .map(|(id, item)| {
+            let text = item
+                .text
+                .as_deref()
+                .map(|line| format!("text = {}\n", toml_string(line)))
+                .unwrap_or_default();
+            let tests = item
+                .tests
+                .iter()
+                .map(|name| toml_string(name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{id}]\n{text}tests = [{tests}]\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -77,8 +204,8 @@ mod tests {
     use super::*;
     use crate::pure::setup::toml_table;
 
-    fn names() -> impl Strategy<Value = Vec<String>> {
-        proptest::collection::btree_set("[a-z][a-z :,_-]{0,12}", 1..4)
+    fn names_or_empty() -> impl Strategy<Value = Vec<String>> {
+        proptest::collection::btree_set("[a-z][a-z :,_-]{0,12}", 0..4)
             .prop_map(|set| set.into_iter().collect::<Vec<_>>())
     }
 
@@ -89,26 +216,87 @@ mod tests {
         })]
 
         #[test]
-        fn any_valid_map_parses_back_to_its_items(
-            items in proptest::collection::btree_map(1_u64..40, names(), 0..6),
+        fn an_item_reads_in_the_bare_or_the_table_form(
+            items in proptest::collection::btree_map(
+                1_u64..40,
+                (0_u8..3, "[^\u{0}-\u{1f}\u{7f}]{1,20}", names_or_empty()),
+                0..6,
+            ),
         ) {
             let mut table = Table::new();
-            for (n, tests) in &items {
-                table.insert(
-                    format!("DW{n}"),
-                    Value::Array(tests.iter().map(|name| Value::String(name.clone())).collect()),
-                );
+            let mut wanted: BTreeMap<DoneWhen, MapItem> = BTreeMap::new();
+            let mut json = serde_json::Map::new();
+            for (n, (form, text, tests)) in &items {
+                let form = if *form == 0 && tests.is_empty() { 2 } else { *form };
+                let names = Value::Array(tests.iter().map(|name| Value::String(name.clone())).collect());
+                let key = format!("DW{n}");
+                let id = parse_done_when(&key).expect("an id");
+                if form == 0 {
+                    table.insert(key.clone(), names);
+                    json.insert(key, serde_json::json!(tests));
+                    wanted.insert(id, MapItem { text: None, tests: tests.clone() });
+                } else {
+                    let mut item = Table::new();
+                    if form == 1 {
+                        item.insert("text".to_owned(), Value::String(text.clone()));
+                    }
+                    item.insert("tests".to_owned(), names);
+                    table.insert(key.clone(), Value::Table(item));
+                    if form == 1 {
+                        json.insert(key, serde_json::json!({ "text": text, "tests": tests }));
+                        wanted.insert(id, MapItem { text: Some(text.clone()), tests: tests.clone() });
+                    } else {
+                        json.insert(key, serde_json::json!(tests));
+                        wanted.insert(id, MapItem { text: None, tests: tests.clone() });
+                    }
+                }
             }
-            let text = toml::to_string(&table).expect("a table prints");
-            let parsed = parse_map(&toml_table(text.as_bytes()).expect("it prints valid toml"))
-                .expect("a valid map parses");
-            let wanted: BTreeMap<DoneWhen, Vec<String>> = items
+            let printed = toml::to_string(&table).expect("a table prints");
+            let table = toml_table(printed.as_bytes()).expect("it prints valid toml");
+            let parsed = parse_map_file(&table).expect("a valid map parses");
+            prop_assert_eq!(&parsed.items, &wanted);
+            prop_assert_eq!(serde_json::to_value(&parsed).expect("json"), serde_json::Value::Object(json));
+            let mut skeletons: Vec<String> = items
                 .iter()
-                .map(|(n, tests)| (parse_done_when(&format!("DW{n}")).expect("an id"), tests.clone()))
+                .filter(|(_, (_, _, tests))| tests.is_empty())
+                .map(|(n, _)| format!(".DW{n}: must be an array of non-empty strings"))
                 .collect();
-            prop_assert_eq!(parsed.items, wanted);
+            skeletons.sort();
+            let mut in_plan: Vec<String> = parse_map(&table)
+                .err()
+                .unwrap_or_default()
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            in_plan.sort();
+            prop_assert_eq!(&in_plan, &skeletons);
+            if skeletons.is_empty() {
+                prop_assert_eq!(parse_map(&table).expect("a plan block parses"), parsed);
+            }
         }
-
+        #[test]
+        fn a_printed_map_parses_back_to_itself(
+            items in proptest::collection::btree_map(
+                1_u64..40,
+                (
+                    proptest::option::of(any::<String>().prop_filter("non-empty", |s| !s.is_empty())),
+                    names_or_empty(),
+                ),
+                0..6,
+            ),
+        ) {
+            let map = CoverageMap {
+                items: items
+                    .into_iter()
+                    .filter_map(|(n, (text, tests))| {
+                        Some((parse_done_when(&format!("DW{n}"))?, MapItem { text, tests }))
+                    })
+                    .collect(),
+            };
+            let printed = to_toml(&map);
+            let table = toml_table(printed.as_bytes()).expect("it prints valid toml");
+            prop_assert_eq!(parse_map_file(&table).expect("a printed map parses"), map);
+        }
         #[test]
         fn a_name_with_a_done_when_id_is_refused(
             before in "[a-z ]{0,5}",
@@ -136,10 +324,64 @@ mod tests {
         }
     }
 
+    fn map_of(items: Vec<(&str, MapItem)>) -> CoverageMap {
+        CoverageMap {
+            items: items
+                .into_iter()
+                .filter_map(|(key, item)| Some((parse_done_when(key)?, item)))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_printed_map_escapes_u007f_and_keeps_its_shape() {
+        let escaped = map_of(vec![(
+            "DW1",
+            MapItem {
+                text: Some("say \"hi\" \\ \u{7f}".to_owned()),
+                tests: Vec::new(),
+            },
+        )]);
+        let printed = to_toml(&escaped);
+        assert_eq!(
+            printed,
+            "[DW1]\ntext = \"say \\\"hi\\\" \\\\ \\u007F\"\ntests = []\n"
+        );
+        assert_eq!(
+            parse_map_file(&toml_table(printed.as_bytes()).expect("toml")).expect("a map"),
+            escaped
+        );
+        let two = map_of(vec![
+            (
+                "DW10",
+                MapItem {
+                    text: None,
+                    tests: vec!["one".to_owned()],
+                },
+            ),
+            (
+                "DW2",
+                MapItem {
+                    text: Some("a".to_owned()),
+                    tests: Vec::new(),
+                },
+            ),
+        ]);
+        assert_eq!(
+            to_toml(&two),
+            "[DW2]\ntext = \"a\"\ntests = []\n\n[DW10]\ntests = [\"one\"]\n"
+        );
+        assert_eq!(
+            to_toml(&CoverageMap {
+                items: BTreeMap::new()
+            }),
+            ""
+        );
+    }
     #[test]
     fn the_problems_of_a_broken_map() {
         let table = toml_table(
-            b"DW4 = []\nDW5 = [\"a\", \"a\", \"\", 3]\nDW6 = \"x\"\nDW07 = [\"a\"]\nother = [\"a\"]\n",
+            b"DW4 = []\nDW5 = [\"a\", \"a\", \"\", 3]\nDW6 = \"x\"\nDW07 = [\"a\"]\nother = [\"a\"]\n[DW8]\ntext = \"\"\ntests = [\"a\", \"dw1\"]\nextra = 1\n[DW9]\ntext = \"x\"\n[DW10]\ntests = 3\n",
         )
         .expect("toml");
         let problems = parse_map(&table).expect_err("broken");
@@ -153,6 +395,11 @@ mod tests {
                 ".DW6: must be an array of non-empty strings",
                 ".DW07: must be a done-when id such as \"DW4\"",
                 ".other: must be a done-when id such as \"DW4\"",
+                ".DW8.extra: unknown key",
+                ".DW8.text: must be a non-empty string",
+                ".DW8.tests[1]: a test name must not carry a done-when id",
+                ".DW9.tests: missing",
+                ".DW10.tests: must be an array of non-empty strings",
             ]
         );
     }

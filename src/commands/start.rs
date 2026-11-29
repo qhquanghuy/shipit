@@ -1,25 +1,28 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
+use std::path::Path;
 
 use crate::commands::setup::load_setup_table;
-use crate::commands::status::{judge_goals, unknown_branches};
+use crate::commands::status::{judge_goals, newest_goal_items, unknown_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::records::{
     append_line, exists, load_goals, logbook_path, metrics_path, read_logbook, store_dir,
 };
-use crate::edge::slice_git::{create_branch, load_policy, origin_branch_of};
+use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
 use crate::edge::write;
 use crate::pure::branch::slice_branch;
+use crate::pure::coverage_map::{CoverageMap, MapItem, to_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, unknown_argument};
-use crate::pure::goal::GoalName;
+use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, line};
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::setup::HEAD;
 use crate::pure::state::{StartFacts, State, start_refusal};
+use crate::pure::tests_ran::map_path;
 
 // Anchored and ending in a slash: it never matches `.shipit/coverage/`.
 const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
@@ -27,7 +30,7 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch and logs it, refused at the parallel cap, which counts all goals; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it names and the worktrees of isolated agents stay out of git.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, refused at the parallel cap, which counts all goals; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it names and the worktrees of isolated agents stay out of git.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
     "refused: build plan not ready, an earlier slice not shipped, the branch exists, or the cap is reached",
@@ -50,6 +53,52 @@ fn parse_args(args: &[OsString]) -> Result<(String, Option<GoalName>), Failure> 
     match slice.as_slice() {
         [only] => Ok((only.clone(), goal)),
         _ => Err(Failure::usage(USAGE)),
+    }
+}
+
+// The first start of a goal claims its name: a remote branch or a metrics file of that name is a goal
+// already used.
+fn refuse_used_goal(git: &Git, store: &Path, goal: &GoalName) -> Result<(), Failure> {
+    let first = !read_logbook(store, goal)?
+        .iter()
+        .any(|logged| matches!(logged.entry, Entry::Started { .. }));
+    if !first {
+        return Ok(());
+    }
+    let used = match origin_branch_of(git, goal)? {
+        Some(branch) => Some(branch),
+        None if exists(&metrics_path(store, goal)) => Some(format!("metrics/{goal}.toml")),
+        None => None,
+    };
+    match used {
+        Some(used) => Err(Failure::usage(format!(
+            "goal \"{goal}\" is already used ({used}): pick another goal name; if the remote \
+             branches are new, fetch first"
+        ))),
+        None => Ok(()),
+    }
+}
+
+// One item for each id the slice meets: the goal's line when the goal has the id and the line has
+// words (a map's text is never empty), and no test yet.
+fn skeleton_of(meets: &[QualifiedDoneWhen], items: &[(DoneWhen, String)]) -> CoverageMap {
+    CoverageMap {
+        items: meets
+            .iter()
+            .map(|item| {
+                let text = items
+                    .iter()
+                    .find(|(id, line)| *id == item.id && !line.is_empty())
+                    .map(|(_, line)| line.clone());
+                (
+                    item.id,
+                    MapItem {
+                        text,
+                        tests: Vec::new(),
+                    },
+                )
+            })
+            .collect(),
     }
 }
 
@@ -77,8 +126,8 @@ pub(crate) fn run(
         ))
     };
     let slice = SliceName::parse(&typed).ok_or_else(unknown_slice)?;
-    let after = match element_named(roadmap, &slice).ok_or_else(unknown_slice)? {
-        Element::Slice(found) => &found.after,
+    let (after, meets) = match element_named(roadmap, &slice).ok_or_else(unknown_slice)? {
+        Element::Slice(found) => (&found.after, &found.meets),
         Element::Proof(_) => {
             return Err(Failure::usage(format!(
                 "\"{typed}\" is a proof step: it has no branch to start"
@@ -121,28 +170,25 @@ pub(crate) fn run(
         return Err(Failure::no(why));
     }
 
-    let first = !read_logbook(&store, &goal)?
-        .iter()
-        .any(|logged| matches!(logged.entry, Entry::Started { .. }));
-    if first {
-        let used = match origin_branch_of(&git, &goal)? {
-            Some(branch) => Some(branch),
-            None if exists(&metrics_path(&store, &goal)) => Some(format!("metrics/{goal}.toml")),
-            None => None,
-        };
-        if let Some(used) = used {
-            return Err(Failure::usage(format!(
-                "goal \"{goal}\" is already used ({used}): pick another goal name; if the remote \
-                 branches are new, fetch first"
-            )));
-        }
-    }
+    refuse_used_goal(&git, &store, &goal)?;
+
+    let items = newest_goal_items(&store, &goal)
+        .map_err(Failure::usage)?
+        .map(|(_, items)| items)
+        .unwrap_or_default();
+    let skeleton = skeleton_of(meets, &items);
 
     for folder in WORKTREES {
         write::append_line(&common.join("info").join("exclude"), folder)?;
     }
     let branch = slice_branch(&goal, &slice);
-    create_branch(&git, &branch, &base_ref)?;
+    create_branch_with_file(
+        &git,
+        &branch,
+        &base_ref,
+        (&map_path(&goal, &slice), to_toml(&skeleton).as_bytes()),
+        &format!("shipit start: done-when map skeleton of {goal}/{slice}"),
+    )?;
     let entry = Entry::Started {
         branch: branch.clone(),
     };
@@ -162,4 +208,46 @@ pub(crate) fn run(
     )
     .ok();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use crate::pure::goal::parse_done_when;
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_skeleton_item_carries_the_goal_line_when_it_has_words(
+            meets in proptest::collection::btree_set(1_u64..8, 0..5),
+            goal in proptest::collection::btree_map(1_u64..8, "( ?[a-z]{1,4}){0,3}", 0..6),
+        ) {
+            let id = |n: &u64| parse_done_when(&format!("DW{n}")).expect("an id");
+            let name = GoalName::parse("demo").expect("a goal name");
+            let meets: Vec<QualifiedDoneWhen> =
+                meets.iter().map(|n| QualifiedDoneWhen::of(&name, id(n))).collect();
+            let items: Vec<(DoneWhen, String)> =
+                goal.iter().map(|(n, line)| (id(n), line.clone())).collect();
+            let skeleton = skeleton_of(&meets, &items);
+            let wanted: BTreeMap<DoneWhen, MapItem> = meets
+                .iter()
+                .map(|item| {
+                    let text = items
+                        .iter()
+                        .find(|(known, line)| *known == item.id && !line.is_empty())
+                        .map(|(_, line)| line.clone());
+                    (item.id, MapItem { text, tests: Vec::new() })
+                })
+                .collect();
+            prop_assert_eq!(skeleton.items, wanted);
+        }
+    }
 }

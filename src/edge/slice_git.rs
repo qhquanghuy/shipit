@@ -16,6 +16,7 @@ use crate::pure::review::{ReceiptKind, check_base};
 use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{Setup, parse_setup, setup_label};
+use crate::pure::tree_listing::{kind_of, tree_oid, with_entry};
 use crate::pure::work::{UNCOMMITTED, hidden_paths, hidden_refusal};
 
 // The hash git gives the bytes of the file as they are, so a plan or a roadmap is keyed by what
@@ -173,17 +174,100 @@ pub(crate) fn slice_branches(git: &Git) -> Result<Vec<String>, Failure> {
     Ok(names)
 }
 
-// The branch starts at the base's tip with no upstream, so a push never lands on the base.
-pub(crate) fn create_branch(git: &Git, branch: &str, base: &BaseRef) -> Result<(), Failure> {
+fn written(git: &Git, args: &[&str], input: &[u8]) -> Option<Oid> {
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    let bytes = git.output_fed(&args, Some(input)).ok()?;
+    Oid::parse(String::from_utf8_lossy(&bytes).trim())
+}
+
+fn listing_of(git: &Git, tree: &str) -> Option<Vec<u8>> {
+    git.output(&[OsStr::new("ls-tree"), OsStr::new("-z"), OsStr::new(tree)])
+        .ok()
+}
+
+// The branch is one commit on the base's tip that adds one file, made with git plumbing: no
+// index, no working copy and no HEAD is touched, and no hook runs. No upstream is set, so a push
+// never lands on the base. The ref is created only if absent (the empty old value). An entry of
+// the base in the file's way (a file where a folder goes, a folder where the file goes) is
+// refused, never replaced.
+pub(crate) fn create_branch_with_file(
+    git: &Git,
+    branch: &str,
+    base: &BaseRef,
+    (path, bytes): (&str, &[u8]),
+    message: &str,
+) -> Result<(), Failure> {
+    let cannot = || Failure::usage(format!("cannot create the branch {branch} at {base}"));
+    let in_the_way = |at: &str, kind: &str| {
+        Failure::usage(format!(
+            "cannot create the branch {branch} at {base}: {at} on {base} is not a {kind}, and the \
+             map {path} needs one there; the start never replaces it"
+        ))
+    };
+    let parent = git.commit_of(OsStr::new(&base.full())).ok_or_else(cannot)?;
+    let blob = written(git, &["hash-object", "-w", "--stdin"], bytes).ok_or_else(cannot)?;
+    let parts: Vec<&str> = path.split('/').collect();
+    let mut listings = vec![listing_of(git, parent.as_str()).ok_or_else(cannot)?];
+    let mut at = String::new();
+    for (depth, name) in parts.iter().enumerate() {
+        if !at.is_empty() {
+            at.push('/');
+        }
+        at.push_str(name);
+        let (wanted, kind) = if depth + 1 < parts.len() {
+            ("tree", "folder")
+        } else {
+            ("blob", "file")
+        };
+        let listing = listings.last().ok_or_else(cannot)?;
+        if kind_of(listing, name.as_bytes()).is_some_and(|found| found != wanted) {
+            return Err(in_the_way(&at, kind));
+        }
+        if depth + 1 < parts.len() {
+            let below = tree_oid(listing, name.as_bytes());
+            listings.push(match below {
+                Some(oid) => listing_of(git, oid.as_str()).ok_or_else(cannot)?,
+                None => Vec::new(),
+            });
+        }
+    }
+    let mut tree = None;
+    for (listing, name) in listings.iter().zip(&parts).rev() {
+        let entry = match &tree {
+            Some(oid) => format!("040000 tree {oid}\t{name}"),
+            None => format!("100644 blob {blob}\t{name}"),
+        };
+        let edited = with_entry(listing, entry.as_bytes(), name.as_bytes());
+        tree = Some(written(git, &["mktree", "-z"], &edited).ok_or_else(cannot)?);
+    }
+    let root = tree.ok_or_else(cannot)?;
+    // Without an identity commit-tree is the step that fails, and it says so only on stderr.
+    let commit = git
+        .output(&[
+            OsStr::new("commit-tree"),
+            OsStr::new("-p"),
+            OsStr::new(parent.as_str()),
+            OsStr::new("-m"),
+            OsStr::new(message),
+            OsStr::new(root.as_str()),
+        ])
+        .ok()
+        .and_then(|bytes| Oid::parse(String::from_utf8_lossy(&bytes).trim()))
+        .ok_or_else(|| {
+            Failure::usage(format!(
+                "cannot create the branch {branch} at {base}: git commit-tree failed; it needs \
+                 user.name and user.email (git config user.name <name>; git config user.email \
+                 <email>)"
+            ))
+        })?;
     git.output(&[
-        OsStr::new("branch"),
-        OsStr::new("--no-track"),
-        OsStr::new("--end-of-options"),
-        OsStr::new(branch),
-        OsStr::new(&base.full()),
+        OsStr::new("update-ref"),
+        OsStr::new(&format!("refs/heads/{branch}")),
+        OsStr::new(commit.as_str()),
+        OsStr::new(""),
     ])
     .map(|_bytes| ())
-    .map_err(|_why| Failure::usage(format!("cannot create the branch {branch} at {base}")))
+    .map_err(|_why| cannot())
 }
 
 // A remote-tracking branch of the goal (no network: the last fetch decides), if there is one.

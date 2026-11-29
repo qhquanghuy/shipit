@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::edge::files::read_text;
 use crate::pure::block::toml_block;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch, slice_branch};
-use crate::pure::coverage_map::parse_map;
+use crate::pure::coverage_map::{parse_map, parse_map_file};
 use crate::pure::failure::Failure;
 use crate::pure::finding::{Finding, Outcome, ResultKind, outcome_problems, parse_finding};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, goal_items};
@@ -157,12 +157,13 @@ fn map_command(args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
     let is_markdown = Path::new(file)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
-    let table = if is_markdown {
-        block_table(&label, &text, COVERAGE)?
+    // A plan block always names its tests; a committed map file may be the start's skeleton.
+    let map = if is_markdown {
+        parse_map(&block_table(&label, &text, COVERAGE)?)
     } else {
-        file_table(&label, &text)?
-    };
-    let map = parse_map(&table).map_err(|problems| Failure::usage(invalid(&label, &problems)))?;
+        parse_map_file(&file_table(&label, &text)?)
+    }
+    .map_err(|problems| Failure::usage(invalid(&label, &problems)))?;
     print(out, &map)
 }
 

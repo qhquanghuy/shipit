@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::pure::finding::Class;
@@ -76,6 +77,7 @@ pub(crate) struct SummaryInput {
     pub(crate) state: String,
     pub(crate) map_path: String,
     pub(crate) done_when: Vec<(QualifiedDoneWhen, Confirmation)>,
+    pub(crate) item_texts: BTreeMap<QualifiedDoneWhen, String>,
     pub(crate) check: Option<CheckRow>,
     pub(crate) rows: Vec<Row>,
     pub(crate) open: Counts,
@@ -181,17 +183,19 @@ fn review_paragraph(review: Option<&Risk>) -> String {
 
 pub(crate) fn summary_md(input: &SummaryInput) -> String {
     let mut out = format!("### ShipIt: {} is {}\n\n", input.name, plain(&input.state));
-    let items = if input.done_when.is_empty() {
-        "no done-when item".to_owned()
+    if input.done_when.is_empty() {
+        writeln!(out, "Done-when ({}): no done-when item", input.map_path).ok();
     } else {
-        input
-            .done_when
-            .iter()
-            .map(|(id, confirmation)| tick_text(id, *confirmation))
-            .collect::<Vec<_>>()
-            .join(" · ")
-    };
-    writeln!(out, "Done-when ({}): {items}", input.map_path).ok();
+        writeln!(out, "Done-when ({}):", input.map_path).ok();
+        for (id, confirmation) in &input.done_when {
+            let line = match input.item_texts.get(id) {
+                Some(text) => format!("{} — {text}", tick_text(id, *confirmation)),
+                None => tick_text(id, *confirmation),
+            };
+            writeln!(out, "- {}", plain(&line)).ok();
+        }
+        out.push('\n');
+    }
     out.push_str(
         "(✓ local: this machine's run; CI's recheck prints the same coverage line on the pull request.)\n\n",
     );
@@ -350,6 +354,13 @@ mod tests {
                 (id("v1:DW5"), Confirmation::RecordNotCounted),
                 (id("v1:DW6"), Confirmation::Missing),
             ],
+            item_texts: [
+                (id("v1:DW1"), "The first item."),
+                (id("v1:DW6"), "The sixth item."),
+            ]
+            .into_iter()
+            .map(|(id, text)| (id, text.to_owned()))
+            .collect(),
             check: Some(CheckRow {
                 tree: "0123456789ab".to_owned(),
                 files: 24,
@@ -429,6 +440,9 @@ mod tests {
         if let Some(row) = shown.rows.first_mut() {
             row.result = "ok\n| fake |".to_owned();
         }
+        shown
+            .item_texts
+            .insert(id("v1:DW1"), "a line\u{1b}[31m".to_owned());
         let text = summary_md(&shown);
         assert!(!text.contains('\u{1b}'));
         assert_eq!(
@@ -441,6 +455,7 @@ mod tests {
         assert_eq!(check_rows.count(), 1);
         assert_eq!(text.matches("| fake |").count(), 1);
         assert!(text.contains("\\u{1b}[31m"));
+        assert!(text.contains("a line\\u{1b}[31m"));
     }
 
     #[test]
@@ -469,7 +484,14 @@ mod tests {
         let expected = "\
 ### ShipIt: beta is ready to ship
 
-Done-when (.shipit/coverage/v1/beta.toml): v1:DW1 ✓ local (3 tests) · v1:DW2 ✓ proof step shipped · v1:DW3 ✓ test drive passed · v1:DW4 known issue, not proven · v1:DW5 ✗ (record not from a shipit coverage line of the setup) · v1:DW6 ✗ not confirmed for this version
+Done-when (.shipit/coverage/v1/beta.toml):
+- v1:DW1 ✓ local (3 tests) — The first item.
+- v1:DW2 ✓ proof step shipped
+- v1:DW3 ✓ test drive passed
+- v1:DW4 known issue, not proven
+- v1:DW5 ✗ (record not from a shipit coverage line of the setup)
+- v1:DW6 ✗ not confirmed for this version — The sixth item.
+
 (✓ local: this machine's run; CI's recheck prints the same coverage line on the pull request.)
 
 Review level: full: the informed review and a blind second opinion, because risky path src/a.rs; 14 files, light allows 10.

@@ -24,12 +24,37 @@ sh_start() {
   sh_start alpha
   [ "$status" -eq 0 ]
   [ "$output" = "started alpha on slice/demo/alpha; for one session per slice make its working copy: git worktree add $(git rev-parse --show-toplevel)/.shipit/wt/alpha slice/demo/alpha; an isolated maker needs none (it switches to slice/demo/alpha)" ]
-  [ "$(git rev-parse slice/demo/alpha)" = "$(git rev-parse main)" ]
+  [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
+  [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntests = []' ]
   [ -z "$(git config --get branch.slice/demo/alpha.remote || true)" ]
   [ "$(jq -r 'select(.event == "started") | [.slice, .branch] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "alpha slice/demo/alpha" ]
   st
   [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha" ]]
   [[ $output == *"started: 1 of 3"* ]]
+}
+
+@test "start: the map skeleton carries each item's line from the newest goal, committed without a checkout" {
+  make_slice_repo
+  an_open_gamma
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  plan_ready alpha
+  plan_ready gamma
+  head=$(git rev-parse HEAD)
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ "$(git rev-parse HEAD)" = "$head" ]
+  [ "$(git symbolic-ref --short HEAD)" = main ]
+  [ -z "$(git status --porcelain --ignore-submodules=none)" ]
+  [ ! -e .shipit/coverage ]
+  [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
+  [ "$(git diff --name-status main slice/demo/alpha)" = $'A\t.shipit/coverage/demo/alpha.toml' ]
+  [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntext = "The first item."\ntests = []' ]
+  printf '## Done-when\n\n1. a\n1. b\n' >"$(store)/goals/demo/goal.v2.md"
+  sh_start gamma
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal v2 cannot be read: goal: DW1 is numbered twice" ]
+  [ -z "$(git branch --list slice/demo/gamma)" ]
+  [ "$(jq -c 'select(.event == "started") | .slice' "$(store)/goals/demo/logbook.jsonl")" = '"alpha"' ]
 }
 
 @test "start: refused at the parallel cap" {
@@ -182,4 +207,93 @@ sh_start() {
   run --separate-stderr bash -c 'cd .shipit/wt/alpha && "$SHIPIT_BIN" start gamma'
   [ "$status" -eq 0 ]
   [ "$output" = "started gamma on slice/demo/gamma; for one session per slice make its working copy: git worktree add $top/.shipit/wt/gamma slice/demo/gamma; an isolated maker needs none (it switches to slice/demo/gamma)" ]
+}
+
+@test "start: the skeleton commit keeps every file already under .shipit" {
+  make_slice_repo
+  mkdir -p .shipit/coverage/v1 .shipit/coverage/demo .shipit/other
+  printf 'DW1 = ["x"]\n' >.shipit/coverage/v1/x.toml
+  printf 'DW3 = ["y"]\n' >.shipit/coverage/demo/gamma.toml
+  printf 'y\n' >.shipit/other/y
+  git add .shipit
+  git commit -q -m "files under .shipit"
+  plan_ready alpha
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ "$(git diff --name-status main slice/demo/alpha)" = $'A\t.shipit/coverage/demo/alpha.toml' ]
+}
+
+@test "start: a branch made by someone else just before the commit is never moved" {
+  make_slice_repo
+  plan_ready alpha
+  local other real bin
+  other=$(git rev-parse HEAD)
+  git commit -q --allow-empty -m "the base moves on"
+  real=$(command -v git)
+  bin="$BATS_TEST_TMPDIR/gitbin"
+  mkdir -p "$bin"
+  printf '#!%s\n' "$BASH" >"$bin/git"
+  cat >>"$bin/git" <<WRAP
+if [ "\$1" = update-ref ]; then
+  "$real" branch slice/demo/alpha "$other"
+fi
+exec "$real" "\$@"
+WRAP
+  chmod +x "$bin/git"
+  PATH="$bin:$PATH" sh_start alpha
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot create the branch slice/demo/alpha at main" ]
+  [ "$(git rev-parse slice/demo/alpha)" = "$other" ]
+  [ -z "$(jq -c 'select(.event == "started")' "$(store)/goals/demo/logbook.jsonl" 2>/dev/null)" ]
+}
+
+@test "start: with no git identity the refusal names user.name and user.email" {
+  make_slice_repo
+  plan_ready alpha
+  git config --unset user.name
+  git config --unset user.email
+  git config user.useConfigOnly true
+  GIT_AUTHOR_NAME='' GIT_COMMITTER_NAME='' GIT_AUTHOR_EMAIL='' GIT_COMMITTER_EMAIL='' sh_start alpha
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot create the branch slice/demo/alpha at main: git commit-tree failed; it needs user.name and user.email (git config user.name <name>; git config user.email <email>)" ]
+  [ -z "$(git branch --list slice/demo/alpha)" ]
+}
+
+@test "start: a base where .shipit is a file is refused, and the file is kept" {
+  make_slice_repo
+  printf 'keep me\n' >.shipit
+  git add .shipit
+  git commit -q -m "a file named .shipit"
+  plan_ready alpha
+  sh_start alpha
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot create the branch slice/demo/alpha at main: .shipit on main is not a folder, and the map .shipit/coverage/demo/alpha.toml needs one there; the start never replaces it" ]
+  [ -z "$(git branch --list slice/demo/alpha)" ]
+  [ "$(git show main:.shipit)" = "keep me" ]
+}
+
+@test "start: a base that already has the same map still reads build plan ready" {
+  make_slice_repo
+  mkdir -p .shipit/coverage/demo
+  printf '[DW1]\ntests = []\n' >.shipit/coverage/demo/alpha.toml
+  git add .shipit
+  git commit -q -m "the skeleton is already on the base"
+  plan_ready alpha
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ -z "$(git diff --name-status main slice/demo/alpha)" ]
+  st
+  [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha" ]]
+}
+
+@test "start: a setup-only slice still passes shipit check" {
+  make_slice_repo
+  plan_ready alpha
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  git checkout -q slice/demo/alpha
+  write_setup "$(fixture_with 'gate.check=[]' 'gate.max_files=61')"
+  run --separate-stderr "$SHIPIT_BIN" check
+  [ "$status" -eq 0 ]
+  [[ $stderr == *"this slice changes the checks (gate.max_files); setup change: the owner approves it by merging"* ]]
 }

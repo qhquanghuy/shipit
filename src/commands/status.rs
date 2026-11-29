@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
@@ -14,16 +14,16 @@ use crate::edge::records::{
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
-    map_paths_at, slice_branches, tip_of,
+    map_paths_at, merge_base, slice_branches, tip_of,
 };
 use crate::edge::store::{check_receipt_path, read_history, read_json, versions};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::{parse_slice_branch, slice_branch};
-use crate::pure::coverage_map::parse_map;
+use crate::pure::coverage_map::parse_map_file;
 use crate::pure::failure::Failure;
 use crate::pure::finding::{Class, Outcome};
 use crate::pure::flags::{goal_flag, once, unknown_argument};
-use crate::pure::goal::GoalName;
+use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, goal_item_texts};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Event, Logged, closed};
 use crate::pure::metric::{history, outlier, read_record};
@@ -44,7 +44,7 @@ use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
     Answered, CheckRow, Disputed, Known, MetricLine, Row, SummaryInput, Unfixed, summary_md,
 };
-use crate::pure::tests_ran::{map_path, recorded};
+use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
@@ -132,9 +132,9 @@ fn read_maps(
                 let map = git
                     .show_file(rev, &path)
                     .and_then(|bytes| toml_table(&bytes).ok())
-                    .and_then(|table| parse_map(&table).ok());
+                    .and_then(|table| parse_map_file(&table).ok());
                 match map {
-                    Some(map) => mapped.extend(map.items.into_values().flatten()),
+                    Some(map) => mapped.extend(map.items.into_values().flat_map(|item| item.tests)),
                     None => {
                         unreadable.insert(path);
                     }
@@ -240,6 +240,31 @@ fn diff_facts(
     })
 }
 
+// The start's skeleton is the branch's one commit, and it changes at most the slice's own map, with no
+// test named: that is not work yet. A read that fails counts as work.
+fn only_the_skeleton(
+    git: &Git,
+    base_ref: &BaseRef,
+    tip: &Oid,
+    (goal, slice): (&GoalName, &SliceName),
+) -> bool {
+    let own = map_path(goal, slice);
+    let Some(base) = git.commit_of(OsStr::new(&base_ref.full())) else {
+        return false;
+    };
+    let Some(fork) = merge_base(git, &base, tip) else {
+        return false;
+    };
+    let Ok(changes) = changed_with_status(git, &fork, OsStr::new(tip.as_str())) else {
+        return false;
+    };
+    let map = git
+        .show_file(OsStr::new(tip.as_str()), &own)
+        .and_then(|bytes| toml_table(&bytes).ok())
+        .and_then(|table| parse_map_file(&table).ok());
+    is_start_skeleton(&changes, &own, map.as_ref())
+}
+
 // A shipped slice keeps its work, but its diff is never judged: status reads no diff for it.
 fn work_of(
     git: &Git,
@@ -252,7 +277,12 @@ fn work_of(
     let Some(commit) = branch_tip(git, branch) else {
         return Ok(None);
     };
-    let commits = commits_beyond(git, &commit, base_ref)?;
+    let beyond = commits_beyond(git, &commit, base_ref)?;
+    let commits = if beyond == 1 && only_the_skeleton(git, base_ref, &commit, (goal, slice)) {
+        0
+    } else {
+        beyond
+    };
     let tip = tip_of(git, common, commit)?;
     let patch = tip
         .checked
@@ -296,6 +326,23 @@ fn goal_text_of(store: &Path, goal: &GoalName, version: u64) -> Result<String, S
         OwnerFile::Goal.name(version),
     ];
     read_store_text(store, &parts).map_err(|_why| format!("goal v{version} cannot be read"))
+}
+
+pub(crate) type GoalItems = (u64, Vec<(DoneWhen, String)>);
+
+// The newest goal version of the store and the line of each of its done-when items; none when the
+// store holds no goal version. A version that cannot be read is an error, never a skipped item.
+pub(crate) fn newest_goal_items(
+    store: &Path,
+    goal: &GoalName,
+) -> Result<Option<GoalItems>, String> {
+    let Some(version) = versions(store, goal, OwnerFile::Goal).last().copied() else {
+        return Ok(None);
+    };
+    let text = goal_text_of(store, goal, version)?;
+    let items =
+        goal_item_texts(&text).map_err(|why| format!("goal v{version} cannot be read: {why}"))?;
+    Ok(Some((version, items)))
 }
 
 // What the goal's and roadmap's versions in the store say against the logbook: the lines of
@@ -776,6 +823,13 @@ fn summary_for(
 ) -> String {
     let reading = Reading { common, fact };
     let (known, answers) = known_issues(&reading);
+    let item_texts = match newest_goal_items(&store_dir(common), goal) {
+        Ok(Some((_, items))) => items
+            .into_iter()
+            .map(|(id, text)| (QualifiedDoneWhen::of(goal, id), text))
+            .collect(),
+        Ok(None) | Err(_) => BTreeMap::new(),
+    };
     let state = match &judged.merge_note {
         Some(note) => format!("{} (merge not matched: {note})", judged.state),
         None => judged.state.to_string(),
@@ -785,6 +839,7 @@ fn summary_for(
         state,
         map_path: map_path(goal, &fact.name),
         done_when: judged.items.clone(),
+        item_texts,
         check: check_row(&reading),
         rows: rows_of(&reading),
         open: judged.open,
