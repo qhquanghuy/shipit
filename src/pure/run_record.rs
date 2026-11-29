@@ -1263,7 +1263,7 @@ mod tests {
         cache_rest: u32,
         read: u32,
         searches: u32,
-        off: Option<(&'static str, &'static str)>,
+        off: Option<(&'static str, String)>,
         time: i64,
         marked: bool,
         session: Option<&'static str>,
@@ -1301,8 +1301,8 @@ mod tests {
             },
             "server_tool_use": {"web_search_requests": message.searches},
         });
-        if let Some((key, value)) = message.off {
-            usage[key] = json!(value);
+        if let Some((key, value)) = &message.off {
+            usage[*key] = json!(value);
         }
         let mut line = json!({
             "type": "assistant",
@@ -1478,15 +1478,15 @@ mod tests {
                 (next, Some("claude-zz-9".to_owned()))
             }
             2 => {
-                next.off = Some(("speed", "fast"));
+                next.off = Some(("speed", "fast".to_owned()));
                 (next, Some("claude-a (fast)".to_owned()))
             }
             3 => {
-                next.off = Some(("service_tier", "priority"));
+                next.off = Some(("service_tier", "priority".to_owned()));
                 (next, Some("claude-a (priority)".to_owned()))
             }
             _ => {
-                next.off = Some(("inference_geo", "us"));
+                next.off = Some(("inference_geo", "us".to_owned()));
                 (next, Some("claude-a (us)".to_owned()))
             }
         }
@@ -1569,6 +1569,34 @@ mod tests {
                 .map(|(kinds, _searches, _kind)| kinds.iter().map(|n| u64::from(*n)).sum::<u64>())
                 .sum();
             prop_assert_eq!(counted, sent_total);
+        }
+
+        #[test]
+        fn a_speed_tier_or_region_is_a_short_word_or_the_line_is_not_read(
+            field in 0_usize..3,
+            text in prop_oneof![
+                "[A-Za-z0-9._-]{1,64}",
+                "[a-z \n\u{1b}\\[;(),:]{0,70}",
+                any::<String>(),
+            ],
+        ) {
+            let key = ["speed", "service_tier", "inference_geo"][field];
+            let mut next = message("m1", "claude-sonnet-5-5", 1, 1);
+            next.off = Some((key, text.clone()));
+            let got = fold(&[line_of(&next)]);
+            let word = |found: &str| {
+                (1..=64).contains(&found.len())
+                    && found.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            };
+            prop_assert_eq!(got.unread == 1, !word(&text));
+            prop_assert_eq!(got.turns.is_empty(), !word(&text));
+            // An entry is a model id, then the words that are not standard in one pair of brackets.
+            for entry in got.unpriced() {
+                let (id, rest) = entry.split_once(" (").unwrap_or((&entry, ""));
+                prop_assert!(ModelId::parse(id).is_some(), "{entry:?}");
+                let words = rest.strip_suffix(')').unwrap_or(rest);
+                prop_assert!(words.split(", ").all(word), "{entry:?}");
+            }
         }
     }
 
