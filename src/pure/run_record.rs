@@ -1264,6 +1264,8 @@ mod tests {
         output: u32,
         cache_5m: u32,
         cache_1h: u32,
+        // Cache writes in the total and in neither part, as some real lines have.
+        cache_rest: u32,
         read: u32,
         searches: u32,
         off: Option<(&'static str, &'static str)>,
@@ -1280,6 +1282,7 @@ mod tests {
             output,
             cache_5m: 0,
             cache_1h: 0,
+            cache_rest: 0,
             read: 0,
             searches: 0,
             off: None,
@@ -1293,7 +1296,9 @@ mod tests {
         let mut usage = json!({
             "input_tokens": message.input,
             "output_tokens": message.output,
-            "cache_creation_input_tokens": u64::from(message.cache_5m) + u64::from(message.cache_1h),
+            "cache_creation_input_tokens": u64::from(message.cache_5m)
+                + u64::from(message.cache_1h)
+                + u64::from(message.cache_rest),
             "cache_read_input_tokens": message.read,
             "cache_creation": {
                 "ephemeral_5m_input_tokens": message.cache_5m,
@@ -1336,7 +1341,7 @@ mod tests {
             .turns
             .iter()
             .filter(|turn| turn.model.to_string() == model)
-            .map(|turn| turn.tokens.input + turn.tokens.output)
+            .map(|turn| turn.tokens.total())
             .sum()
     }
 
@@ -1380,12 +1385,15 @@ mod tests {
         assert!(negative.is_err());
     }
 
-    fn copy() -> impl Strategy<Value = (u8, bool, u32, u32, bool)> {
+    fn copy() -> impl Strategy<Value = (u8, bool, (u32, u32, u32), bool)> {
         (
             0_u8..6,
             any::<bool>(),
-            0_u32..1_000_000,
-            0_u32..1_000_000,
+            (
+                0_u32..1_000_000,
+                0_u32..1_000_000,
+                prop_oneof![Just(0_u32), 0_u32..1_000_000],
+            ),
             any::<bool>(),
         )
     }
@@ -1402,15 +1410,19 @@ mod tests {
         ) {
             let models = ["claude-sonnet-5-5", "claude-opus-5-5"];
             let mut lines = Vec::new();
-            let mut wanted: BTreeMap<u8, (&str, u32, u32)> = BTreeMap::new();
-            for (id, other_model, input, output, marked) in &copies {
+            // A turn's tokens: input, output and the cache-write total, which can be larger than
+            // its two parts.
+            let mut wanted: BTreeMap<u8, (&str, u64)> = BTreeMap::new();
+            for (id, other_model, (input, output, rest), marked) in &copies {
                 let model = models[usize::from(*other_model)];
                 let mut next = message(&format!("m{id}"), model, *input, *output);
+                next.cache_rest = *rest;
                 next.marked = *marked;
                 lines.push(line_of(&next));
                 lines.push(user_line(next.time));
                 if !*marked {
-                    wanted.insert(*id, (model, *input, *output));
+                    let total = u64::from(*input) + u64::from(*output) + u64::from(*rest);
+                    wanted.insert(*id, (model, total));
                 }
             }
             let got = fold(&lines);
@@ -1419,8 +1431,8 @@ mod tests {
             for model in models {
                 let sum: u64 = wanted
                     .values()
-                    .filter(|(found, _input, _output)| *found == model)
-                    .map(|(_found, input, output)| u64::from(*input) + u64::from(*output))
+                    .filter(|(found, _total)| *found == model)
+                    .map(|(_found, total)| total)
                     .sum();
                 prop_assert_eq!(tokens_of(&got, model), sum);
             }
@@ -1497,7 +1509,7 @@ mod tests {
             above in proptest::option::of((0_u64..2_000_000, rates())),
             search in 0_u32..5_000,
             sent in proptest::collection::vec(
-                (proptest::array::uniform5(0_u32..1_000_000), 0_u32..5, 0_u8..5),
+                (proptest::array::uniform6(0_u32..1_000_000), 0_u32..5, 0_u8..5),
                 1..8,
             ),
         ) {
@@ -1517,10 +1529,13 @@ mod tests {
                 let mut next = message(&format!("m{at}"), "claude-a", kinds[0], kinds[1]);
                 (next.cache_5m, next.cache_1h, next.read, next.searches) =
                     (kinds[2], kinds[3], kinds[4], *searches);
+                // Cache writes in the total and in neither part take the 5-minute price.
+                next.cache_rest = kinds[5];
                 let (next, entry) = kind_of(*kind, next);
                 let prompt = u64::from(next.input)
                     + u64::from(next.cache_5m)
                     + u64::from(next.cache_1h)
+                    + u64::from(next.cache_rest)
                     + u64::from(next.read);
                 let used = match above {
                     Some((limit, higher)) if prompt > limit => higher,
@@ -1528,7 +1543,7 @@ mod tests {
                 };
                 let tokens = f64::from(next.input) * used.input
                     + f64::from(next.output) * used.output
-                    + f64::from(next.cache_5m) * used.cache_write_5m
+                    + (f64::from(next.cache_5m) + f64::from(next.cache_rest)) * used.cache_write_5m
                     + f64::from(next.cache_1h) * used.cache_write_1h
                     + f64::from(next.read) * used.cache_read;
                 wanted_dollars.push(match &entry {
