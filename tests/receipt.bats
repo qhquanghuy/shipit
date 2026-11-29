@@ -376,6 +376,14 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ "$status" -eq 0 ]
   [ "$stderr" = "shipit: F3 names no proof level: a blocking finding is shown or traced" ]
   [ "$(jq -c '[.findings[] | [.id, .class, .proof]]' "$(store)/receipts/review/$pid/second-opinion.json")" = '[["F1","must fix","shown"],["F2","must fix","traced"],["F3","must fix",null],["F4","must answer","opinion"],["F5","nice to fix",null]]' ]
+  rec informed-review beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking): no level"
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: F1 names no proof level: a blocking finding is shown or traced" ]
+  rec test-drive beta --author sonnet:high --by opus:medium --result findings \
+    --finding "issue (blocking): no level"
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
   write_build_plan beta "the plan"
   rec plan-review beta --author opus:high --by fable:high --result approve-after-fixes \
     --finding "issue (blocking): no level"

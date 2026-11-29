@@ -246,9 +246,9 @@ proof level (`shown`, `traced` or `opinion`), or a perspective (any other word o
 |---|---|---|
 | `shown` | a command that fails today (a test, then a small script, then a search or lint output), what it printed and what was expected | blocks as a must fix; the maker commits the failing test first, then the fix |
 | `traced` | the steps from an input to the wrong result, each with its file and line, and why no test can show it | blocks; status asks the maker to agree or dispute it |
-| `opinion` | no steps | a question or nice to fix; never blocking, so never a fix round on its own |
+| `opinion` | no steps | a question or nice to fix; never blocking, so never a fix round on its own: status asks the owner (`owner: answer <kind> <Fn>`) |
 
-A finding names at most one level. A finding with no level is kept without one and counts by its class, as before proof levels; `shipit receipt` names each blocking one of an informed review or a second opinion on stderr. A receipt written before proof levels reads the same way. The receipt keeps the level as `"proof"`, and `shipit format findings` prints it when the finding names one.
+A finding names at most one level. A finding with no level is kept without one and counts by its class, as before proof levels; `shipit receipt` names each blocking one of an informed review or a second opinion on stderr, as `shipit: <Fn> names no proof level: a blocking finding is shown or traced`, and still writes the receipt. A receipt written before proof levels reads the same way. The receipt keeps the level as `"proof"`, and `shipit format findings` prints it when the finding names one.
 
 **Verdicts.** The maker answers a traced finding with `shipit log <slice> agree --kind <kind> --finding <Fn> --by <w>` or
 `shipit log <slice> dispute --kind <kind> --finding <Fn> --by <w> --reason <why>`. Each appends a `note` to the logbook
@@ -264,6 +264,7 @@ Each is a plain `note` in the logbook, so a tool built before proof levels reads
 | Refusal | When |
 |---|---|
 | `<kind> <Fn> is not traced: only a traced must-fix finding is agreed or disputed` | the finding is not a must fix, or names no `traced` level |
+| `a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue` | `--kind plan-review`: status never asks for a verdict on the plan |
 | `<kind> <Fn> is already agreed` | the newest verdict is `agree` |
 | `<kind> <Fn> is already disputed` | the newest verdict is `dispute` |
 | `<kind> <Fn> is already closed` | a known issue or an answer closed it |

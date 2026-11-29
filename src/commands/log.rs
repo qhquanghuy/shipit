@@ -31,7 +31,7 @@ pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answ
 pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
-    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, the same verdict again, a shipped entry that does not match the merge, or a proof step whose slices have not all shipped",
+    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, a shipped entry that does not match the merge, or a proof step whose slices have not all shipped",
     "usage, setup, goal or logbook error",
     "",
 ];
@@ -469,6 +469,15 @@ fn verdict_checks(
     (goal, slice, entries): (&GoalName, &SliceName, &[Logged]),
     (kind, finding, by, verdict): (ReceiptKind, String, String, Verdict),
 ) -> Result<Entry, Failure> {
+    // Status never asks for a verdict on the plan: its findings are fixed in the plan.
+    match kind {
+        ReceiptKind::PlanReview => {
+            return Err(Failure::no(
+                "a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue",
+            ));
+        }
+        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {}
+    }
     let (key, found) = open_finding(git, common, (goal, slice, entries), kind, &finding)?;
     if found.class != Class::MustFix || found.proof != Some(Proof::Traced) {
         return Err(Failure::no(format!(

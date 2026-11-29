@@ -362,6 +362,7 @@ mod tests {
             "agree: informed-review F0 at k by w",
             "agree: nonsense F1 at k by w",
             "agree: informed-review F1 at k by w: extra",
+            "agree: informed-review F1 at a key by w",
             "dispute: informed-review F1 at k by w",
         ] {
             assert_eq!(TraceVerdict::parse(text), None, "{text}");

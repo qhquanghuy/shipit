@@ -388,3 +388,35 @@ a_review() {
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: second-opinion F1 is already closed" ]
 }
+
+@test "log: a hand-typed dispute note opens no answer for a shown or a no-level must fix" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  local pid f
+  pid=$(patch_id_of slice/demo/beta)
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking, shown): F1 text" --finding "issue (blocking): F2 text"
+  [ "$status" -eq 0 ]
+  for f in F1 F2; do
+    lg beta note --text "dispute: second-opinion $f at $pid by sonnet:high: not a bug"
+    [ "$status" -eq 0 ]
+    lg beta answer --kind second-opinion --finding "$f" --text "owner: not a bug" --by opus:high
+    [ "$status" -eq 1 ]
+    [ "$stderr" = "shipit: $f is not a question: fix it, or log it as a known issue" ]
+  done
+}
+
+@test "log: a plan-review finding takes no agree or dispute" {
+  make_slice_repo
+  write_build_plan beta "the plan"
+  rec plan-review beta --author opus:high --by fable:high --result approve-after-fixes \
+    --finding "issue (blocking, traced): F1 text"
+  [ "$status" -eq 0 ]
+  lg beta agree --kind plan-review --finding F1 --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue" ]
+  lg beta dispute --kind plan-review --finding F1 --reason "no" --by sonnet:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue" ]
+}
