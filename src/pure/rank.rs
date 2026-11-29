@@ -296,7 +296,7 @@ mod tests {
         }
 
         #[test]
-        fn a_plan_reviewer_at_or_below_the_planners_rank_is_refused(
+        fn a_build_plan_reviewer_at_or_below_the_planners_rank_is_refused(
             by in some_worker(),
             planner_model in 0..MODELS.len(),
             author in some_worker(),

@@ -399,11 +399,11 @@ mod tests {
         );
         // An opus plan review of the opus planner is always refused, so the list has no opus.
         assert_eq!(
-            setup.pointer("/agents/roles/plan_reviewer/models"),
+            setup.pointer("/agents/roles/build_plan_reviewer/models"),
             Some(&json!(["fable"]))
         );
         assert_eq!(
-            setup.pointer("/agents/roles/plan_reviewer/risky"),
+            setup.pointer("/agents/roles/build_plan_reviewer/risky"),
             Some(&json!("fable:high"))
         );
         assert_eq!(setup.pointer("/agents/other_vendors"), Some(&json!([])));

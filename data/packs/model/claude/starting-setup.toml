@@ -24,7 +24,7 @@ default = "opus:high"
 
 # A review of a build plan must outrank opus, the planner's highest model, so its reviewer is
 # fable only.
-[agents.roles.plan_reviewer]
+[agents.roles.build_plan_reviewer]
 models = ["fable"]
 default = "fable:medium"
 risky = "fable:high"

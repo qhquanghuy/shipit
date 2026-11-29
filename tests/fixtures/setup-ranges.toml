@@ -25,7 +25,7 @@ default = "sonnet:medium"
 models = ["opus"]
 default = "opus:high"
 
-[agents.roles.plan_reviewer]
+[agents.roles.build_plan_reviewer]
 models = ["fable", "opus"]
 default = "fable:medium"
 risky = "fable:high"

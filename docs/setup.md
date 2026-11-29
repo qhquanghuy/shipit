@@ -36,7 +36,7 @@ default = "sonnet:medium"
 models = ["opus"]
 default = "opus:high"
 
-[agents.roles.plan_reviewer]
+[agents.roles.build_plan_reviewer]
 models = ["fable"]
 default = "fable:medium"
 risky = "fable:high"
@@ -121,10 +121,10 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 | `agents.max_fix_rounds` | An integer, 0 or more. |
 | `agents.order` | A non-empty array of model names, lowest first, none twice. A model name is a non-empty string with no space, no control character, no `:` and no `@`. Messages: `.agents.order: must be a non-empty array of model names`, `.agents.order[<i>]: must be a model name, written like sonnet`, `.agents.order[<i>]: must not repeat an earlier model`. |
 | `agents.other_vendors` | Optional; default an empty array. The models of other vendors: an array of model names, none twice, none also in `agents.order` (a name in both lists is refused). A review by one of them counts as independent once receipts record it. Messages: `.agents.other_vendors: must be an array of model names`, `.agents.other_vendors[<i>]: must be a model name, written like sonnet`, `.agents.other_vendors[<i>]: must not repeat an earlier model`, `.agents.other_vendors[<i>]: must not also be in agents.order`. |
-| `agents.roles` | Exactly these eleven roles: `lead`, `slice_lead`, `planner`, `plan_reviewer`, `maker`, `informed_review`, `second_opinion`, `reader`, `tester`, `scout`, `model_scout`. Sessions that ShipIt drives take the default of the role they play, so they have no table. Each role is a table with exactly the keys below. |
+| `agents.roles` | Exactly these eleven roles: `lead`, `slice_lead`, `planner`, `build_plan_reviewer`, `maker`, `informed_review`, `second_opinion`, `reader`, `tester`, `scout`, `model_scout`. Sessions that ShipIt drives take the default of the role they play, so they have no table. Each role is a table with exactly the keys below. |
 | `agents.roles.<role>.models` | A non-empty array of models of `agents.order`, in order of preference, none twice. Messages: `.agents.roles.<role>.models: must be a non-empty array of model names`, `.agents.roles.<role>.models[<i>]: must be a model in agents.order`, `.agents.roles.<role>.models[<i>]: must not repeat an earlier model`. |
 | `agents.roles.<role>.default` | A choice, written `model:effort` with the effort on the scale `low`, `medium`, `high`, `xhigh`, `max`; its model is one of the role's `models`. There is no cap on effort. Messages: `.agents.roles.<role>.default: must be written model:effort, like sonnet:medium`, `.agents.roles.<role>.default: must name a model in agents.roles.<role>.models`. |
-| `[agents.roles.<role>]` `risky` | Optional, and only for `plan_reviewer`, `informed_review`, `second_opinion` and `reader`: the choice for a change that needs more than the default. Its model is in `agents.order`, and need not be one of the role's `models`. Messages: `.agents.roles.<role>.risky: must be written model:effort, like fable:high`, `.agents.roles.<role>.risky: must name a model in agents.order`; on any other role it is an `unknown key`. |
+| `[agents.roles.<role>]` `risky` | Optional, and only for `build_plan_reviewer`, `informed_review`, `second_opinion` and `reader`: the choice for a change that needs more than the default. Its model is in `agents.order`, and need not be one of the role's `models`. Messages: `.agents.roles.<role>.risky: must be written model:effort, like fable:high`, `.agents.roles.<role>.risky: must name a model in agents.order`; on any other role it is an `unknown key`. |
 | `agents.roles.scout.retries` | An integer, 0 or more: `.agents.roles.scout.retries: must be an integer of at least 0`. The scout also requires `escalate_to`. |
 | `agents.roles.scout.escalate_to` | A choice: its model is one of the scout's `models` and comes later in `agents.order` than the model of its default. Messages: `.agents.roles.scout.escalate_to: must be written model:effort, like sonnet:medium`, `.agents.roles.scout.escalate_to: must name a model in agents.roles.scout.models`, `.agents.roles.scout.escalate_to: must name a model above the default's in agents.order`. |
 | `agents.parallel` | Optional; when it is missing the defaults below hold. A table with only `slices` and `agents`, both optional. An empty `[agents.parallel]` and a missing one mean the same caps, but `check` counts adding or removing the table as a change of `agents.parallel`. |
@@ -163,7 +163,7 @@ The file is turned into the new shape in memory, and nothing of the 0.1.0 tables
 | `scout` | models `m(t)` and the model of its `escalate_to` tier; default `m(t)` with its effort; `retries` as written; `escalate_to` the escalate tier's model with the scout's effort |
 | `lead`, `model_scout` | as `planner` |
 | `slice_lead` | as `maker` |
-| `plan_reviewer` | `m(min(planner tier + 1, n))` with the planner's effort |
+| `build_plan_reviewer` | `m(min(planner tier + 1, n))` with the planner's effort |
 | `informed_review`, `second_opinion` | `m(min(maker tier + 1, n))` with the maker's effort |
 | `risky` | none |
 

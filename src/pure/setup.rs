@@ -45,7 +45,7 @@ const ROLE_NAMES: [&str; 11] = [
     "lead",
     "slice_lead",
     "planner",
-    "plan_reviewer",
+    "build_plan_reviewer",
     "maker",
     "informed_review",
     "second_opinion",
@@ -55,7 +55,7 @@ const ROLE_NAMES: [&str; 11] = [
     "model_scout",
 ];
 const RISKY_ROLES: [&str; 4] = [
-    "plan_reviewer",
+    "build_plan_reviewer",
     "informed_review",
     "second_opinion",
     "reader",
@@ -224,7 +224,7 @@ pub(crate) struct Roles {
     pub(crate) lead: Role,
     pub(crate) slice_lead: Role,
     pub(crate) planner: Role,
-    pub(crate) plan_reviewer: Role,
+    pub(crate) build_plan_reviewer: Role,
     pub(crate) maker: Role,
     pub(crate) informed_review: Role,
     pub(crate) second_opinion: Role,
@@ -602,7 +602,7 @@ fn derived_roles(order: &Order, tiers: &TierRoles) -> Option<Roles> {
         lead: role_at(planner.tier, planner.effort)?,
         slice_lead: role_at(maker.tier, maker.effort)?,
         planner: role_at(planner.tier, planner.effort)?,
-        plan_reviewer: role_at(above(planner.tier), planner.effort)?,
+        build_plan_reviewer: role_at(above(planner.tier), planner.effort)?,
         maker: role_at(maker.tier, maker.effort)?,
         informed_review: role_at(above(maker.tier), maker.effort)?,
         second_opinion: role_at(above(maker.tier), maker.effort)?,
@@ -759,7 +759,7 @@ fn parse_order_roles(value: &Value, order: Option<&Order>) -> Parsed<Roles> {
     let lead = role_in(&mut problems, object, "lead", order);
     let slice_lead = role_in(&mut problems, object, "slice_lead", order);
     let planner = role_in(&mut problems, object, "planner", order);
-    let plan_reviewer = role_in(&mut problems, object, "plan_reviewer", order);
+    let build_plan_reviewer = role_in(&mut problems, object, "build_plan_reviewer", order);
     let maker = role_in(&mut problems, object, "maker", order);
     let informed_review = role_in(&mut problems, object, "informed_review", order);
     let second_opinion = role_in(&mut problems, object, "second_opinion", order);
@@ -774,7 +774,7 @@ fn parse_order_roles(value: &Value, order: Option<&Order>) -> Parsed<Roles> {
             lead: lead?,
             slice_lead: slice_lead?,
             planner: planner?,
-            plan_reviewer: plan_reviewer?,
+            build_plan_reviewer: build_plan_reviewer?,
             maker: maker?,
             informed_review: informed_review?,
             second_opinion: second_opinion?,
@@ -1062,7 +1062,7 @@ pub(crate) fn agents_lines(agents: &Agents) -> String {
         role_table("lead", &roles.lead),
         role_table("slice_lead", &roles.slice_lead),
         role_table("planner", &roles.planner),
-        role_table("plan_reviewer", &roles.plan_reviewer),
+        role_table("build_plan_reviewer", &roles.build_plan_reviewer),
         role_table("maker", &roles.maker),
         role_table("informed_review", &roles.informed_review),
         role_table("second_opinion", &roles.second_opinion),
@@ -1895,7 +1895,7 @@ mod tests {
                 "lead": role(planner),
                 "slice_lead": role(maker),
                 "planner": role(planner),
-                "plan_reviewer": above(planner),
+                "build_plan_reviewer": above(planner),
                 "maker": role(maker),
                 "informed_review": above(maker),
                 "second_opinion": above(maker),
@@ -1986,7 +1986,7 @@ default = "sonnet:high"
 models = ["opus"]
 default = "opus:high"
 
-[agents.roles.plan_reviewer]
+[agents.roles.build_plan_reviewer]
 models = ["fable"]
 default = "fable:high"
 
@@ -2125,14 +2125,14 @@ agents = 4
         )
             .prop_map(
                 |(
-                    (lead, slice_lead, planner, plan_reviewer),
+                    (lead, slice_lead, planner, build_plan_reviewer),
                     (maker, informed_review, second_opinion, reader),
                     (tester, scout, model_scout),
                 )| Roles {
                     lead,
                     slice_lead,
                     planner,
-                    plan_reviewer,
+                    build_plan_reviewer,
                     maker,
                     informed_review,
                     second_opinion,
