@@ -137,7 +137,7 @@ PLAN=(--author opus:high --by fable:high --result approve)
   git checkout -q slice/demo/beta
   rec plan-review beta --author opus:high --by fable:high --result approve
   [ "$status" -eq 1 ]
-  [ "${stderr##*$'\n'}" = "shipit: fable:high does not rank above the setup's planner (fable:high): use a model higher in the order" ]
+  [ "${stderr##*$'\n'}" = "shipit: fable:high does not rank above the setup's planner (highest model fable): use a model higher in the order" ]
   [[ $stderr == *"shipit: no setup file on main; nothing to compare"* ]]
   [[ $stderr == *"shipit: the policy is this branch's own setup (adoption)"* ]]
 }
@@ -291,17 +291,27 @@ PLAN=(--author opus:high --by fable:high --result approve)
   write_build_plan beta "the plan"
   rec plan-review beta --author haiku:low --by sonnet:low --result approve
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: sonnet:low does not rank above the setup's planner (opus:high): use a model higher in the order" ]
+  [ "$stderr" = "shipit: sonnet:low does not rank above the setup's planner (highest model opus): use a model higher in the order" ]
   rec plan-review beta --author haiku:low --by opus:high --result approve
   [ "$status" -eq 1 ]
-  [[ $stderr == *"does not rank above the setup's planner (opus:high)"* ]]
+  [[ $stderr == *"does not rank above the setup's planner (highest model opus)"* ]]
   make_work slice/demo/beta 1
   check_here
   rec second-opinion beta --author haiku:low --by sonnet:high --result approve
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: sonnet:high does not rank above the setup's maker (sonnet:high): use a model higher in the order" ]
+  [ "$stderr" = "shipit: sonnet:high does not rank above the setup's maker (highest model sonnet): use a model higher in the order" ]
   [ ! -e "$(store)/receipts/review" ]
   [ ! -e "$(store)/receipts/plan-review" ]
+}
+
+@test "receipt: a work review outranks the highest model of the maker's list, not only its default" {
+  make_slice_repo
+  write_setup "$(ranges_with 'gate.check=[]')"
+  make_work slice/demo/beta 1
+  check_here
+  rec informed-review beta --author sonnet:medium --by opus:high --result approve
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: opus:high does not rank above the setup's maker (highest model opus): use a model higher in the order" ]
 }
 
 @test "receipt: --commit must be on this slice's branch" {

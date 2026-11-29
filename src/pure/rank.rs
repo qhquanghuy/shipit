@@ -134,17 +134,28 @@ pub(crate) fn rank_verdict(
             author_rank.tier
         )));
     }
-    // A false `--author` gains nothing: the reviewer also outranks the setup's own role.
+    // A false `--author` gains nothing: the reviewer also outranks the setup's own role. Fail
+    // closed (owner): the gate admits the role on any model of its list, and a receipt does not
+    // yet record which one ran, so the reviewer must outrank the highest; ranks-recorded replaces
+    // this with the model the gate admitted.
     let (name, role) = role;
-    if policy
-        .agents
-        .order
-        .place(role.default.model.as_str())
-        .is_none_or(|default| by_rank.tier <= default)
-    {
+    let highest = role
+        .models
+        .iter()
+        .filter_map(|model| {
+            policy
+                .agents
+                .order
+                .place(model.as_str())
+                .map(|place| (place, model))
+        })
+        .max_by_key(|(place, _)| *place)
+        .unwrap_or((u64::MAX, &role.default.model));
+    if by_rank.tier <= highest.0 {
         return Err(Failure::no(format!(
-            "{by} does not rank above the setup's {name} ({}): use a model higher in the order",
-            role.default
+            "{by} does not rank above the setup's {name} (highest model {}): use a model higher \
+             in the order",
+            highest.1.as_str()
         )));
     }
     Ok((author_rank, by_rank, Basis::Tier))
@@ -205,9 +216,9 @@ mod tests {
         failure.exit.code()
     }
 
-    fn all_models() -> Value {
+    fn models_value(models: &[&str]) -> Value {
         Value::Array(
-            MODELS
+            models
                 .iter()
                 .map(|model| Value::String((*model).to_owned()))
                 .collect(),
@@ -244,12 +255,18 @@ mod tests {
         fn rank_is_the_place_in_the_order_and_effort_never_counts(
             author in some_worker(),
             by in some_worker(),
-            role_model in 0..MODELS.len(),
+            role_models in proptest::sample::subsequence(MODELS.to_vec(), 1..=MODELS.len()),
+            default_index in 0..MODELS.len(),
             role_name in proptest::sample::select(vec!["planner", "maker"]),
         ) {
-            let default = format!("{}:low", MODELS[role_model]);
+            let default_model = role_models
+                .get(default_index % role_models.len())
+                .copied()
+                .unwrap_or("haiku");
+            let default = format!("{default_model}:low");
+            let highest = role_models.iter().map(|model| place_of(model)).max().unwrap_or(0);
             let policy = ranges_with(&[
-                (&format!("agents.roles.{role_name}.models"), all_models()),
+                (&format!("agents.roles.{role_name}.models"), models_value(&role_models)),
                 (&format!("agents.roles.{role_name}.default"), text(&default)),
             ]);
             let role = if role_name == "planner" {
@@ -261,7 +278,7 @@ mod tests {
                 rank_verdict(&policy, &worker(author), &worker(by), false, (role_name, role))
             };
             let by_place = place_of(model_of(&by));
-            let passes = by_place > place_of(model_of(&author)) && by_place > place_of(MODELS[role_model]);
+            let passes = by_place > place_of(model_of(&author)) && by_place > highest;
             match judge(&author, &by) {
                 Ok((_, by_rank, basis)) => {
                     prop_assert!(passes);
@@ -284,12 +301,11 @@ mod tests {
             planner_model in 0..MODELS.len(),
             author in some_worker(),
         ) {
+            // The default is the lowest model; the highest of the list is what the reviewer must pass.
+            let listed = MODELS.get(..=planner_model).unwrap_or(&MODELS);
             let policy = ranges_with(&[
-                ("agents.roles.planner.models", all_models()),
-                (
-                    "agents.roles.planner.default",
-                    text(&format!("{}:high", MODELS[planner_model])),
-                ),
+                ("agents.roles.planner.models", models_value(listed)),
+                ("agents.roles.planner.default", text("haiku:high")),
             ]);
             let judge = |author: &str| {
                 rank_verdict(
@@ -368,7 +384,7 @@ mod tests {
         assert_eq!(
             refused("haiku:low", "sonnet:max"),
             Failure::no(
-                "sonnet:max does not rank above the setup's maker (sonnet:high): use a model higher in the order"
+                "sonnet:max does not rank above the setup's maker (highest model sonnet): use a model higher in the order"
             )
         );
         let (_, _, basis) = judged(&policy, &worker("sonnet:high"), &worker("opus:low"), false)
