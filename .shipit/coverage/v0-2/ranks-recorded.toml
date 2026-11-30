@@ -1,0 +1,3 @@
+[DW7]
+text = "The setup holds the order of models and, for each role, its allowed models lowest first (the setup check refuses another order), a default and, for a reviewer role, at most one risky choice, one of those models (table below); every agent start is checked against its role; a receipt records the rank and refuses only a review that ranks below its author: a same-rank review is allowed as blind and the pull request says so. The owner may name a model for one run; it is recorded and shown, and only a review below its author is still refused."
+tests = []
