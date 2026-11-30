@@ -656,7 +656,8 @@ fn parse_risky(
     Ok(choice)
 }
 
-// Only a lower place is reported: an equal one is a repeat, which `scan` has already reported.
+// Only a lower place is reported: a list with a repeat is refused while its models are parsed,
+// so two models of one list never share a place here.
 fn lowest_first(models: &[Model], path: &str, order: Option<&Order>) -> Vec<Problem> {
     let Some(order) = order else {
         return Vec::new();
