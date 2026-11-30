@@ -6,6 +6,7 @@ use crate::pure::agent_ledger::{Admitted, goal_runs};
 use crate::pure::failure::Failure;
 use crate::pure::model_order::Model;
 use crate::pure::setup::{Effort, Role, Setup};
+use crate::pure::text::plain;
 
 pub(crate) const fn effort_name(effort: Effort) -> &'static str {
     match effort {
@@ -128,10 +129,11 @@ impl AuthorRole<'_> {
     }
 }
 
+// The record is a file anyone can edit: its text is shown plain, never as it is.
 fn shown(line: &Admitted) -> String {
     match &line.effort {
-        Some(effort) => format!("{}:{effort}", line.model),
-        None => line.model.clone(),
+        Some(effort) => format!("{}:{}", plain(&line.model), plain(effort)),
+        None => plain(&line.model),
     }
 }
 
@@ -424,17 +426,21 @@ mod tests {
                 0..ROLES.len(),
                 0..GOALS.len(),
                 0..SLICES.len(),
-                0..MODELS.len(),
-                proptest::option::of(0..EFFORTS.len()),
+                0..=MODELS.len(),
+                proptest::option::of("[a-z]{1,4}[\\x00-\\x1f\\x7f]{0,2}"),
             )),
         ) {
             let author = worker(&author);
             let of = AuthorRole { goal: "demo", slice: "beta", role: "maker" };
+            // A hand-edited record can hold any text; the last model is such a line.
             let found = admitted.map(|(role, goal, slice, model, effort)| {
                 line(
                     "c1",
                     (ROLES[role], GOALS[goal], SLICES[slice]),
-                    (MODELS[model], effort.map(|effort| EFFORTS[effort])),
+                    (
+                        MODELS.get(model).copied().unwrap_or("son\u{1b}[31mnet\nshipit: fake"),
+                        effort.as_deref(),
+                    ),
                 )
             });
             let verdict = author_admitted(&author, "a1", found.as_ref(), &of);
@@ -448,8 +454,8 @@ mod tests {
                 Some(found) if found.model != author.model => Err(Failure::no(format!(
                     "--author {author} is not the model the gate admitted for agent a1 ({})",
                     found.effort.as_ref().map_or_else(
-                        || found.model.clone(),
-                        |effort| format!("{}:{effort}", found.model),
+                        || plain(&found.model),
+                        |effort| format!("{}:{}", plain(&found.model), plain(effort)),
                     )
                 ))),
                 Some(_) => Ok(()),
