@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde::Serialize;
 
-use crate::pure::agent_ledger::{Admitted, admitted_of, goal_agents};
+use crate::pure::agent_ledger::{Admitted, goal_runs};
 use crate::pure::failure::Failure;
 use crate::pure::model_order::Model;
 use crate::pure::setup::{Effort, Role, Setup};
@@ -135,13 +135,13 @@ fn shown(line: &Admitted) -> String {
     }
 }
 
-// Only an admitted line with a run line is a run: both lookups pair through the run line, so a
+// Only an admitted line with a run line is a run: `goal_runs` pairs through the run line, so a
 // start whose call failed counts for nothing.
 pub(crate) fn role_runs(log: &str, of: &AuthorRole<'_>) -> Vec<(String, Admitted)> {
-    goal_agents(log, of.goal)
+    goal_runs(log, of.goal)
         .into_iter()
-        .filter_map(|agent| {
-            let line = admitted_of(log, &agent)?;
+        .filter_map(|(agent, line)| {
+            let line = line?;
             of.holds(&line).then_some((agent, line))
         })
         .collect()
