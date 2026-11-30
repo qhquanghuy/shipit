@@ -380,6 +380,18 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ "$status" -eq 0 ]
 }
 
+@test "receipt: a long agent record is read once" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  local i
+  for i in $(seq 3000); do
+    admitted_run "g$i" maker sonnet medium gamma
+  done
+  run timeout 10 "$SHIPIT_BIN" receipt informed-review beta --author sonnet:medium --by opus:high --result approve
+  [ "$status" -eq 0 ]
+}
+
 @test "receipt: a review records an author who is not the setup's maker or planner, with a notice, when the reviewer ranks above it" {
   make_slice_repo
   make_work slice/demo/beta 1
