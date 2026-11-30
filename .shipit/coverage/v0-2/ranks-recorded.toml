@@ -7,6 +7,7 @@ tests = [
   "an_author_below_a_run_of_its_role_is_refused",
   "a_role_list_parses_iff_it_is_lowest_first_and_its_risky_choice_is_one_of_its_models",
   "the_owners_model_for_one_run_is_shown_beside_the_receipts_it_affects",
+  "the_rank_word_reads_as_above_same_or_another_vendor",
   "receipt: a same-rank review is recorded, blind only for the second opinion, and the old flags are refused",
   "receipt: the author is checked against the model the gate admitted for its run",
   "summary: lists every receipt, known issue, done-when item and metric",
