@@ -27,11 +27,11 @@ use crate::pure::setup::HEAD;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> --author <w> --by <w> --result <r> [--finding <t>]… [--fresh] [--commit <c>] [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, after checking that the reviewer ranks above the author under the base branch's setup.";
+pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> --author <w> --by <w> --result <r> [--finding <t>]… [--commit <c>] [--goal <name>]";
+pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, after checking that the reviewer does not rank below the author under the base branch's setup.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written",
-    "refused: rank rule, a receipt for this version exists, no check receipt for this content, or no changes against the base",
+    "refused: rank rule (a reviewer below its author), a receipt for this version exists, no check receipt for this content, or no changes against the base",
     "usage, setup, goal, roadmap or finding error",
     "",
 ];
@@ -44,7 +44,6 @@ struct Args {
     result: Option<String>,
     commit: Option<String>,
     findings: Vec<String>,
-    fresh: bool,
     goal: Option<GoalName>,
 }
 
@@ -60,7 +59,6 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
             Some("--finding") => parsed
                 .findings
                 .push(take_value("--finding", rest.next(), USAGE)?.to_owned()),
-            Some("--fresh") => parsed.fresh = true,
             Some("--goal") => goal_flag(&mut parsed.goal, rest.next(), USAGE)?,
             Some(flag) if flag.starts_with("--") => return Err(unknown_argument(arg, USAGE)),
             Some(word) => parsed.positional.push(word.to_owned()),
@@ -77,7 +75,6 @@ struct Request {
     by: Worker,
     outcome: Outcome,
     findings: Vec<Finding>,
-    fresh: bool,
     commit: Option<String>,
     goal: Option<GoalName>,
 }
@@ -117,7 +114,6 @@ fn request(args: Args) -> Result<Request, Failure> {
         by: worker_flag("--by", args.by.as_deref(), USAGE)?,
         outcome,
         findings,
-        fresh: args.fresh,
         commit: args.commit,
         goal: args.goal,
     })
@@ -324,13 +320,7 @@ pub(crate) fn run(
             &policy.agents.roles.maker,
         ),
     };
-    let (author_rank, by_rank, basis) = rank_verdict(
-        &policy,
-        &request.author,
-        &request.by,
-        request.fresh,
-        (role, role_of),
-    )?;
+    let (author_rank, by_rank, basis) = rank_verdict(&policy, &request.author, &request.by)?;
     let notice = role_notice(role, role_of, &request.author, &author_rank);
     print_notice(notice.as_deref(), err);
     let is_role = Some(notice.is_none());
@@ -339,7 +329,7 @@ pub(crate) fn run(
     let time = now_utc();
     let receipt = Receipt {
         kind: request.kind.name(),
-        version: 1,
+        version: 2,
         key: target.key.to_string(),
         slice: target.slice.as_ref(),
         subject: target.subject.clone(),
@@ -369,16 +359,23 @@ pub(crate) fn run(
     log_receipt(&store, &goal, (&request, &target), (basis, &time))?;
     print_no_level_notices(request.kind, &request.findings, err);
     let short = target.key.as_str().get(..12).unwrap_or(target.key.as_str());
+    let (by, author) = (&request.by, &request.author);
+    let rank = match basis {
+        Basis::Above => format!("{by} above {author}"),
+        Basis::Same if request.kind == ReceiptKind::SecondOpinion => {
+            format!("{by} same rank as {author}, blind")
+        }
+        Basis::Same => format!("{by} same rank as {author}"),
+        Basis::OtherVendor => format!("{by} of another vendor, independent of {author}"),
+    };
     writeln!(
         out,
-        "receipt written: {} for {} ({short}), {} above {} by {basis}",
+        "receipt written: {} for {} ({short}), {rank}",
         request.kind.name(),
         target
             .slice
             .as_ref()
             .map_or_else(|| "roadmap".to_owned(), ToString::to_string),
-        request.by,
-        request.author,
     )
     .ok();
     Ok(())

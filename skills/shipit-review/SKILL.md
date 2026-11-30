@@ -10,7 +10,7 @@ Reviews one change in full and merges the result into one `review`. The owner, t
 - Its claim: the pull request's title and body, or the commit messages.
 - The owner's focus note: an argument that begins with `focus:`. Only the informed reviewer gets it.
 - When there are any: the goal, the done-when and the build plan, from the store (Store files).
-- The ranks: the setup (`agents.roles.reader`, `agents.tiers`, `agents.effort_cap`), or the model pack's starting setup (Ranks).
+- The ranks: the setup (`agents.roles` and `agents.order`), or the model pack's starting setup (Ranks).
 ## Output
 One merged `review`: `shipit template review`, checked with `shipit validate review <file>`. Its agents fill `informed-review` at light; `explanation`, `informed-review` and `second-opinion` at full.
 ## Effects
@@ -45,18 +45,17 @@ Proof levels (both reviewers, and the merged review keeps them): a must-fix find
 | 3. outside a ShipIt project | no `.config/shipit.toml` at HEAD | `shipit:reader`; `shipit:work-reviewer` twice, no `shipit-branch:` line | receipt, rank, coverage, and validation (check by hand) | a drafts folder |
 Case 2 is the one place with plain agents: in a ShipIt project the review gate denies `shipit:work-reviewer` without a `shipit-branch:` line that names a slice branch, and a change that is not a slice has none. They show as general agents (`docs/claude-code.md`). Case 3 has no setup, so the gate lets the named role start.
 ## Ranks
-The setup has no reviewer role, so this rule is the skill's, and `shipit receipt` refuses a reviewer who does not rank above the author.
+`shipit receipt` refuses a reviewer that ranks below its author by model in `agents.order`, and allows the same model; a same-rank second opinion is called blind, and the pull request summary says so. Effort never counts.
 
-| Agent | Rank in a ShipIt project |
+| Agent | Model and effort in a ShipIt project |
 |---|---|
-| reader (`shipit:reader`) | `agents.roles.reader`, below the maker |
-| reviewer of the work (`shipit:work-reviewer`) | one tier above the author, at medium effort |
-| plain agents of case 2 | the same as `shipit:work-reviewer` |
+| reader (`shipit:reader`) | the default of `agents.roles.reader`, its risky choice (`risky`) when the slice is risky |
+| informed reviewer (`shipit:work-reviewer`) | the default of `agents.roles.informed_review`, its risky choice (`risky`) when the slice is risky |
+| second opinion (`shipit:work-reviewer`, role `second_opinion`) | the default of `agents.roles.second_opinion` |
+| plain agents of case 2 | the same as the role they stand for |
 
-- Author at the top tier: same tier, higher effort, up to `agents.effort_cap`. At the cap too: a fresh agent at the same rank, recorded with `--fresh`.
-- A tier's model is unavailable: its `stand_in`, written `<model>:<effort>@<tier>` in `--by`. The tool refuses a stand-in whose real model and effort equal the author's: then stop and ask the owner as a decision point (wait for the model, or a ruling), never a silent same-rank review.
-- Every agent start passes the model and effort of its rank. Role files hold neither.
-- Outside a ShipIt project: the model pack's starting setup (`../../data/packs/model/`): the reader at its `agents.roles.reader`, both reviewers at tier 3, medium.
+- Every agent start passes the model and effort of its role. Role files hold neither.
+- Outside a ShipIt project: the model pack's starting setup (`../../data/packs/model/`) gives each role's default.
 ## Reading path
 Written by the informed reviewer, who knows the build plan; checked in step 7.
 - One flow for each entry point the change adds or alters (a hook event, an API handler, a command), headed `### Flow: <entry point>`.

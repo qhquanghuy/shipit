@@ -79,10 +79,6 @@ impl Order {
         let index = self.0.iter().position(|model| model.as_str() == name)?;
         u64::try_from(index.checked_add(1)?).ok()
     }
-
-    pub(crate) fn top(&self) -> Option<&Model> {
-        self.0.last()
-    }
 }
 
 // Every item is read; each bad one is reported at its index, a repeat as such.
@@ -231,7 +227,6 @@ mod tests {
                 prop_assert_eq!(order.place(name), u64::try_from(index + 1).ok());
             }
             prop_assert_eq!(order.place("absent"), None);
-            prop_assert_eq!(order.top().map(Model::as_str), names.last().copied());
         }
 
         #[test]

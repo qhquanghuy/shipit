@@ -26,7 +26,7 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   [ "$(the_line proof)" = "demo/proof: planned. Next: wait for beta, gamma to ship" ]
   write_build_plan alpha "the plan"
   st
-  [ "$(the_line alpha)" = "demo/alpha: planned. Next: reviewer above the planner: review the build plan, then shipit receipt plan-review alpha --goal demo" ]
+  [ "$(the_line alpha)" = "demo/alpha: planned. Next: build plan reviewer: review the build plan, then shipit receipt plan-review alpha --goal demo" ]
   plan_ready alpha
   plan_ready beta
   "$SHIPIT_BIN" receipt plan-review roadmap --author opus:high --by fable:high --result approve
@@ -195,7 +195,7 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   file=$(ls "$(store)"/receipts/plan-review/*.json)
   mv "$file" "$file.away"
   st
-  [[ $(the_line alpha) == "demo/alpha: planned. Next: reviewer above the planner"* ]]
+  [[ $(the_line alpha) == "demo/alpha: planned. Next: build plan reviewer"* ]]
 }
 
 @test "status: a new commit after the reviews drops the state" {
@@ -230,7 +230,7 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   plan_ready alpha
   write_build_plan alpha "a different plan"
   st
-  [[ $(the_line alpha) == "demo/alpha: planned. Next: reviewer above the planner"* ]]
+  [[ $(the_line alpha) == "demo/alpha: planned. Next: build plan reviewer"* ]]
 }
 
 @test "status: a branch made without shipit start shows over the cap" {
@@ -376,17 +376,17 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   [ "$(jq -c '.goals[0].slices[] | select(.name == "beta") | .meets' <<<"$output")" = '["demo:DW2"]' ]
 }
 
-@test "status: a claimed author or a fresh pass shows in the line" {
+@test "status: a claimed author shows in the line" {
   make_slice_repo
   plan_ready alpha
   make_work slice/demo/alpha 1
   check_here
   "$SHIPIT_BIN" receipt informed-review alpha --author haiku:high --by fable:high --result approve
-  "$SHIPIT_BIN" receipt second-opinion alpha --author fable:high --by fable:high --fresh --result approve
+  "$SHIPIT_BIN" receipt second-opinion alpha --author fable:high --by fable:high --result approve
   st
-  [[ $(the_line alpha) == *"Claims: informed-review author is not the setup's maker; second-opinion author is not the setup's maker; second-opinion used --fresh."* ]]
+  [[ $(the_line alpha) == *"Claims: informed-review author is not the setup's maker; second-opinion author is not the setup's maker."* ]]
   st --json
-  [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | .claims' <<<"$output")" = '["informed-review author is not the setup'"'"'s maker","second-opinion author is not the setup'"'"'s maker","second-opinion used --fresh"]' ]
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | .claims' <<<"$output")" = '["informed-review author is not the setup'"'"'s maker","second-opinion author is not the setup'"'"'s maker"]' ]
 }
 
 @test "status: a goal reworded since the slice started names the item, and a version stored or changed by hand is called out" {

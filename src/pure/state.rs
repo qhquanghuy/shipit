@@ -426,9 +426,6 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
             .claims
             .push(format!("{} author is not the setup's {role}", slot.kind));
     }
-    if receipt.fresh {
-        judged.claims.push(format!("{} used --fresh", slot.kind));
-    }
     judged
 }
 
@@ -452,7 +449,7 @@ fn plan_step(facts: &Facts, plan_open: &[Blocking]) -> String {
         format!(" (open: {})", names.join(", "))
     };
     format!(
-        "reviewer above the planner: review the build plan, then shipit receipt plan-review {} \
+        "build plan reviewer: review the build plan, then shipit receipt plan-review {} \
          --goal {}{open}",
         facts.name, facts.goal
     )
@@ -993,12 +990,10 @@ mod tests {
     // A receipt that counts for `key`: a fable review of sonnet work (above every role).
     fn counting(key: &str) -> ReceiptView {
         ReceiptView {
-            kind: ReceiptKind::InformedReview,
             key: key.to_owned(),
             result: Outcome::Approve,
             author: parse_worker("sonnet:high").expect("a worker"),
             by: parse_worker("fable:high").expect("a worker"),
-            fresh: false,
             not_the_role: None,
             findings: Vec::new(),
         }
@@ -1588,7 +1583,7 @@ mod tests {
         };
         assert_eq!(
             next(&filed, &[]),
-            "reviewer above the planner: review the build plan, then shipit receipt plan-review beta --goal demo"
+            "build plan reviewer: review the build plan, then shipit receipt plan-review beta --goal demo"
         );
         let ready = Given {
             plan_ok: true,
@@ -1690,7 +1685,6 @@ mod tests {
                 ..counting("patch")
             });
             work.second = second.map(|findings| ReceiptView {
-                kind: ReceiptKind::SecondOpinion,
                 result: Outcome::ApproveAfterFixes,
                 findings,
                 ..counting("patch")
@@ -1919,7 +1913,7 @@ mod tests {
     }
 
     #[test]
-    fn a_claimed_author_or_a_fresh_pass_shows_in_the_line() {
+    fn a_claimed_author_shows_in_the_line() {
         let mut claimed = facts(&Given {
             plan_file: true,
             plan_ok: true,
@@ -1932,21 +1926,15 @@ mod tests {
             shipped: false,
             full: false,
         });
-        if let Some(work) = claimed.work.as_mut() {
-            if let Some(review) = work.informed.as_mut() {
-                review.not_the_role = Some("maker");
-            }
-            if let Some(review) = work.second.as_mut() {
-                review.fresh = true;
-            }
+        if let Some(work) = claimed.work.as_mut()
+            && let Some(review) = work.informed.as_mut()
+        {
+            review.not_the_role = Some("maker");
         }
         let seen = judged(&claimed, &[]);
         assert_eq!(
             seen.claims,
-            [
-                "informed-review author is not the setup's maker",
-                "second-opinion used --fresh",
-            ]
+            ["informed-review author is not the setup's maker"]
         );
         let shown = GoalView {
             goal: goal(),
@@ -1955,9 +1943,14 @@ mod tests {
             views: vec![seen],
         };
         let lines = render(&[&shown], &[], (1, 3), None);
-        assert!(lines.iter().any(|line| line.ends_with(
-            "Claims: informed-review author is not the setup's maker; second-opinion used --fresh. Started without shipit start."
-        )), "{lines:?}");
+        assert!(
+            lines.iter().any(|line| {
+                line.ends_with(
+            "Claims: informed-review author is not the setup's maker. Started without shipit start."
+        )
+            }),
+            "{lines:?}"
+        );
     }
 
     #[test]

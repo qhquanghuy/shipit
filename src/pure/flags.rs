@@ -53,11 +53,8 @@ pub(crate) fn goal_flag(
 
 pub(crate) fn worker_flag(flag: &str, text: Option<&str>, usage: &str) -> Result<Worker, Failure> {
     let text = text.ok_or_else(|| Failure::usage(format!("{flag} is required; {usage}")))?;
-    parse_worker(text).ok_or_else(|| {
-        Failure::usage(format!(
-            "{flag} '{text}' is not <model>:<effort> or <model>:<effort>@<tier>; {usage}"
-        ))
-    })
+    parse_worker(text)
+        .ok_or_else(|| Failure::usage(format!("{flag} '{text}' is not <model>:<effort>; {usage}")))
 }
 
 pub(crate) fn unknown_argument(arg: &OsStr, usage: &str) -> Failure {
