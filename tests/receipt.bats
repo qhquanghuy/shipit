@@ -146,6 +146,10 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ "$(jq -c '.by | has("place")' "$(store)/receipts/plan-review/$key.json")" = "false" ]
   [[ $stderr == *"shipit: no setup file on main; nothing to compare"* ]]
   [[ $stderr == *"shipit: the policy is this branch's own setup (adoption)"* ]]
+  write_build_plan beta "the plan, again"
+  rec plan-review beta --author gpt:high --by haiku:low --result approve
+  [ "$status" -eq 0 ]
+  [[ $output == "receipt written: plan-review for beta ("*"), haiku:low independent of gpt:high, an author of another vendor" ]]
 }
 
 @test "receipt: a finding or a result that the formats refuse exits 2 and writes nothing" {
