@@ -55,10 +55,10 @@ functional.
 |---|---|
 | goal | The owner's words are the source. Done-when is written before any work and is checkable. Ask only what changes the build. |
 | roadmap | Slices are complete, never broken pieces; each fits the cap and one session. Plan what runs in parallel; parallel slices only add files. Mark which slices need a test drive. |
-| build plan | Say how each part is verified before making. Fix interfaces; leave bodies to the maker. Reviewed by a higher rank first. |
+| build plan | Say how each part is verified before making. Fix interfaces; leave bodies to the maker. Reviewed first, by a model that does not rank below the planner's. |
 | make | Cheapest capable model, one task at a time, no review mid-way. Code is written for its reviewer. Use the machine's tools; never install globally. |
 | check | Tools enforce, not prose. Runs once per exact version and leaves a receipt. A slice cannot change its own checks; only a setup-only change may, and it touches only the setup file and the files the setup lists as setup files (the configs its check tools read), nothing else. |
-| review | Ranked above the maker. At the light level one ranked review, the informed review; at the full level also the blind second opinion and the teach-back reader, which is a signal. One rule sets the level (Review levels, below). Findings are fixed or written down as known issues. |
+| review | Not ranked below the maker. At the light level one ranked review, the informed review; at the full level also the blind second opinion and the teach-back reader, which is a signal. One rule sets the level (Review levels, below). Findings are fixed or written down as known issues. |
 | test drive | Use it as its audience would, from the goal only, never the code. Checklist first, then exploration. |
 | fix rounds | Limited (2 by default). Past the limit, the lead decides and records it. |
 | recheck | Trust no receipt; run everything again where the maker has no control. |
@@ -322,9 +322,8 @@ The goal is met when all of these are true.
    which) with a clear message. Nothing runs on a guessed default.
 4. `shipit status` shows each slice's state and next step without any stored status field.
    Deleting a receipt changes the answer.
-5. A review receipt from a reviewer who does not rank above the author is refused: same model and
-   same effort fails, same model and higher effort passes, and any effort above the setup's cap
-   is refused.
+5. A review receipt from a reviewer who ranks below the author is refused. Rank is the model's
+   place in the setup's order: the same model passes at any effort, and effort is never compared.
 6. The tool's own tests run in temporary git repositories and pass. `cargo clippy` reports nothing;
    every warning is an error.
 
@@ -408,8 +407,8 @@ ShipIt has failed, even if it works, when any of these is true.
 
 - The name, the vocabulary and the flow.
 - The four rules, including "reviewer one tier above the maker" and "only the owner ships".
-- A reviewer on the same model as the author ranks higher by using a higher effort. The highest
-  effort is capped in the setup.
+- Rank is by model only: a reviewer on the same model as the author is the same rank at any
+  effort, and effort has no cap.
 - The cap is set only in a committed file. The first project's cap is 60 changed files.
 - Checks run once per version and leave a receipt. Hooks only verify, because checks are slow.
 - A slice is complete on its own. Work is never split into broken pieces. Parallel slices run in

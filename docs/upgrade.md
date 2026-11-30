@@ -28,5 +28,5 @@ The 0.1.0 file breaks one of two rules on a tier's `model`. Every command stops 
 ### What has no replacement
 
 - `agents.effort_cap`: there is no cap. Each role's `default` names its effort.
-- Stand-ins: a stand-in reviewer has no replacement, and an `@<tier>` tag is refused. A reviewer must be a model of `agents.order` that does not come before the author's model.
+- Stand-ins: a stand-in reviewer has no replacement, and an `@<tier>` tag is refused. A reviewer must be a model of `agents.order` that does not come before the author's model, or a model of `agents.other_vendors`.
 - Effort in rank: a review on the author's model counts as the same rank at any effort, so the old flag for a pass on the top model is gone.
