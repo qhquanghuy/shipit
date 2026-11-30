@@ -72,6 +72,8 @@ pub(crate) struct Receipt<'a> {
     pub(crate) subject: Subject,
     pub(crate) author: &'a Rank,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) author_agent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) author_is_maker: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) author_is_planner: Option<bool>,

@@ -333,6 +333,53 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ ! -e "$(store)/receipts/review" ]
 }
 
+@test "receipt: the author is checked against the model the gate admitted for its run" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  admitted_run a1 maker sonnet medium beta
+  admitted_run r1 reader haiku high beta
+  local pid
+  pid=$(patch_id_of slice/demo/beta)
+  local review=(informed-review beta --author opus:medium --by opus:high --result approve)
+  rec "${review[@]}"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the agent record has maker runs of demo/beta: name the author's run with --author-agent <agent id>" ]
+  rec "${review[@]}" --author-agent r1
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: agent r1 is not a maker run of demo/beta in the agent record: name the author's run" ]
+  rec "${review[@]}" --author-agent a1
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: --author opus:medium is not the model the gate admitted for agent a1 (sonnet:medium)" ]
+  rec "${review[@]}" --author-agent a9
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: no admitted run of agent a9 in the agent record: name the agent id that the author's Agent call returned" ]
+  rec "${review[@]}" --author-agent 'a b'
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: --author-agent 'a b' is not an agent id;"* ]]
+  [ ! -e "$(store)/receipts/review" ]
+  admitted_run a2 maker opus medium beta
+  rec informed-review beta --author sonnet:medium --author-agent a1 --by opus:high --result approve
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: --author sonnet:medium ranks below agent a2 (opus:medium), a maker run of demo/beta: name that run" ]
+  rec "${review[@]}" --author-agent a2
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .author_agent "$(store)/receipts/review/$pid/informed-review.json")" = "a2" ]
+  admitted_start c9 planner opus high beta
+  write_build_plan beta "the plan"
+  local key
+  key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
+  rec plan-review beta --author opus:high --by fable:high --result approve
+  [ "$status" -eq 0 ]
+  [ "$(jq -c 'has("author_agent")' "$(store)/receipts/plan-review/$key.json")" = "false" ]
+  admitted_run p1 planner opus high roadmap
+  rec plan-review roadmap --author opus:high --by fable:high --result approve
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the agent record has planner runs of demo/roadmap: name the author's run with --author-agent <agent id>" ]
+  rec plan-review roadmap --author opus:high --by fable:high --result approve --author-agent p1
+  [ "$status" -eq 0 ]
+}
+
 @test "receipt: a review records an author who is not the setup's maker or planner, with a notice, when the reviewer ranks above it" {
   make_slice_repo
   make_work slice/demo/beta 1

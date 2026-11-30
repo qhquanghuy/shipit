@@ -2,6 +2,7 @@ use std::fmt;
 
 use serde::Serialize;
 
+use crate::pure::agent_ledger::{Admitted, admitted_of, goal_agents};
 use crate::pure::failure::Failure;
 use crate::pure::model_order::Model;
 use crate::pure::setup::{Effort, Role, Setup};
@@ -107,6 +108,112 @@ pub(crate) fn rank_verdict(
     Ok((author_rank, by_rank, basis))
 }
 
+// Where the author's run must be: a slice's name, or `roadmap` for a roadmap plan review, which
+// is how the gate records it.
+pub(crate) struct AuthorRole<'a> {
+    pub(crate) goal: &'a str,
+    pub(crate) slice: &'a str,
+    pub(crate) role: &'a str,
+}
+
+impl AuthorRole<'_> {
+    fn holds(&self, line: &Admitted) -> bool {
+        line.role == self.role
+            && line.goal.as_deref() == Some(self.goal)
+            && line.slice.as_deref() == Some(self.slice)
+    }
+
+    fn place(&self) -> String {
+        format!("{}/{}", self.goal, self.slice)
+    }
+}
+
+fn shown(line: &Admitted) -> String {
+    match &line.effort {
+        Some(effort) => format!("{}:{effort}", line.model),
+        None => line.model.clone(),
+    }
+}
+
+// Only an admitted line with a run line is a run: both lookups pair through the run line, so a
+// start whose call failed counts for nothing.
+pub(crate) fn role_runs(log: &str, of: &AuthorRole<'_>) -> Vec<(String, Admitted)> {
+    goal_agents(log, of.goal)
+        .into_iter()
+        .filter_map(|agent| {
+            let line = admitted_of(log, &agent)?;
+            of.holds(&line).then_some((agent, line))
+        })
+        .collect()
+}
+
+pub(crate) fn author_run_missing(of: &AuthorRole<'_>) -> Failure {
+    Failure::no(format!(
+        "the agent record has {} runs of {}: name the author's run with --author-agent <agent id>",
+        of.role,
+        of.place()
+    ))
+}
+
+// Effort is never compared: the receipts name the model.
+pub(crate) fn author_admitted(
+    author: &Worker,
+    agent: &str,
+    line: Option<&Admitted>,
+    of: &AuthorRole<'_>,
+) -> Result<(), Failure> {
+    let Some(line) = line else {
+        return Err(Failure::no(format!(
+            "no admitted run of agent {agent} in the agent record: name the agent id that the \
+             author's Agent call returned"
+        )));
+    };
+    if !of.holds(line) {
+        return Err(Failure::no(format!(
+            "agent {agent} is not a {} run of {} in the agent record: name the author's run",
+            of.role,
+            of.place()
+        )));
+    }
+    if line.model != author.model {
+        return Err(Failure::no(format!(
+            "--author {author} is not the model the gate admitted for agent {agent} ({})",
+            shown(line)
+        )));
+    }
+    Ok(())
+}
+
+// A model with no place in the order (another vendor's) is not compared.
+pub(crate) fn author_not_below(
+    policy: &Setup,
+    author: &Worker,
+    runs: &[(String, Admitted)],
+    of: &AuthorRole<'_>,
+) -> Result<(), Failure> {
+    let Some(own) = policy.agents.order.place(&author.model) else {
+        return Ok(());
+    };
+    let mut highest: Option<(u64, &(String, Admitted))> = None;
+    for run in runs {
+        let Some(place) = policy.agents.order.place(&run.1.model) else {
+            continue;
+        };
+        if place > own && highest.is_none_or(|(best, _)| place > best) {
+            highest = Some((place, run));
+        }
+    }
+    match highest {
+        None => Ok(()),
+        Some((_, (agent, line))) => Err(Failure::no(format!(
+            "--author {author} ranks below agent {agent} ({}), a {} run of {}: name that run",
+            shown(line),
+            of.role,
+            of.place()
+        ))),
+    }
+}
+
 // The author is the setup's role when its model is one the role lists.
 pub(crate) fn role_notice(name: &str, role: &Role, author: &Worker, rank: &Rank) -> Option<String> {
     if role.models.iter().any(|model| model.as_str() == rank.model) {
@@ -129,8 +236,12 @@ mod tests {
     use toml::Value;
 
     use super::*;
+    use crate::pure::agent_ledger::{MakerRecord, record_line};
     use crate::pure::testing::ranges_with;
 
+    const GOALS: [&str; 2] = ["demo", "w2"];
+    const SLICES: [&str; 3] = ["beta", "gamma", "roadmap"];
+    const ROLES: [&str; 3] = ["maker", "planner", "informed_review"];
     const MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
     const VENDORS: [&str; 2] = ["gpt", "mini"];
     const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -161,6 +272,33 @@ mod tests {
 
     fn exit_of(failure: &Failure) -> u8 {
         failure.exit.code()
+    }
+
+    // One admitted line of a call: its role, goal and slice, and the model and effort it started on.
+    fn line(
+        call: &str,
+        (role, goal, slice): (&str, &str, &str),
+        (model, effort): (&str, Option<&str>),
+    ) -> Admitted {
+        Admitted {
+            session: "s1".to_owned(),
+            call: call.to_owned(),
+            role: role.to_owned(),
+            model: model.to_owned(),
+            effort: effort.map(str::to_owned),
+            label: format!("{goal}·{slice}·{role}·{model}"),
+            goal: Some(goal.to_owned()),
+            slice: Some(slice.to_owned()),
+            owner_model: false,
+            time: "2026-11-30T00:00:00Z".to_owned(),
+        }
+    }
+
+    fn log_of(records: &[MakerRecord]) -> String {
+        records.iter().fold(String::new(), |mut log, record| {
+            log.push_str(&record_line(record));
+            log
+        })
     }
 
     fn vendors() -> Setup {
@@ -241,6 +379,128 @@ mod tests {
                     let failure = judge(author, by).expect_err("a name in neither list");
                     prop_assert_eq!(exit_of(&failure), 2);
                 }
+            }
+        }
+
+        #[test]
+        fn the_roles_runs_are_its_admitted_lines_with_a_run_line(
+            specs in proptest::collection::vec(
+                (0..GOALS.len(), 0..SLICES.len(), 0..ROLES.len(), any::<bool>()),
+                0..8,
+            ),
+        ) {
+            let mut records = Vec::new();
+            let mut expected = Vec::new();
+            for (at, (goal, slice, role, run)) in specs.iter().enumerate() {
+                let call = format!("c{at}");
+                records.push(MakerRecord::Admitted(line(
+                    &call,
+                    (ROLES[*role], GOALS[*goal], SLICES[*slice]),
+                    ("opus", None),
+                )));
+                if *run {
+                    records.push(MakerRecord::Run {
+                        session: "s1".to_owned(),
+                        call,
+                        agent: format!("a{at}"),
+                    });
+                    if (*goal, *slice, *role) == (0, 0, 0) {
+                        expected.push(format!("a{at}"));
+                    }
+                }
+            }
+            let of = AuthorRole { goal: "demo", slice: "beta", role: "maker" };
+            let found: Vec<String> = role_runs(&log_of(&records), &of)
+                .into_iter()
+                .map(|(agent, _)| agent)
+                .collect();
+            prop_assert_eq!(found, expected);
+        }
+
+        #[test]
+        fn the_author_is_the_model_the_gate_admitted(
+            author in some_worker(),
+            admitted in proptest::option::of((
+                0..ROLES.len(),
+                0..GOALS.len(),
+                0..SLICES.len(),
+                0..MODELS.len(),
+                proptest::option::of(0..EFFORTS.len()),
+            )),
+        ) {
+            let author = worker(&author);
+            let of = AuthorRole { goal: "demo", slice: "beta", role: "maker" };
+            let found = admitted.map(|(role, goal, slice, model, effort)| {
+                line(
+                    "c1",
+                    (ROLES[role], GOALS[goal], SLICES[slice]),
+                    (MODELS[model], effort.map(|effort| EFFORTS[effort])),
+                )
+            });
+            let verdict = author_admitted(&author, "a1", found.as_ref(), &of);
+            let expected = match &found {
+                None => Err(Failure::no(
+                    "no admitted run of agent a1 in the agent record: name the agent id that the author's Agent call returned",
+                )),
+                Some(found) if !of.holds(found) => Err(Failure::no(
+                    "agent a1 is not a maker run of demo/beta in the agent record: name the author's run",
+                )),
+                Some(found) if found.model != author.model => Err(Failure::no(format!(
+                    "--author {author} is not the model the gate admitted for agent a1 ({})",
+                    found.effort.as_ref().map_or_else(
+                        || found.model.clone(),
+                        |effort| format!("{}:{effort}", found.model),
+                    )
+                ))),
+                Some(_) => Ok(()),
+            };
+            prop_assert_eq!(verdict, expected);
+        }
+
+        #[test]
+        fn an_author_below_a_run_of_its_role_is_refused(
+            author in some_worker(),
+            runs in proptest::collection::vec(
+                (0..MODELS.len() + VENDORS.len(), 0..EFFORTS.len()),
+                0..6,
+            ),
+        ) {
+            let author = worker(&author);
+            let policy = vendors();
+            let of = AuthorRole { goal: "demo", slice: "beta", role: "maker" };
+            let names: Vec<&str> = MODELS.iter().chain(VENDORS.iter()).copied().collect();
+            let runs: Vec<(String, Admitted)> = runs
+                .iter()
+                .enumerate()
+                .map(|(at, (model, effort))| {
+                    (
+                        format!("a{at}"),
+                        line(
+                            &format!("c{at}"),
+                            ("maker", "demo", "beta"),
+                            (names[*model], Some(EFFORTS[*effort])),
+                        ),
+                    )
+                })
+                .collect();
+            let own = place_of(&author.model);
+            let top = runs.iter().map(|(_, run)| place_of(&run.model)).max().unwrap_or(0);
+            let verdict = author_not_below(&policy, &author, &runs, &of);
+            if top <= own {
+                prop_assert_eq!(verdict, Ok(()));
+            } else {
+                let (agent, run) = runs
+                    .iter()
+                    .find(|(_, run)| place_of(&run.model) == top)
+                    .expect("the highest run");
+                let effort = run.effort.as_deref().unwrap_or("");
+                prop_assert_eq!(
+                    verdict,
+                    Err(Failure::no(format!(
+                        "--author {author} ranks below agent {agent} ({}:{effort}), a maker run of demo/beta: name that run",
+                        run.model
+                    )))
+                );
             }
         }
 

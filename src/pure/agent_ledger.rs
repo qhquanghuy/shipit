@@ -328,18 +328,6 @@ pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
     })
 }
 
-// The model and effort an agent was admitted with.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ranks-recorded reads it next, to rank by the admitted model"
-    )
-)]
-pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<String>)> {
-    admitted_of(log, agent).map(|line| (line.model, line.effort))
-}
-
 // The goals of the admitted lines of one session.
 pub(crate) fn session_goals(log: &str, session: &str) -> BTreeSet<String> {
     admitted(log)
@@ -1120,12 +1108,7 @@ mod tests {
                 let agent = format!("ag{agent}");
                 let found = admitted_of(&log, &agent);
                 prop_assert_eq!(found.as_ref(), line);
-                prop_assert_eq!(
-                    admitted_model(&log, &agent),
-                    line.map(|line| (line.model.clone(), line.effort.clone()))
-                );
             }
-            prop_assert_eq!(admitted_model(&log, "nobody"), None);
             prop_assert_eq!(admitted_of(&log, "nobody"), None);
         }
 
