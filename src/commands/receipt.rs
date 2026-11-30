@@ -424,6 +424,10 @@ pub(crate) fn run(
             format!("{by} same rank as {author}, blind")
         }
         Basis::Same => format!("{by} same rank as {author}"),
+        // A reviewer with a place in the order leaves the author as the other vendor's model.
+        Basis::OtherVendor if by_rank.place.is_some() => {
+            format!("{by} independent of {author}, an author of another vendor")
+        }
         Basis::OtherVendor => format!("{by} of another vendor, independent of {author}"),
     };
     writeln!(
