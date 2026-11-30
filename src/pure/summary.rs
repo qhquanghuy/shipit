@@ -1,9 +1,13 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::pure::claude_hook::{GateRole, owner_note};
 use crate::pure::finding::Class;
 use crate::pure::goal::QualifiedDoneWhen;
+use crate::pure::logbook::{Entry, Logged};
 use crate::pure::metric::{Fence, MetricName, MetricValue};
+use crate::pure::model_order::Choice;
+use crate::pure::rank::effort_name;
 use crate::pure::risk::{Basis, Level, Risk};
 use crate::pure::roadmap::SliceName;
 use crate::pure::state::{Confirmation, Counts};
@@ -81,13 +85,92 @@ pub(crate) struct SummaryInput {
     pub(crate) check: Option<CheckRow>,
     pub(crate) rows: Vec<Row>,
     pub(crate) open: Counts,
-    pub(crate) stand_ins: Vec<String>,
+    pub(crate) owner_runs: Vec<(GateRole, Choice)>,
     pub(crate) metrics: Vec<MetricLine>,
     pub(crate) known: Vec<Known>,
     pub(crate) unfixed: Vec<Unfixed>,
     pub(crate) answers: Vec<Answered>,
     pub(crate) changes: Vec<String>,
     pub(crate) review: Option<Risk>,
+}
+
+// The owner's models for one run: the notes of the slice's logbook, in logbook order.
+pub(crate) fn owner_runs(entries: &[Logged], slice: &SliceName) -> Vec<(GateRole, Choice)> {
+    entries
+        .iter()
+        .filter(|logged| logged.slice == *slice)
+        .filter_map(|logged| match &logged.entry {
+            Entry::Note { text } => owner_note(text),
+            Entry::Receipt { .. }
+            | Entry::KnownIssue { .. }
+            | Entry::Answer { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => None,
+        })
+        .collect()
+}
+
+// The receipt kinds a run of the role can change, in the order the summary lists them.
+const fn affected(role: GateRole) -> &'static [&'static str] {
+    match role {
+        GateRole::Planner | GateRole::BuildPlanReviewer => &["plan-review"],
+        GateRole::Maker => &["informed-review", "second-opinion", "test-drive"],
+        GateRole::InformedReview => &["informed-review"],
+        GateRole::SecondOpinion => &["second-opinion"],
+        GateRole::Tester => &["test-drive"],
+        GateRole::Reader | GateRole::Scout | GateRole::ModelScout => &[],
+    }
+}
+
+fn owner_line(input: &SummaryInput) -> String {
+    let notes: Vec<String> = input
+        .owner_runs
+        .iter()
+        .map(|(role, choice)| {
+            let head = format!(
+                "{} {} {}",
+                role.key(),
+                choice.model.as_str(),
+                effort_name(choice.effort)
+            );
+            let seen: Vec<&str> = affected(*role)
+                .iter()
+                .copied()
+                .filter(|kind| input.rows.iter().any(|row| row.kind == *kind))
+                .collect();
+            if seen.is_empty() {
+                head
+            } else {
+                format!("{head} ({})", seen.join(", "))
+            }
+        })
+        .collect();
+    if notes.is_empty() {
+        "Owner's model for one run: none".to_owned()
+    } else {
+        plain(&format!("Owner's model for one run: {}", notes.join("; ")))
+    }
+}
+
+// The word a logbook line holds for the rank, read for people. The words `tier` and `fresh` are
+// the old tool's; a second opinion on the author's own model is blind.
+fn rank_cell(word: &str, kind: &str, author: &str) -> String {
+    match word {
+        "tier" | "above" => "above".to_owned(),
+        "fresh" | "same" => {
+            let model = author.split_once(':').map_or(author, |(model, _)| model);
+            let blind = if kind == "second-opinion" {
+                ", blind"
+            } else {
+                ""
+            };
+            format!("same rank as its author ({model}){blind}")
+        }
+        "other-vendor" => "another vendor's model, independent".to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 // `opus:high` reads as `opus high`, for people.
@@ -124,7 +207,7 @@ fn row_line(row: &Row) -> String {
         row.key,
         if row.current { "current" } else { "old" }
     );
-    let above = match row.not_the_role {
+    let author = match row.not_the_role {
         Some(role) => format!("{} (not the setup's {role})", spoken(&row.author)),
         None => spoken(&row.author),
     };
@@ -144,10 +227,10 @@ fn row_line(row: &Row) -> String {
         format!("{} ({})", row.result, comma_list(parts))
     };
     format!(
-        "| {} | {version} | {} | {above} | {} | {result} |",
+        "| {} | {version} | {} | {author} | {} | {result} |",
         row.kind,
         spoken(&row.by),
-        row.rank
+        rank_cell(&row.rank, &row.kind, &row.author)
     )
 }
 
@@ -208,7 +291,9 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
         );
         out.push('\n');
     }
-    out.push_str("| Receipt | Version | By | Above | Rank | Result |\n|---|---|---|---|---|---|\n");
+    out.push_str(
+        "| Receipt | Version | By | Author | Rank | Result |\n|---|---|---|---|---|---|\n",
+    );
     if let Some(check) = &input.check {
         writeln!(
             out,
@@ -221,12 +306,7 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
         writeln!(out, "{}", plain(&row_line(row))).ok();
     }
     writeln!(out, "\nOpen findings: {}", counts_text(input.open)).ok();
-    let stand_ins = if input.stand_ins.is_empty() {
-        "none".to_owned()
-    } else {
-        plain(&comma_list(&input.stand_ins))
-    };
-    writeln!(out, "Stand-ins used: {stand_ins}").ok();
+    writeln!(out, "{}", owner_line(input)).ok();
     let metrics = if input.metrics.is_empty() {
         "none".to_owned()
     } else {
@@ -315,6 +395,13 @@ mod tests {
     use crate::pure::risk::{DiffFacts, estimate, judged};
     use crate::pure::testing::setup_with;
 
+    const KINDS: [&str; 4] = [
+        "plan-review",
+        "informed-review",
+        "second-opinion",
+        "test-drive",
+    ];
+
     fn slice(name: &str) -> SliceName {
         SliceName::parse(name).expect("a slice name")
     }
@@ -373,7 +460,7 @@ mod tests {
                 must_answer: 0,
                 nice_to_fix: 1,
             },
-            stand_ins: Vec::new(),
+            owner_runs: Vec::new(),
             metrics: vec![
                 MetricLine {
                     name: MetricName::parse("clone-ratio").expect("a name"),
@@ -426,6 +513,109 @@ mod tests {
             }
             let table_lines = text.lines().filter(|line| line.starts_with("| ")).count();
             prop_assert_eq!(table_lines, count + 2);
+        }
+    }
+
+    #[test]
+    fn the_rank_word_reads_as_above_same_or_another_vendor() {
+        let cell = |word: &str, kind: &str| rank_cell(word, kind, "opus:high");
+        for word in ["tier", "above"] {
+            assert_eq!(cell(word, "informed-review"), "above");
+        }
+        for word in ["fresh", "same"] {
+            assert_eq!(
+                cell(word, "informed-review"),
+                "same rank as its author (opus)"
+            );
+            assert_eq!(
+                cell(word, "second-opinion"),
+                "same rank as its author (opus), blind"
+            );
+        }
+        assert_eq!(
+            cell("other-vendor", "second-opinion"),
+            "another vendor's model, independent"
+        );
+        assert_eq!(cell("odd", "informed-review"), "odd");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_owners_model_for_one_run_is_shown_beside_the_receipts_it_affects(
+            notes in proptest::collection::vec(
+                (0..4_usize, 0..GateRole::ALL.len(), 0..3_usize, 0..3_usize),
+                0..5,
+            ),
+            picked in proptest::collection::vec(0..KINDS.len(), 0..5),
+        ) {
+            let models = ["opus", "sonnet", "fable"];
+            let efforts = ["low", "medium", "high"];
+            let mut entries = Vec::new();
+            let mut expected = Vec::new();
+            for (selector, role, model, effort) in &notes {
+                let key = GateRole::ALL[*role].key();
+                let choice = format!("{}:{}", models[*model], efforts[*effort]);
+                let (slice_name, text) = match selector {
+                    0 => ("beta", format!("owner model: {key} {choice}")),
+                    1 => ("beta", "a plain note".to_owned()),
+                    2 => ("gamma", format!("owner model: {key} {choice}")),
+                    _ => ("beta", format!("owner model: nobody {choice}")),
+                };
+                entries.push(Logged {
+                    slice: slice(slice_name),
+                    entry: Entry::Note { text },
+                });
+                if *selector == 0 {
+                    expected.push((key, models[*model], efforts[*effort]));
+                }
+            }
+            let rows: Vec<Row> = picked
+                .iter()
+                .map(|kind| Row { kind: KINDS[*kind].to_owned(), ..row("abcdef012345", true) })
+                .collect();
+            let mut shown = input(rows);
+            shown.owner_runs = owner_runs(&entries, &slice("beta"));
+            let text = summary_md(&shown);
+            let line = text
+                .lines()
+                .find(|line| line.starts_with("Owner's model for one run:"))
+                .expect("the owner line");
+            if expected.is_empty() {
+                prop_assert_eq!(line, "Owner's model for one run: none");
+            } else {
+                let affects = |key: &str| -> Vec<&str> {
+                    let kinds: &[&str] = match key {
+                        "planner" | "build_plan_reviewer" => &["plan-review"],
+                        "maker" => &["informed-review", "second-opinion", "test-drive"],
+                        "informed_review" => &["informed-review"],
+                        "second_opinion" => &["second-opinion"],
+                        "tester" => &["test-drive"],
+                        _ => &[],
+                    };
+                    KINDS
+                        .iter()
+                        .copied()
+                        .filter(|kind| kinds.contains(kind) && picked.iter().any(|at| KINDS[*at] == *kind))
+                        .collect()
+                };
+                let parts: Vec<String> = expected
+                    .iter()
+                    .map(|(key, model, effort)| {
+                        let kinds = affects(key);
+                        if kinds.is_empty() {
+                            format!("{key} {model} {effort}")
+                        } else {
+                            format!("{key} {model} {effort} ({})", kinds.join(", "))
+                        }
+                    })
+                    .collect();
+                prop_assert_eq!(line, format!("Owner's model for one run: {}", parts.join("; ")));
+            }
         }
     }
 
@@ -500,13 +690,13 @@ Goal and roadmap versions:
 - goal v1 -> v3 since start: DW2 reworded, DW3 removed
 - goal v3: stored by hand, not recorded
 
-| Receipt | Version | By | Above | Rank | Result |
+| Receipt | Version | By | Author | Rank | Result |
 |---|---|---|---|---|---|
 | check | 0123456789ab (current) | shipit | | | pass, size 24 files (cap 60), base origin/main |
-| second-opinion | abcdef012345 (old) | opus high | sonnet high (not the setup's maker) | tier | rework (must fix 1, nice to fix 1) |
+| second-opinion | abcdef012345 (old) | opus high | sonnet high (not the setup's maker) | above | rework (must fix 1, nice to fix 1) |
 
 Open findings: must fix 0, must answer 0, nice to fix 1
-Stand-ins used: none
+Owner's model for one run: none
 Metrics (outliers from local history): clone-ratio 2.1 · cognitive-complexity 31 (outlier: above 24 from 12 slices)
 
 Known issues:

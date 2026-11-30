@@ -6,7 +6,7 @@ use crate::pure::logbook::{Entry, Logged};
 use crate::pure::rank::{Basis, Rank, Worker, rank_verdict};
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
-use crate::pure::setup::{Effort, Role, Setup};
+use crate::pure::setup::{Effort, Setup};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReceiptKind {
@@ -71,6 +71,8 @@ pub(crate) struct Receipt<'a> {
     pub(crate) slice: Option<&'a SliceName>,
     pub(crate) subject: Subject,
     pub(crate) author: &'a Rank,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) author_agent: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) author_is_maker: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -235,33 +237,20 @@ pub(crate) fn latest_verdict(
 // What status reads from a receipt file.
 #[derive(Debug)]
 pub(crate) struct ReceiptView {
-    pub(crate) kind: ReceiptKind,
     pub(crate) key: String,
     pub(crate) result: Outcome,
     pub(crate) author: Worker,
     pub(crate) by: Worker,
-    pub(crate) fresh: bool,
     // The role the receipt says its `--author` is not: a claim that status shows.
     pub(crate) not_the_role: Option<&'static str>,
     pub(crate) findings: Vec<Stored>,
 }
 
-// The setup's role that a reviewer of this kind must outrank, besides the author.
-pub(crate) fn role_of(policy: &Setup, kind: ReceiptKind) -> (&'static str, &Role) {
-    match kind {
-        ReceiptKind::PlanReview => ("planner", &policy.agents.roles.planner),
-        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {
-            ("maker", &policy.agents.roles.maker)
-        }
-    }
-}
-
+// A version 1 receipt also holds `tier` and `stand_in`; its worker reads by model and effort.
 fn worker_of(value: &Value) -> Option<Worker> {
-    let tier = value.get("tier")?.as_u64()?;
     Some(Worker {
         model: value.get("model")?.as_str()?.to_owned(),
         effort: Effort::parse(value.get("effort")?.as_str()?)?,
-        stands_in: value.get("stand_in")?.as_bool()?.then_some(tier),
     })
 }
 
@@ -277,13 +266,13 @@ pub(crate) fn read_receipt(docs: Option<&[Value]>) -> Option<ReceiptView> {
     } else {
         None
     };
+    // A receipt of an unknown kind is no receipt, though its view holds no kind.
+    ReceiptKind::parse(doc.get("kind")?.as_str()?)?;
     Some(ReceiptView {
-        kind: ReceiptKind::parse(doc.get("kind")?.as_str()?)?,
         key: doc.get("key")?.as_str()?.to_owned(),
         result: Outcome::parse(doc.get("result")?.as_str()?)?,
         author: worker_of(doc.get("author")?)?,
         by: worker_of(doc.get("by")?)?,
-        fresh: doc.get("rank")?.as_str()? == "fresh",
         not_the_role,
         findings: stored_findings(doc)?,
     })
@@ -308,14 +297,7 @@ pub(crate) fn open_findings<'a>(view: &'a ReceiptView, closed: &[String]) -> Vec
 pub(crate) fn counts(view: &ReceiptView, policy: &Setup, key: &str, closed: &[String]) -> bool {
     view.key == key
         && !view.is_rework()
-        && rank_verdict(
-            policy,
-            &view.author,
-            &view.by,
-            view.fresh,
-            role_of(policy, view.kind),
-        )
-        .is_ok()
+        && rank_verdict(policy, &view.author, &view.by).is_ok()
         && open_findings(view, closed)
             .iter()
             .all(|finding| finding.class == Class::NiceToFix)
@@ -469,7 +451,6 @@ mod tests {
             let worker = |tier: usize| Worker {
                 model: models.get(tier).copied().expect("a model").to_owned(),
                 effort: Effort::High,
-                stands_in: None,
             };
             let all = [Class::MustFix, Class::MustAnswer, Class::NiceToFix];
             let results = [Outcome::Approve, Outcome::ApproveAfterFixes, Outcome::Rework];
@@ -495,18 +476,15 @@ mod tests {
                 .all(|finding| finding.class == Class::NiceToFix || closed_ids.contains(&finding.id));
             let outcome = results.get(result).copied().expect("a result");
             let view = ReceiptView {
-                kind: ReceiptKind::InformedReview,
                 key: "k".to_owned(),
                 result: outcome,
                 author: worker(author),
                 by: worker(by),
-                fresh: false,
                 not_the_role: None,
                 findings,
             };
             let policy = crate::pure::testing::setup_with(&[]);
-            // The maker is sonnet (index 1) at high effort, so a reviewer must be above it too.
-            let expected = by > author && by > 1 && outcome != Outcome::Rework && blocking_closed && same_key;
+            let expected = by >= author && outcome != Outcome::Rework && blocking_closed && same_key;
             let key = if same_key { "k" } else { "other" };
             prop_assert_eq!(counts(&view, &policy, key, &closed_ids), expected);
         }
@@ -529,6 +507,38 @@ mod tests {
             );
             prop_assert_eq!(check_base(&json!({"base_ref": full})), None);
             prop_assert_eq!(check_base(&json!({"base_ref": "main", "base_commit": commit})), None);
+        }
+    }
+
+    #[test]
+    fn a_version_1_receipt_reads_by_its_model() {
+        let doc = |version: u8, author: Value, by: Value, rank: &str| {
+            json!({
+                "kind": "informed-review", "version": version, "key": "k", "result": "approve",
+                "author": author, "by": by, "rank": rank, "findings": [],
+            })
+        };
+        let old = doc(
+            1,
+            json!({"model":"opus","effort":"high","tier":3,"stand_in":false}),
+            json!({"model":"opus","effort":"high","tier":4,"stand_in":true}),
+            "fresh",
+        );
+        let new = doc(
+            2,
+            json!({"model":"opus","effort":"high","place":3}),
+            json!({"model":"opus","effort":"high","place":3}),
+            "same",
+        );
+        let policy = crate::pure::testing::setup_with(&[]);
+        for stored in [old, new] {
+            let view = read_receipt(Some(&[stored])).expect("a receipt");
+            let opus = Worker {
+                model: "opus".to_owned(),
+                effort: Effort::High,
+            };
+            assert_eq!((&view.author, &view.by), (&opus, &opus));
+            assert!(counts(&view, &policy, "k", &[]));
         }
     }
 

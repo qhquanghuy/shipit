@@ -360,7 +360,7 @@ changed_msg() {
   cd "$repo"
   write_setup "$(ranges_with 'gate.check=[]')"
   git checkout -q -b feature
-  write_setup "$(ranges_with 'gate.check=[]' 'agents.order=["haiku", "opus", "sonnet", "fable"]')"
+  write_setup "$(ranges_with 'gate.check=[]' 'agents.order=["haiku", "sonnet", "opus", "fable", "gpt"]')"
   commit_files 1
   run_check
   [ "$status" -eq 1 ]

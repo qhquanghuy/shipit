@@ -3,7 +3,7 @@
 // edge's; what an entry means, what each hook event does to the entries, and what a commit in a
 // maker's worktree may do, is decided here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -328,18 +328,6 @@ pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
     })
 }
 
-// The model and effort an agent was admitted with.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ranks-recorded reads it next, to rank by the admitted model"
-    )
-)]
-pub(crate) fn admitted_model(log: &str, agent: &str) -> Option<(String, Option<String>)> {
-    admitted_of(log, agent).map(|line| (line.model, line.effort))
-}
-
 // The goals of the admitted lines of one session.
 pub(crate) fn session_goals(log: &str, session: &str) -> BTreeSet<String> {
     admitted(log)
@@ -370,8 +358,51 @@ pub(crate) fn goal_agents(log: &str, goal: &str) -> BTreeSet<String> {
     agents_admitted_where(log, |line| line.goal.as_deref() == Some(goal))
 }
 
-fn agents_admitted_where(log: &str, wanted: impl Fn(&Admitted) -> bool) -> BTreeSet<String> {
+// The goal's agents, each with the admitted line `admitted_of` gives it, from one read of the
+// record: the record only grows, so a lookup per agent would cost its length each time.
+pub(crate) fn goal_runs(log: &str, goal: &str) -> Vec<(String, Option<Admitted>)> {
     let records = records(log);
+    let mut first_admitted: BTreeMap<(&str, &str), &Admitted> = BTreeMap::new();
+    let mut first_run: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    for record in &records {
+        match record {
+            MakerRecord::Admitted(line) => {
+                first_admitted
+                    .entry((line.session.as_str(), line.call.as_str()))
+                    .or_insert(line);
+            }
+            MakerRecord::Run {
+                session,
+                call,
+                agent,
+            } => {
+                first_run
+                    .entry(agent.as_str())
+                    .or_insert((session.as_str(), call.as_str()));
+            }
+            MakerRecord::Start { .. }
+            | MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. } => {}
+        }
+    }
+    agents_where(&records, |line| line.goal.as_deref() == Some(goal))
+        .into_iter()
+        .map(|agent| {
+            let line = first_run
+                .get(agent.as_str())
+                .and_then(|key| first_admitted.get(key))
+                .map(|line| (*line).clone());
+            (agent, line)
+        })
+        .collect()
+}
+
+fn agents_admitted_where(log: &str, wanted: impl Fn(&Admitted) -> bool) -> BTreeSet<String> {
+    agents_where(&records(log), wanted)
+}
+
+fn agents_where(records: &[MakerRecord], wanted: impl Fn(&Admitted) -> bool) -> BTreeSet<String> {
     let with_goal: BTreeSet<(&str, &str)> = records
         .iter()
         .filter_map(|record| match record {
@@ -1120,12 +1151,7 @@ mod tests {
                 let agent = format!("ag{agent}");
                 let found = admitted_of(&log, &agent);
                 prop_assert_eq!(found.as_ref(), line);
-                prop_assert_eq!(
-                    admitted_model(&log, &agent),
-                    line.map(|line| (line.model.clone(), line.effort.clone()))
-                );
             }
-            prop_assert_eq!(admitted_model(&log, "nobody"), None);
             prop_assert_eq!(admitted_of(&log, "nobody"), None);
         }
 
@@ -1394,11 +1420,9 @@ mod tests {
         ) {
             let goals = ["demo", "w2", "old"];
             let mut records = Vec::new();
-            let mut wanted_goals: std::collections::BTreeMap<String, BTreeSet<String>> =
-                std::collections::BTreeMap::new();
+            let mut wanted_goals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             let mut wanted_agents = BTreeSet::new();
-            let mut by_goal: std::collections::BTreeMap<&str, BTreeSet<String>> =
-                std::collections::BTreeMap::new();
+            let mut by_goal: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
             for ((session, call), (goal, admitted, ran)) in &calls {
                 let (session, call) = (format!("s{session}"), format!("c{call}"));
                 let goal = goal.map(|at| goals[at]);
@@ -1439,6 +1463,49 @@ mod tests {
                     .map(|(session, _named)| session.clone())
                     .collect();
                 prop_assert_eq!(goal_sessions(&log, goal), naming);
+            }
+        }
+
+        #[test]
+        fn the_goals_runs_are_its_agents_each_with_its_admitted_line(
+            records in proptest::collection::vec(
+                prop_oneof![
+                    (
+                        admitted_line(),
+                        0_usize..2,
+                        0_usize..3,
+                        proptest::option::of(proptest::sample::select(vec!["demo", "w2"])),
+                    )
+                        .prop_map(|(line, session, call, goal)| {
+                            MakerRecord::Admitted(Admitted {
+                                session: format!("s{session}"),
+                                call: format!("c{call}"),
+                                goal: goal.map(str::to_owned),
+                                ..line
+                            })
+                        }),
+                    (0_usize..2, 0_usize..3, 0_usize..3).prop_map(|(session, call, agent)| {
+                        MakerRecord::Run {
+                            session: format!("s{session}"),
+                            call: format!("c{call}"),
+                            agent: format!("a{agent}"),
+                        }
+                    }),
+                    small_record(),
+                ],
+                0..12,
+            ),
+        ) {
+            let log = format!("not a record\n{}", log_of(&records));
+            for goal in ["demo", "w2", "old"] {
+                let wanted: Vec<(String, Option<Admitted>)> = goal_agents(&log, goal)
+                    .into_iter()
+                    .map(|agent| {
+                        let line = admitted_of(&log, &agent);
+                        (agent, line)
+                    })
+                    .collect();
+                prop_assert_eq!(goal_runs(&log, goal), wanted);
             }
         }
     }

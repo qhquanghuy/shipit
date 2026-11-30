@@ -10,7 +10,7 @@ Reviews one change in full and merges the result into one `review`. The owner, t
 - Its claim: the pull request's title and body, or the commit messages.
 - The owner's focus note: an argument that begins with `focus:`. Only the informed reviewer gets it.
 - When there are any: the goal, the done-when and the build plan, from the store (Store files).
-- The ranks: the setup (`agents.roles.reader`, `agents.tiers`, `agents.effort_cap`), or the model pack's starting setup (Ranks).
+- The ranks: the setup (`agents.roles` and `agents.order`), or the model pack's starting setup (Ranks).
 ## Output
 One merged `review`: `shipit template review`, checked with `shipit validate review <file>`. Its agents fill `informed-review` at light; `explanation`, `informed-review` and `second-opinion` at full.
 ## Effects
@@ -31,7 +31,7 @@ Never: edit code, push, merge, or review the work itself as the lead. Post to th
 4a. Informed reviewer (`shipit:work-reviewer`; in case 2 a plain agent given its text): the diff, the claim, the goal and build plan when any, the reader's explanation at full (at light there is none: the review lists the reader under Skipped), the changed-tests list of step 2a and the owner's focus note → `informed-review` (`shipit template informed-review`; If missing: the form is in `../../data/templates/informed-review.md`) with Reading path, Other files and Look here. It lists the key claims the build plan (or, without one, the pull request's claim) makes about how the code behaves and must test each by running something, not only compare the work against them. Outside a slice it first gathers context: the pull request's comments and the issues it closes (`gh pr view <n> --comments`, `gh pr view <n> --json closingIssuesReferences`), the repository's guides (the top-level guide file, `README`, `docs/`), the recent history of each changed file (`git log -5 -- <path>`), and the callers of each changed function (search for the name with the Grep tool). Look here opens with each changed test, and the reviewer judges for each whether the change weakens what is proven (a weakening is a must-fix finding unless the build plan says why).
 4b. Second opinion, full level only (`shipit:work-reviewer`; in case 2 a plain agent given its text): the diff and the spec only, that is the done-when, or the pull request's claim when there is no goal; never the explanation, the goal, the build plan, the focus note or any gathered context → `second-opinion` (`shipit template second-opinion`; If missing: the form is in `../../data/templates/second-opinion.md`).
 5. `shipit validate <kind> <file>` on each output; in case 3 there is no setup, so the tool exits with an error: go straight to the hand check. If missing: check by hand against the form (`../../data/templates/`, one file for each kind) and list "validation" as skipped.
-6. In a slice only: `shipit receipt informed-review <slice>` and `shipit receipt second-opinion <slice>` (at light only `shipit receipt informed-review <slice>`), each with `--author`, `--by` (`<model>:<effort>`), `--result` and each `--finding`. If missing: a slice has no review without the tool (the plugin builds it); stop as **cannot review**.
+6. In a slice only: `shipit receipt informed-review <slice>` and `shipit receipt second-opinion <slice>` (at light only `shipit receipt informed-review <slice>`), each with `--author`, `--author-agent <agent id>` (the id that the Agent call of the maker's highest run returned), `--by` (`<model>:<effort>`), `--result` and each `--finding`. If missing: a slice has no review without the tool (the plugin builds it); stop as **cannot review**.
 7. Merge into one `review`: Claim; Teach-back and its gaps against the claim; Reading path, diagrams, Other files and Look here from the informed review, checked (each link's path is a changed file and its line is in a hunk of `git diff -U0 <base>...<branch> -- <path>`); Findings in Conventional Comments (duplicates become one line that says both found it); Security and Performance (both answers); Verified, Inferred and Unverifiable (both lists joined; a claim one reviewer verified and the other only inferred counts as verified, naming the command); Skipped; the outcome is the worse result (rework is worse than approve-after-fixes, which is worse than approve). At light the merged review is the informed review, its Teach-back part says "none: light level", checked the same way. Then `shipit validate review <file>`. The review lead never edits a reviewer's claims: it sends the report back to that reviewer, or records its own disagreement beside it. If missing: by hand, as step 5.
 8. Hand over: to `shipit-slice` as a file; to the owner as the file and one decision point written with `shipit template decision-point` and a ```` ```example ```` block where it helps the owner decide, checked with `shipit validate decision-point <file>`. If missing: by hand, as step 5.
 
@@ -45,18 +45,17 @@ Proof levels (both reviewers, and the merged review keeps them): a must-fix find
 | 3. outside a ShipIt project | no `.config/shipit.toml` at HEAD | `shipit:reader`; `shipit:work-reviewer` twice, no `shipit-branch:` line | receipt, rank, coverage, and validation (check by hand) | a drafts folder |
 Case 2 is the one place with plain agents: in a ShipIt project the review gate denies `shipit:work-reviewer` without a `shipit-branch:` line that names a slice branch, and a change that is not a slice has none. They show as general agents (`docs/claude-code.md`). Case 3 has no setup, so the gate lets the named role start.
 ## Ranks
-The setup has no reviewer role, so this rule is the skill's, and `shipit receipt` refuses a reviewer who does not rank above the author.
+`shipit receipt` refuses a reviewer that ranks below its author by model in `agents.order`, and allows the same model; a same-rank second opinion is called blind, and the pull request summary says so. Effort never counts.
 
-| Agent | Rank in a ShipIt project |
+| Agent | Model and effort in a ShipIt project |
 |---|---|
-| reader (`shipit:reader`) | `agents.roles.reader`, below the maker |
-| reviewer of the work (`shipit:work-reviewer`) | one tier above the author, at medium effort |
-| plain agents of case 2 | the same as `shipit:work-reviewer` |
+| reader (`shipit:reader`) | the default of `agents.roles.reader`, its risky choice (`risky`) when the slice is risky |
+| informed reviewer (`shipit:work-reviewer`) | the default of `agents.roles.informed_review`, its risky choice (`risky`) when the slice is risky |
+| second opinion (`shipit:work-reviewer`, role `second_opinion`) | the default of `agents.roles.second_opinion` |
+| plain agents of case 2 | the same as the role they stand for |
 
-- Author at the top tier: same tier, higher effort, up to `agents.effort_cap`. At the cap too: a fresh agent at the same rank, recorded with `--fresh`.
-- A tier's model is unavailable: its `stand_in`, written `<model>:<effort>@<tier>` in `--by`. The tool refuses a stand-in whose real model and effort equal the author's: then stop and ask the owner as a decision point (wait for the model, or a ruling), never a silent same-rank review.
-- Every agent start passes the model and effort of its rank. Role files hold neither.
-- Outside a ShipIt project: the model pack's starting setup (`../../data/packs/model/`): the reader at its `agents.roles.reader`, both reviewers at tier 3, medium.
+- Every agent start passes the model and effort of its role. Role files hold neither.
+- Outside a ShipIt project: the model pack's starting setup (`../../data/packs/model/`) gives each role's default.
 ## Reading path
 Written by the informed reviewer, who knows the build plan; checked in step 7.
 - One flow for each entry point the change adds or alters (a hook event, an API handler, a command), headed `### Flow: <entry point>`.

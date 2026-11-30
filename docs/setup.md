@@ -37,7 +37,7 @@ models = ["opus"]
 default = "opus:high"
 
 [agents.roles.build_plan_reviewer]
-models = ["fable"]
+models = ["opus", "fable"]
 default = "fable:medium"
 risky = "fable:high"
 
@@ -46,17 +46,16 @@ models = ["sonnet", "opus"]
 default = "sonnet:medium"
 
 [agents.roles.informed_review]
-models = ["opus"]
+models = ["opus", "fable"]
 default = "opus:high"
 risky = "fable:high"
 
 [agents.roles.second_opinion]
 models = ["opus"]
 default = "opus:high"
-risky = "fable:high"
 
 [agents.roles.reader]
-models = ["haiku"]
+models = ["haiku", "sonnet"]
 default = "haiku:high"
 risky = "sonnet:medium"
 
@@ -96,8 +95,9 @@ lock_files = ["deps.lock"]
 
 `agents.order` lists the models, lowest first. A model's rank is its place in that list; effort
 belongs to a choice (`model:effort`) and is not part of rank. Each role lists the models it may run
-on, in order of preference, and a default choice; the four reviewer roles may also name a risky
-choice, for a change that needs more than the default.
+on, lowest first like the order, and a default choice; preference lives only in the default and in
+the risky choice. The four reviewer roles may also name a risky choice, for a change that needs
+more than the default; it is one of the role's models.
 
 ## Rules
 
@@ -120,11 +120,11 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 | `agents` | Exactly `max_fix_rounds`, `order`, `roles`, and optionally `other_vendors` and `parallel`. A table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape (see The 0.1.0 shape, below). |
 | `agents.max_fix_rounds` | An integer, 0 or more. |
 | `agents.order` | A non-empty array of model names, lowest first, none twice. A model name is a non-empty string with no space, no control character, no `:` and no `@`. Messages: `.agents.order: must be a non-empty array of model names`, `.agents.order[<i>]: must be a model name, written like sonnet`, `.agents.order[<i>]: must not repeat an earlier model`. |
-| `agents.other_vendors` | Optional; default an empty array. The models of other vendors: an array of model names, none twice, none also in `agents.order` (a name in both lists is refused). A review by one of them counts as independent once receipts record it. Messages: `.agents.other_vendors: must be an array of model names`, `.agents.other_vendors[<i>]: must be a model name, written like sonnet`, `.agents.other_vendors[<i>]: must not repeat an earlier model`, `.agents.other_vendors[<i>]: must not also be in agents.order`. |
+| `agents.other_vendors` | Optional; default an empty array. The models of other vendors: an array of model names, none twice, none also in `agents.order` (a name in both lists is refused). A review by one of them counts as independent. Messages: `.agents.other_vendors: must be an array of model names`, `.agents.other_vendors[<i>]: must be a model name, written like sonnet`, `.agents.other_vendors[<i>]: must not repeat an earlier model`, `.agents.other_vendors[<i>]: must not also be in agents.order`. |
 | `agents.roles` | Exactly these eleven roles: `lead`, `slice_lead`, `planner`, `build_plan_reviewer`, `maker`, `informed_review`, `second_opinion`, `reader`, `tester`, `scout`, `model_scout`. Sessions that ShipIt drives take the default of the role they play, so they have no table. Each role is a table with exactly the keys below. |
-| `agents.roles.<role>.models` | A non-empty array of models of `agents.order`, in order of preference, none twice. Messages: `.agents.roles.<role>.models: must be a non-empty array of model names`, `.agents.roles.<role>.models[<i>]: must be a model in agents.order`, `.agents.roles.<role>.models[<i>]: must not repeat an earlier model`. |
+| `agents.roles.<role>.models` | A non-empty array of models of `agents.order`, lowest first like the order, none twice. Messages: `.agents.roles.<role>.models: must be a non-empty array of model names`, `.agents.roles.<role>.models[<i>]: must be a model in agents.order`, `.agents.roles.<role>.models[<i>]: must not repeat an earlier model`, `.agents.roles.<role>.models[<i>]: must come later in agents.order than the model before it` (reorder the list; one line for each model placed below the one before it). |
 | `agents.roles.<role>.default` | A choice, written `model:effort` with the effort on the scale `low`, `medium`, `high`, `xhigh`, `max`; its model is one of the role's `models`. There is no cap on effort. Messages: `.agents.roles.<role>.default: must be written model:effort, like sonnet:medium`, `.agents.roles.<role>.default: must name a model in agents.roles.<role>.models`. |
-| `[agents.roles.<role>]` `risky` | Optional, and only for `build_plan_reviewer`, `informed_review`, `second_opinion` and `reader`: the choice for a change that needs more than the default. Its model is in `agents.order`, and need not be one of the role's `models`. Messages: `.agents.roles.<role>.risky: must be written model:effort, like fable:high`, `.agents.roles.<role>.risky: must name a model in agents.order`; on any other role it is an `unknown key`. |
+| `[agents.roles.<role>]` `risky` | Optional, and only for `build_plan_reviewer`, `informed_review`, `second_opinion` and `reader`: the choice for a change that needs more than the default. Its model is one of the role's `models`. Messages: `.agents.roles.<role>.risky: must be written model:effort, like fable:high`, `.agents.roles.<role>.risky: must name a model in agents.roles.<role>.models` (add the risky model to the list); on any other role it is an `unknown key`. |
 | `agents.roles.scout.retries` | An integer, 0 or more: `.agents.roles.scout.retries: must be an integer of at least 0`. The scout also requires `escalate_to`. |
 | `agents.roles.scout.escalate_to` | A choice: its model is one of the scout's `models` and comes later in `agents.order` than the model of its default. Messages: `.agents.roles.scout.escalate_to: must be written model:effort, like sonnet:medium`, `.agents.roles.scout.escalate_to: must name a model in agents.roles.scout.models`, `.agents.roles.scout.escalate_to: must name a model above the default's in agents.order`. |
 | `agents.parallel` | Optional; when it is missing the defaults below hold. A table with only `slices` and `agents`, both optional. An empty `[agents.parallel]` and a missing one mean the same caps, but `check` counts adding or removing the table as a change of `agents.parallel`. |
@@ -143,9 +143,9 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 `shipit check` reads `gate.base`, `gate.max_files`, `gate.check`, `gate.environment` and `gate.setup_files` to judge and run the checks, and compares the whole setup with the base branch's, field by field. `shipit verify` reads no setup at all: a receipt is
 valid for a tree and nothing else.
 
-`shipit receipt` and `shipit status` rank a review by `agents.order`, from the base branch's setup: the reviewer's model must come later in the order than the author's, and later than the highest model of the `models` of `agents.roles.planner` for a plan review, of `agents.roles.maker` for the others (the gate admits the role on any model of its list, and a receipt does not yet record which one ran). So with the starting setup, whose maker list ends with `opus`, a work review needs a model above `opus` (its `risky` choice, `fable:high`) until a receipt records that model. Effort never counts. `--fresh` is allowed only when the reviewer and the author are both on the top model of the order. The refusals are `shipit: <by> does not rank above <author> (rank <n> in the setup's order): use a model higher in the order` and `shipit: <by> does not rank above the setup's <role> (highest model <model>): use a model higher in the order`; a model outside the order, and a worker written with an `@<tier>` tag, are usage errors. A review whose author is not a model of the role's `models` is recorded with a notice (see [claude-code.md](claude-code.md)). The `tier` field of a receipt holds the model's place in the order, and its rank word stays `tier`; a stored receipt that passed by effort, or with an `@<tier>` tag, no longer counts. The agent gate starts `shipit:maker` only on a model of `agents.roles.maker.models`, at any effort ([claude-code.md](claude-code.md)).
+`shipit receipt` and `shipit status` rank a review by `agents.order`, from the base branch's setup. A reviewer above its author is fine. The same model is allowed too, and the pull request summary says so (a same-rank second opinion is called blind, since that reviewer sees neither the goal nor the build plan). A reviewer below its author is refused with `shipit: <by> ranks below its author <author> in the setup's order: use <author model> or a model above it`. A model of `agents.other_vendors` counts as independent. Any other name, and a worker written with an `@<tier>` tag, are usage errors. Effort never counts. When the agent record holds runs of the author's role on the slice (or on `roadmap` for a roadmap review), the receipt names the author's run with `--author-agent <agent id>`, the id that the author's Agent call returned; a run counts only when the record holds its run line, so a start whose call failed does not. Every run of the author's role on the slice counts, used or not; for `roadmap` that is every planner run of the goal. The receipt writes `author_agent`. Work with no such run in the record keeps the `--author` claim. The refusals, all exit 1: `shipit: the agent record has <role> runs of <goal>/<slice>: name the author's run with --author-agent <agent id>`; `shipit: no admitted run of agent <agent> in the agent record: name the agent id that the author's Agent call returned`; `shipit: agent <agent> is not a <role> run of <goal>/<slice> in the agent record: name the author's run`; `shipit: --author <author> is not the model the gate admitted for agent <agent> (<model>:<effort>)`; `shipit: --author <author> ranks below agent <agent> (<model>:<effort>), a <role> run of <goal>/<slice>: name that run`. An agent id with a space or a symbol outside letters, digits, `_` and `-` is a usage error. A review whose author is not a model of the role's `models` is recorded with a notice (see [claude-code.md](claude-code.md)). A version 2 receipt holds each worker's `model`, `effort` and `place` (none for a model of another vendor), and the rank word `above`, `same` or `other-vendor`. A version 1 receipt, with its `tier` and `stand_in` fields and the rank words `tier` and `fresh`, is read by its models alone. The old flag for a pass on the top model is gone. The agent gate starts `shipit:maker` only on a model of `agents.roles.maker.models`, at any effort ([claude-code.md](claude-code.md)).
 
-The other roles of `agents.roles`, `agents.other_vendors`, `packs` and `owner` are validated now and read by later parts of ShipIt (the roles that make and review work, the packs they use, the
+The other roles of `agents.roles`, `packs` and `owner` are validated now and read by later parts of ShipIt (the roles that make and review work, the packs they use, the
 limits on messages to the owner). `agents.parallel.slices` is read by the commands that start slices and report on them, and `agents.parallel.agents` by the plugin (its agent cap), both from the base branch's setup. `shipit status` reads `review` and `gate.setup_files` from the base branch's setup to set each slice's review level.
 
 ## The 0.1.0 shape

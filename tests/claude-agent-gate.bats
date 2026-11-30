@@ -246,7 +246,7 @@ start_as() {
   # a type that is no role is never checked
   run_hook claude-agent-gate "$(agent_input "$REPO" general-purpose "Look." '{"model":"fable"}')"
   [ -z "$output" ]
-  # the risky choice of the base setup admits its model at any effort
+  # the base setup's list admits fable at any effort
   git checkout -q main
   write_setup "$(ranges_with 'gate.check=[]')"
   git checkout -q slice/v1/x
@@ -256,7 +256,7 @@ start_as() {
   git checkout -q main
   write_setup "$(fixture_with 'gate.check=[]')"
   git checkout -q slice/v1/x
-  write_setup "$(ranges_with 'gate.check=[]' 'agents.roles.reader.models=["haiku", "fable"]')"
+  write_setup "$(ranges_with 'gate.check=[]' 'agents.roles.reader.models=["haiku", "sonnet", "fable"]')"
   run_hook claude-agent-gate "$(agent_input "$REPO" shipit:reader "Read it." '{"model":"fable"}')"
   [ "$(decision)" = deny ]
   [[ $(reason) == *'(agents.roles.reader.models: haiku)'* ]]

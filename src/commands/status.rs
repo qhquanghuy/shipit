@@ -42,7 +42,8 @@ use crate::pure::state::{
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
-    Answered, CheckRow, Disputed, Known, MetricLine, Row, SummaryInput, Unfixed, summary_md,
+    Answered, CheckRow, Disputed, Known, MetricLine, Row, SummaryInput, Unfixed, owner_runs,
+    summary_md,
 };
 use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
 
@@ -795,28 +796,6 @@ fn metrics_of(reading: &Reading<'_>, goal: &GoalName) -> Vec<MetricLine> {
     lines
 }
 
-fn stand_ins_of(fact: &Facts) -> Vec<String> {
-    let mut found: Vec<String> = fact
-        .entries
-        .iter()
-        .filter_map(|logged| match &logged.entry {
-            Entry::Receipt { author, by, .. } => Some([author.clone(), by.clone()]),
-            Entry::Note { .. }
-            | Entry::KnownIssue { .. }
-            | Entry::Answer { .. }
-            | Entry::ShippedMerge { .. }
-            | Entry::ShippedProof { .. }
-            | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
-        })
-        .flatten()
-        .filter(|worker| worker.contains('@'))
-        .collect();
-    found.sort();
-    found.dedup();
-    found
-}
-
 fn summary_for(
     common: &Path,
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
@@ -843,7 +822,7 @@ fn summary_for(
         check: check_row(&reading),
         rows: rows_of(&reading),
         open: judged.open,
-        stand_ins: stand_ins_of(fact),
+        owner_runs: owner_runs(&fact.entries, &fact.name),
         metrics: metrics_of(&reading, goal),
         known,
         unfixed: unfixed(fact),

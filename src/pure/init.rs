@@ -397,10 +397,9 @@ mod tests {
             setup.pointer("/agents/roles/maker/default"),
             Some(&json!("sonnet:medium"))
         );
-        // An opus plan review of the opus planner is always refused, so the list has no opus.
         assert_eq!(
             setup.pointer("/agents/roles/build_plan_reviewer/models"),
-            Some(&json!(["fable"]))
+            Some(&json!(["opus", "fable"]))
         );
         assert_eq!(
             setup.pointer("/agents/roles/build_plan_reviewer/risky"),

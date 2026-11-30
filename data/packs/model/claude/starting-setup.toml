@@ -7,8 +7,9 @@ order = ["haiku", "sonnet", "opus", "fable"]
 # Models of other vendors; empty until you name one.
 other_vendors = []
 
-# Each role lists the models it may run on, a default model:effort, and for the reviewer roles a
-# risky choice for a change that needs more than the default.
+# Each role lists the models it may run on, lowest first like the order, a default model:effort,
+# and for the reviewer roles a risky choice for a change that needs more than the default; the
+# risky choice is one of the role's models.
 [agents.roles.lead]
 models = ["opus"]
 default = "opus:medium"
@@ -22,35 +23,32 @@ default = "sonnet:medium"
 models = ["opus"]
 default = "opus:high"
 
-# A review of a build plan must outrank opus, the planner's highest model, so its reviewer is
-# fable only.
+# An opus review of the opus planner is the same rank, which the receipt allows; fable is the
+# higher choice.
 [agents.roles.build_plan_reviewer]
-models = ["fable"]
+models = ["opus", "fable"]
 default = "fable:medium"
 risky = "fable:high"
 
 # The maker starts on sonnet:medium; the review of the build plan may advise more.
-# Until a receipt records the model the gate admitted, a work review must outrank opus, the last
-# model of this list.
 [agents.roles.maker]
 models = ["sonnet", "opus"]
 default = "sonnet:medium"
 
-# Both work review roles must outrank opus (see the maker list), so they use their risky choice,
-# fable:high.
+# A full review runs the informed review on its risky choice and the second opinion on its
+# default, so two models read the change.
 [agents.roles.informed_review]
-models = ["opus"]
+models = ["opus", "fable"]
 default = "opus:high"
 risky = "fable:high"
 
 [agents.roles.second_opinion]
 models = ["opus"]
 default = "opus:high"
-risky = "fable:high"
 
 # The reader explains a change without the build plan; a cheap model is enough for that.
 [agents.roles.reader]
-models = ["haiku"]
+models = ["haiku", "sonnet"]
 default = "haiku:high"
 risky = "sonnet:medium"
 

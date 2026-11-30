@@ -5,12 +5,14 @@ use std::path::Path;
 use crate::commands::setup::load_setup_table;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
+use crate::edge::hook_process::record_text;
 use crate::edge::records::{
     WriteNew, append_line, build_plan_path, goal_names, load_goal, logbook_path, newest_roadmap,
     receipt_path, store_dir, write_new,
 };
 use crate::edge::slice_git::{branch_tip, file_hash, load_policy, tip_of};
 use crate::edge::store::read_json;
+use crate::pure::agent_ledger::{admitted_of, safe_id};
 use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::finding::{Class, Finding, Outcome, outcome_problems, parse_finding};
@@ -19,19 +21,22 @@ use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::logbook::{Entry, line};
 use crate::pure::messages::{NOT_A_RESULT, say};
-use crate::pure::rank::{Basis, Worker, rank_verdict, role_notice};
+use crate::pure::rank::{
+    AuthorRole, Basis, Worker, author_admitted, author_not_below, author_run_missing, rank_verdict,
+    role_notice, role_runs,
+};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{Receipt, ReceiptKind, Subject, receipt_time, tool};
 use crate::pure::roadmap::{Element, Roadmap, SliceName};
-use crate::pure::setup::HEAD;
+use crate::pure::setup::{HEAD, Setup};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> --author <w> --by <w> --result <r> [--finding <t>]… [--fresh] [--commit <c>] [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, after checking that the reviewer ranks above the author under the base branch's setup.";
+pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> --author <w> --by <w> --result <r> [--finding <t>]… [--author-agent <id>] [--commit <c>] [--goal <name>]";
+pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, after checking that the reviewer does not rank below the author under the base branch's setup.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written",
-    "refused: rank rule, a receipt for this version exists, no check receipt for this content, or no changes against the base",
+    "refused: rank rule (a reviewer below its author), the author's run, a receipt for this version exists, no check receipt for this content, or no changes against the base",
     "usage, setup, goal, roadmap or finding error",
     "",
 ];
@@ -40,11 +45,11 @@ pub(crate) const EXITS: [&str; 4] = [
 struct Args {
     positional: Vec<String>,
     author: Option<String>,
+    author_agent: Option<String>,
     by: Option<String>,
     result: Option<String>,
     commit: Option<String>,
     findings: Vec<String>,
-    fresh: bool,
     goal: Option<GoalName>,
 }
 
@@ -54,13 +59,18 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
     while let Some(arg) = rest.next() {
         match arg.to_str() {
             Some("--author") => once(&mut parsed.author, "--author", rest.next(), USAGE)?,
+            Some("--author-agent") => once(
+                &mut parsed.author_agent,
+                "--author-agent",
+                rest.next(),
+                USAGE,
+            )?,
             Some("--by") => once(&mut parsed.by, "--by", rest.next(), USAGE)?,
             Some("--result") => once(&mut parsed.result, "--result", rest.next(), USAGE)?,
             Some("--commit") => once(&mut parsed.commit, "--commit", rest.next(), USAGE)?,
             Some("--finding") => parsed
                 .findings
                 .push(take_value("--finding", rest.next(), USAGE)?.to_owned()),
-            Some("--fresh") => parsed.fresh = true,
             Some("--goal") => goal_flag(&mut parsed.goal, rest.next(), USAGE)?,
             Some(flag) if flag.starts_with("--") => return Err(unknown_argument(arg, USAGE)),
             Some(word) => parsed.positional.push(word.to_owned()),
@@ -74,10 +84,10 @@ struct Request {
     kind: ReceiptKind,
     target: String,
     author: Worker,
+    author_agent: Option<String>,
     by: Worker,
     outcome: Outcome,
     findings: Vec<Finding>,
-    fresh: bool,
     commit: Option<String>,
     goal: Option<GoalName>,
 }
@@ -110,14 +120,19 @@ fn request(args: Args) -> Result<Request, Failure> {
             "--commit is for work, not a plan; {USAGE}"
         )));
     }
+    if let Some(id) = args.author_agent.as_deref().filter(|id| !safe_id(id)) {
+        return Err(Failure::usage(format!(
+            "--author-agent '{id}' is not an agent id; {USAGE}"
+        )));
+    }
     Ok(Request {
         kind,
         target: target.clone(),
         author: worker_flag("--author", args.author.as_deref(), USAGE)?,
+        author_agent: args.author_agent,
         by: worker_flag("--by", args.by.as_deref(), USAGE)?,
         outcome,
         findings,
-        fresh: args.fresh,
         commit: args.commit,
         goal: args.goal,
     })
@@ -267,6 +282,38 @@ fn log_receipt(
     append_line(&logbook_path(store, goal), &text)
 }
 
+// The record is read only after the rank rule passed. Work with no run of the author's role in it
+// (outside Claude Code, a session, a deleted record) keeps the `--author` claim.
+fn check_author_run(
+    git: &Git,
+    policy: &Setup,
+    (request, goal): (&Request, &GoalName),
+    (role, slice): (&str, Option<&SliceName>),
+) -> Result<(), Failure> {
+    let log = record_text(git).map_err(Failure::usage)?;
+    let goal = goal.to_string();
+    let slice = slice.map_or_else(|| "roadmap".to_owned(), ToString::to_string);
+    let of = AuthorRole {
+        goal: &goal,
+        slice: &slice,
+        role,
+    };
+    let runs = role_runs(&log, &of);
+    match &request.author_agent {
+        None if runs.is_empty() => Ok(()),
+        None => Err(author_run_missing(&of)),
+        Some(agent) => {
+            author_admitted(
+                &request.author,
+                agent,
+                admitted_of(&log, agent).as_ref(),
+                &of,
+            )?;
+            author_not_below(policy, &request.author, &runs, &of)
+        }
+    }
+}
+
 // An author who is not the setup's role is recorded, with a notice; the rank rule alone refuses.
 fn print_notice(notice: Option<&str>, err: &mut dyn Write) {
     if let Some(notice) = notice {
@@ -324,12 +371,12 @@ pub(crate) fn run(
             &policy.agents.roles.maker,
         ),
     };
-    let (author_rank, by_rank, basis) = rank_verdict(
+    let (author_rank, by_rank, basis) = rank_verdict(&policy, &request.author, &request.by)?;
+    check_author_run(
+        &git,
         &policy,
-        &request.author,
-        &request.by,
-        request.fresh,
-        (role, role_of),
+        (&request, &goal),
+        (role, target.slice.as_ref()),
     )?;
     let notice = role_notice(role, role_of, &request.author, &author_rank);
     print_notice(notice.as_deref(), err);
@@ -339,11 +386,12 @@ pub(crate) fn run(
     let time = now_utc();
     let receipt = Receipt {
         kind: request.kind.name(),
-        version: 1,
+        version: 2,
         key: target.key.to_string(),
         slice: target.slice.as_ref(),
         subject: target.subject.clone(),
         author: &author_rank,
+        author_agent: request.author_agent.as_deref(),
         author_is_maker: is_maker,
         author_is_planner: is_planner,
         by: &by_rank,
@@ -369,16 +417,27 @@ pub(crate) fn run(
     log_receipt(&store, &goal, (&request, &target), (basis, &time))?;
     print_no_level_notices(request.kind, &request.findings, err);
     let short = target.key.as_str().get(..12).unwrap_or(target.key.as_str());
+    let (by, author) = (&request.by, &request.author);
+    let rank = match basis {
+        Basis::Above => format!("{by} above {author}"),
+        Basis::Same if request.kind == ReceiptKind::SecondOpinion => {
+            format!("{by} same rank as {author}, blind")
+        }
+        Basis::Same => format!("{by} same rank as {author}"),
+        // A reviewer with a place in the order leaves the author as the other vendor's model.
+        Basis::OtherVendor if by_rank.place.is_some() => {
+            format!("{by} independent of {author}, an author of another vendor")
+        }
+        Basis::OtherVendor => format!("{by} of another vendor, independent of {author}"),
+    };
     writeln!(
         out,
-        "receipt written: {} for {} ({short}), {} above {} by {basis}",
+        "receipt written: {} for {} ({short}), {rank}",
         request.kind.name(),
         target
             .slice
             .as_ref()
             .map_or_else(|| "roadmap".to_owned(), ToString::to_string),
-        request.by,
-        request.author,
     )
     .ok();
     Ok(())

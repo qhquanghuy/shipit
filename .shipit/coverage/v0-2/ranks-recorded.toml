@@ -1,0 +1,13 @@
+[DW7]
+text = "The setup holds the order of models and, for each role, its allowed models lowest first (the setup check refuses another order), a default and, for a reviewer role, at most one risky choice, one of those models (table below); every agent start is checked against its role; a receipt records the rank and refuses only a review that ranks below its author: a same-rank review is allowed as blind and the pull request says so. The owner may name a model for one run; it is recorded and shown, and only a review below its author is still refused."
+tests = [
+  "rank_is_the_place_in_the_order_and_effort_never_counts",
+  "another_vendors_model_is_independent_and_any_other_name_is_refused",
+  "the_author_is_the_model_the_gate_admitted",
+  "an_author_below_a_run_of_its_role_is_refused",
+  "a_role_list_parses_iff_it_is_lowest_first_and_its_risky_choice_is_one_of_its_models",
+  "the_owners_model_for_one_run_is_shown_beside_the_receipts_it_affects",
+  "receipt: a same-rank review is recorded, blind only for the second opinion, and the old flags are refused",
+  "receipt: the author is checked against the model the gate admitted for its run",
+  "summary: lists every receipt, known issue, done-when item and metric",
+]

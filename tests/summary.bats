@@ -13,8 +13,10 @@ load slice-helpers
   "$SHIPIT_BIN" metric clone-ratio 2.1
   rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
     --finding "issue (blocking): a problem" --finding "nitpick: a detail" --finding "issue (blocking, traced): a race"
-  rec informed-review beta --author sonnet:high --by opus:high --result approve \
+  rec informed-review beta --author sonnet:high --by sonnet:high --result approve \
     --finding "question: why this?"
+  lg beta note --text "owner model: maker opus:high"
+  [ "$status" -eq 0 ]
   lg beta known-issue --kind second-opinion --finding F1 --reason later --by sonnet:high
   lg beta answer --kind informed-review --finding F1 --text because --by sonnet:high
   lg beta dispute --kind second-opinion --finding F3 --reason "the lock is held" --by sonnet:high
@@ -26,10 +28,10 @@ load slice-helpers
   [ "$(sed -n 1p <<<"$output")" = "### ShipIt: beta is checked" ]
   [[ $output == *$'Done-when (.shipit/coverage/demo/beta.toml):\n- demo:DW2 ✓ local (2 tests)\n'* ]]
   [[ $output == *"| check | $(git rev-parse 'HEAD^{tree}' | cut -c1-12) (current) | shipit | | | pass, size 1 files (cap 60), base main |"* ]]
-  [[ $output == *"| second-opinion | $key (current) | opus high | sonnet high | tier | approve-after-fixes (must fix 2, nice to fix 1) |"* ]]
-  [[ $output == *"| informed-review | $key (current) | opus high | sonnet high | tier | approve (must answer 1) |"* ]]
+  [[ $output == *"| second-opinion | $key (current) | opus high | sonnet high | above | approve-after-fixes (must fix 2, nice to fix 1) |"* ]]
+  [[ $output == *"| informed-review | $key (current) | sonnet high | sonnet high | same rank as its author (sonnet) | approve (must answer 1) |"* ]]
   [[ $output == *"Open findings: must fix 0, must answer 0, nice to fix 1"* ]]
-  [[ $output == *"Stand-ins used: none"* ]]
+  [[ $output == *"Owner's model for one run: maker opus high (informed-review, second-opinion)"* ]]
   [[ $output == *$'\nReview level: light: one ranked review.\n'* ]]
   [[ $output == *"Metrics (outliers from local history): clone-ratio 2.1"* ]]
   [[ $output == *$'Known issues:\n- second-opinion F1 (must fix), logged by sonnet:high: a problem. Reason: later\n- second-opinion F3 (must fix), disputed: a race. Dispute: the lock is held. Answered by opus:high: owner: not a bug\n\n'* ]]
