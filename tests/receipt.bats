@@ -384,10 +384,15 @@ PLAN=(--author opus:high --by fable:high --result approve)
   make_slice_repo
   make_work slice/demo/beta 1
   check_here
-  local i
-  for i in $(seq 3000); do
-    admitted_run "g$i" maker sonnet medium gamma
-  done
+  # the helper's two lines for agent g1, copied for g2 to g3000 without a git call each
+  admitted_run g1 maker sonnet medium gamma
+  local record pair i
+  record="$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  pair=$(<"$record")
+  for ((i = 2; i <= 3000; i++)); do
+    printf '%s\n' "${pair//g1/g$i}"
+  done >>"$record"
+  [ "$(wc -l <"$record")" -eq 6000 ]
   run timeout 10 "$SHIPIT_BIN" receipt informed-review beta --author sonnet:medium --by opus:high --result approve
   [ "$status" -eq 0 ]
 }
