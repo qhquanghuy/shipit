@@ -15,7 +15,6 @@ The rank rule changes with the binary, not with the file. Once you rebuild, ever
 3. In `.config/shipit.toml`, delete every table whose name starts with `[agents` (also each `[[agents.tiers]]` entry) and paste the printed lines in their place.
 4. Read the derived roles and set the models and defaults you want, for example the ones of the starting setup. Add a `risky` choice to a reviewer role, and `agents.other_vendors`, if you use them.
    A role's `models` is written lowest first, like `agents.order`, and a `risky` choice names one of the role's models. Two messages say what to change: `.agents.roles.<role>.models[<i>]: must come later in agents.order than the model before it` (reorder the list) and `.agents.roles.<role>.risky: must name a model in agents.roles.<role>.models` (add the risky model to the list, as the starting setup now does).
-   If you copy the starting setup's lists, a work review must outrank `opus`, the highest model of the maker list, so it runs on the `risky` choice (`fable:high`), and the plan reviewer is `fable` alone for the same reason; this holds until a receipt records the model the gate admitted.
 5. Optional: set the `[review]` keys (`docs/setup.md`).
 6. Run `shipit setup` again: it prints the setup and no notice, and exits 0. Commit the file alone on its own branch. `shipit check` marks it a setup change, and the owner approves it by merging.
 

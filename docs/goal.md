@@ -139,10 +139,9 @@ The commands, their usage and their exit codes are printed by `shipit help` and 
   made by the lead: they say who claims what about which input. They are honest notes, not
   proof, which is why recheck and the owner come after them.
 - The tool checks rule 1 on every review and test-drive receipt, for plans as well as for the work: the
-  reviewer must rank above the author. Ranks come from the base branch's setup, so a slice cannot change the ranks it is judged by: first by model tier, then, for
-  the same model, by effort level. So a reviewer on the same model meets rule 1 by working at a
-  higher effort than the author, up to the setup's effort cap. A stand-in counts as the tier it
-  stands in for, and the receipt records that a stand-in was used.
+  reviewer must not rank below the author. Ranks come from the base branch's setup, so a slice cannot change the ranks it is judged by: rank is by model only,
+  the model's place in `agents.order`, and effort never counts. The same model is allowed, and the
+  pull request summary shows it. A reviewer below its author is refused.
 - The roadmap has a machine-readable part: each slice's and proof step's name, `after` (what it follows), `meets` (the done-when items it
   proves), `owns` (what it owns), test-drive mark and branch. `shipit status` reads it, so a slice with no receipts yet still shows.
 - All working copies of a project see the same roadmap, logbook and receipts.
@@ -208,8 +207,8 @@ A done-when item is confirmed by the first of: a test the slice's coverage map n
 ### 2. The setup file
 
 One committed file per project, `.config/shipit.toml`. It holds the cap (`gate.max_files`), the check commands, the
-fix-round limit (`agents.max_fix_rounds`), the effort cap (`agents.effort_cap`), the tiers with their models and stand-ins, the roles
-(scout, `planner`, maker, tester, reader), the packs in use and the limits on messages to the owner. `[agents.parallel]` names
+fix-round limit (`agents.max_fix_rounds`), the model order (`agents.order`), the roles (each with its models, default and risky choice),
+the packs in use and the limits on messages to the owner. `[agents.parallel]` names
 `slices` and `agents`: how many slices and how many agents may run at once.
 
 - There is no environment override. Changing a value means changing the committed file, so the
@@ -217,11 +216,9 @@ fix-round limit (`agents.max_fix_rounds`), the effort cap (`agents.effort_cap`),
 - Recheck reads the cap from the base branch, so a slice cannot raise its own cap. The one
   exception is the pull request that adopts ShipIt: the base has no setup file yet, so recheck
   uses the pull request's own and says so.
-- The setup file is the authority for tiers. A tier is a model plus its effort level. The model
-  pack only supplies the starting values that `shipit init` writes.
-- The setup sets an **effort cap**: the highest effort any role may use, for example `high`. It
-  bounds cost. No role, including a reviewer raising its effort to rank above the author, goes
-  past the cap.
+- The setup file is the authority for the model order and for each role's models, default and
+  risky choice. A choice is a model plus its effort level. The model pack only supplies the
+  starting values that `shipit init` writes.
 
 ### 3. Five skills
 
@@ -280,7 +277,7 @@ The tool itself never goes online; research is done by an agent through the skil
 |---|---|---|
 | Skill pack | Superpowers | Which Superpowers skill carries out each phase, and where ShipIt's rules override its defaults (for example, no review after every task). |
 | Domain pack | Coding | A slice is a pull request. Size is the number of changed files against the base branch. Recheck is CI. The test drive runs in an empty directory with only the built result, its documentation and sample data. |
-| Model pack | Claude | Tier 1 to 4 and the model for each, with the stand-in for each tier. |
+| Model pack | Claude | The model order and, for each role, its models, default and risky choice. |
 
 Model names appear only in a model pack and in a project's setup file.
 
@@ -437,9 +434,8 @@ ShipIt has failed, even if it works, when any of these is true.
   removed afterwards.
 - In version 1, packs are text for the skills; the tool is wired to git and changed files.
 - Recheck reports any change a slice makes to the setup file or the CI job.
-- When the author already uses the top model, the reviewer uses the same model at a higher effort.
-  Only when the author is at the top model and at the effort cap is rule 1 met by a fresh agent at
-  the same rank. The receipt records which of these applied.
+- The same model is allowed for the reviewer. The receipt records the rank word: above, the same
+  rank, or another vendor's model.
 - Review and test-drive receipts are recorded by the lead through the tool and are treated as
   notes, not proof.
 - The tool is offered as a Nix flake package, so it is on the path for git hooks and people; a

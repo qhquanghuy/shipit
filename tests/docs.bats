@@ -55,8 +55,8 @@ check_docs() {
   others=$(grep -v '/docs/goal\.md$' <<<"$files" || true)
   full_help=$("$SHIPIT_BIN" help)
   src=$(source_text)
-  # agents.tiers and agents.effort_cap are keys of the 0.1.0 shape, which still reads; the skills
-  # and docs/goal.md name them until their roles rewrite those lines.
+  # agents.tiers and agents.effort_cap are keys of the 0.1.0 shape, which still reads;
+  # docs/upgrade.md and docs/setup.md name them.
   paths=$(setup_paths; printf '%s\n' agents.tiers agents.effort_cap)
 
   # shellcheck disable=SC2086
