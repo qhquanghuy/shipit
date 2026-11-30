@@ -346,6 +346,9 @@ PLAN=(--author opus:high --by fable:high --result approve)
   local pid
   pid=$(patch_id_of slice/demo/beta)
   local review=(informed-review beta --author opus:medium --by opus:high --result approve)
+  rec informed-review beta --author opus:medium --by haiku:high --result approve
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: haiku:high ranks below its author opus:medium in the setup's order: use opus or a model above it" ]
   rec "${review[@]}"
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: the agent record has maker runs of demo/beta: name the author's run with --author-agent <agent id>" ]
