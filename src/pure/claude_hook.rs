@@ -684,7 +684,7 @@ mod tests {
         assert_eq!(maker.default, choice("sonnet:medium"));
         assert_eq!(maker.risky, None);
         let review = list(&ranges, GateRole::InformedReview);
-        assert_eq!(review.models, named(&["opus"]));
+        assert_eq!(review.models, named(&["opus", "fable"]));
         assert_eq!(review.risky, Some(choice("fable:high")));
         assert_eq!(
             list(&ranges, GateRole::Reader).risky,
@@ -741,7 +741,7 @@ mod tests {
             refusal(MAKER, GateRole::Maker, None),
             "ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: sonnet, opus), or on the default (sonnet:medium), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: maker <model>:<effort>\"."
         );
-        let review = "ShipIt: start shipit:work-reviewer on a model of the setup's informed_review list (agents.roles.informed_review.models: opus; risky: fable:high), or on the default (opus:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: informed_review <model>:<effort>\".";
+        let review = "ShipIt: start shipit:work-reviewer on a model of the setup's informed_review list (agents.roles.informed_review.models: opus, fable; risky: fable:high), or on the default (opus:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: informed_review <model>:<effort>\".";
         assert_eq!(
             refusal(
                 WORK_REVIEWER,

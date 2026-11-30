@@ -37,7 +37,7 @@ models = ["opus"]
 default = "opus:high"
 
 [agents.roles.build_plan_reviewer]
-models = ["fable"]
+models = ["opus", "fable"]
 default = "fable:medium"
 risky = "fable:high"
 
@@ -46,17 +46,16 @@ models = ["sonnet", "opus"]
 default = "sonnet:medium"
 
 [agents.roles.informed_review]
-models = ["opus"]
+models = ["opus", "fable"]
 default = "opus:high"
 risky = "fable:high"
 
 [agents.roles.second_opinion]
 models = ["opus"]
 default = "opus:high"
-risky = "fable:high"
 
 [agents.roles.reader]
-models = ["haiku"]
+models = ["haiku", "sonnet"]
 default = "haiku:high"
 risky = "sonnet:medium"
 
@@ -96,8 +95,9 @@ lock_files = ["deps.lock"]
 
 `agents.order` lists the models, lowest first. A model's rank is its place in that list; effort
 belongs to a choice (`model:effort`) and is not part of rank. Each role lists the models it may run
-on, in order of preference, and a default choice; the four reviewer roles may also name a risky
-choice, for a change that needs more than the default.
+on, lowest first like the order, and a default choice; preference lives only in the default and in
+the risky choice. The four reviewer roles may also name a risky choice, for a change that needs
+more than the default; it is one of the role's models.
 
 ## Rules
 
@@ -122,9 +122,9 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 | `agents.order` | A non-empty array of model names, lowest first, none twice. A model name is a non-empty string with no space, no control character, no `:` and no `@`. Messages: `.agents.order: must be a non-empty array of model names`, `.agents.order[<i>]: must be a model name, written like sonnet`, `.agents.order[<i>]: must not repeat an earlier model`. |
 | `agents.other_vendors` | Optional; default an empty array. The models of other vendors: an array of model names, none twice, none also in `agents.order` (a name in both lists is refused). A review by one of them counts as independent once receipts record it. Messages: `.agents.other_vendors: must be an array of model names`, `.agents.other_vendors[<i>]: must be a model name, written like sonnet`, `.agents.other_vendors[<i>]: must not repeat an earlier model`, `.agents.other_vendors[<i>]: must not also be in agents.order`. |
 | `agents.roles` | Exactly these eleven roles: `lead`, `slice_lead`, `planner`, `build_plan_reviewer`, `maker`, `informed_review`, `second_opinion`, `reader`, `tester`, `scout`, `model_scout`. Sessions that ShipIt drives take the default of the role they play, so they have no table. Each role is a table with exactly the keys below. |
-| `agents.roles.<role>.models` | A non-empty array of models of `agents.order`, in order of preference, none twice. Messages: `.agents.roles.<role>.models: must be a non-empty array of model names`, `.agents.roles.<role>.models[<i>]: must be a model in agents.order`, `.agents.roles.<role>.models[<i>]: must not repeat an earlier model`. |
+| `agents.roles.<role>.models` | A non-empty array of models of `agents.order`, lowest first like the order, none twice. Messages: `.agents.roles.<role>.models: must be a non-empty array of model names`, `.agents.roles.<role>.models[<i>]: must be a model in agents.order`, `.agents.roles.<role>.models[<i>]: must not repeat an earlier model`, `.agents.roles.<role>.models[<i>]: must come later in agents.order than the model before it` (reorder the list; one line for each model placed below the one before it). |
 | `agents.roles.<role>.default` | A choice, written `model:effort` with the effort on the scale `low`, `medium`, `high`, `xhigh`, `max`; its model is one of the role's `models`. There is no cap on effort. Messages: `.agents.roles.<role>.default: must be written model:effort, like sonnet:medium`, `.agents.roles.<role>.default: must name a model in agents.roles.<role>.models`. |
-| `[agents.roles.<role>]` `risky` | Optional, and only for `build_plan_reviewer`, `informed_review`, `second_opinion` and `reader`: the choice for a change that needs more than the default. Its model is in `agents.order`, and need not be one of the role's `models`. Messages: `.agents.roles.<role>.risky: must be written model:effort, like fable:high`, `.agents.roles.<role>.risky: must name a model in agents.order`; on any other role it is an `unknown key`. |
+| `[agents.roles.<role>]` `risky` | Optional, and only for `build_plan_reviewer`, `informed_review`, `second_opinion` and `reader`: the choice for a change that needs more than the default. Its model is one of the role's `models`. Messages: `.agents.roles.<role>.risky: must be written model:effort, like fable:high`, `.agents.roles.<role>.risky: must name a model in agents.roles.<role>.models` (add the risky model to the list); on any other role it is an `unknown key`. |
 | `agents.roles.scout.retries` | An integer, 0 or more: `.agents.roles.scout.retries: must be an integer of at least 0`. The scout also requires `escalate_to`. |
 | `agents.roles.scout.escalate_to` | A choice: its model is one of the scout's `models` and comes later in `agents.order` than the model of its default. Messages: `.agents.roles.scout.escalate_to: must be written model:effort, like sonnet:medium`, `.agents.roles.scout.escalate_to: must name a model in agents.roles.scout.models`, `.agents.roles.scout.escalate_to: must name a model above the default's in agents.order`. |
 | `agents.parallel` | Optional; when it is missing the defaults below hold. A table with only `slices` and `agents`, both optional. An empty `[agents.parallel]` and a missing one mean the same caps, but `check` counts adding or removing the table as a change of `agents.parallel`. |

@@ -26,7 +26,7 @@ models = ["opus"]
 default = "opus:high"
 
 [agents.roles.build_plan_reviewer]
-models = ["fable", "opus"]
+models = ["opus", "fable"]
 default = "fable:medium"
 risky = "fable:high"
 
@@ -35,17 +35,16 @@ models = ["sonnet", "opus"]
 default = "sonnet:medium"
 
 [agents.roles.informed_review]
-models = ["opus"]
+models = ["opus", "fable"]
 default = "opus:high"
 risky = "fable:high"
 
 [agents.roles.second_opinion]
 models = ["opus"]
 default = "opus:high"
-risky = "fable:high"
 
 [agents.roles.reader]
-models = ["haiku"]
+models = ["haiku", "sonnet"]
 default = "haiku:high"
 risky = "sonnet:medium"
 

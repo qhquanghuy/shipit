@@ -640,13 +640,44 @@ fn parse_default(
     Ok(choice)
 }
 
-fn parse_risky(value: &Value, path: &str, order: Option<&Order>) -> Parsed<Choice> {
+fn parse_risky(
+    value: &Value,
+    (path, name): (&str, &str),
+    models: Option<&[Model]>,
+) -> Parsed<Choice> {
     let at = format!("{path}.risky");
     let choice = parse_choice(value, &at, "fable:high")?;
-    if order.is_some_and(|order| order.place(choice.model.as_str()).is_none()) {
-        return fail(&at, "must name a model in agents.order");
+    if models.is_some_and(|models| !models.contains(&choice.model)) {
+        return fail(
+            &at,
+            &format!("must name a model in agents.roles.{name}.models"),
+        );
     }
     Ok(choice)
+}
+
+// Only a lower place is reported: an equal one is a repeat, which `scan` has already reported.
+fn lowest_first(models: &[Model], path: &str, order: Option<&Order>) -> Vec<Problem> {
+    let Some(order) = order else {
+        return Vec::new();
+    };
+    let places: Vec<Option<u64>> = models
+        .iter()
+        .map(|model| order.place(model.as_str()))
+        .collect();
+    places
+        .iter()
+        .enumerate()
+        .skip(1)
+        .zip(places.iter())
+        .filter(|((_index, place), before)| place < before)
+        .map(|((index, _place), _before)| {
+            Problem::new(
+                format!("{path}[{index}]"),
+                "must come later in agents.order than the model before it",
+            )
+        })
+        .collect()
 }
 
 fn parse_order_role(value: &Value, name: &str, order: Option<&Order>) -> Parsed<Role> {
@@ -662,12 +693,20 @@ fn parse_order_role(value: &Value, name: &str, order: Option<&Order>) -> Parsed<
     let models = problems.take(present(object, "models", |value| {
         parse_models(value, &format!("{path}.models"), order)
     }));
+    if let Some(models) = &models {
+        problems.add(lowest_first(models, &format!("{path}.models"), order));
+    }
     let default = problems.take(present(object, "default", |value| {
         parse_default(value, (&path, name), models.as_deref())
     }));
-    let risky = problems.take(optional(object, "risky", |value| {
-        parse_risky(value, &path, order)
-    }));
+    // On another role `shape` already reports the key; its value is not read twice.
+    let risky = if allowed.is_empty() {
+        Some(None)
+    } else {
+        problems.take(optional(object, "risky", |value| {
+            parse_risky(value, (&path, name), models.as_deref())
+        }))
+    };
     problems.finish(|| {
         Some(Role {
             models: models?,
@@ -718,6 +757,9 @@ fn parse_order_scout(value: &Value, order: Option<&Order>) -> Parsed<Scout> {
     let models = problems.take(present(object, "models", |value| {
         parse_models(value, &format!("{path}.models"), order)
     }));
+    if let Some(models) = &models {
+        problems.add(lowest_first(models, &format!("{path}.models"), order));
+    }
     let default = problems.take(present(object, "default", |value| {
         parse_default(value, (path, "scout"), models.as_deref())
     }));
@@ -1164,6 +1206,7 @@ mod tests {
 
     const FIXTURE: &str = include_str!("../../tests/fixtures/setup-valid.toml");
     const RANGES: &str = include_str!("../../tests/fixtures/setup-ranges.toml");
+    const RANGES_ORDER: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
 
     fn fixture() -> Value {
         toml::from_str(FIXTURE).unwrap()
@@ -1716,7 +1759,9 @@ mod tests {
             if RISKY_ROLES.contains(&role) {
                 assert_eq!(
                     alone_at(&risky, text("gpt:high")),
-                    [format!("{at}.risky: must name a model in agents.order")]
+                    [format!(
+                        "{at}.risky: must name a model in agents.roles.{role}.models"
+                    )]
                 );
                 assert_eq!(
                     alone_at(&risky, text("fable")),
@@ -1731,6 +1776,34 @@ mod tests {
                 );
             }
         }
+        let mut value = ranges();
+        put(
+            &mut value,
+            "/agents/roles/second_opinion/models",
+            strings(&["opus", "fable"]),
+        );
+        put(
+            &mut value,
+            "/agents/roles/second_opinion/risky",
+            text("fable:high"),
+        );
+        assert_eq!(lines_of(&value), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_scouts_list_is_lowest_first_too() {
+        let mut value = ranges();
+        put(
+            &mut value,
+            "/agents/roles/scout/models",
+            strings(&["sonnet", "haiku"]),
+        );
+        assert_eq!(
+            lines_of(&value),
+            [
+                ".agents.roles.scout.models[1]: must come later in agents.order than the model before it"
+            ]
+        );
     }
 
     #[test]
@@ -2073,40 +2146,40 @@ agents = 4
         }
     }
 
-    // A non-empty subset of the order, in any order, its default one of them, and a risky choice
-    // that need not be in the subset.
+    // A non-empty subset of the order, lowest first like the order, its default and its risky
+    // choice among them.
     fn arb_role(order: Vec<&'static str>, risky: bool) -> impl Strategy<Value = Role> {
         let count = order.len();
         (
-            proptest::sample::subsequence(order.clone(), 1..=count).prop_shuffle(),
+            proptest::sample::subsequence(order, 1..=count),
             any::<usize>(),
             arb_effort(),
-            proptest::option::of((0..count, arb_effort())),
+            proptest::option::of((any::<usize>(), arb_effort())),
         )
             .prop_map(move |(models, pick, effort, risk)| Role {
                 default: choice(models[pick % models.len()], effort),
                 models: models.iter().map(|name| model(name)).collect(),
                 risky: risk
                     .filter(|_| risky)
-                    .map(|(index, effort)| choice(order[index], effort)),
+                    .map(|(index, effort)| choice(models[index % models.len()], effort)),
             })
     }
 
-    // At least two models; the default is not the highest of them and the next one is above it.
+    // At least two models, lowest first; the default is not the highest of them and the next one is
+    // above it.
     fn arb_scout(order: Vec<&'static str>) -> impl Strategy<Value = Scout> {
         let count = order.len().max(2);
         (
             proptest::sample::subsequence(order, 2..=count),
-            (any::<usize>(), any::<usize>(), any::<usize>()),
+            (any::<usize>(), any::<usize>()),
             (arb_effort(), arb_effort(), 0_u64..5),
         )
-            .prop_map(|(sorted, (first, then, turn), (low, high, retries))| {
+            .prop_map(|(sorted, (first, then), (low, high, retries))| {
                 let first = first % (sorted.len() - 1);
                 let then = first + 1 + then % (sorted.len() - 1 - first);
-                let mut models: Vec<Model> = sorted.iter().map(|name| model(name)).collect();
+                let models: Vec<Model> = sorted.iter().map(|name| model(name)).collect();
                 let default = choice(sorted[first], low);
                 let escalate_to = choice(sorted[then], high);
-                models.rotate_left(turn % sorted.len());
                 Scout {
                     models,
                     default,
@@ -2236,6 +2309,41 @@ agents = 4
 
     proptest! {
         #![proptest_config(config())]
+
+        #[test]
+        fn a_role_list_parses_iff_it_is_lowest_first_and_its_risky_choice_is_one_of_its_models(
+            role in proptest::sample::select(RISKY_ROLES.to_vec()),
+            models in proptest::sample::subsequence(RANGES_ORDER.to_vec(), 1..=4).prop_shuffle(),
+            pick in any::<usize>(),
+            risky in proptest::sample::select(RANGES_ORDER.to_vec()),
+        ) {
+            let at = format!(".agents.roles.{role}");
+            let pointer = format!("/agents/roles/{role}");
+            let place = |name: &str| RANGES_ORDER.iter().position(|model| *model == name);
+            let mut value = ranges();
+            put(&mut value, &format!("{pointer}/models"), strings(&models));
+            put(
+                &mut value,
+                &format!("{pointer}/default"),
+                text(&format!("{}:low", models[pick % models.len()])),
+            );
+            put(&mut value, &format!("{pointer}/risky"), text(&format!("{risky}:high")));
+            let mut expected: Vec<String> = models
+                .iter()
+                .enumerate()
+                .skip(1)
+                .filter(|(index, name)| place(name) < place(models[index - 1]))
+                .map(|(index, _)| {
+                    format!("{at}.models[{index}]: must come later in agents.order than the model before it")
+                })
+                .collect();
+            if !models.contains(&risky) {
+                expected.push(format!(
+                    "{at}.risky: must name a model in agents.roles.{role}.models"
+                ));
+            }
+            prop_assert_eq!(lines_of(&value), expected);
+        }
 
         #[test]
         fn whole_accepts_every_non_negative_integer(n in 0_i64..=i64::MAX) {
