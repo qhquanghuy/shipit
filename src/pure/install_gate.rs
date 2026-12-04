@@ -311,8 +311,8 @@ mod tests {
         #[test]
         fn heredoc_bodies_are_data(
             pattern in pattern(),
-            // The `x` keeps a line readable (no `if`, `do`, lone `cd` or `function`), so that the body is
-            // plain; an unreadable body is proven by `a_plain_run_wins_over_an_unreadable_name`.
+            // The `x` makes the first word of a line no keyword and no `cd`. An unreadable body that a shell
+            // reads is proven by `a_plain_run_wins_over_an_unreadable_name`; one written to a file, below.
             lines in proptest::collection::vec("x[a-z ]{0,9}", 0..3),
             program in proptest::sample::select(&["bash", "sh", "/bin/bash", "python3"][..]),
         ) {

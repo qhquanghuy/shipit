@@ -34,8 +34,8 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
 - **Install gate.** A command that runs a global install is refused, and the agent gets the recipe of
   the machine notes (`docs/machine-notes.md`). A command that ShipIt cannot read as plain commands
   and that names an installer is not refused. Examples: a `$` expansion other than `$?`, a backquote,
-  a `#` comment, braces, a group, a `~` that starts an argument (but not `cd ~/dir`), `<<<`, an
-  unclosed quote, or a command that starts with `if`, `for`, `while` or `case`. Nor is a readable
+  a `#` comment, a brace expansion such as `{a,b}`, a group, a `~` that starts an argument (but not
+  `cd ~/dir`), `<<<`, an unclosed quote, or a command that starts with `if`, `for`, `while` or `case`. Nor is a readable
   command that hands such text to a shell or an interpreter, such as `bash -c 'pip install "$PKG"'`.
   The agent gets the warning `ShipIt: this command may install globally ("<installer>"); ShipIt cannot read it as plain commands, so it does not refuse it. Never install globally on this machine. <recipe>`.
   Claude Code's own permission check decides whether the command runs, as with no hook (the gate
