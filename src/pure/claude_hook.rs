@@ -74,7 +74,7 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
 pub(crate) enum Answer {
     Pass,
     Deny(String),
-    // Text for the lead's model; Claude Code decides as it would with no output.
+    // Text for the model of the agent that made the call; Claude Code decides as it would with no output.
     Warn(String),
 }
 
