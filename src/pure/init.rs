@@ -64,7 +64,12 @@ pub(crate) fn test_check(top_files: &[String]) -> Option<&'static str> {
 
 // `pack` is the model pack's `[agents]` table. The base and the check line are quoted as JSON
 // strings, which are TOML strings too.
-pub(crate) fn starting_setup(base: &BranchName, pack: &str, check: Option<&str>) -> String {
+pub(crate) fn starting_setup(
+    base: &BranchName,
+    pack: &str,
+    check: Option<&str>,
+    recheck: bool,
+) -> String {
     let base = json_string(base.as_str());
     let check = match check {
         Some(line) => format!(
@@ -73,6 +78,11 @@ pub(crate) fn starting_setup(base: &BranchName, pack: &str, check: Option<&str>)
         ),
         None => "check = []  # your check commands, in order; wrap the test run as \"shipit coverage -- <test command>\"".to_owned(),
     };
+    let recheck = if recheck {
+        "recheck = true  # CI rechecks every pull request (shipit init --ci-job writes the job); false: no CI job"
+    } else {
+        "recheck = false  # no CI job: every pull request summary says checked locally, not rechecked"
+    };
     format!(
         "version = 1\n\
          \n\
@@ -80,6 +90,7 @@ pub(crate) fn starting_setup(base: &BranchName, pack: &str, check: Option<&str>)
          base = {base}\n\
          max_files = 60\n\
          {check}\n\
+         {recheck}\n\
          \n\
          [gate.environment]\n\
          prefix = []  # for example [\"nix\", \"develop\", \"--command\"]\n\
@@ -140,7 +151,12 @@ pub(crate) enum Start {
     Pushed,
 }
 
-pub(crate) fn next_lines(base: &BranchName, start: Start, wrote_check: bool) -> Vec<String> {
+pub(crate) fn next_lines(
+    base: &BranchName,
+    start: Start,
+    wrote_check: bool,
+    recheck: bool,
+) -> Vec<String> {
     let mut lines = Vec::new();
     match start {
         Start::NoCommits => lines.push(format!(
@@ -166,8 +182,12 @@ pub(crate) fn next_lines(base: &BranchName, start: Start, wrote_check: bool) -> 
         "After it merges: on adopt/setup, made from the updated {base}, {check_step} and commit that file alone; shipit check; the owner pushes it and opens pull request 2 (the setup file only)."
     ));
     lines.push(
-        "After it merges: on adopt/ci, shipit init --ci-job, set SHIPIT_COMMIT to a ShipIt commit hash; the owner pushes it and opens pull request 3 (the CI job only)."
-            .to_owned(),
+        if recheck {
+            "After it merges: on adopt/ci, shipit init --ci-job, set SHIPIT_COMMIT to a ShipIt commit hash; the owner pushes it and opens pull request 3 (the CI job only)."
+        } else {
+            "No CI job: gate.recheck is false, so every pull request summary says checked locally, not rechecked (docs/setup.md)."
+        }
+        .to_owned(),
     );
     lines.push(format!(
         "A branch with no commits beyond {base} exits 2 in shipit check: commit first, or pass --base {base}."
@@ -225,15 +245,17 @@ mod tests {
             base in base_name(),
             files in proptest::collection::vec("[A-Za-z.]{1,10}", 0..4),
             cargo in any::<bool>(),
+            recheck in any::<bool>(),
         ) {
             let mut files = files;
             if cargo {
                 files.push("Cargo.toml".to_owned());
             }
-            let text = starting_setup(&base, pack(), test_check(&files));
+            let text = starting_setup(&base, pack(), test_check(&files), recheck);
             prop_assert!(text.contains("\nexample_max_lines = 15\n"));
             let setup = parsed(&text);
             prop_assert_eq!(setup.pointer("/gate/base"), Some(&json!(base.as_str())));
+            prop_assert_eq!(setup.pointer("/gate/recheck"), Some(&json!(recheck)));
             prop_assert_eq!(setup.pointer("/gate/max_files"), Some(&json!(60)));
             prop_assert_eq!(setup.pointer("/agents/parallel/slices"), Some(&json!(3)));
             prop_assert_eq!(setup.pointer("/agents/parallel/agents"), Some(&json!(4)));
@@ -298,12 +320,12 @@ mod tests {
             base in base_name(),
             wrote in any::<bool>(),
         ) {
-            let common = next_lines(&base, Start::Pushed, wrote);
+            let common = next_lines(&base, Start::Pushed, wrote, true);
             prop_assert_eq!(common.len(), 4);
-            let none = next_lines(&base, Start::NoCommits, wrote);
+            let none = next_lines(&base, Start::NoCommits, wrote, true);
             prop_assert!(none.first().is_some_and(|line| line.starts_with("No commits yet: ")));
             prop_assert_eq!(none.get(1..), Some(common.as_slice()));
-            let unpushed = next_lines(&base, Start::NoOrigin, wrote);
+            let unpushed = next_lines(&base, Start::NoOrigin, wrote, true);
             prop_assert!(unpushed.first().is_some_and(|line| line.starts_with("No origin/")));
             prop_assert_eq!(unpushed.get(1..), Some(common.as_slice()));
             let at = |needle: &str| common.iter().position(|line| line.contains(needle));
@@ -327,6 +349,36 @@ mod tests {
                 setup_line.contains("the test run is there, wrapped in shipit coverage"),
                 wrote
             );
+        }
+
+        #[test]
+        fn the_next_lines_offer_the_ci_job_iff_recheck_is_on(
+            base in base_name(),
+            start in prop_oneof![
+                Just(Start::NoCommits),
+                Just(Start::NoOrigin),
+                Just(Start::Pushed),
+            ],
+            wrote in any::<bool>(),
+            recheck in any::<bool>(),
+        ) {
+            let lines = next_lines(&base, start, wrote, recheck);
+            let on = next_lines(&base, start, wrote, true);
+            prop_assert_eq!(
+                lines.iter().any(|line| line.contains("shipit init --ci-job")),
+                recheck
+            );
+            if !recheck {
+                let off = "No CI job: gate.recheck is false, so every pull request summary says checked locally, not rechecked (docs/setup.md).";
+                prop_assert!(lines.iter().any(|line| line == off));
+                prop_assert!(lines.iter().all(|line| !line.contains("pull request 3")));
+                let others: Vec<&String> = lines.iter().filter(|line| *line != off).collect();
+                let kept: Vec<&String> = on
+                    .iter()
+                    .filter(|line| !line.contains("shipit init --ci-job"))
+                    .collect();
+                prop_assert_eq!(others, kept);
+            }
         }
 
         #[test]
@@ -384,7 +436,7 @@ mod tests {
 
     #[test]
     fn the_pack_values_reach_the_setup() {
-        let setup = parsed(&starting_setup(&name("main"), pack(), None));
+        let setup = parsed(&starting_setup(&name("main"), pack(), None, true));
         assert_eq!(
             setup.pointer("/agents/order"),
             Some(&json!(["haiku", "sonnet", "opus", "fable"]))

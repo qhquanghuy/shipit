@@ -161,7 +161,7 @@ and no file system monitor (`core.fsmonitor=false`); the counts and lists of cha
 
 ## Adopt ShipIt in a project
 
-Needs git 2.39 or newer. Adoption is one command and three small pull requests: the permission list, the setup, the CI job.
+Needs git 2.39 or newer. Adoption is one command and three small pull requests: the permission list, the setup, the CI job. `shipit init --no-recheck` adopts without CI, in two pull requests, and every pull request summary then says checked locally, not rechecked.
 
 1. Run `shipit init` in the project, on the base branch. It writes the starting setup and adds the pre-push and pre-commit hooks; it never overwrites a file, and its Next lines are steps 2 to 4 below.
    A new repository needs a first commit on the base branch and a push of it.
@@ -170,7 +170,7 @@ Needs git 2.39 or newer. Adoption is one command and three small pull requests: 
 3. Pull request 2 is the setup file alone: after pull request 1 merges, make `adopt/setup` from the updated base, fill in `gate.check` with your check commands and commit the setup file there, run `shipit check`, then the owner pushes it and opens the pull request.
 4. After it merges, on `adopt/ci` run `shipit init --ci-job`, set SHIPIT_COMMIT in the file it wrote to a ShipIt commit hash,
    and open pull request 3: the CI job alone, as a normal pull request (not the setup file, not a slice).
-5. Make the job a required check in the host's branch rules; otherwise a pull request that deletes the job is rechecked by nothing.
+5. Make the job a required check in the host's branch rules; otherwise a pull request that deletes the job is rechecked by nothing. With `shipit init --no-recheck` there is no job: steps 4 and 5 do not apply, and the summary says checked locally, not rechecked.
    In a new clone, `shipit init --hook-only` adds the hook again.
 
 **The hook.** `shipit pre-push` asks for a check receipt only on a `slice/*` branch, that is `slice/<goal>/<slice>` (any name
