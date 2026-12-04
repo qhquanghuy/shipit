@@ -6,8 +6,8 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
 use crate::edge::records::{
-    goal_runs, kept_files, load_goal, metric_records, metrics_path, read_logbook, receipt_findings,
-    remove_goal, remove_kept, store_dir, write_text_atomic,
+    goal_runs, kept_files, load_goal, mark_used, metric_records, metrics_path, read_logbook,
+    receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
 };
 use crate::pure::complete::{
     Ending, done_text, dry_run_text, lost_receipts, metrics_toml, owner_decisions, plan,
@@ -149,6 +149,7 @@ pub(crate) fn run(
     }
     remove_goal(&store, &goal)?;
     if !keep {
+        mark_used(&store, &goal)?;
         remove_kept(&store, &goal)?;
     }
     writeln!(out, "{}", done_text(&goal, &urls, keep)).ok();

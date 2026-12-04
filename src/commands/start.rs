@@ -7,13 +7,12 @@ use crate::commands::status::{judge_goals, newest_goal_items, unknown_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::records::{
-    append_line, exists, first_logged, load_goals, logbook_path, metrics_path, named_records,
-    read_logbook, store_dir,
+    append_line, exists, load_goals, logbook_path, metrics_path, read_logbook, store_dir, used_path,
 };
 use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
 use crate::edge::write;
-use crate::pure::agent_ledger::seconds;
 use crate::pure::branch::slice_branch;
+use crate::pure::complete::{NameTraces, used_by};
 use crate::pure::coverage_map::{CoverageMap, MapItem, to_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, unknown_argument};
@@ -58,40 +57,16 @@ fn parse_args(args: &[OsString]) -> Result<(String, Option<GoalName>), Failure> 
     }
 }
 
-// A record names an older goal of the same name when the goal has no logbook line yet, or when it
-// is older than the first: the goal's own records come after its first stored version. A record
-// with no readable time is skipped.
-fn older_record(first: Option<i64>, records: &[(&'static str, String)]) -> Option<&'static str> {
-    records
-        .iter()
-        .find(|(_where, time)| seconds(time).is_some_and(|at| first.is_none_or(|first| at < first)))
-        .map(|(found, _time)| *found)
-}
-
-// The first start of a goal claims its name: a remote branch, a metrics file or a record of an older
-// goal of that name is a goal already used, so a new goal never inherits its runs or its agents.
-fn refuse_used_goal(
-    git: &Git,
-    common: &Path,
-    store: &Path,
-    goal: &GoalName,
-) -> Result<(), Failure> {
-    let first = !read_logbook(store, goal)?
-        .iter()
-        .any(|logged| matches!(logged.entry, Entry::Started { .. }));
-    if !first {
-        return Ok(());
-    }
-    let used = match origin_branch_of(git, goal)? {
-        Some(branch) => Some(branch),
-        None if exists(&metrics_path(store, goal)) => Some(format!("metrics/{goal}.toml")),
-        None => older_record(
-            first_logged(store, goal),
-            &named_records(common, store, goal),
-        )
-        .map(str::to_owned),
+fn refuse_used_goal(git: &Git, store: &Path, goal: &GoalName) -> Result<(), Failure> {
+    let traces = NameTraces {
+        started: read_logbook(store, goal)?
+            .iter()
+            .any(|logged| matches!(logged.entry, Entry::Started { .. })),
+        branch: origin_branch_of(git, goal)?,
+        kept: exists(&metrics_path(store, goal)),
+        marked: exists(&used_path(store, goal)),
     };
-    match used {
+    match used_by(goal, traces) {
         Some(used) => Err(Failure::usage(format!(
             "goal \"{goal}\" is already used ({used}): pick another goal name; if the remote \
              branches are new, fetch first"
@@ -191,7 +166,7 @@ pub(crate) fn run(
         return Err(Failure::no(why));
     }
 
-    refuse_used_goal(&git, &common, &store, &goal)?;
+    refuse_used_goal(&git, &store, &goal)?;
 
     let items = newest_goal_items(&store, &goal)
         .map_err(Failure::usage)?
@@ -238,7 +213,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    use crate::pure::agent_ledger::utc_text;
     use crate::pure::goal::parse_done_when;
 
     proptest! {
@@ -270,17 +244,6 @@ mod tests {
                 })
                 .collect();
             prop_assert_eq!(skeleton.items, wanted);
-        }
-
-        #[test]
-        fn a_record_names_an_older_goal_iff_it_is_older_than_the_first_logbook_line(
-            first in proptest::option::of(0_i64..1000),
-            times in proptest::collection::vec(0_i64..1000, 0..5),
-        ) {
-            let records: Vec<(&'static str, String)> =
-                times.iter().map(|at| ("sessions.jsonl", utc_text(*at))).collect();
-            let wanted = times.iter().any(|at| first.is_none_or(|first| *at < first));
-            prop_assert_eq!(older_record(first, &records).is_some(), wanted);
         }
     }
 }

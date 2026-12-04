@@ -144,7 +144,7 @@ stale base is never mistaken for the slice's own change; a slice whose fields al
 slice's diff against the base touches only `.config/shipit.toml` and the files the base's `gate.setup_files` lists (the configs the check tools read, such as `deny.toml`), `check` runs the slice's new checks with its new `gate.max_files` and
 environment, prints `shipit: this slice changes the checks (<fields>); setup change: the owner approves it by merging` on
 stderr, and writes the receipt with `"setup_change": true` and `"setup_fields"` (the changed fields, then the changed listed files by path). `shipit verify` then
-prints `valid receipt for <tree> (setup change)`, with `; --base <ref>` before the closing parenthesis when `--base` named the base. The owner's merge is the approval, and CI rechecks.
+prints `valid receipt for <tree> (setup change)`, with `; --base <ref>` before the closing parenthesis when `--base` named the base. The owner's merge is the approval, and CI rechecks unless the base's setup says `gate.recheck = false`.
 
 A change to a listed file (or to a folder above it, as a symlink or a submodule does) counts as a setup change, with the changed path among the `<fields>`; a listed file that equals the base tip's is not a change, as for the fields. Any other file in the diff together with a setup change is refused (a check added, removed or reordered, a new cap, any
 change to `gate.environment`, another `gate.base`): the owner merges setup changes on the base first, or sends them as a slice of

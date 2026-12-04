@@ -263,27 +263,20 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   grep -q 'issues = \["https://example.invalid/issues/1"\]' "$(store)/metrics/demo.toml"
 }
 
-@test "complete: with keep = false, start refuses the name while the store holds records of the old goal" {
+@test "complete: with keep = false, start refuses the name by the used mark that complete leaves" {
   a_finished_goal
   keep_nothing
-  admitted_run a1 maker opus high alpha
-  jq -cn '{session: "s3", transcript: "/nowhere/s3.jsonl", branch: "slice/demo/beta", time: "2026-11-29T10:00:00Z"}' \
-    >"$(store)/sessions.jsonl"
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
+  [ -f "$(store)/used/demo" ]
+  [ ! -s "$(store)/used/demo" ]
+  rm -r "$(store)/receipts/metric"
   add_goal demo
   plan_ready alpha
-  local why='pick another goal name; if the remote branches are new, fetch first'
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: goal \"demo\" is already used (receipts/metric/): $why" ]
-  rm -r "$(store)/receipts/metric"
-  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
-  [ "$stderr" = "shipit: goal \"demo\" is already used (sessions.jsonl): $why" ]
-  rm "$(store)/sessions.jsonl"
-  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
-  [ "$stderr" = "shipit: goal \"demo\" is already used (shipit-makers.jsonl): $why" ]
-  rm "$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  [ "$stderr" = 'shipit: goal "demo" is already used (used/demo): pick another goal name; if the remote branches are new, fetch first' ]
+  rm "$(store)/used/demo"
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
   [ "$status" -eq 0 ]
 }

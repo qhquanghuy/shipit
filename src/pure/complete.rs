@@ -420,6 +420,27 @@ pub(crate) fn dry_run_text(
     )
 }
 
+// What a goal name has left: a time of a record never counts, since an agent may be labelled with a
+// goal before the goal is stored.
+pub(crate) struct NameTraces {
+    pub(crate) started: bool,
+    pub(crate) branch: Option<String>,
+    pub(crate) kept: bool,
+    pub(crate) marked: bool,
+}
+
+// The first start of a goal claims its name: before it, a slice branch on the remote, the kept
+// metrics file or the used mark is an older goal of that name, named in that order.
+pub(crate) fn used_by(goal: &GoalName, traces: NameTraces) -> Option<String> {
+    if traces.started {
+        return None;
+    }
+    traces
+        .branch
+        .or_else(|| traces.kept.then(|| format!("metrics/{goal}.toml")))
+        .or_else(|| traces.marked.then(|| format!("used/{goal}")))
+}
+
 pub(crate) fn done_text(goal: &GoalName, urls: &[String], keep: bool) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
     if keep {
@@ -952,6 +973,26 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn a_goal_name_is_used_iff_it_is_not_started_and_has_a_remote_branch_its_kept_file_or_its_mark(
+            started in any::<bool>(),
+            branch in proptest::option::of("origin/slice/demo/[a-z]{1,4}"),
+            kept in any::<bool>(),
+            marked in any::<bool>(),
+        ) {
+            let traces = NameTraces { started, branch: branch.clone(), kept, marked };
+            let left: Vec<String> = [
+                branch,
+                kept.then_some("metrics/demo.toml".to_owned()),
+                marked.then_some("used/demo".to_owned()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let wanted = if started { None } else { left.first().cloned() };
+            prop_assert_eq!(used_by(&goal(), traces), wanted);
+        }
 
         #[test]
         fn owner_decisions_are_the_answer_entries_in_logbook_order(

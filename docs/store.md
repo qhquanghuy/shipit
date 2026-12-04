@@ -21,12 +21,13 @@ tracks them:
   goals/<goal>/runs.jsonl                      appended by the agent hooks; one line per agent run and per session
   sessions.jsonl                               appended at each session start: the session's transcript
   metrics/<goal>.toml                          kept metrics: one table per slice, numbers only, and the model of each role
+  used/<goal>                                  empty: a used goal name that no metrics file keeps (metrics.keep = false)
 ```
 
 `shipit check` writes `receipts/check/`; `shipit receipt` writes the review, test-drive and
 plan-review receipts; `shipit receipt`, `shipit log` and `shipit start` append to the logbook of a
 goal; `shipit coverage` writes `receipts/coverage/` and `shipit metric` writes `receipts/metric/`; the agent count (the hook `shipit claude-agent-count`) appends to `goals/<goal>/runs.jsonl` and `sessions.jsonl`; `shipit complete` writes `metrics/<goal>.toml` and then
-deletes the folder `goals/<goal>/`. `shipit store put` puts a goal or roadmap version, recording it in the logbook, and the build plans, plan reviews and reviews (Store put). Later commands add files and never change this layout. Receipts are keyed by the work and not by a goal, so they
+deletes the folder `goals/<goal>/` (with `metrics.keep = false` it then writes `used/<goal>` and deletes `metrics/<goal>.toml`). `shipit store put` puts a goal or roadmap version, recording it in the logbook, and the build plans, plan reviews and reviews (Store put). Later commands add files and never change this layout. Receipts are keyed by the work and not by a goal, so they
 stay at the root. The coverage map of a slice is not here: it is committed in the project, at
 `.shipit/coverage/<goal>/<slice>.toml`.
 
@@ -264,7 +265,7 @@ Each `[slices.<slice>]` table holds numbers only: the newest record of each metr
 `[models.<slice>]` holds, for each role, the sorted distinct model ids of the runs that count on the slice, joined by `, `: the one other text in the file besides the issues. What no slice takes of a goal's runs stays on the goal and is not kept: the file is per slice. `[complete]`
 holds the addresses of the GitHub issues made for the goal's open known issues, in order; it is written
 before anything is deleted, so a rerun after a failure creates only the missing ones. A goal name is
-never used again: the first start of a goal is refused when its name has a slice branch on the remote, a `metrics/<goal>.toml`, or a record older than the goal's first logbook line (all of them when it has none): a metric record of the goal (`receipts/metric/`), a line of `sessions.jsonl` on one of its slice branches, or an admitted line of the goal in the agent record (`shipit-makers.jsonl`). So a new goal never counts the runs or the agents of an old one. With `metrics.keep = false` (docs/setup.md) `shipit complete` deletes this file too, last; the goal's folder and this file are all it deletes, so the metric records, the session lines and the agent record stay, and the name stays taken. If that last delete fails, the file stays. The refusal, after `shipit: `: `goal "<goal>" is already used (<where>): pick another goal name; if the remote branches are new, fetch first`, where `<where>` is the remote branch, `metrics/<goal>.toml`, `receipts/metric/`, `sessions.jsonl` or `shipit-makers.jsonl`.
+never used again: the first start of a goal (its logbook has no `started` entry) is refused when its name has a slice branch on the remote, a `metrics/<goal>.toml` or a `used/<goal>`, and by nothing else. A record that names the goal (a metric record, a session line, an admitted line of the agent record) never refuses it, whatever its time, since a lead may label an agent with a goal before the goal is stored. With `metrics.keep = false` (docs/setup.md) `shipit complete` writes the empty file `used/<goal>` after it deletes the goal's folder, then deletes this file, last. What stays of the goal is that mark and what is outside the goal's folder: the metric records (`receipts/metric/`), the lines of `sessions.jsonl` and the agent record (`shipit-makers.jsonl`); the name stays taken by the mark. If writing the mark fails, this file stays; if the last delete fails, both stay. The refusal, after `shipit: `: `goal "<goal>" is already used (<where>): pick another goal name; if the remote branches are new, fetch first`, where `<where>` is the remote branch, `metrics/<goal>.toml` or `used/<goal>`.
 
 `shipit metric --runs [--goal <name>]` prints these numbers for each goal of the store, or the one named, without writing anything, and works on uncommitted changes. An open goal's numbers are computed now; a completed goal's are read from its file:
 

@@ -15,11 +15,8 @@ use serde_json::Value;
 
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
-use crate::pure::agent_ledger::{
-    MAKERS_LOG, admitted, goal_sessions, recorded_agents, seconds, session_goals,
-};
+use crate::pure::agent_ledger::{MAKERS_LOG, goal_sessions, recorded_agents, session_goals};
 use crate::pure::block::toml_block;
-use crate::pure::branch::parse_slice_branch;
 use crate::pure::complete::Findings;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
@@ -32,8 +29,8 @@ use crate::pure::review::{ReceiptKind, stored_findings, tool};
 use crate::pure::roadmap::{Roadmap, SliceName, parse_roadmap};
 use crate::pure::rules::invalid;
 use crate::pure::run_record::{
-    Fold, RunLine, Scope, SessionLine, Span, Who, embedded_prices, open_spans, read_runs,
-    read_sessions, run_line, session_goals_of, session_role, split, to_fold,
+    Fold, RunLine, Scope, Span, Who, embedded_prices, open_spans, read_runs, read_sessions,
+    run_line, session_goals_of, session_role, split, to_fold,
 };
 use crate::pure::setup::toml_table;
 
@@ -452,46 +449,18 @@ pub(crate) fn remove_kept(store: &Path, goal: &GoalName) -> Result<(), Failure> 
         .map_err(|_why| Failure::usage(format!("cannot delete {}", path.display())))
 }
 
-// What still names a goal after its folder is gone, each with where it is and its time: its metric
-// records, the session lines on its slice branches and the admitted lines of its agents, in that
-// order. A line that cannot be read is skipped.
-pub(crate) fn named_records(
-    common: &Path,
-    store: &Path,
-    goal: &GoalName,
-) -> Vec<(&'static str, String)> {
-    let name = goal.to_string();
-    let metrics = metric_records(store)
-        .into_iter()
-        .filter(|doc| doc.get("goal").and_then(Value::as_str) == Some(name.as_str()))
-        .filter_map(|doc| Some(("receipts/metric/", doc.get("time")?.as_str()?.to_owned())));
-    let sessions = read_text(&sessions_path(store)).unwrap_or_default();
-    let on_branch = sessions
-        .lines()
-        .filter_map(|line| serde_json::from_str::<SessionLine>(line).ok())
-        .filter(|seen| {
-            seen.branch
-                .as_deref()
-                .and_then(parse_slice_branch)
-                .is_some_and(|(on, _slice)| on == *goal)
-        })
-        .map(|seen| ("sessions.jsonl", seen.time));
-    let record = read_text(&common.join(MAKERS_LOG)).unwrap_or_default();
-    let agents = admitted(&record)
-        .into_iter()
-        .filter(|line| line.goal.as_deref() == Some(name.as_str()))
-        .map(|line| (MAKERS_LOG, line.time));
-    metrics.chain(on_branch).chain(agents).collect()
+// The mark of a used goal name, left when no metrics file keeps it: empty, since its name is all it
+// says.
+pub(crate) fn used_path(store: &Path, goal: &GoalName) -> PathBuf {
+    store.join("used").join(goal.to_string())
 }
 
-// The time of the goal's first logbook line; None when no line has a readable time.
-pub(crate) fn first_logged(store: &Path, goal: &GoalName) -> Option<i64> {
-    read_text(&logbook_path(store, goal))
-        .ok()?
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter_map(|line| seconds(line.get("time")?.as_str()?))
-        .min()
+pub(crate) fn mark_used(store: &Path, goal: &GoalName) -> Result<(), Failure> {
+    let path = used_path(store, goal);
+    let dir = store.join("used");
+    fs::create_dir_all(&dir)
+        .map_err(|_why| Failure::usage(format!("cannot write in {}", dir.display())))?;
+    write_text_atomic(&path, "")
 }
 
 // A goal without a logbook yet has no entries; a damaged line stops the reader, naming it.
