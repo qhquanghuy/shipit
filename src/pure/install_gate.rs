@@ -100,12 +100,7 @@ enum Found<'a> {
 // A run found in any plain reading beats a name found in an unreadable one, whatever the order.
 fn matched<'a>(command: &str, notes: &'a Notes) -> Option<Found<'a>> {
     let found = |holds: &dyn Fn(&[String]) -> bool| {
-        notes
-            .never
-            .0
-            .iter()
-            .find(|p| holds(p))
-            .map(Vec::as_slice)
+        notes.never.0.iter().find(|p| holds(p)).map(Vec::as_slice)
     };
     match parse(command) {
         Parse::Complex(_) => {
