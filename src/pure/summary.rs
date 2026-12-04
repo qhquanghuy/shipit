@@ -92,6 +92,7 @@ pub(crate) struct SummaryInput {
     pub(crate) answers: Vec<Answered>,
     pub(crate) changes: Vec<String>,
     pub(crate) review: Option<Risk>,
+    pub(crate) rechecked: bool,
 }
 
 // The owner's models for one run: the notes of the slice's logbook, in logbook order.
@@ -265,7 +266,16 @@ fn review_paragraph(review: Option<&Risk>) -> String {
 }
 
 pub(crate) fn summary_md(input: &SummaryInput) -> String {
-    let mut out = format!("### ShipIt: {} is {}\n\n", input.name, plain(&input.state));
+    let suffix = if input.rechecked {
+        ""
+    } else {
+        ", checked locally, not rechecked"
+    };
+    let mut out = format!(
+        "### ShipIt: {} is {}{suffix}\n\n",
+        input.name,
+        plain(&input.state)
+    );
     if input.done_when.is_empty() {
         writeln!(out, "Done-when ({}): no done-when item", input.map_path).ok();
     } else {
@@ -279,9 +289,11 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
         }
         out.push('\n');
     }
-    out.push_str(
-        "(✓ local: this machine's run; CI's recheck prints the same coverage line on the pull request.)\n\n",
-    );
+    out.push_str(if input.rechecked {
+        "(✓ local: this machine's run; CI's recheck prints the same coverage line on the pull request.)\n\n"
+    } else {
+        "(✓ local: this machine's run; CI recheck is off in the setup (gate.recheck = false), so no CI run confirms it.)\n\n"
+    });
     out.push_str(&review_paragraph(input.review.as_ref()));
     if !input.changes.is_empty() {
         section(
@@ -492,6 +504,7 @@ mod tests {
             answers: Vec::new(),
             changes: Vec::new(),
             review: None,
+            rechecked: true,
         }
     }
 
@@ -513,6 +526,33 @@ mod tests {
             }
             let table_lines = text.lines().filter(|line| line.starts_with("| ")).count();
             prop_assert_eq!(table_lines, count + 2);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_summary_says_checked_locally_not_rechecked_iff_recheck_is_off(
+            rechecked in any::<bool>(),
+            count in 0..4_usize,
+        ) {
+            let rows: Vec<Row> = (0..count)
+                .map(|n| row(&format!("{n:012x}"), true))
+                .collect();
+            let mut shown = input(rows);
+            shown.rechecked = rechecked;
+            let text = summary_md(&shown);
+            let first = text.lines().next().unwrap_or_default();
+            prop_assert_eq!(first.ends_with(", checked locally, not rechecked"), !rechecked);
+            prop_assert_eq!(
+                text.contains("CI's recheck prints the same coverage line on the pull request."),
+                rechecked
+            );
+            prop_assert_eq!(text.contains("gate.recheck = false"), !rechecked);
         }
     }
 

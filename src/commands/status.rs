@@ -799,6 +799,7 @@ fn metrics_of(reading: &Reading<'_>, goal: &GoalName) -> Vec<MetricLine> {
 fn summary_for(
     common: &Path,
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
+    rechecked: bool,
 ) -> String {
     let reading = Reading { common, fact };
     let (known, answers) = known_issues(&reading);
@@ -829,6 +830,7 @@ fn summary_for(
         answers,
         changes: fact.changes.iter().chain(flags).cloned().collect(),
         review: judged.review.clone(),
+        rechecked,
     })
 }
 
@@ -880,7 +882,7 @@ fn summary_command(
     write!(
         out,
         "{}",
-        summary_for(common, (&goal, fact, &judged, &flags))
+        summary_for(common, (&goal, fact, &judged, &flags), policy.gate.recheck)
     )
     .ok();
     Ok(())

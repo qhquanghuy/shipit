@@ -39,6 +39,17 @@ load slice-helpers
   [[ $output == *$'Answers:\n- informed-review F1, answered by sonnet:high: because'* ]]
 }
 
+@test "summary: with gate.recheck = false in the base's setup the summary says checked locally, not rechecked" {
+  make_slice_repo
+  write_setup "$(fixture_with 'gate.check=[]' | sed '/^\[gate\]$/a recheck = false')"
+  git checkout -q -b slice/demo/alpha
+  write_setup "$(fixture_with 'gate.check=[]' | sed '/^\[gate\]$/a recheck = true')"
+  run --separate-stderr "$SHIPIT_BIN" status --summary alpha
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p <<<"$output")" = "### ShipIt: alpha is planned, checked locally, not rechecked" ]
+  [[ $output == *"(✓ local: this machine's run; CI recheck is off in the setup (gate.recheck = false), so no CI run confirms it.)"* ]]
+}
+
 @test "summary: an unknown slice exits 2" {
   make_slice_repo
   run --separate-stderr "$SHIPIT_BIN" status --summary nowhere
