@@ -264,7 +264,7 @@ Each `[slices.<slice>]` table holds numbers only: the newest record of each metr
 `[models.<slice>]` holds, for each role, the sorted distinct model ids of the runs that count on the slice, joined by `, `: the one other text in the file besides the issues. What no slice takes of a goal's runs stays on the goal and is not kept: the file is per slice. `[complete]`
 holds the addresses of the GitHub issues made for the goal's open known issues, in order; it is written
 before anything is deleted, so a rerun after a failure creates only the missing ones. A goal name is
-never used again: `shipit start` refuses a goal whose `metrics/<goal>.toml` exists.
+never used again: `shipit start` refuses a goal whose `metrics/<goal>.toml` exists. With `metrics.keep = false` (docs/setup.md) `shipit complete` deletes this file too, last, so nothing of the goal stays and its name can be used again; if that last delete fails, the file stays and `shipit start` refuses the name until the owner deletes it by hand.
 
 `shipit metric --runs [--goal <name>]` prints these numbers for each goal of the store, or the one named, without writing anything, and works on uncommitted changes. An open goal's numbers are computed now; a completed goal's are read from its file:
 

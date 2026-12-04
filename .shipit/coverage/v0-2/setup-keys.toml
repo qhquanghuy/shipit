@@ -4,4 +4,4 @@ tests = ["the_optional_setup_keys_parse_and_default_when_absent", "the_summary_s
 
 [DW12]
 text = "ShipIt's repo has docs/decisions.md (what holds now, why, what was ruled out); an optional setup key points to a project's decisions file, and `shipit complete` asks whether each owner decision is in it."
-tests = []
+tests = ["owner_decisions_are_the_answer_entries_in_logbook_order", "the_dry_run_names_owner_decisions_iff_the_setup_names_a_file", "complete: with owner.decisions and keep = false, the dry run lists each owner answer and names the deleted metrics file"]

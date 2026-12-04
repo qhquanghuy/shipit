@@ -443,6 +443,12 @@ pub(crate) fn remove_goal(store: &Path, goal: &GoalName) -> Result<(), Failure> 
         .map_err(|_why| Failure::usage(format!("cannot delete {}", dir.display())))
 }
 
+pub(crate) fn remove_kept(store: &Path, goal: &GoalName) -> Result<(), Failure> {
+    let path = metrics_path(store, goal);
+    fs::remove_file(&path)
+        .map_err(|_why| Failure::usage(format!("cannot delete {}", path.display())))
+}
+
 // A goal without a logbook yet has no entries; a damaged line stops the reader, naming it.
 pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>, Failure> {
     let path = logbook_path(store, goal);

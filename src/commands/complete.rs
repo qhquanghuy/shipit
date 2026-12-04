@@ -7,9 +7,12 @@ use crate::edge::git::Git;
 use crate::edge::github::create_issue;
 use crate::edge::records::{
     goal_runs, kept_files, load_goal, metric_records, metrics_path, read_logbook, receipt_findings,
-    remove_goal, store_dir, write_text_atomic,
+    remove_goal, remove_kept, store_dir, write_text_atomic,
 };
-use crate::pure::complete::{lost_receipts, metrics_toml, plan, recorded_issues};
+use crate::pure::complete::{
+    Ending, done_text, dry_run_text, lost_receipts, metrics_toml, owner_decisions, plan,
+    recorded_issues,
+};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::GoalName;
@@ -69,7 +72,7 @@ pub(crate) fn run(
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let git = Git::find()?;
-    let (_head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
     let (goal, confirm) = parse_args(args)?;
     let common = git.common_dir()?;
     let store = store_dir(&common);
@@ -100,23 +103,21 @@ pub(crate) fn run(
     }
     let remaining: Vec<_> = planned.issues.iter().skip(urls.len()).collect();
 
+    let keep = head.metrics.keep;
     if !confirm {
-        let titles = if remaining.is_empty() {
-            "none".to_owned()
-        } else {
-            remaining
-                .iter()
-                .map(|issue| issue.title.as_str())
-                .collect::<Vec<_>>()
-                .join("; ")
+        let titles: Vec<&str> = remaining.iter().map(|issue| issue.title.as_str()).collect();
+        let ending = Ending {
+            keep,
+            decisions: head
+                .owner
+                .decisions
+                .as_ref()
+                .map(|path| (path, owner_decisions(&entries))),
         };
         writeln!(
             out,
-            "goal {goal} is complete. Keeps: metrics of {} slices (metrics/{goal}.toml). GitHub \
-             issues to create ({}): {titles}. Deletes: goals/{goal}/. Owner: confirm, then run it \
-             again with --confirm.",
-            planned.kept.numbers.len(),
-            remaining.len()
+            "{}",
+            dry_run_text(&goal, planned.kept.numbers.len(), &titles, &ending)
         )
         .ok();
         return Ok(());
@@ -147,12 +148,9 @@ pub(crate) fn run(
         }
     }
     remove_goal(&store, &goal)?;
-    writeln!(
-        out,
-        "goal {goal} completed: metrics kept, {} issues created ({}), goals/{goal}/ deleted",
-        urls.len(),
-        comma_list(&urls)
-    )
-    .ok();
+    if !keep {
+        remove_kept(&store, &goal)?;
+    }
+    writeln!(out, "{}", done_text(&goal, &urls, keep)).ok();
     Ok(())
 }
