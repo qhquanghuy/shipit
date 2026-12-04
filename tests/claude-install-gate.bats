@@ -26,6 +26,16 @@ gate() {
   [[ $(reason) == *'("pip install")'* ]]
 }
 
+@test "an unreadable command that names an installer warns and leaves the decision to Claude Code" {
+  local plain="$BATS_TEST_TMPDIR/plain"
+  gate 'pip install "$PKG"'
+  jq -e '.hookSpecificOutput | has("permissionDecision") | not' <<<"$output" >/dev/null
+  jq -e '.hookSpecificOutput.additionalContext | length > 0' <<<"$output" >/dev/null
+  git init -q "$plain"
+  run_hook claude-install-gate "$(bash_input "$plain" 'pip install "$PKG"' bypassPermissions)" "$plain"
+  [ -z "$output" ]
+}
+
 @test "the machine notes replace the list and the recipe" {
   mkdir -p "$HOME/.config/shipit"
   printf 'Missing tool: use the gadget shell.\nNever: `frob bar`\n' >"$HOME/.config/shipit/machine.md"

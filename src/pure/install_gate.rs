@@ -1,6 +1,7 @@
 // Commands that install something on the machine itself, which a project's tools must never do:
 // the machine notes list them, and the agent gets the notes' recipe instead.
 
+use crate::pure::claude_hook::Answer;
 use crate::pure::machine_notes::Notes;
 use crate::pure::shell_words::{Parse, parse, program, raw_words_unquoted};
 
@@ -78,8 +79,7 @@ fn in_segment(pattern: &[String], words: &[String]) -> bool {
     })
 }
 
-// What cannot be read as commands is judged by its words alone, in order: it may hide the
-// pattern, and a gate that cannot tell asks as if it were there.
+// What cannot be read may only name the pattern, so it warns and never refuses.
 fn in_raw_words(pattern: &[String], words: &[String]) -> bool {
     let mut remaining = pattern.iter();
     let mut wanted = remaining.next();
@@ -91,19 +91,29 @@ fn in_raw_words(pattern: &[String], words: &[String]) -> bool {
     !pattern.is_empty() && wanted.is_none()
 }
 
-fn matched<'a>(command: &str, notes: &'a Notes) -> Option<&'a Vec<String>> {
-    let found = |holds: &dyn Fn(&[String]) -> bool| notes.never.0.iter().find(|p| holds(p));
+#[derive(Clone, Copy)]
+enum Found<'a> {
+    Runs(&'a [String]),
+    Named(&'a [String]),
+}
+
+// A run found in any plain reading beats a name found in an unreadable one, whatever the order.
+fn matched<'a>(command: &str, notes: &'a Notes) -> Option<Found<'a>> {
+    let found = |holds: &dyn Fn(&[String]) -> bool| {
+        notes.never.0.iter().find(|p| holds(p)).map(Vec::as_slice)
+    };
     match parse(command) {
         Parse::Complex(_) => {
             let words = raw_words_unquoted(command);
-            found(&|pattern| in_raw_words(pattern, &words))
+            found(&|pattern| in_raw_words(pattern, &words)).map(Found::Named)
         }
         Parse::Plain { segments, heredocs } => {
             let direct = found(&|pattern| {
                 segments
                     .iter()
                     .any(|segment| in_segment(pattern, &segment.words))
-            });
+            })
+            .map(Found::Runs);
             // A heredoc is text for a file unless a shell or interpreter reads it.
             let read_as_commands = segments.iter().any(|segment| {
                 segment
@@ -116,26 +126,38 @@ fn matched<'a>(command: &str, notes: &'a Notes) -> Option<&'a Vec<String>> {
                 .iter()
                 .flat_map(|segment| interpreter_strings(&segment.words))
                 .flatten();
-            direct
-                .or_else(|| {
-                    if read_as_commands {
-                        heredocs.iter().find_map(|body| matched(body, notes))
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| strings.into_iter().find_map(|text| matched(text, notes)))
+            let from_heredocs = heredocs
+                .iter()
+                .filter(|_body| read_as_commands)
+                .filter_map(|body| matched(body, notes));
+            let from_strings = strings.filter_map(|text| matched(text, notes));
+            let hits: Vec<Found<'a>> = direct
+                .into_iter()
+                .chain(from_heredocs)
+                .chain(from_strings)
+                .collect();
+            hits.iter()
+                .find(|hit| matches!(hit, Found::Runs(_)))
+                .or_else(|| hits.first())
+                .copied()
         }
     }
 }
 
-pub(crate) fn install_refusal(command: &str, notes: &Notes) -> Option<String> {
-    let pattern = matched(command, notes)?;
-    Some(format!(
-        "ShipIt: never install globally on this machine (\"{}\"). {}",
-        pattern.join(" "),
-        notes.recipe
-    ))
+pub(crate) fn install_answer(command: &str, notes: &Notes) -> Answer {
+    match matched(command, notes) {
+        None => Answer::Pass,
+        Some(Found::Runs(pattern)) => Answer::Deny(format!(
+            "ShipIt: never install globally on this machine (\"{}\"). {}",
+            pattern.join(" "),
+            notes.recipe
+        )),
+        Some(Found::Named(pattern)) => Answer::Warn(format!(
+            "ShipIt: this command may install globally (\"{}\"); ShipIt cannot read it as plain commands, so it does not refuse it. Never install globally on this machine. {}",
+            pattern.join(" "),
+            notes.recipe
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -150,6 +172,10 @@ mod tests {
             never: Never(patterns.to_vec()),
             recipe: "Use the dev shell.".to_owned(),
         }
+    }
+
+    fn denied(answer: &Answer) -> bool {
+        matches!(answer, Answer::Deny(_))
     }
 
     // The `x` keeps a generated name from being a keyword, `cd` or a wrapper.
@@ -182,15 +208,14 @@ mod tests {
             let mut words = pattern.clone();
             words.extend(extra);
             let command = format!("{before}{wrapper}{}", words.join(" "));
-            let refusal = install_refusal(&command, &notes).expect("refused");
             prop_assert_eq!(
-                refusal,
-                format!("ShipIt: never install globally on this machine (\"{}\"). Use the dev shell.", pattern.join(" "))
+                install_answer(&command, &notes),
+                Answer::Deny(format!("ShipIt: never install globally on this machine (\"{}\"). Use the dev shell.", pattern.join(" ")))
             );
         }
 
         #[test]
-        fn text_that_cannot_be_read_is_judged_by_its_words(
+        fn text_that_cannot_be_read_only_warns(
             pattern in pattern(),
             between in name(),
             mark in proptest::sample::select(&["$x", "$(id)", "`id`", "{a,b}", "~/x"][..]),
@@ -198,24 +223,74 @@ mod tests {
             let notes = notes_with(std::slice::from_ref(&pattern));
             let spread = pattern.join(&format!(" {between} "));
             let command = format!("echo {mark} && {spread}");
-            prop_assert!(install_refusal(&command, &notes).is_some());
+            prop_assert_eq!(
+                install_answer(&command, &notes),
+                Answer::Warn(format!(
+                    "ShipIt: this command may install globally (\"{}\"); ShipIt cannot read it as plain commands, so it does not refuse it. Never install globally on this machine. Use the dev shell.",
+                    pattern.join(" ")
+                ))
+            );
             let reversed: Vec<String> = pattern.iter().rev().cloned().collect();
             let backwards = format!("echo {mark} && {}", reversed.join(" "));
             let wanted = in_raw_words(&pattern, &raw_words_unquoted(&backwards));
-            prop_assert_eq!(install_refusal(&backwards, &notes).is_some(), wanted);
+            prop_assert_eq!(
+                matches!(install_answer(&backwards, &notes), Answer::Warn(_)),
+                wanted
+            );
+            prop_assert!(!matches!(install_answer(&backwards, &notes), Answer::Deny(_)));
+        }
+
+        #[test]
+        fn a_plain_run_wins_over_an_unreadable_name(
+            pattern in pattern(),
+            readings in proptest::collection::vec(
+                (0..3_usize, any::<bool>(), proptest::sample::select(&["sh", "bash", "python3"][..])),
+                1..5,
+            ),
+        ) {
+            let notes = notes_with(std::slice::from_ref(&pattern));
+            let words = pattern.join(" ");
+            let mut line = Vec::new();
+            let mut bodies = String::new();
+            let mut any_run = false;
+            for (at, (kind, plain, interpreter)) in readings.iter().enumerate() {
+                let text = if *plain || *kind == 0 { words.clone() } else { format!("echo $x {words}") };
+                match kind {
+                    0 => {
+                        any_run = true;
+                        line.push(text);
+                    }
+                    1 => {
+                        any_run |= *plain;
+                        line.push(format!("bash <<'H{at}'"));
+                        bodies = format!("{bodies}\n{text}\nH{at}");
+                    }
+                    _ => {
+                        any_run |= *plain;
+                        line.push(format!("{interpreter} -c '{text}'"));
+                    }
+                }
+            }
+            let command = format!("{}{bodies}", line.join(" && "));
+            let expected = if any_run {
+                denied(&install_answer(&command, &notes))
+            } else {
+                matches!(install_answer(&command, &notes), Answer::Warn(_))
+            };
+            prop_assert!(expected, "{}", command);
         }
 
         #[test]
         fn flag_clusters_match(rest in "[a-z]{0,3}", target in name()) {
             let notes = notes_with(&[vec!["pacman".to_owned(), "-S".to_owned()]]);
             let cluster = format!("pacman -S{rest} {target}");
-            prop_assert!(install_refusal(&cluster, &notes).is_some());
+            prop_assert!(denied(&install_answer(&cluster, &notes)));
             let before = format!("pacman -x{rest}S {target}");
-            prop_assert!(install_refusal(&before, &notes).is_some());
+            prop_assert!(denied(&install_answer(&before, &notes)));
             let long = format!("pacman --S{rest} {target}");
-            prop_assert!(install_refusal(&long, &notes).is_none());
+            prop_assert_eq!(install_answer(&long, &notes), Answer::Pass);
             let query = format!("pacman -Q{rest} {target}");
-            prop_assert!(install_refusal(&query, &notes).is_none());
+            prop_assert_eq!(install_answer(&query, &notes), Answer::Pass);
         }
 
         #[test]
@@ -228,26 +303,30 @@ mod tests {
             let notes = notes_with(std::slice::from_ref(&pattern));
             let text = pattern.join(" ");
             let run = format!("{interpreter} {flag} {quote}{text}{quote}");
-            prop_assert!(install_refusal(&run, &notes).is_some(), "{}", run);
+            prop_assert!(denied(&install_answer(&run, &notes)), "{}", run);
             let nested = format!("{interpreter} {flag} {quote}ls; sudo {text}{quote}");
-            prop_assert!(install_refusal(&nested, &notes).is_some(), "{}", nested);
+            prop_assert!(denied(&install_answer(&nested, &notes)), "{}", nested);
         }
 
         #[test]
         fn heredoc_bodies_are_data(
             pattern in pattern(),
-            lines in proptest::collection::vec("[a-z ]{0,10}", 0..3),
+            // The `x` makes the first word of a line no keyword and no `cd`. An unreadable body that a shell
+            // reads is proven by `a_plain_run_wins_over_an_unreadable_name`; one written to a file, below.
+            lines in proptest::collection::vec("x[a-z ]{0,9}", 0..3),
             program in proptest::sample::select(&["bash", "sh", "/bin/bash", "python3"][..]),
         ) {
             let notes = notes_with(std::slice::from_ref(&pattern));
             let body = format!("{}\n{}", lines.join("\n"), pattern.join(" "));
             prop_assume!(lines.iter().all(|line| line != "EOF"));
             let as_file = format!("cat > notes.md <<'EOF'\n{body}\nEOF");
-            prop_assert_eq!(install_refusal(&as_file, &notes), None);
+            prop_assert_eq!(install_answer(&as_file, &notes), Answer::Pass);
+            let unreadable_file = format!("cat > notes.md <<'EOF'\necho $x {}\nEOF", pattern.join(" "));
+            prop_assert_eq!(install_answer(&unreadable_file, &notes), Answer::Pass);
             let read_by_shell = format!("{program} <<'EOF'\n{body}\nEOF");
-            prop_assert!(install_refusal(&read_by_shell, &notes).is_some());
+            prop_assert!(denied(&install_answer(&read_by_shell, &notes)));
             let piped = format!("cat <<'EOF' | sh\n{body}\nEOF");
-            prop_assert!(install_refusal(&piped, &notes).is_some());
+            prop_assert!(denied(&install_answer(&piped, &notes)));
         }
 
         #[test]
@@ -261,7 +340,7 @@ mod tests {
                 format!("echo {quote}{text}{quote}"),
                 format!("git commit -m \"$(cat <<'EOF'\nuse {text} here\nEOF\n)\""),
             ] {
-                prop_assert_eq!(install_refusal(&command, &notes), None, "{}", command);
+                prop_assert_eq!(install_answer(&command, &notes), Answer::Pass, "{}", command);
             }
         }
 
@@ -277,10 +356,10 @@ mod tests {
                 "pip --version".to_owned(),
                 format!("echo {}", words.join(" ")),
             ] {
-                prop_assert_eq!(install_refusal(&command, &notes), None, "{}", command);
+                prop_assert_eq!(install_answer(&command, &notes), Answer::Pass, "{}", command);
             }
             for command in ["pip install x", "npm install -g x", "npm i -gD x", "cargo install ripgrep", "brew install jq", "nix profile install nixpkgs#jq"] {
-                prop_assert!(install_refusal(command, &notes).is_some(), "{}", command);
+                prop_assert!(denied(&install_answer(command, &notes)), "{}", command);
             }
         }
     }
@@ -288,9 +367,15 @@ mod tests {
     #[test]
     fn the_message_is_exact() {
         assert_eq!(
-            install_refusal("sudo pip install requests", &parse_notes(None)),
-            Some(format!(
+            install_answer("sudo pip install requests", &parse_notes(None)),
+            Answer::Deny(format!(
                 "ShipIt: never install globally on this machine (\"pip install\"). {BUILT_IN_RECIPE}"
+            ))
+        );
+        assert_eq!(
+            install_answer("echo \"$x: do not pip install\"", &parse_notes(None)),
+            Answer::Warn(format!(
+                "ShipIt: this command may install globally (\"pip install\"); ShipIt cannot read it as plain commands, so it does not refuse it. Never install globally on this machine. {BUILT_IN_RECIPE}"
             ))
         );
     }

@@ -7,14 +7,14 @@ use crate::edge::home::machine_notes;
 use crate::edge::hook_process::{gate_folder, input_folder, run_gate};
 use crate::pure::claude_hook::{Answer, HookInput};
 use crate::pure::failure::Failure;
-use crate::pure::install_gate::install_refusal;
+use crate::pure::install_gate::install_answer;
 use crate::pure::machine_notes::parse_notes;
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str =
     "usage: shipit claude-install-gate (the hook input is read from stdin)";
-pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin and prints nothing or one deny decision; it allows everything outside a ShipIt project.";
+pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin and prints nothing, one deny decision, or an additionalContext warning for a command it cannot read that names a global install; it allows everything outside a ShipIt project.";
 pub(crate) const EXITS: [&str; 4] = [
     "no decision, or one decision printed",
     "",
@@ -26,7 +26,7 @@ fn unreadable(why: &str) -> Answer {
     Answer::Deny(format!("ShipIt cannot read the hook input ({why})."))
 }
 
-// The refusal is looked for first: a command that installs nothing is passed without asking
+// The answer is looked for first: a command that installs nothing is passed without asking
 // git whether the folder is a ShipIt project.
 fn judge(input: &HookInput) -> Answer {
     let command = input
@@ -42,9 +42,15 @@ fn judge(input: &HookInput) -> Answer {
         };
     };
     let notes = parse_notes(machine_notes().as_deref());
-    match install_refusal(command, &notes) {
-        Some(refusal) if input_folder(input).is_some() => Answer::Deny(refusal),
-        Some(_) | None => Answer::Pass,
+    match install_answer(command, &notes) {
+        Answer::Pass => Answer::Pass,
+        answer @ (Answer::Deny(_) | Answer::Warn(_)) => {
+            if input_folder(input).is_some() {
+                answer
+            } else {
+                Answer::Pass
+            }
+        }
     }
 }
 
