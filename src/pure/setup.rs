@@ -23,19 +23,21 @@ const NOT_EMPTY: &str = "must be a non-empty string";
 const SETUP_FILES_ARRAY: &str = "must be an array of paths";
 const SETUP_FILES_ITEM: &str =
     "must be a path inside the repository, written like deny.toml or .config/";
+const DECISIONS_FILE: &str = "must be a path inside the repository, written like docs/decisions.md";
 const BRANCH: &str = "must be a branch name (see git check-ref-format --branch)";
 pub(crate) const TOP_KEYS: [&str; 5] = ["version", "gate", "agents", "packs", "owner"];
-pub(crate) const TOP_OPTIONAL: [&str; 1] = ["review"];
+pub(crate) const TOP_OPTIONAL: [&str; 2] = ["review", "metrics"];
+pub(crate) const METRICS_OPTIONAL: [&str; 1] = ["keep"];
 pub(crate) const REVIEW_OPTIONAL: [&str; 3] = ["full_paths", "light_max_files", "lock_files"];
 const DEFAULT_LIGHT_FILES: u64 = 10;
 pub(crate) const GATE_KEYS: [&str; 4] = ["base", "max_files", "check", "environment"];
-pub(crate) const GATE_OPTIONAL: [&str; 1] = ["setup_files"];
+pub(crate) const GATE_OPTIONAL: [&str; 2] = ["setup_files", "recheck"];
 pub(crate) const AGENTS_KEYS: [&str; 3] = ["max_fix_rounds", "order", "roles"];
 pub(crate) const AGENTS_OPTIONAL: [&str; 2] = ["other_vendors", "parallel"];
 const TIER_AGENTS_KEYS: [&str; 4] = ["max_fix_rounds", "effort_cap", "tiers", "roles"];
 pub(crate) const PACKS_KEYS: [&str; 3] = ["skill", "domain", "model"];
 pub(crate) const OWNER_KEYS: [&str; 2] = ["max_lines", "status_update_max_lines"];
-pub(crate) const OWNER_OPTIONAL: [&str; 1] = ["example_max_lines"];
+pub(crate) const OWNER_OPTIONAL: [&str; 2] = ["example_max_lines", "decisions"];
 const DEFAULT_EXAMPLE_LINES: u64 = 15;
 const PARALLEL_OPTIONAL: [&str; 2] = ["slices", "agents"];
 const DEFAULT_SLICES: u64 = 3;
@@ -263,11 +265,11 @@ pub(crate) struct Packs {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[expect(clippy::struct_field_names, reason = "the keys are the setup file's")]
 pub(crate) struct Owner {
     pub(crate) max_lines: Lines,
     pub(crate) status_update_max_lines: Lines,
     pub(crate) example_max_lines: Lines,
+    pub(crate) decisions: Option<RepoPath>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -277,6 +279,7 @@ pub(crate) struct Gate {
     pub(crate) check: Vec<CheckCommand>,
     pub(crate) environment: Environment,
     pub(crate) setup_files: Vec<RepoPath>,
+    pub(crate) recheck: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -296,6 +299,18 @@ pub(crate) struct Setup {
     pub(crate) packs: Packs,
     pub(crate) owner: Owner,
     pub(crate) review: Review,
+    pub(crate) metrics: Metrics,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Metrics {
+    pub(crate) keep: bool,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self { keep: true }
+    }
 }
 
 // What the rules need from other fields, read even when those fields are themselves wrong.
@@ -881,11 +896,18 @@ fn parse_owner(value: &Value) -> Parsed<Owner> {
             "must not be above max_lines",
         ));
     }
+    let decisions = problems.take(optional(object, "decisions", |value| {
+        value
+            .as_str()
+            .and_then(RepoPath::parse)
+            .ok_or_else(|| vec![Problem::new(format!("{path}.decisions"), DECISIONS_FILE)])
+    }));
     problems.finish(|| {
         Some(Owner {
             max_lines: max_lines?,
             status_update_max_lines: status?,
             example_max_lines: example?.unwrap_or(Lines(DEFAULT_EXAMPLE_LINES)),
+            decisions: decisions?,
         })
     })
 }
@@ -917,6 +939,9 @@ fn parse_gate(value: &Value) -> Parsed<Gate> {
     let setup_files = problems.take(optional(object, "setup_files", |value| {
         repo_paths(value, ".gate.setup_files")
     }));
+    let recheck = problems.take(optional(object, "recheck", |value| {
+        flag(value, ".gate.recheck")
+    }));
     problems.finish(|| {
         Some(Gate {
             base: base?,
@@ -924,8 +949,15 @@ fn parse_gate(value: &Value) -> Parsed<Gate> {
             check: check?,
             environment: environment?,
             setup_files: setup_files?.unwrap_or_default(),
+            recheck: recheck?.unwrap_or(true),
         })
     })
+}
+
+fn flag(value: &Value, path: &str) -> Parsed<bool> {
+    value
+        .as_bool()
+        .ok_or_else(|| vec![Problem::new(path, "must be true or false")])
 }
 
 fn at_least_one<T>(value: &Value, path: &str, make: fn(u64) -> T) -> Parsed<T> {
@@ -1172,6 +1204,22 @@ fn parse_review(value: &Value) -> Parsed<Review> {
     })
 }
 
+// The table and its key are optional: a setup without them keeps the metrics.
+fn parse_metrics(value: &Value) -> Parsed<Metrics> {
+    let path = ".metrics";
+    let object = object_at(value, path)?;
+    let mut problems = Problems::default();
+    problems.add(shape(path, object, &[], &METRICS_OPTIONAL));
+    let keep = problems.take(optional(object, "keep", |value| {
+        flag(value, ".metrics.keep")
+    }));
+    problems.finish(|| {
+        Some(Metrics {
+            keep: keep?.unwrap_or(true),
+        })
+    })
+}
+
 pub(crate) fn parse_setup(object: &Table) -> Parsed<Setup> {
     let mut problems = Problems::default();
     problems.add(shape("", object, &TOP_KEYS, &TOP_OPTIONAL));
@@ -1187,6 +1235,7 @@ pub(crate) fn parse_setup(object: &Table) -> Parsed<Setup> {
     let packs = problems.take(present(object, "packs", parse_packs));
     let owner = problems.take(present(object, "owner", parse_owner));
     let review = problems.take(optional(object, "review", parse_review));
+    let metrics = problems.take(optional(object, "metrics", parse_metrics));
     problems.finish(|| {
         Some(Setup {
             version: version?,
@@ -1195,6 +1244,7 @@ pub(crate) fn parse_setup(object: &Table) -> Parsed<Setup> {
             packs: packs?,
             owner: owner?,
             review: review?.unwrap_or_default(),
+            metrics: metrics?.unwrap_or_default(),
         })
     })
 }
@@ -1403,6 +1453,9 @@ mod tests {
         put(&mut expected, "/agents/parallel/agents", int(4));
         put(&mut expected, "/owner/example_max_lines", int(15));
         put(&mut expected, "/gate/setup_files", Value::Array(Vec::new()));
+        put(&mut expected, "/gate/recheck", Value::Boolean(true));
+        put(&mut expected, "/metrics", Value::Table(Table::new()));
+        put(&mut expected, "/metrics/keep", Value::Boolean(true));
         put(&mut expected, "/review", Value::Table(Table::new()));
         put(
             &mut expected,
@@ -1415,9 +1468,37 @@ mod tests {
             "/review/lock_files",
             Value::Array(Vec::new()),
         );
+        let mut expected = serde_json::to_value(expected).unwrap();
+        if let Some(owner) = expected.get_mut("owner").and_then(|v| v.as_object_mut()) {
+            owner.insert("decisions".to_owned(), serde_json::Value::Null);
+        }
+        assert_eq!(serde_json::to_value(&setup).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_wrong_optional_key_names_its_path_and_rule() {
+        let mut value = fixture();
+        put(&mut value, "/gate/recheck", text("no"));
+        put(&mut value, "/owner/decisions", text("../x"));
+        put(&mut value, "/metrics", int(3));
         assert_eq!(
-            serde_json::to_value(&setup).unwrap(),
-            serde_json::to_value(expected).unwrap()
+            lines_of(&value),
+            [
+                ".gate.recheck: must be true or false",
+                ".owner.decisions: must be a path inside the repository, written like docs/decisions.md",
+                ".metrics: must be an object",
+            ]
+        );
+        let mut value = fixture();
+        put(&mut value, "/metrics", Value::Table(Table::new()));
+        put(&mut value, "/metrics/keep", int(1));
+        put(&mut value, "/metrics/color", Value::Boolean(true));
+        assert_eq!(
+            lines_of(&value),
+            [
+                ".metrics.color: unknown key",
+                ".metrics.keep: must be true or false"
+            ]
         );
     }
 
@@ -2255,6 +2336,11 @@ agents = 4
             proptest::collection::vec(arb_text(), 0..3),
             proptest::collection::vec(arb_repo_path(), 0..3),
         );
+        let optional_keys = (
+            any::<bool>(),
+            proptest::option::of(arb_repo_path()),
+            any::<bool>(),
+        );
         let strings = (arb_text(), arb_text(), arb_text());
         let limits = (
             1_u64..50,
@@ -2263,12 +2349,13 @@ agents = 4
             1_u64..=i64::MAX.unsigned_abs(),
             1_u64..=i64::MAX.unsigned_abs(),
         );
-        (scalars, strings, limits, arb_agents_parts()).prop_map(
+        (scalars, strings, limits, arb_agents_parts(), optional_keys).prop_map(
             |(
                 (base, cap_value, fix_rounds, check, run, setup_files),
                 (skill, domain, model),
                 limits,
                 (order, other_vendors, roles),
+                (recheck, decisions, keep),
             )| {
                 let (max_lines, update_offset, slices, agents, example) = limits;
                 Setup {
@@ -2281,6 +2368,7 @@ agents = 4
                             prefix: run.into_iter().map(NonEmpty).collect(),
                         },
                         setup_files,
+                        recheck,
                     },
                     agents: Agents {
                         max_fix_rounds: fix_rounds,
@@ -2301,8 +2389,10 @@ agents = 4
                         max_lines: Lines(max_lines),
                         status_update_max_lines: Lines(1 + update_offset % max_lines),
                         example_max_lines: Lines(example),
+                        decisions,
                     },
                     review: Review::default(),
+                    metrics: Metrics { keep },
                 }
             },
         )
@@ -2451,7 +2541,10 @@ agents = 4
             ),
             key in "[a-z_]{1,10}",
         ) {
-            prop_assume!(!["effort", "stand_in", "parallel", "order"].contains(&key.as_str()));
+            prop_assume!(
+                !["effort", "stand_in", "parallel", "order", "recheck", "decisions", "metrics"]
+                    .contains(&key.as_str())
+            );
             let mut value = fixture();
             prop_assume!(look(&value, &pointer).and_then(Value::as_table)
                 .is_some_and(|table| !table.contains_key(&key)));
@@ -2804,6 +2897,35 @@ agents = 4
                 }
             };
             prop_assert_eq!(lines_of(&value), expected);
+        }
+
+        #[test]
+        fn the_optional_setup_keys_parse_and_default_when_absent(
+            recheck in proptest::option::of(any::<bool>()),
+            decisions in proptest::option::of("[a-z]{1,5}(/[a-z]{1,5}){0,2}\\.md"),
+            metrics in proptest::option::of(proptest::option::of(any::<bool>())),
+        ) {
+            let mut edits = Vec::new();
+            if let Some(on) = recheck {
+                edits.push(("gate.recheck", Value::Boolean(on)));
+            }
+            if let Some(file) = &decisions {
+                edits.push(("owner.decisions", text(file)));
+            }
+            if let Some(keep) = metrics {
+                let mut table = Table::new();
+                if let Some(keep) = keep {
+                    table.insert("keep".to_owned(), Value::Boolean(keep));
+                }
+                edits.push(("metrics", Value::Table(table)));
+            }
+            let setup = crate::pure::testing::ranges_with(&edits);
+            prop_assert_eq!(setup.gate.recheck, recheck.unwrap_or(true));
+            prop_assert_eq!(
+                setup.owner.decisions.as_ref().map(ToString::to_string),
+                decisions
+            );
+            prop_assert_eq!(setup.metrics.keep, metrics.flatten().unwrap_or(true));
         }
 
         #[test]

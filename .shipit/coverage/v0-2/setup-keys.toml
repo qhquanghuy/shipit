@@ -1,6 +1,6 @@
 [DW11]
 text = "CI recheck is a setup choice; without it every pull request says \"checked locally, not rechecked\"."
-tests = []
+tests = ["the_optional_setup_keys_parse_and_default_when_absent"]
 
 [DW12]
 text = "ShipIt's repo has docs/decisions.md (what holds now, why, what was ruled out); an optional setup key points to a project's decisions file, and `shipit complete` asks whether each owner decision is in it."
