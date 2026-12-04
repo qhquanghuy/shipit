@@ -321,6 +321,8 @@ mod tests {
             prop_assume!(lines.iter().all(|line| line != "EOF"));
             let as_file = format!("cat > notes.md <<'EOF'\n{body}\nEOF");
             prop_assert_eq!(install_answer(&as_file, &notes), Answer::Pass);
+            let unreadable_file = format!("cat > notes.md <<'EOF'\necho $x {}\nEOF", pattern.join(" "));
+            prop_assert_eq!(install_answer(&unreadable_file, &notes), Answer::Pass);
             let read_by_shell = format!("{program} <<'EOF'\n{body}\nEOF");
             prop_assert!(denied(&install_answer(&read_by_shell, &notes)));
             let piped = format!("cat <<'EOF' | sh\n{body}\nEOF");
