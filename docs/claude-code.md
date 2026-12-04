@@ -31,8 +31,17 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   prompt: the receipt is then judged for that branch, whatever the folder holds. Without the line,
   the working copy is judged, and a base branch is refused. A denial says to run `shipit check`.
   `shipit:plan-reviewer` and `shipit:reader` are not gated by the review gate; the role start checks them too.
-- **Install gate.** A global install is refused, and the agent gets the recipe of the machine notes
-  (`docs/machine-notes.md`).
+- **Install gate.** A command that runs a global install is refused, and the agent gets the recipe of
+  the machine notes (`docs/machine-notes.md`). A command that ShipIt cannot read as plain commands
+  and that names an installer is not refused. Examples: a `$` expansion other than `$?`, a backquote,
+  a `#` comment, braces, a group, a `~` that starts an argument (but not `cd ~/dir`), `<<<`, an
+  unclosed quote, or a command that starts with `if`, `for`, `while` or `case`. Nor is a readable
+  command that hands such text to a shell or an interpreter, such as `bash -c 'pip install "$PKG"'`.
+  The agent gets the warning `ShipIt: this command may install globally ("<installer>"); ShipIt cannot read it as plain commands, so it does not refuse it. Never install globally on this machine. <recipe>`.
+  Claude Code's own permission check decides whether the command runs, as with no hook (the gate
+  never allows). The warning cannot stop it: the agent gets it next to the result, after the command
+  ran. With the permission list below no installer is allowed, so the owner is asked. In
+  `bypassPermissions`, or under a wide `Bash` allow rule, nothing stops it.
 - **Agent cap.** At most `agents.parallel.agents` agents run at once in a session, read from the
   base branch's setup. A start in flight counts for 120 seconds; a `Stop` of the session drops what
   the session no longer lists as running.
@@ -307,6 +316,8 @@ Known, and not caught:
   folder of each event, the build and the launcher judge the folder the session started in;
 - a session run with the bare option skips the plugin's hooks.
 
-Refused on purpose: an unreadable command that names an installer is refused by its words (for example `echo $HOME && echo pip install`); a known limit of DW4.
+Warned, not refused: an unreadable command that names an installer, for example `echo "$x: do not pip install"`, and also a real one such as `pip install "$PKG"`; the owner's permission list decides.
+
+Still refused by its words: a plain command that holds an installer's words unquoted after another program, for example `echo pip install`; a known limit of DW4.
 
 For merges, pushes and tags, see Merging, pushing and tags.
