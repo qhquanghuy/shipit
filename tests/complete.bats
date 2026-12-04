@@ -287,3 +287,13 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
   [ "$status" -eq 0 ]
 }
+
+@test "start: an agent labelled with the goal before the goal is stored does not take its name" {
+  make_slice_repo
+  admitted_start c1 scout haiku medium roadmap
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" g.md
+  "$SHIPIT_BIN" store put goal g.md --goal demo
+  plan_ready alpha
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 0 ]
+}
