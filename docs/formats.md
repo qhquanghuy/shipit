@@ -234,6 +234,7 @@ coverage`. It prints the map as compact JSON in number order: a bare item as its
 | Refusal | When |
 |---|---|
 | `DW<n>: names no test yet: list its tests in <path>` | an item's `tests` is empty; CI checks it too |
+| `<goal>:DW<n> "<text>": test not found: <name> (<path>); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item` | a test that a map or the folded file names did not run in the suite; an item with no text leaves out the quoted text |
 | `DW<n>: not a done-when item of goal v<N>: ids are never renumbered; ask the owner to restore the item or to rule on the slice` | the store's newest goal version has no item `n` |
 | `DW<n>: text differs from goal v<N>; copy its line: <line>` | the item's `text`, every run of whitespace read as one space, is not the goal's line |
 | `goal v<N> cannot be read[: <why>]` (exit 2) | the newest goal version cannot be read with certainty |
@@ -249,6 +250,32 @@ The two goal rows run only on the machine that has the store, for the slice unde
 | `usage: shipit format map <file>` | other arguments |
 
 `shipit status` reads the coverage record of a slice's current version: an item of the map counts as tested when the record holds it, its key is the version's tree, and the line that wrote it is a `shipit coverage -- ` line of the setup. A record is a local file that anyone on the machine can write: it is a guardrail, and CI's recheck is the gate. The other ways an item is confirmed are in `docs/goal.md` (Slice states).
+
+### Folded coverage file
+
+When a goal is complete, its slices' maps are folded into one file, `.shipit/coverage/<goal>.toml`, which a teammate without ShipIt can read. It starts with comment lines that say what the file is and what to do when CI fails on a test it names. Then comes the key `goal` (a non-empty string: the goal's name and its aim) and, for each done-when item, a table with the item's line from the goal as `text` and `tests`, a non-empty array of test names:
+
+```toml
+goal = "demo: The demo goal, in one paragraph."
+
+[DW1]
+text = "The first item."
+tests = ["a test name"]
+```
+
+`shipit coverage`, `shipit status` and `shipit format map` read it like a map (the last prints its items as for a map, without the goal line): a test it names that did not run fails the check with the refusal in the table above. An item no slice map names (one proved by a proof step or a test drive, for example) has no block in the file, which is not a fault. The two goal rows above (the text and the id against the newest goal version) never run on a folded file. A table with a top-level `goal` key is read as a folded file, so a slice map that holds one needs a `text` and tests for each item: stricter, never looser. A file `.shipit/coverage/<name>.toml` whose name is no goal name keeps the refusal `<path> is invalid: a coverage map is .shipit/coverage/<goal>/<slice>.toml or .shipit/coverage/<goal>.toml`. Problems come `.goal` first, then each key in file order:
+
+| Path | Message |
+|---|---|
+| `.goal` | `missing` (shared), `must be a non-empty string` |
+| `.<key>` | `must be a done-when id such as "DW4"` |
+| `.DW4` | `must be an object` (shared), `must be an array of non-empty strings` (an item with no test) |
+| `.DW4.text` | `missing` (shared), `must be a non-empty string` |
+| `.DW4.tests` | `missing` (shared), `must be an array of non-empty strings` |
+| `.DW4.<key>` | `unknown key` (shared) |
+| `.DW4.tests[j]` | `must be a non-empty string`, `a test name must not carry a done-when id`, `"<item>" is listed twice` |
+
+A ShipIt binary built before this change refuses a folded file (`shipit format map` says `.goal: must be a done-when id such as "DW4"`, and `shipit coverage` stops every slice branch that holds one), so before a project's first fold, update the ShipIt binary that CI runs and rebuild it in every worktree.
 
 ## Findings
 

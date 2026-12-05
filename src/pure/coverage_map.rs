@@ -8,7 +8,7 @@ use crate::pure::messages::{
     LISTED_TWICE, MAP_ARRAY, MAP_KEY, MAP_NONE, NAME_HAS_ID, NOT_EMPTY, say,
 };
 use crate::pure::quote::json_string;
-use crate::pure::rules::{Parsed, Problem, Problems, fail, non_empty, shape};
+use crate::pure::rules::{Parsed, Problem, Problems, fail, non_empty, object_at, shape};
 
 // The goal's line is optional: a bare item has none. The tests of a table item may be empty: that is the skeleton `shipit start` writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,16 +89,22 @@ fn parse_names(value: &Value, path: &str, may_be_empty: bool) -> Parsed<Vec<Stri
 }
 
 // Empty tests are the skeleton `shipit start` commits, so only the committed map file may hold
-// them; a build plan's block always names its tests.
+// them; a build plan's block always names its tests. A folded file is a record for a teammate: every
+// item is a table with its text and at least one test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
     MapFile,
     PlanBlock,
+    Folded,
 }
 
 fn parse_item(table: &Table, path: &str, source: Source) -> Parsed<MapItem> {
     let mut problems = Problems::default();
-    problems.add(shape(path, table, &["tests"], &["text"]));
+    let (required, optional): (&[&str], &[&str]) = match source {
+        Source::Folded => (&["text", "tests"], &[]),
+        Source::MapFile | Source::PlanBlock => (&["tests"], &["text"]),
+    };
+    problems.add(shape(path, table, required, optional));
     let text = match table.get("text") {
         None => Some(None),
         Some(value) => {
@@ -113,11 +119,11 @@ fn parse_item(table: &Table, path: &str, source: Source) -> Parsed<MapItem> {
     let tests = table.get("tests").and_then(|value| {
         let skeleton = value.as_array().is_some_and(Vec::is_empty);
         match source {
-            Source::PlanBlock if skeleton => {
+            Source::PlanBlock | Source::Folded if skeleton => {
                 problems.push(Problem::new(path, MAP_ARRAY));
                 None
             }
-            Source::PlanBlock | Source::MapFile => {
+            Source::PlanBlock | Source::MapFile | Source::Folded => {
                 problems.take(parse_names(value, &format!("{path}.tests"), true))
             }
         }
@@ -131,16 +137,22 @@ fn parse_item(table: &Table, path: &str, source: Source) -> Parsed<MapItem> {
 }
 
 fn parse_value(value: &Value, path: &str, source: Source) -> Parsed<MapItem> {
-    match value {
-        Value::Table(table) => parse_item(table, path, source),
-        Value::String(_)
-        | Value::Integer(_)
-        | Value::Float(_)
-        | Value::Boolean(_)
-        | Value::Datetime(_)
-        | Value::Array(_) => {
-            parse_names(value, path, false).map(|tests| MapItem { text: None, tests })
+    match source {
+        Source::Folded => {
+            let table = object_at(value, path)?;
+            parse_item(table, path, source)
         }
+        Source::MapFile | Source::PlanBlock => match value {
+            Value::Table(table) => parse_item(table, path, source),
+            Value::String(_)
+            | Value::Integer(_)
+            | Value::Float(_)
+            | Value::Boolean(_)
+            | Value::Datetime(_)
+            | Value::Array(_) => {
+                parse_names(value, path, false).map(|tests| MapItem { text: None, tests })
+            }
+        },
     }
 }
 
@@ -148,6 +160,9 @@ fn parse_from(table: &Table, source: Source) -> Parsed<CoverageMap> {
     let mut problems = Problems::default();
     let mut items = BTreeMap::new();
     for (key, value) in table {
+        if source == Source::Folded && key == "goal" {
+            continue;
+        }
         let path = format!(".{key}");
         match parse_done_when(key) {
             None => problems.push(Problem::new(path, MAP_KEY)),
@@ -165,8 +180,42 @@ pub(crate) fn parse_map(table: &Table) -> Parsed<CoverageMap> {
     parse_from(table, Source::PlanBlock)
 }
 
+// A table with a top-level `goal` key is a folded file, so status and `shipit format map` read both forms.
 pub(crate) fn parse_map_file(table: &Table) -> Parsed<CoverageMap> {
-    parse_from(table, Source::MapFile)
+    if table.contains_key("goal") {
+        parse_folded(table).map(|folded| folded.map)
+    } else {
+        parse_from(table, Source::MapFile)
+    }
+}
+
+// The goal's line is `<name>: <aim>`, or the name alone.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Folded {
+    pub(crate) goal: String,
+    pub(crate) map: CoverageMap,
+}
+
+// `goal` comes first in the problems and is never an item.
+pub(crate) fn parse_folded(table: &Table) -> Parsed<Folded> {
+    let mut problems = Problems::default();
+    let goal = match table.get("goal") {
+        None => {
+            problems.push(Problem::new(".goal", "missing"));
+            None
+        }
+        Some(value) => non_empty(value).map(str::to_owned).or_else(|| {
+            problems.push(Problem::new(".goal", NOT_EMPTY));
+            None
+        }),
+    };
+    let map = problems.take(parse_from(table, Source::Folded));
+    problems.finish(|| {
+        Some(Folded {
+            goal: goal?,
+            map: map?,
+        })
+    })
 }
 
 // JSON leaves U+007F raw, and TOML does not allow it in a string.
@@ -275,6 +324,47 @@ mod tests {
             }
         }
         #[test]
+        fn a_folded_file_reads_as_its_goal_line_and_items(
+            goal_line in "[^\u{0}-\u{1f}\u{7f}]{1,30}",
+            items in proptest::collection::btree_map(
+                1_u64..40,
+                (
+                    "[^\u{0}-\u{1f}\u{7f}]{1,30}",
+                    names_or_empty().prop_filter("non-empty", |names| !names.is_empty()),
+                ),
+                0..6,
+            ),
+            comments in proptest::collection::vec("[ -~]{0,20}", 0..3),
+        ) {
+            let mut table = Table::new();
+            table.insert("goal".to_owned(), Value::String(goal_line.clone()));
+            let mut wanted: BTreeMap<DoneWhen, MapItem> = BTreeMap::new();
+            for (n, (text, tests)) in &items {
+                let key = format!("DW{n}");
+                let id = parse_done_when(&key).expect("an id");
+                let mut item = Table::new();
+                item.insert("text".to_owned(), Value::String(text.clone()));
+                item.insert(
+                    "tests".to_owned(),
+                    Value::Array(tests.iter().map(|name| Value::String(name.clone())).collect()),
+                );
+                table.insert(key, Value::Table(item));
+                wanted.insert(id, MapItem { text: Some(text.clone()), tests: tests.clone() });
+            }
+            let header = comments
+                .iter()
+                .map(|comment| format!("# {comment}\n"))
+                .collect::<Vec<_>>()
+                .concat();
+            let printed = format!("{header}{}", toml::to_string(&table).expect("a table prints"));
+            let table = toml_table(printed.as_bytes()).expect("it prints valid toml");
+            prop_assert_eq!(&parse_map_file(&table).expect("read as a map file").items, &wanted);
+            prop_assert_eq!(
+                parse_folded(&table).expect("a folded file parses"),
+                Folded { goal: goal_line, map: CoverageMap { items: wanted } }
+            );
+        }
+        #[test]
         fn a_printed_map_parses_back_to_itself(
             items in proptest::collection::btree_map(
                 1_u64..40,
@@ -376,6 +466,30 @@ mod tests {
                 items: BTreeMap::new()
             }),
             ""
+        );
+    }
+    #[test]
+    fn the_problems_of_a_broken_folded_file() {
+        let table = toml_table(
+            b"other = 1\nDW1 = [\"a\"]\n[DW2]\ntests = [\"a\"]\n[DW3]\ntext = \"x\"\ntests = []\n",
+        )
+        .expect("toml");
+        let problems = parse_folded(&table).expect_err("broken");
+        assert_eq!(
+            problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [
+                ".goal: missing",
+                ".other: must be a done-when id such as \"DW4\"",
+                ".DW1: must be an object",
+                ".DW2.text: missing",
+                ".DW3: must be an array of non-empty strings",
+            ]
+        );
+        let empty = toml_table(b"goal = \"\"\n").expect("toml");
+        let problems = parse_folded(&empty).expect_err("empty goal line");
+        assert_eq!(
+            problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [".goal: must be a non-empty string"]
         );
     }
     #[test]

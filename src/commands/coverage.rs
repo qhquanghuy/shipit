@@ -17,25 +17,24 @@ use crate::edge::store::write_json_atomic;
 use crate::pure::baseline::parse_baseline;
 use crate::pure::block::toml_block;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
-use crate::pure::coverage_map::{CoverageMap, parse_map, parse_map_file};
+use crate::pure::coverage_map::{CoverageMap, parse_folded, parse_map, parse_map_file};
 use crate::pure::failure::Failure;
-use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::element_named;
 use crate::pure::messages::{NOT_TOML, say};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::tool;
-use crate::pure::roadmap::{Element, SliceName};
+use crate::pure::roadmap::Element;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, toml_table};
 use crate::pure::tests_ran::{
-    CoverageRecord, MapRule, local_problems, map_path, map_rule, parse_map_path, passed_tests,
+    CoverageRecord, MapPlace, MapRule, local_problems, map_path, map_rule, passed_tests,
     text_problems, verdict,
 };
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit coverage -- <program> [args…]";
-pub(crate) const SUMMARY: &str = "Runs the test command and confirms that every test the committed done-when map names ran; it runs only as a check command of shipit check, one coverage line must wrap every test run, renaming a test means editing the older map, a test that prints a fake ok line is not caught, and SHIPIT_BRANCH set by hand forges only a local receipt.";
+pub(crate) const SUMMARY: &str = "Runs the test command and confirms that every test the committed done-when map names ran; it runs only as a check command of shipit check, one coverage line must wrap every test run, renaming a test means editing the older map or the folded file, a test that prints a fake ok line is not caught, and SHIPIT_BRANCH set by hand forges only a local receipt.";
 pub(crate) const EXITS: [&str; 4] = [
     "tests passed and coverage confirmed (or the branch is not slice/*)",
     "the test command failed or coverage is incomplete",
@@ -62,13 +61,13 @@ fn words(args: &[OsString]) -> Result<(&OsString, &[OsString]), Failure> {
     }
 }
 
-// Every committed map at HEAD, from git and never from the working tree or the store.
-fn committed_maps(git: &Git) -> Result<Vec<(GoalName, SliceName, CoverageMap)>, Failure> {
+// Every committed map and folded file at HEAD, from git and never from the working tree or the store.
+pub(crate) fn committed_maps(git: &Git) -> Result<Vec<(MapPlace, CoverageMap)>, Failure> {
     let mut maps = Vec::new();
     for path in map_paths_at(git, OsStr::new(HEAD))? {
-        let (goal, slice) = parse_map_path(&path).ok_or_else(|| {
+        let place = MapPlace::parse(&path).ok_or_else(|| {
             Failure::usage(format!(
-                "{path} is invalid: a coverage map is .shipit/coverage/<goal>/<slice>.toml"
+                "{path} is invalid: a coverage map is .shipit/coverage/<goal>/<slice>.toml or .shipit/coverage/<goal>.toml"
             ))
         })?;
         let bytes = git
@@ -76,19 +75,18 @@ fn committed_maps(git: &Git) -> Result<Vec<(GoalName, SliceName, CoverageMap)>, 
             .ok_or_else(|| Failure::usage(format!("cannot read {path} at HEAD")))?;
         let table = toml_table(&bytes)
             .map_err(|why| Failure::usage(say(NOT_TOML, &[("file", &path), ("why", &why)])))?;
-        let map =
-            parse_map_file(&table).map_err(|problems| Failure::usage(invalid(&path, &problems)))?;
-        maps.push((goal, slice, map));
+        let map = match place {
+            MapPlace::Folded(_) => parse_folded(&table).map(|folded| folded.map),
+            MapPlace::Slice(..) => parse_map_file(&table),
+        }
+        .map_err(|problems| Failure::usage(invalid(&path, &problems)))?;
+        maps.push((place, map));
     }
     Ok(maps)
 }
 
 // The store's roadmap and build plan, when this machine has them for the branch's slice.
-fn local_check(
-    git: &Git,
-    branch: &str,
-    maps: &[(GoalName, SliceName, CoverageMap)],
-) -> Result<(), Failure> {
+fn local_check(git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Result<(), Failure> {
     let Some((goal, slice)) = parse_slice_branch(branch) else {
         return Ok(());
     };
@@ -103,10 +101,11 @@ fn local_check(
     let Some(Element::Slice(found)) = element_named(&roadmap, &slice) else {
         return Ok(());
     };
+    let own_place = MapPlace::Slice(goal.clone(), slice.clone());
     let own = maps
         .iter()
-        .find(|(g, s, _)| *g == goal && *s == slice)
-        .map(|(_, _, map)| map);
+        .find(|(place, _)| *place == own_place)
+        .map(|(_, map)| map);
     let empty = CoverageMap {
         items: std::collections::BTreeMap::new(),
     };
@@ -191,10 +190,7 @@ pub(crate) fn run(
         }
     }
     let maps = committed_maps(&git)?;
-    let now: BTreeSet<String> = maps
-        .iter()
-        .map(|(goal, slice, _)| map_path(goal, slice))
-        .collect();
+    let now: BTreeSet<String> = maps.iter().map(|(place, _)| place.path()).collect();
     for gone in map_paths_at(&git, OsStr::new(env.merge_base.as_str()))? {
         if !now.contains(&gone) {
             writeln!(err, "shipit: coverage: map removed: {gone}").ok();

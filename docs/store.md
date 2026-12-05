@@ -174,8 +174,8 @@ placed after `commands`; `shipit verify` says so. Receipts without a setup chang
  "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.1.0"}
 ```
 
-`maps` holds every map committed at `.shipit/coverage/<goal>/<slice>.toml`, read from git at the
-checked commit, with the tests of each done-when item; every one of them ran.
+`maps` holds every map and folded file committed under `.shipit/coverage/`, keyed `<goal>/<slice>` or `<goal>`, read from
+git at the checked commit, with the tests of each done-when item; every one of them ran.
 
 ## Metric record
 

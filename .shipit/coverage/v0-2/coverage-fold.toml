@@ -1,3 +1,10 @@
 [DW14]
 text = "Each done-when item in a coverage map carries the goal's line as its text, written by `shipit start`; `shipit check` refuses an unknown id or a text that differs from the newest goal version, naming the fix; the pull request shows the text beside each id; `shipit complete` folds the goal's maps into one `.shipit/coverage/<goal>.toml` that a teammate without ShipIt can read."
-tests = []
+tests = [
+  "a_folded_file_reads_as_its_goal_line_and_items",
+  "the_problems_of_a_broken_folded_file",
+  "a_map_path_parses_back_to_its_goal_and_slice",
+  "the_coverage_problems",
+  "a_coverage_record_reads_back_as_the_items_of_its_slice",
+  "coverage: a folded file is read like a map, and a test it names that did not run fails check with the item's line, the file and what to do",
+]
