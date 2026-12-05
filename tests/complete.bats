@@ -428,3 +428,29 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   [ "$(grep -cF "informed-review F1: first problem" "$GH_LOG")" -eq 1 ]
   [ "$(grep -cF "informed-review F2: second problem" "$GH_LOG")" -eq 1 ]
 }
+
+@test "complete: an item no part names is taken over by a new slice after the split slice" {
+  make_slice_repo
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  ship_entry alpha
+  logged_start beta
+  write_roadmap c.md
+  sed -i '/^name = "beta"$/a split_into = ["beta-a", "beta-b"]' c.md
+  add_slice c.md beta-a src/beta.rs
+  add_slice c.md beta-b src/beta/
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
+  [ "$status" -eq 0 ]
+  for s in beta-a beta-b gamma proof; do ship_entry "$s"; done
+  add_slice c.md beta-c src/betac.rs
+  sed -i '/^name = "beta-c"$/,/^test_drive = false$/{s/^after = \["alpha"\]$/after = ["beta"]/;s/^meets = \[\]$/meets = ["DW2"]/}' c.md
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
+  [ "$status" -eq 0 ]
+  complete_goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: goal demo is not complete: beta-c not shipped" ]
+  ship_entry beta-c
+  st --all
+  [ "$(the_line beta)" = "demo/beta: split. Next: nothing: its work moved to beta-a, beta-b" ]
+  complete_goal demo
+  [ "$status" -eq 0 ]
+}
