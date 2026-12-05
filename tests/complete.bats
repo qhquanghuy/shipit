@@ -582,6 +582,23 @@ FOLDED
   [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
 }
 
+@test "complete: a folded file that an ignore rule matches is refused with the rule to take out, and the rerun folds" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  printf '.shipit/coverage/*.toml\n' >>.git/info/exclude
+  complete_goal demo --confirm
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot stage the fold of goal demo: git add failed; take out the ignore rule that matches .shipit/coverage/demo.toml (git check-ignore -v .shipit/coverage/demo.toml names it), or wait for the git command that holds the index, then run it again; nothing in the store was changed" ]
+  [ -d "$(store)/goals/demo" ]
+  [ ! -e "$(store)/metrics/demo.toml" ]
+  [ ! -e "$GH_LOG" ]
+  sed -i '$d' .git/info/exclude
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
+}
+
 @test "complete: the fold runs only on the base branch holding every commit of its base ref" {
   a_finished_goal
   a_goal_file

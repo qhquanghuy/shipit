@@ -162,7 +162,7 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
         .map(|_staged| ())
         .map_err(|_why| {
             Failure::usage(format!(
-                "cannot stage the fold of goal {goal}: git add failed; wait for the git command that holds the index, then run it again; nothing in the store was changed"
+                "cannot stage the fold of goal {goal}: git add failed; take out the ignore rule that matches .shipit/coverage/{goal}.toml (git check-ignore -v .shipit/coverage/{goal}.toml names it), or wait for the git command that holds the index, then run it again; nothing in the store was changed"
             ))
         })
 }
