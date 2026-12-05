@@ -317,3 +317,60 @@ check_newcomer_list() {
   [[ $part == *"The owner pushes"* ]]
   [[ $part == *"adopt/"* ]]
 }
+
+# check_decisions <file>: prints one line for each thing the decisions file lacks and returns 1 if there is any.
+check_decisions() {
+  local out
+  [[ -f $1 ]] || { echo "${1##*/}: missing"; return 1; }
+  out=$(awk -v name="${1##*/}" '
+    function flush() {
+      if (!open) return
+      if (!bold) print name ":" start ": no bold sentence"
+      else {
+        if (!why) print name ":" start ": no why"
+        if (!ruled) print name ":" start ": no Ruled out or Replaced line"
+      }
+      open = 0
+    }
+    /^```/ { fence = !fence; next }
+    fence { next }
+    /^#/ { flush(); next }
+    /^- / {
+      flush(); entries++; open = 1; start = NR; bold = 0; why = 0; ruled = 0; sub_seen = 0
+      if ($0 ~ /^- \*\*.+\*\*/) {
+        bold = 1
+        rest = substr($0, 5)
+        rest = substr(rest, index(rest, "**") + 2)
+        sub(/^ *\(lead.s call\)/, "", rest)
+        if (rest ~ /[^ ]/) why = 1
+      }
+      next
+    }
+    open && /^  - / { sub_seen = 1; if ($0 ~ /^  - (Ruled out|Replaced):/) ruled = 1; next }
+    open && !sub_seen && /^  [^ ]/ { why = 1 }
+    END { flush(); if (!entries) print name ": no entry" }
+  ' "$1")
+  [[ -z $out ]] || { echo "$out"; return 1; }
+}
+
+@test "docs: docs/decisions.md exists and each entry has what, why and what it ruled out" {
+  local file=$BATS_TEST_TMPDIR/decisions.md
+  refuses() {
+    printf '%s' "$2" >"$file"
+    run check_decisions "$file"
+    [ "$status" -eq 1 ]
+    [ "$output" = "$1" ]
+  }
+  run check_decisions "$SHIPIT_SRC/docs/decisions.md"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  refuses 'decisions.md:1: no why' $'- **Rank is by model only.** (lead\'s call)\n  - Ruled out: tiers with stand-ins.\n'
+  refuses 'decisions.md:1: no Ruled out or Replaced line' $'- **Rank is by model only.** (lead\'s call)\n  Effort is a choice for the run.\n'
+  refuses 'decisions.md:1: no why' $'- **Rank is by model only.**\n  - Ruled out: tiers with stand-ins. A stand-in\n    hid which model ran.\n'
+  refuses 'decisions.md:1: no bold sentence' $'- Rank is by model only. Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins.\n'
+  refuses 'decisions.md: no entry' $'# Decisions\n\nWhy ShipIt is the way it is.\n'
+  rm "$file"
+  run check_decisions "$file"
+  [ "$status" -eq 1 ]
+  [ "$output" = "decisions.md: missing" ]
+}

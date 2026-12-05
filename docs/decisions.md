@@ -1,0 +1,222 @@
+# Decisions
+
+Why ShipIt is the way it is. One entry per decision: what, why, and what it replaced or ruled out.
+Newest decisions win; when one is reversed, edit its entry instead of adding a contradiction.
+Terms: see [vocab.md](vocab.md).
+An entry marked (lead's call) is a decision the owner has not ruled on; an unmarked entry is the owner's. Ask the owner before changing an unmarked entry.
+
+## Enforcement
+
+- **ShipIt enforces only what keeps the proof honest; the rest is advice.**
+  0.1.0 asked the owner too much and was heavy for small changes. 0.2.0 keeps the proof and drops the ceremony.
+  - Replaced: the ship gate that read shell commands, and the author-rule hooks. The ship gate was 15% of the code
+    and refused about 30 commands in one session, and its own docs said it was not security.
+- **Only the owner ships: by merging the pull request, or by saying yes to a named tag.**
+  An agent that can ship is a failure of ShipIt, and a tag counts as shipping like a merge. On the host, branch
+  protection with the required check is the guard, and three deny rules in the settings are optional.
+  - Replaced: the ship gate's questions on a merge, a push to the base branch and a tag.
+  - Ruled out: a separate login for agents, which cannot merge or tag, as a requirement. It stays optional hardening.
+- **A rule a tool can enforce lives in the tool, not in prose.**
+  Rules that live only in instructions get skipped. Rules a tool enforces do not.
+  - Ruled out: long instruction files that agents skim.
+- **The install gate refuses only an installer that really runs; an unreadable command that names one only warns, and only the permission check can stop an install.**
+  ShipIt refuses no command only for its form. The warning reaches the agent after the command ran, and the docs say so in plain words.
+  - Replaced: refusing on the raw words of a command.
+- **Security against an agent that forges receipts on purpose is not a goal; the logbook and the coverage record are guardrails, and the CI recheck is the gate.**
+  A receipt is an honest note, not proof, which is why the recheck and the owner come after it.
+  - Ruled out: telling the owner's session from an agent's. A `!` command has the same file descriptors and
+    environment as an agent's Bash call, so nothing tells them apart.
+
+## Checks
+
+- **A slice cannot change its own checks: a file a check reads is a setup file, and a setup change ships alone; the owner approves it by merging.**
+  A config file that a check reads, such as a lint or scan setting, could weaken the check from inside a slice. The base
+  branch's list of setup files is the one that applies.
+  - Ruled out: an environment override. The change would not show in the diff the owner reads.
+- **Agents may prepare setup-only changes.**
+  The owner still decides, because the owner approves by merging. A change that mixes setup and code stays refused.
+  - Replaced: setup changes by the owner only.
+- **`Cargo.toml` is not a setup file in ShipIt's own setup.**
+  It holds the lint levels, and it also chooses the build script, so leaving it out is a known gap. The owner chose that gap.
+  - Ruled out: listing it. Every dependency change would become a setup change.
+- **The CI recheck is a setup choice; without it every pull request says "checked locally, not rechecked".**
+  The owner sees the strength of the proof before merging.
+  - Replaced: adoption that required the CI job.
+
+## Proof
+
+- **A done-when item counts only when a named test, a proof step, a test drive or a known issue confirms it.**
+  A known issue confirms an item without proving it, and the status line says the item is not proven.
+  - Ruled out: "ready to ship" with an unproven item.
+- **Coverage is a committed map from each done-when item to named tests, with the goal's line as its text; ids are never renumbered.**
+  The ids stay out of the test code, and the map works with any test runner. New items take new numbers, and a removed item stays retired.
+  - Ruled out: done-when tags inside test code.
+- **A bug fix starts with a test that reproduces the bug, committed failing before the fix.**
+  The test fails before the fix and passes after it, so the fix is what cured the bug.
+  - Ruled out: a fix with its test added after.
+
+## Reviews
+
+- **Rank is by model only, in the setup's order; effort is not part of rank.**
+  A reviewer on the same model as the author is the same rank at any effort, and effort has no cap. The old rank rules judged
+  strings that the lead types, and the lead cannot even know its own effort.
+  - Replaced: tiers with stand-ins, an effort cap, and effort counting in rank.
+- **A review by a model of another vendor that the setup names counts as independent.**
+  The setup lists the other vendor's models by name.
+  - Ruled out: counting any model outside the order as another vendor's. A misspelt name would pass as independent.
+- **A review that ranks below its author is refused; the same rank is allowed as blind and the pull request says so.**
+  A same-rank review is weaker than one ranked above it, so the pull request shows it.
+  - Replaced: a reviewer one tier above the maker.
+  - Ruled out: "blind" on a same-rank informed review. It knows the goal, so it is not blind.
+- **A role lists its models lowest first; preference lives only in its default and its risky choice, which names one of the role's models.**
+  The setup check refuses another order, and the list is every model the role may run on.
+  - Replaced: role lists in preference order, and a risky choice that need not be one of the role's models.
+- **Risky decides only the review level and the reviewer's model, never the maker's.**
+  A risky opus maker would have needed a fable review by rank. The maker is raised only on evidence.
+  - Replaced: a risky opus maker.
+- **One rule sets the review level from the diff; anyone may raise it to full with a reason; only the base branch's setup lowers it.**
+  The same diff gets the same level, and a slice cannot lower the level it is judged by.
+  - Ruled out: a level picked by hand.
+- **The second opinion stays on one model, so a full review runs two models.**
+  The informed review runs on its risky choice and the second opinion on its default, two different models.
+  - Ruled out: a risky choice for the second opinion.
+- **A finding carries a proof level: shown and traced block, an opinion never starts a fix round alone; a disputed trace goes to the owner.**
+  Shown is a failing test or command. Traced is steps with file and line, and the maker checks the steps. An opinion is neither.
+  - Ruled out: every finding blocking by its label alone.
+- **Fix rounds are limited (two by default); past the limit the lead rules and writes known issues.**
+  Nothing is hidden: each open must-fix becomes a known issue with a reason. The limit is `agents.max_fix_rounds`.
+  - Ruled out: review rounds without end.
+- **A fix made after the last allowed round gets one short confirm review of only that diff, inside the limit.**
+  A review receipt is keyed by the change, so a fix after the last round is a new version. The limit counts full rounds.
+  - Ruled out: a receipt on a version no reviewer saw.
+
+## Models
+
+- **The maker starts on its role's default; it is raised only on evidence (two failed checks or one shown must-fix): effort first, then the next model.**
+  The review of the build plan may advise a model and effort for the maker, with a reason, and the lead follows the advice or says why not.
+  Without advice the role's default holds.
+  - Ruled out: raising the maker one step on the last fix round.
+- **The owner may name a model for one run; it is recorded and shown, and a review below its author is still refused.**
+  The lead logs the choice before the run starts, the start check allows it for that run, and the pull request shows it.
+  - Ruled out: a model outside the role's list that passes unseen.
+- **The setup is the authority for the model order and each role's models; the model pack only gives the starting values.**
+  Model names appear only in a model pack and in a project's setup file.
+  - Ruled out: models chosen in a skill or by the session. An agent start that named no model inherited the session's model.
+
+## Owner
+
+- **The owner's moments are a decision point, verifying, an optional code review, and the merge or the release; nothing else asks the owner.**
+  The owner keeps three jobs: critical decisions, final verification, and code review, which is wanted and not mandatory.
+  - Ruled out: tool questions for anything else. 0.1.0 asked the owner too much.
+- **Every question to the owner is a decision point: a label, What, Context, Recommendation and Next; an example block does not count toward the short limit.**
+  The owner may be working on several things at once and may not be a native English speaker. A concrete example helps the owner decide.
+  - Ruled out: questions that rely on earlier messages.
+- **At the start of a goal the lead offers how slices run, with a recommendation, and the owner picks.**
+  There are four ways: same session, subagents, one session per slice, and a Claude Code workflow. The Claude Code workflow is not yet
+  tried with ShipIt, so it is never recommended.
+  - Ruled out: one fixed way for every goal.
+- **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
+  With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
+  - Ruled out: rebasing or force-pushing a reviewed branch.
+- **The owner decisions that `shipit complete` lists are the goal's answer entries; owner model notes and known issues are not owner decisions.**
+  An answer entry is where the owner's word is logged.
+  - Ruled out: counting owner model notes and known issues as owner decisions.
+- **The tool only asks whether each owner decision is in the decisions file; it checks no form and refuses nothing.**
+  The file is advice, not proof. Without the key `owner.decisions` ShipIt never mentions decisions.
+  - Ruled out: a check by the tool of the file's form.
+- **ShipIt keeps this file though no tool reads it: it records what was ruled out, which no code or test can show.**
+  Without it an agent proposes the rejected idea again. The guard is that an entry never restates what the code does.
+  - Replaced: a dated log of decisions, kept outside git, where later entries overrule earlier ones.
+
+## Paths
+
+- **A change that meets no done-when item goes as a plain pull request on `plain/<name>`: no goal, roadmap or build plan, and one reviewer only when it touches a risky path or a setup file.**
+  A change that proves a done-when item is a slice, and anything else is a plain pull request.
+  - Ruled out: every change through a slice. A 3-line change went through a planner, a review of the build plan, a maker and three reviewers.
+
+## Slices
+
+- **A slice is complete on its own, under the cap; work is never split into broken pieces.**
+  The owner reviews every change, so each change must stay small enough to review. Parallel slices run in separate working copies.
+  - Ruled out: a slice that leaves the base broken.
+- **A slice over the cap is split with `split_into` into new slices, and a started slice can change in no other way.**
+  Each part is complete, tested and under the cap. The old slice is closed, and its parts take over its done-when items.
+  - Ruled out: removing or editing a started slice.
+- **A slice whose `after` names a split slice takes over its done-when items.**
+  Once every part has shipped, no roadmap version may change a part, so a new slice after the split slice is the only way to
+  carry an item that no part named.
+  - Ruled out: changing a shipped part to carry a forgotten item.
+- **A roadmap change is a delta on the newest version; a started or shipped slice is refused.**
+  A new roadmap version starts as a copy of the newest one, and the planner changes only what was decided.
+  The build plan reviewer reads the difference.
+  - Ruled out: rewriting the roadmap.
+- **Every goal or roadmap version is recorded when stored, and each pull request and `shipit status` show what changed since the slice started.**
+  Anyone may store a version, so the owner sees before merging what changed under a slice. A removed or reworded done-when item is called out.
+  - Ruled out: refusing an agent's store. Nothing tells an agent's call from the owner's.
+- **A build plan names, for each step, the interface, the tests by name with an example, the edge cases, the files to reuse, what must not change and the command that shows the step is done.**
+  A maker on medium effort does worse with a thin build plan. The build plan reviewer checks this detail; its advice on the maker is under Models.
+  - Ruled out: a build plan that holds the code itself.
+- **Only the maker edits and commits slice work; a lead agent never does, so a receipt names who made it. This binds agents, not the owner's own session.**
+  The rule is part of the process. No tool checks it.
+  - Ruled out: the lead taking over a maker's work.
+- **Two makers run in parallel, each in its own worktree, and a git hook refuses a commit off the maker's slice branch.**
+  0.1.0 ran slices only one session at a time.
+  - Replaced: one slice at a time in the lead's session.
+
+## Records
+
+- **Planning files stay out of git; only the setup, the CI job and the coverage maps are in git.**
+  Planning files describe what was intended and mislead later, so they are removed after the slice ships.
+  - Ruled out: planning files in the repository.
+- **The planning files and the receipts live in one place that every working copy of the project shares, in the git common directory.** (lead's call)
+  Every working copy sees the same roadmap, logbook and receipts.
+  - Ruled out: a copy in each working copy.
+- **A slice's state is computed from receipts and the logbook, never set by hand.**
+  A slice moves back by itself when the work changes, because its receipts no longer match.
+  - Ruled out: a status field someone sets.
+- **"Shipped" is a logbook entry.** (lead's call)
+  A squash merge changes the commit hashes, and the planning files are removed after the merge.
+  - Ruled out: finding the merge by its commit hashes.
+- **The setup is TOML.**
+  It takes comments. Receipts and the logbook stay JSON.
+  - Ruled out: a JSON setup, which takes no comments.
+- **Run records are read from the transcripts by the tool, never typed, and keep the full model id; a lead session's cost is shared by time among the slices open then.**
+  They stay local. The full model id lets later runs be compared like with like.
+  - Ruled out: typed totals.
+- **`shipit complete` opens one issue for each distinct finding, and a later fix closes it.**
+  A dry run listed 62 issues: duplicates for each review round, findings on code that 0.2.0 removes, and findings fixed later but never closed.
+  - Replaced: one issue for each finding in each round.
+- **A completed goal's name stays taken, also with `metrics.keep` false.**
+  With `metrics.keep` false, `shipit complete` deletes the sums too, so it leaves a small mark that the name is used.
+  - Ruled out: reusing a goal name.
+
+## Code
+
+- **The domain pack holds the rules for the work every project gets; add-ons add more, off unless the setup names them.**
+  Every project that adopts ShipIt gets the rules. The add-ons are named in `packs.addons`.
+  - Ruled out: these rules only in ShipIt's own guide.
+- **A comment only for a decision the code cannot show.**
+  Code is the source of truth: a name or a type says what a comment would say.
+  - Ruled out: comments on what the code does, or on a state that will change.
+- **Keep a file only if a tool reads it or a test checks it against the code.**
+  Prose that restates code drifts and misleads agents.
+  - Ruled out: prose that restates code.
+
+## Tool
+
+- **One tool is kept in ShipIt; a project adds a setup file, and a CI job if it wants the recheck.**
+  A fix is made once, and projects get it by updating the plugin and moving their CI pin.
+  - Ruled out: copying scripts and hooks into each project, where copies drift and every update is manual.
+  - Ruled out: a contract that each project builds, where every project rebuilds the same thing.
+- **Claude Code first.**
+  Rules are enforced by real hooks. Other harnesses wait.
+  - Ruled out: many harnesses from day one. Where hooks are missing, rules would become instructions.
+- **A setup of an older version still reads, and ShipIt prints the lines that replace its old tables; it never rewrites the setup file.**
+  A change to the setup is a committed change that the owner reads in the diff.
+  - Ruled out: rewriting the owner's setup file.
+- **The tool is written in Rust and built with Nix.**
+  Types and the compiler enforce more: newtypes, exhaustive matches, no panics, every warning an error. It is one binary, with no jq and no bash version at run time.
+  - Replaced: shell with jq. It had no types, so discipline came only from style and tests, and it needed bash 4.4 at run time.
+- **The words are those of the vocabulary, with "lead" for the goal level and "slice lead" for one slice.**
+  The two roles do different jobs and run on different models.
+  - Replaced: one "lead" for the main session.
