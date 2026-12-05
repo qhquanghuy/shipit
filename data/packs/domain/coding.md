@@ -2,6 +2,18 @@
 
 The domain pack for software projects: what a slice, its size, the checks, the review perspectives, the test drive and ship mean when the work is code in a git repository.
 
+## Code
+
+The human reviewer reads the change, so the code is written to be simple to read; these rules hold in every project.
+
+- Reuse before adding: look for an existing function, type or module before writing a new one.
+- No dead code and no duplicate code: add a type, a variant or a function only in the change that first uses it.
+- The simplest change that meets the done-when: no feature, option or abstraction that nobody asked for.
+- The pull request leads with the changed types and interfaces, so the reader sees the shape of the change before its lines.
+- Code is the source of truth: a name or a type says what a comment would say.
+- A comment only for a decision the code cannot show, never for what the code does or a state that will change.
+- A rule a lint can state belongs in the project's lint, not in prose.
+
 ## Slice
 
 A slice is one pull request that leaves the base branch working. It is made on its own branch in its own worktree, and it changes only the files the roadmap says it owns.

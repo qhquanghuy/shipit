@@ -22,7 +22,7 @@ The changed files that are on no path: tests, docs, configuration. One item per 
 First every changed test: one item each, saying whether the change edited, removed or weakened it and whether it still proves what it proved (a weakening is a must-fix finding unless the build plan says why). Then two or three spots you are least sure of. Each item says where it is, as `<file>:<line>` or a diff link, then why it needs a look. Every outcome.
 
 ## Simple code
-One item: how easy the change is to review. Look at reuse before adding, dead or duplicate code, and comments that state decisions only. Every outcome.
+One item, and one more for each rule the change breaks: how easy the change is to review. Check it against the Code part of the domain pack and each add-on of the setup (`shipit pack` prints them), and against the project's own guide (`CLAUDE.md` or the like); for each rule broken, name the rule and the line. Every outcome.
 
 ## Security
 Items that start `none found: `, `concern: ` or `not relevant: `, then the reason. Every outcome; never leave it out. An approve with any `concern: ` item is refused, even when a non-blocking finding names it: a concern means approve-after-fixes or rework. The word counts wherever a line starts with it in the file, headings included, except inside a code fence.

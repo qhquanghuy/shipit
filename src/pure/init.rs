@@ -2,6 +2,7 @@ use crate::pure::base::BranchName;
 use crate::pure::failure::Failure;
 use crate::pure::hooks::GitHook;
 use crate::pure::machine::ToolState;
+use crate::pure::packs::Addon;
 use crate::pure::quote::json_string;
 use crate::pure::setup::SETUP_PATH;
 use crate::pure::text::comma_list;
@@ -83,6 +84,10 @@ pub(crate) fn starting_setup(
     } else {
         "recheck = false  # no CI job: every pull request summary says checked locally, not rechecked"
     };
+    let addons = format!(
+        "# addons = [{}]  # optional rules for the code; shipit pack prints them",
+        comma_list(Addon::all().iter().map(|addon| json_string(addon.name())))
+    );
     format!(
         "version = 1\n\
          \n\
@@ -100,6 +105,7 @@ pub(crate) fn starting_setup(
          skill = \"superpowers\"\n\
          domain = \"coding\"\n\
          model = \"claude\"\n\
+         {addons}\n\
          \n\
          [owner]\n\
          max_lines = 30\n\
@@ -256,6 +262,7 @@ mod tests {
             let setup = parsed(&text);
             prop_assert_eq!(setup.pointer("/gate/base"), Some(&json!(base.as_str())));
             prop_assert_eq!(setup.pointer("/gate/recheck"), Some(&json!(recheck)));
+            prop_assert_eq!(setup.pointer("/packs/addons"), Some(&json!([])));
             prop_assert_eq!(setup.pointer("/gate/max_files"), Some(&json!(60)));
             prop_assert_eq!(setup.pointer("/agents/parallel/slices"), Some(&json!(3)));
             prop_assert_eq!(setup.pointer("/agents/parallel/agents"), Some(&json!(4)));
@@ -265,6 +272,40 @@ mod tests {
                 json!([])
             };
             prop_assert_eq!(setup.pointer("/gate/check"), Some(&wanted));
+        }
+
+        #[test]
+        fn the_commented_addons_line_names_every_addon_and_parses_uncommented(
+            base in base_name(),
+            recheck in any::<bool>(),
+        ) {
+            let text = starting_setup(&base, pack(), None, recheck);
+            let lines: Vec<&str> = text.lines().collect();
+            let at: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.starts_with("# addons = "))
+                .map(|(at, _)| at)
+                .collect();
+            let [at] = at.as_slice() else {
+                return Err(TestCaseError::fail("not exactly one addons line"));
+            };
+            let before = at.checked_sub(1).and_then(|before| lines.get(before));
+            prop_assert_eq!(before, Some(&"model = \"claude\""));
+            let all = Addon::all();
+            let line = lines.get(*at).copied().unwrap_or_default();
+            for addon in &all {
+                prop_assert!(line.contains(&json_string(addon.name())));
+            }
+            let uncommented = lines
+                .iter()
+                .enumerate()
+                .map(|(index, line)| if index == *at { line.get(2..).unwrap_or_default() } else { line })
+                .collect::<Vec<&str>>()
+                .join("\n");
+            let setup = parsed(&uncommented);
+            let names: Vec<&str> = all.iter().map(|addon| addon.name()).collect();
+            prop_assert_eq!(setup.pointer("/packs/addons"), Some(&json!(names)));
         }
 
         #[test]
