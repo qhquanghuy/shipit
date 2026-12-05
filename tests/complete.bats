@@ -387,3 +387,25 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   complete_goal demo --confirm
   [ "$(grep -cF "informed-review F2: second problem" "$GH_LOG")" -eq 2 ]
 }
+
+@test "complete: a goal that gains a proof step after a failed --confirm can still be completed" {
+  make_slice_repo
+  fake_gh
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  local slice
+  for slice in alpha beta gamma proof; do ship_entry "$slice"; done
+  a_texts_receipt informed-review 1 "first problem" "second problem"
+  log_issue alpha informed-review 1 F1
+  log_issue alpha informed-review 1 F2
+  GH_FAIL_AT=2 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  write_roadmap c.md
+  sed -i '/^how = "run by the owner"$/a \\n[[proof]]\nname = "proof2"\nafter = ["gamma"]\nmeets = []\nhow = "run it again"' c.md
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
+  [ "$status" -eq 0 ]
+  lg proof2 shipped --note "seen" --goal demo
+  [ "$status" -eq 0 ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(grep -cF "informed-review F2: second problem" "$GH_LOG")" -eq 2 ]
+}
