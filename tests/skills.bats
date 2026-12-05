@@ -226,9 +226,6 @@ check_named_roles() {
       grep -qiE '(^|[^a-z])start' <<<"$plain" || continue
       grep -qiE 'agent|maker|reader|reviewer|tester|scout' <<<"$plain" || continue
       total=$((total + 1))
-      if [[ $name == shipit-review && $line == *'plain agents'* && $line == *'../../agents/work-reviewer.md'* ]]; then
-        continue
-      fi
       spans=$(grep -oE '`shipit:[a-z-]+`' <<<"$line" | grep -v '^`shipit:shipit' || true)
       [[ -n $spans ]] || { echo "$name: a start line without a named role: ${line:0:70}"; bad=1; }
     done < <(section "$file" Steps)
