@@ -378,6 +378,9 @@ check_decisions() {
   refuses 'decisions.md:2: a date, a goal name or an id' $'- **Rank is by model only.**\n  The owner said so on 2026-11-24.\n  - Ruled out: tiers with stand-ins.\n'
   refuses 'decisions.md:3: a date, a goal name or an id' $'- **Rank is by model only.**\n  Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins (Q3, F2).\n'
   refuses 'decisions.md:1: a date, a goal name or an id' $'- **Rank is by model only, since v0-2.**\n  Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins.\n'
+  refuses 'decisions.md:2: a date, a goal name or an id' $'- **Rank is by model only.**\n  It was different in v1.\n  - Ruled out: tiers with stand-ins.\n'
+  refuses 'decisions.md:1: a date, a goal name or an id' $'## 2026-11-24\n\n- **Rank is by model only.**\n  Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins.\n'
+  refuses $'decisions.md:4: an entry starts with "- "\ndecisions.md:5: an entry starts with "- "' $'- **Rank is by model only.**\n  Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins.\n+ **Effort is free.**\n1. **Tiers are gone.**\n'
   refuses 'decisions.md: no entry' $'# Decisions\n\nWhy ShipIt is the way it is.\n'
   rm "$file"
   run check_decisions "$file"
