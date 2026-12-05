@@ -13,9 +13,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
     text of a command whether it shipped, and its own docs said it was not security.
 - **Only the owner ships: by merging the pull request, or by saying yes to a named tag.**
   An agent that can ship is a failure of ShipIt, and a tag counts as shipping like a merge. Branch protection with
-  the required check proves only that the check ran. What stops an agent is a required approving review with admin
-  bypass off, or an agent token without merge, release or tag rights; deny rules in the settings are optional, a
-  guardrail and not a guard.
+  the required check proves only that the check ran. A required approving review with admin bypass off stops an
+  agent's merge, but not a tag or a release; an agent token without merge, release or tag rights stops each of them
+  for the commands that run on it. Deny rules in the settings are optional, a guardrail and not a guard. The full
+  list is in [claude-code.md](claude-code.md#merging-pushing-and-tags).
   - Replaced: the ship gate's questions on a merge, a push to the base branch and a tag.
   - Ruled out: a separate login for agents, which cannot merge or tag, as a requirement. It stays optional hardening.
 - **A rule a tool can enforce lives in the tool, not in prose.**

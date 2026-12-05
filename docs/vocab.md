@@ -39,7 +39,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | agent label | the description of an Agent call, `<goal>·<slice>·<role>·<model>:<effort>` | `shop·cart·maker·sonnet:high` |
 | pack | plug-in: skill pack (how phases are done), domain pack (what slice/cap/check/test drive mean, and the rules for the code), model pack (other LLMs). Rules beat pack defaults | Superpowers; coding; Claude |
 | add-on | an optional part of the domain pack, named in the setup, that adds rules for the work; off unless named | `functional`, `property-tests` |
-| logbook | append-only record per slice of what happened: events, known issues. A slice's state is computed from it and from the receipts; it is never written down as a status | shared file outside git history, removed after merge |
+| logbook | append-only record per slice of what happened: events, known issues. A slice's state is computed from it and from the receipts; it is never written down as a status | shared file outside git history, removed when the goal is completed |
 
 ## Roles
 | Role | Job | Coding-pack example |
