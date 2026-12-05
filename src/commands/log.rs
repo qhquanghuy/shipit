@@ -6,7 +6,8 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::records::{
-    append_line, goal_names, load_goal, logbook_path, read_logbook, receipt_path, store_dir,
+    append_line, goal_names, kept_files, load_goal, logbook_path, read_logbook, receipt_path,
+    store_dir,
 };
 use crate::edge::slice_git::{
     Merged, current_key, load_policy, merge_base, merged_tree, on_first_parent_line, parents,
@@ -562,6 +563,14 @@ pub(crate) fn run(
         &goal_names(&store),
     )?;
     let roadmap = load_goal(&common, &goal)?;
+    // A rerun of `shipit complete --confirm` goes on by the count of issues it made, so the
+    // logbook stays as the failed run read it.
+    if kept_files(&store).iter().any(|(kept, _)| *kept == goal) {
+        return Err(Failure::no(format!(
+            "goal {goal} has a half-done completion (metrics/{goal}.toml): rerun shipit complete \
+             {goal} --confirm before logging"
+        )));
+    }
     let slice = SliceName::parse(&slice_text).ok_or_else(|| {
         Failure::usage(format!(
             "no slice named \"{slice_text}\" in the roadmap of goal \"{goal}\""

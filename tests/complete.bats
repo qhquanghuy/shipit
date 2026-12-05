@@ -382,6 +382,8 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   GH_FAIL_AT=2 complete_goal demo --confirm
   [ "$status" -eq 1 ]
   lg alpha fixed --kind informed-review --finding F1 --by opus:high --text "fixed after the release failed"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: goal demo has a half-done completion (metrics/demo.toml): rerun shipit complete demo --confirm before logging" ]
   complete_goal demo --confirm
   [ "$(grep -cF "informed-review F2: second problem" "$GH_LOG")" -eq 2 ]
 }
