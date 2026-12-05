@@ -5,7 +5,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{IsTerminal as _, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::commands::check::settle_base;
 use crate::commands::setup::load_setup_table;
@@ -20,6 +20,7 @@ use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::logbook::Entry;
 use crate::pure::roadmap::SliceName;
+use crate::pure::scratch_guard::normalize;
 use crate::pure::setup::{HEAD, SETUP_PATH};
 
 // Larger than any command a person types, and as much as the hook is asked to hold.
@@ -60,7 +61,7 @@ pub(crate) fn own_worktree(cwd: &Path, git: &Git, main: &Path) -> Option<PathBuf
 const LINK_HOPS: u8 = 40;
 
 // git prints real paths; Claude Code's may go through a link, and would then read as outside the
-// project. The part that does not exist yet is kept as it is, but a link whose target does not
+// project. The part that does not exist yet is kept as text, but a link whose target does not
 // exist yet is followed: a write through it makes the target.
 pub(crate) fn real_path(path: &Path) -> PathBuf {
     let mut hops = LINK_HOPS;
@@ -80,6 +81,10 @@ fn follow_links(path: &Path, hops: &mut u8) -> PathBuf {
             let rest = path.strip_prefix(ancestor).ok()?;
             Some(if rest.as_os_str().is_empty() {
                 real
+            } else if rest.components().any(|part| part == Component::ParentDir) {
+                // A part that does not exist yet is no link, so its `..` folds as text, and the
+                // path it then names is followed again.
+                follow_links(&normalize(&real.join(rest)), hops)
             } else {
                 real.join(rest)
             })
