@@ -512,6 +512,35 @@ FOLDED
   [ ! -e "$(store)/goals/demo" ]
 }
 
+@test "complete: a fold takes the goal's folded file at HEAD first, and a folded file alone is not folded again" {
+  a_finished_goal
+  a_goal_file
+  mkdir -p .shipit/coverage
+  printf '%s\n' 'goal = "demo: old aim"' '' '[DW1]' 'text = "old words"' 'tests = ["one", "two"]' >.shipit/coverage/demo.toml
+  git add .shipit
+  git commit -q -m "a folded file"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output != *"Folds:"* ]]
+  commit_map demo alpha $'DW1 = ["three", "one"]\nDW2 = ["two"]'
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"; 1 coverage map folded into .shipit/coverage/demo.toml and staged in this working copy: the lead commits them on plain/demo-coverage and opens a plain pull request" ]]
+  [ "$(sed -n '4,$p' .shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
+goal = "demo: The demo goal, in one paragraph."
+
+[DW1]
+text = "The first item."
+tests = ["one", "two", "three"]
+
+[DW2]
+text = "The second item."
+tests = ["two"]
+FOLDED
+)" ]
+  [ "$(git status --porcelain)" = $'M  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
+}
+
 @test "complete: a fold that cannot take each item's line from the newest goal stops before anything changes" {
   a_finished_goal
   a_goal_file
