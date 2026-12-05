@@ -6,6 +6,7 @@ use serde::{Serialize, Serializer};
 use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::logbook::{Entry, Logged, closed};
+use crate::pure::rank::rank_verdict;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{ReceiptView, Stored, Verdict, counts, latest_verdict, open_findings};
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
@@ -928,10 +929,39 @@ impl Unknown {
     }
 }
 
+// A roadmap review reads no findings: a roadmap has no slice logbook to close them, and the
+// owner's approval of the roadmap is the decision point that settles them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RoadmapReview {
+    Missing,
+    Reviewed,
+    NotApproved(Outcome),
+    Below(String),
+}
+
+pub(crate) fn roadmap_review(
+    receipt: Option<&ReceiptView>,
+    policy: &Setup,
+    key: &str,
+) -> RoadmapReview {
+    let Some(receipt) = receipt.filter(|receipt| receipt.key == key) else {
+        return RoadmapReview::Missing;
+    };
+    if let Err(failure) = rank_verdict(policy, &receipt.author, &receipt.by) {
+        return RoadmapReview::Below(failure.message);
+    }
+    match receipt.result {
+        Outcome::Approve | Outcome::ApproveAfterFixes => RoadmapReview::Reviewed,
+        Outcome::Rework | Outcome::Pass | Outcome::Findings => {
+            RoadmapReview::NotApproved(receipt.result)
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct GoalView {
     pub(crate) goal: GoalName,
-    pub(crate) reviewed: bool,
+    pub(crate) roadmap: RoadmapReview,
     pub(crate) flags: Vec<String>,
     pub(crate) views: Vec<View>,
 }
@@ -946,12 +976,17 @@ impl GoalView {
 
 fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     let name = &goal.goal;
-    let mut head = if goal.reviewed {
-        format!("goal {name}: roadmap reviewed")
-    } else {
-        format!(
+    let mut head = match &goal.roadmap {
+        RoadmapReview::Missing => format!(
             "goal {name}: roadmap needs a review (shipit receipt plan-review roadmap --goal {name})"
-        )
+        ),
+        RoadmapReview::Reviewed => format!("goal {name}: roadmap reviewed"),
+        RoadmapReview::NotApproved(result) => format!(
+            "goal {name}: roadmap review says {result}: store a new roadmap version, then review it"
+        ),
+        RoadmapReview::Below(why) => {
+            format!("goal {name}: roadmap review does not count: {}", plain(why))
+        }
     };
     if !goal.flags.is_empty() {
         write!(head, ". {}.", plain(&goal.flags.join("; "))).ok();
@@ -1063,6 +1098,9 @@ mod tests {
     use crate::pure::rank::parse_worker;
     use crate::pure::review::{ReceiptKind, TraceVerdict};
     use crate::pure::testing::setup_with;
+
+    const MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
+    const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
     fn name(text: &str) -> SliceName {
         SliceName::parse(text).expect("a slice name")
@@ -1544,7 +1582,7 @@ mod tests {
                 total,
                 started_count(&one, 0) + started_count(&b.iter().collect::<Vec<_>>(), unknown)
             );
-            let shown = GoalView { goal: goal(), reviewed: true, flags: Vec::new(), views: a };
+            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed, flags: Vec::new(), views: a };
             let lines = render(&[&shown], &[], (total, 3), None);
             let wanted = format!("started: {total} of 3");
             prop_assert!(lines.first().is_some_and(|line| line.contains(&wanted)));
@@ -1618,7 +1656,7 @@ mod tests {
                     informed: false, second: false, drive: false, test_drive: false, shipped: false, full: false,
                 }), &[]))
                 .collect();
-            let shown = GoalView { goal: goal(), reviewed: false, flags: Vec::new(), views };
+            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Missing, flags: Vec::new(), views };
             let full = render(&[&shown], &[], (0, 3), None);
             let cut = render(&[&shown], &[], (0, 3), Some(limit));
             let wanted = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -2224,7 +2262,7 @@ mod tests {
         );
         let shown = GoalView {
             goal: goal(),
-            reviewed: true,
+            roadmap: RoadmapReview::Reviewed,
             flags: Vec::new(),
             views: vec![seen],
         };
@@ -2294,7 +2332,7 @@ mod tests {
         let gamma_line = "demo/gamma: checked. Next: missing: informed review, second opinion. Review: full (lock file Cargo.lock).";
         let mut shown = GoalView {
             goal: goal(),
-            reviewed: false,
+            roadmap: RoadmapReview::Missing,
             flags: vec!["goal v3: stored by hand, not recorded".to_owned()],
             views: vec![view, gamma],
         };
@@ -2332,7 +2370,7 @@ mod tests {
     fn a_shipped_goal_names_the_lead_then_the_owner() {
         let done = GoalView {
             goal: goal(),
-            reviewed: true,
+            roadmap: RoadmapReview::Reviewed,
             flags: Vec::new(),
             views: vec![judged(
                 &facts(&Given {
@@ -2365,6 +2403,68 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn the_roadmap_head_says_why_a_review_does_not_count(
+            has_receipt in any::<bool>(),
+            same_key in any::<bool>(),
+            result in proptest::sample::select(vec![
+                Outcome::Approve,
+                Outcome::ApproveAfterFixes,
+                Outcome::Rework,
+            ]),
+            author in (0..MODELS.len(), 0..EFFORTS.len()),
+            by in (0..MODELS.len(), 0..EFFORTS.len()),
+        ) {
+            let worker = |(model, effort): (usize, usize)| {
+                parse_worker(&format!(
+                    "{}:{}",
+                    MODELS.get(model).copied().unwrap_or("haiku"),
+                    EFFORTS.get(effort).copied().unwrap_or("low")
+                ))
+                .expect("a worker")
+            };
+            let (author_worker, by_worker) = (worker(author), worker(by));
+            let receipt = ReceiptView {
+                result,
+                author: author_worker.clone(),
+                by: by_worker.clone(),
+                ..counting(if same_key { "now" } else { "before" })
+            };
+            let policy = setup_with(&[]);
+            let found = roadmap_review(has_receipt.then_some(&receipt), &policy, "now");
+            let (expected, head) = if !has_receipt || !same_key {
+                (
+                    RoadmapReview::Missing,
+                    "goal demo: roadmap needs a review (shipit receipt plan-review roadmap --goal demo)".to_owned(),
+                )
+            } else if by.0 < author.0 {
+                let why = format!(
+                    "{by_worker} ranks below its author {author_worker} in the setup's order: use {} or a model above it",
+                    author_worker.model
+                );
+                (
+                    RoadmapReview::Below(why.clone()),
+                    format!("goal demo: roadmap review does not count: {why}"),
+                )
+            } else if result == Outcome::Rework {
+                (
+                    RoadmapReview::NotApproved(Outcome::Rework),
+                    "goal demo: roadmap review says rework: store a new roadmap version, then review it".to_owned(),
+                )
+            } else {
+                (RoadmapReview::Reviewed, "goal demo: roadmap reviewed".to_owned())
+            };
+            prop_assert_eq!(&found, &expected);
+            let shown = GoalView {
+                goal: goal(),
+                roadmap: found,
+                flags: Vec::new(),
+                views: Vec::new(),
+            };
+            let lines = render(&[&shown], &[], (0, 3), None);
+            prop_assert_eq!(lines.get(1), Some(&head));
+        }
 
         #[test]
         fn a_second_opinion_done_at_light_still_blocks(

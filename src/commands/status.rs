@@ -21,7 +21,7 @@ use crate::pure::base::BaseRef;
 use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::coverage_map::parse_map_file;
 use crate::pure::failure::Failure;
-use crate::pure::finding::{Class, Outcome};
+use crate::pure::finding::Class;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, goal_item_texts};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
@@ -29,15 +29,15 @@ use crate::pure::logbook::{Entry, Event, Logged, closed};
 use crate::pure::metric::{history, outlier, read_record};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
-    ReceiptKind, Stored, Verdict, check_base, counts, latest_verdict, open_findings, read_receipt,
+    ReceiptKind, Stored, Verdict, check_base, latest_verdict, open_findings, read_receipt,
     stored_findings,
 };
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName};
 use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::state::{
-    Check, Counts, Facts, GoalView, Kind, Plan, Policy, Unknown, View, Work, is_shipped, proven,
-    render, started_count, view,
+    Check, Counts, Facts, GoalView, Kind, Plan, Policy, RoadmapReview, Unknown, View, Work,
+    is_shipped, proven, render, roadmap_review, started_count, view,
 };
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
@@ -481,18 +481,16 @@ pub(crate) fn collect(
     Ok((all, flags_of(git, at, &history, &held)))
 }
 
-// Reviewed only by an approval: a roadmap has no slice to log a known issue for.
-fn roadmap_reviewed(git: &Git, common: &Path, policy: &Setup, goal: &GoalName) -> bool {
+fn roadmap_review_of(git: &Git, common: &Path, policy: &Setup, goal: &GoalName) -> RoadmapReview {
     let store = store_dir(common);
     let Ok(file) = newest_roadmap(&store, goal) else {
-        return false;
+        return RoadmapReview::Missing;
     };
     let Ok(key) = file_hash(git, &file) else {
-        return false;
+        return RoadmapReview::Missing;
     };
-    receipt_of(&store, ReceiptKind::PlanReview, &key).is_some_and(|receipt| {
-        receipt.result == Outcome::Approve && counts(&receipt, policy, key.as_str(), &[])
-    })
+    let receipt = receipt_of(&store, ReceiptKind::PlanReview, &key);
+    roadmap_review(receipt.as_ref(), policy, key.as_str())
 }
 
 // Every goal of the store, judged; the cap counts across all of them.
@@ -519,7 +517,7 @@ pub(crate) fn judge_goals(
         let views = facts.iter().map(|fact| view(fact, &context)).collect();
         goals.push(GoalView {
             goal: goal.clone(),
-            reviewed: roadmap_reviewed(git, common, policy, goal),
+            roadmap: roadmap_review_of(git, common, policy, goal),
             flags,
             views,
         });
@@ -974,7 +972,7 @@ pub(crate) fn run(
                 .map(|goal| GoalJson {
                     goal: &goal.goal,
                     roadmap: RoadmapJson {
-                        reviewed: goal.reviewed,
+                        reviewed: goal.roadmap == RoadmapReview::Reviewed,
                     },
                     open: goal.open(),
                     version_flags: &goal.flags,

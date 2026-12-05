@@ -57,6 +57,14 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   [ "$(the_line beta)" = "demo/beta: build plan ready. Next: lead: start it with shipit start beta --goal demo" ]
 }
 
+@test "status: a roadmap reviewed with fixes is reviewed" {
+  suite_repo
+  run "$SHIPIT_BIN" receipt plan-review roadmap --author opus:high --by fable:high --result approve-after-fixes --finding 'issue (blocking): one slice is too big'
+  [ "$status" -eq 0 ]
+  st
+  [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap reviewed. roadmap v1: stored by hand, not recorded." ]
+}
+
 @test "status: a light slice is ready to ship with the informed review alone" {
   suite_repo
   plan_ready alpha
