@@ -42,3 +42,11 @@ repo_with() {
   [ -z "$output" ]
   [[ $stderr == *".packs.addons[0]: must be an add-on of this binary: functional, property-tests"* ]]
 }
+
+@test "pack: the maker and the planner run shipit pack before their first step" {
+  for agent in maker slice; do
+    grep -qF '`shipit pack`' "$SHIPIT_SRC/agents/$agent.md"
+    grep -qF 'Code part' "$SHIPIT_SRC/agents/$agent.md"
+  done
+  grep -qF 'after the switch' "$SHIPIT_SRC/agents/maker.md"
+}

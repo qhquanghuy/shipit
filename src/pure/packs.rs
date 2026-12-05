@@ -562,3 +562,23 @@ mod pack_text_tests {
         }
     }
 }
+
+#[test]
+fn the_informed_review_checks_the_code_part_the_addons_and_the_guide() {
+    let all = lines(pack("templates/informed-review.md")).expect("closed fences");
+    let part: String = section(&all, "## Simple code")
+        .expect("one such heading")
+        .iter()
+        .map(|line| line.text)
+        .collect::<Vec<&str>>()
+        .join("\n");
+    for phrase in [
+        "`shipit pack`",
+        "Code part",
+        "add-on",
+        "`CLAUDE.md`",
+        "name the rule and the line",
+    ] {
+        assert!(part.contains(phrase), "no {phrase} in: {part}");
+    }
+}

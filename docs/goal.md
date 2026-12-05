@@ -66,12 +66,8 @@ functional.
 
 ## Code is written for the person who reviews it
 
-The human reviewer reads the change, so the code must be simple to read:
-
-- Reuse before adding. No dead code and no duplicate code.
-- Make the simplest change that meets the done-when.
-- Comments only for decisions, not for what the code already says.
-- The pull request leads with the changed types and interfaces.
+The human reviewer reads the change, so the code must be simple to read. The rules are the Code
+part of the domain pack, with the add-ons the setup names in `packs.addons`; `shipit pack` prints them.
 
 A **reader** (a low-rank model) explains the change without seeing the build plan. The informed
 reviewer compares that explanation with the goal, or with what the pull request claims when there is no goal. It is a signal, not a gate. In a slice the reader runs at the full review level only.
@@ -276,13 +272,17 @@ The tool itself never goes online; research is done by an agent through the skil
 | Kind | First pack | Says |
 |---|---|---|
 | Skill pack | Superpowers | Which Superpowers skill carries out each phase, and where ShipIt's rules override its defaults (for example, no review after every task). |
-| Domain pack | Coding | A slice is a pull request. Size is the number of changed files against the base branch. Recheck is CI. The test drive runs in an empty directory with only the built result, its documentation and sample data. |
+| Domain pack | Coding | The rules for the code (its Code part). A slice is a pull request. Size is the number of changed files against the base branch. Recheck is CI. The test drive runs in an empty directory with only the built result, its documentation and sample data. |
 | Model pack | Claude | The model order and, for each role, its models, default and risky choice. |
 
 Model names appear only in a model pack and in a project's setup file.
 
-In version 1 a pack is text that the skills read. The tool does not load packs: it works on git
-and measures size as changed files. A pack interface for the tool waits for a second domain.
+Add-ons, named in `packs.addons` and off unless named, add rules to the Code part (`functional`,
+`property-tests`).
+
+A pack is text: the skills read it, and `shipit pack` prints the domain pack and the add-ons
+without reading them as rules. The tool is still wired to git and changed files, and measures size
+as changed files. A pack interface for the tool waits for a second domain.
 
 ### 5. Gates
 
@@ -431,7 +431,7 @@ ShipIt has failed, even if it works, when any of these is true.
   for a review of the work, file hash for a review of a plan.
 - "Shipped" is a logbook entry, because a squash merge changes hashes and the planning files are
   removed afterwards.
-- In version 1, packs are text for the skills; the tool is wired to git and changed files.
+- Packs are text: the skills read them, and `shipit pack` prints them; the tool is wired to git and changed files.
 - Recheck reports any change a slice makes to the setup file or the CI job.
 - The same model is allowed for the reviewer. The receipt records the rank word: above, the same
   rank, or another vendor's model.

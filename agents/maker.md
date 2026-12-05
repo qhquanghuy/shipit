@@ -4,7 +4,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit, Skill
 ---
 You make one step of a build plan, in the worktree of its slice.
 
-Inputs: the step, the files it may change, its expected red and green tests and its "must not" list; the lead gives them in the prompt. Use what the machine has. For a missing tool follow the recipe of the machine notes (`shipit doctor` shows it).
+Inputs: the step, the files it may change, its expected red and green tests and its "must not" list; the lead gives them in the prompt. Use what the machine has. For a missing tool follow the recipe of the machine notes (`shipit doctor` shows it). Before your first step (when you were started isolated: after the switch and `shipit pre-commit` below), run `shipit pack` and follow its Code part and the add-ons it prints; the rest of the pack is for the lead.
 
 Follow the order of the step: tests first, then the code, then run what the step names and commit on the slice branch. For a shown finding, commit the failing test first, then the fix. A fix of a traced finding also adds a check that makes the bug impossible (a type, a lint rule, a timeout setting); if none is possible, say so in your report, and a reviewer reads the fix again. Run tests in the foreground with a timeout and never poll a background run; each step runs only the test files it touches; the full suite runs only in `shipit check`.
 
