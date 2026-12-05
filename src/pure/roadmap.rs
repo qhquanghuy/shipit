@@ -38,6 +38,8 @@ impl fmt::Display for SliceName {
 }
 
 // There is no branch field: it is `slice/<goal>/<name>`, and a stored copy could only disagree.
+// `split_into` is carried because status, start and complete read it; it is never printed back,
+// so `shipit format roadmap` keeps leaving it out.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Slice {
     pub(crate) name: SliceName,
@@ -45,6 +47,8 @@ pub(crate) struct Slice {
     pub(crate) meets: Vec<QualifiedDoneWhen>,
     pub(crate) owns: Vec<RepoPath>,
     pub(crate) test_drive: bool,
+    #[serde(skip)]
+    pub(crate) split_into: Vec<SliceName>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -87,6 +91,13 @@ impl Element {
     fn owns(&self) -> &[RepoPath] {
         match self {
             Self::Slice(slice) => &slice.owns,
+            Self::Proof(_) => &[],
+        }
+    }
+
+    fn split_into(&self) -> &[SliceName] {
+        match self {
+            Self::Slice(slice) => &slice.split_into,
             Self::Proof(_) => &[],
         }
     }
@@ -233,13 +244,12 @@ fn parse_split(value: &Value, path: &str, own: Option<&SliceName>) -> Parsed<Vec
     )
 }
 
-// The parts a slice is split into come beside the slice: `Slice` itself does not carry them.
 fn parse_slice(
     value: &Value,
     index: usize,
     goal: Option<&GoalName>,
     names: &mut Vec<SliceName>,
-) -> Parsed<(Slice, Vec<SliceName>)> {
+) -> Parsed<Slice> {
     let path = format!(".slice[{index}]");
     let object = object_at(value, &path)?;
     let mut problems = Problems::default();
@@ -270,8 +280,9 @@ fn parse_slice(
             meets: qualify(goal?, meets),
             owns: owns?,
             test_drive: test_drive?,
+            split_into: split?.unwrap_or_default(),
         };
-        Some((slice, split?.unwrap_or_default()))
+        Some(slice)
     })
 }
 
@@ -356,20 +367,18 @@ pub(crate) fn parse_roadmap(table: &Table) -> Parsed<Roadmap> {
             })
         }))
         .map(Option::unwrap_or_default);
-    let (roadmap, splits) = problems.finish(|| {
-        let (slices, splits): (Vec<Slice>, Vec<Vec<SliceName>>) = slices?.into_iter().unzip();
-        let elements = slices
+    let roadmap = problems.finish(|| {
+        let elements = slices?
             .into_iter()
             .map(Element::Slice)
             .chain(proofs?.into_iter().map(Element::Proof))
             .collect();
-        let roadmap = Roadmap {
+        Some(Roadmap {
             goal: goal?,
             elements,
-        };
-        Some((roadmap, splits))
+        })
     })?;
-    let rest = whole_roadmap_problems(&roadmap, &splits);
+    let rest = whole_roadmap_problems(&roadmap);
     if rest.is_empty() {
         Ok(roadmap)
     } else {
@@ -605,20 +614,15 @@ fn rivals(owners: &BTreeMap<&str, Vec<usize>>, owned: &RepoPath) -> BTreeSet<usi
 
 // The message names the first earlier slice, so the later one is the one to change.
 // A slice that names its parts leaves its paths to them, so it takes no part in the check.
-fn overlap_problems(
-    roadmap: &Roadmap,
-    adjacent: &[Vec<usize>],
-    splits: &[Vec<SliceName>],
-) -> Vec<Problem> {
+fn overlap_problems(roadmap: &Roadmap, adjacent: &[Vec<usize>]) -> Vec<Problem> {
     let labelled = labelled(roadmap);
     let owned_all: Vec<&[RepoPath]> = labelled
         .iter()
-        .enumerate()
-        .map(|(position, (_, element))| {
-            if splits.get(position).is_some_and(|parts| !parts.is_empty()) {
-                &[]
-            } else {
+        .map(|(_, element)| {
+            if element.split_into().is_empty() {
                 element.owns()
+            } else {
+                &[]
             }
         })
         .collect();
@@ -652,16 +656,18 @@ fn overlap_problems(
     problems
 }
 
-fn split_problems(roadmap: &Roadmap, splits: &[Vec<SliceName>]) -> Vec<Problem> {
-    let known: BTreeSet<&SliceName> = roadmap
-        .elements
-        .iter()
-        .filter(|element| matches!(element, Element::Slice(_)))
-        .map(Element::name)
-        .collect();
+fn slices_of(roadmap: &Roadmap) -> impl Iterator<Item = &Slice> {
+    roadmap.elements.iter().filter_map(|element| match element {
+        Element::Slice(slice) => Some(slice),
+        Element::Proof(_) => None,
+    })
+}
+
+fn split_problems(roadmap: &Roadmap) -> Vec<Problem> {
+    let known: BTreeSet<&SliceName> = slices_of(roadmap).map(|slice| &slice.name).collect();
     let mut problems = Vec::new();
-    for (index, parts) in splits.iter().enumerate() {
-        for (part, name) in parts.iter().enumerate() {
+    for (index, slice) in slices_of(roadmap).enumerate() {
+        for (part, name) in slice.split_into.iter().enumerate() {
             if !known.contains(name) {
                 problems.push(Problem::new(
                     format!(".slice[{index}].split_into[{part}]"),
@@ -674,18 +680,18 @@ fn split_problems(roadmap: &Roadmap, splits: &[Vec<SliceName>]) -> Vec<Problem> 
 }
 
 // The overlap check skips a split slice, so its paths are safe only while its parts own them.
-fn unheld_problems(roadmap: &Roadmap, splits: &[Vec<SliceName>]) -> Vec<Problem> {
+fn unheld_problems(roadmap: &Roadmap) -> Vec<Problem> {
     let mut problems = Vec::new();
-    for (index, (parts, element)) in splits.iter().zip(&roadmap.elements).enumerate() {
-        let held: BTreeSet<&str> = roadmap
-            .elements
-            .iter()
-            .filter(|other| parts.contains(other.name()))
-            .flat_map(Element::owns)
+    for (index, slice) in slices_of(roadmap).enumerate() {
+        let held: BTreeSet<&str> = slices_of(roadmap)
+            .filter(|other| slice.split_into.contains(&other.name))
+            .flat_map(|other| &other.owns)
             .map(RepoPath::as_str)
             .collect();
-        for (place, owned) in element.owns().iter().enumerate() {
-            if !parts.is_empty() && !owned.self_and_parents().any(|path| held.contains(path)) {
+        for (place, owned) in slice.owns.iter().enumerate() {
+            if !slice.split_into.is_empty()
+                && !owned.self_and_parents().any(|path| held.contains(path))
+            {
                 problems.push(Problem::new(
                     format!(".slice[{index}].owns[{place}]"),
                     say(SPLIT_UNHELD, &[("path", owned)]),
@@ -696,10 +702,48 @@ fn unheld_problems(roadmap: &Roadmap, splits: &[Vec<SliceName>]) -> Vec<Problem>
     problems
 }
 
+// Each split slice with its parts, in roadmap order.
+pub(crate) fn splits(roadmap: &Roadmap) -> Vec<(SliceName, Vec<SliceName>)> {
+    slices_of(roadmap)
+        .filter(|slice| !slice.split_into.is_empty())
+        .map(|slice| (slice.name.clone(), slice.split_into.clone()))
+        .collect()
+}
+
+// The new roadmap version moves a split slice's items into its parts; a part counts through its
+// own parts, and a slice that is not split has none to move. Each slice is visited once, so a
+// hand-made loop of splits ends.
+pub(crate) fn unnamed_items(roadmap: &Roadmap, slice: &SliceName) -> Vec<QualifiedDoneWhen> {
+    let Some(own) = slices_of(roadmap).find(|found| found.name == *slice) else {
+        return Vec::new();
+    };
+    if own.split_into.is_empty() {
+        return Vec::new();
+    }
+    let mut seen: Vec<&SliceName> = vec![&own.name];
+    let mut stack: Vec<&SliceName> = own.split_into.iter().collect();
+    let mut named: Vec<&QualifiedDoneWhen> = Vec::new();
+    while let Some(next) = stack.pop() {
+        if seen.contains(&next) {
+            continue;
+        }
+        seen.push(next);
+        if let Some(part) = slices_of(roadmap).find(|found| found.name == *next) {
+            named.extend(&part.meets);
+            stack.extend(&part.split_into);
+        }
+    }
+    own.meets
+        .iter()
+        .filter(|item| !named.contains(item))
+        .cloned()
+        .collect()
+}
+
 // Unknown names (`after`, then `split_into`) first, then a split slice's paths its parts do not
 // own, then a cycle, then overlapping paths: each needs the one before it.
-fn whole_roadmap_problems(roadmap: &Roadmap, splits: &[Vec<SliceName>]) -> Vec<Problem> {
-    let unknown_splits = split_problems(roadmap, splits);
+fn whole_roadmap_problems(roadmap: &Roadmap) -> Vec<Problem> {
+    let unknown_splits = split_problems(roadmap);
     let adjacent = match adjacency(roadmap) {
         Ok(adjacent) if unknown_splits.is_empty() => adjacent,
         Ok(_) => return unknown_splits,
@@ -708,14 +752,14 @@ fn whole_roadmap_problems(roadmap: &Roadmap, splits: &[Vec<SliceName>]) -> Vec<P
             return problems;
         }
     };
-    let unheld = unheld_problems(roadmap, splits);
+    let unheld = unheld_problems(roadmap);
     if !unheld.is_empty() {
         return unheld;
     }
     if let Some(problem) = cycle_problem(roadmap, &adjacent) {
         return vec![problem];
     }
-    overlap_problems(roadmap, &adjacent, splits)
+    overlap_problems(roadmap, &adjacent)
 }
 
 pub(crate) fn waves(roadmap: &Roadmap) -> Vec<Vec<&SliceName>> {
@@ -1342,5 +1386,83 @@ branch = \"slice/g/pf\"
             split_slice("b", "src", None),
         );
         assert!(parse(&held_above).is_ok());
+    }
+    fn qualified(numbers: &BTreeSet<u64>) -> Vec<QualifiedDoneWhen> {
+        let goal = GoalName::parse("demo").expect("a goal name");
+        numbers
+            .iter()
+            .map(|n| {
+                QualifiedDoneWhen::of(&goal, parse_done_when(&format!("DW{n}")).expect("an id"))
+            })
+            .collect()
+    }
+
+    fn part(name: &str, meets: &BTreeSet<u64>, split_into: &[&str]) -> Element {
+        Element::Slice(Slice {
+            name: SliceName::parse(name).expect("a slice name"),
+            after: Vec::new(),
+            meets: qualified(meets),
+            owns: Vec::new(),
+            test_drive: false,
+            split_into: split_into
+                .iter()
+                .map(|each| SliceName::parse(each).expect("a slice name"))
+                .collect(),
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_items_no_part_names_are_listed_in_order(
+            own in proptest::collection::btree_set(1..7_u64, 0..7),
+            firsts in proptest::collection::vec(proptest::collection::btree_set(1..7_u64, 0..4), 1..4),
+            deeper in proptest::collection::vec(proptest::collection::btree_set(1..7_u64, 0..4), 0..3),
+        ) {
+            let first_names = ["p0", "p1", "p2"];
+            let deep_names = ["d0", "d1"];
+            let top: &[&str] = first_names.get(..firsts.len()).unwrap_or_default();
+            let mut elements = vec![part("s", &own, top)];
+            let last = firsts.len().saturating_sub(1);
+            for (index, meets) in firsts.iter().enumerate() {
+                let below: &[&str] = if index == last {
+                    deep_names.get(..deeper.len()).unwrap_or_default()
+                } else {
+                    &[]
+                };
+                elements.push(part(&format!("p{index}"), meets, below));
+            }
+            for (index, meets) in deeper.iter().enumerate() {
+                elements.push(part(&format!("d{index}"), meets, &[]));
+            }
+            let roadmap = Roadmap { goal: GoalName::parse("demo").expect("a goal name"), elements };
+            let named: BTreeSet<u64> = firsts.iter().chain(&deeper).flatten().copied().collect();
+            let wanted: Vec<QualifiedDoneWhen> =
+                qualified(&own.iter().copied().filter(|n| !named.contains(n)).collect());
+            let slice = |text: &str| SliceName::parse(text).expect("a slice name");
+            prop_assert_eq!(unnamed_items(&roadmap, &slice("s")), wanted);
+            prop_assert!(unnamed_items(&roadmap, &slice("d0")).is_empty());
+            prop_assert!(unnamed_items(&roadmap, &slice("nobody")).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_split_slice_lists_what_its_parts_leave_out() {
+        let set = |numbers: &[u64]| numbers.iter().copied().collect::<BTreeSet<u64>>();
+        let roadmap = Roadmap {
+            goal: GoalName::parse("demo").expect("a goal name"),
+            elements: vec![
+                part("alpha", &set(&[1, 2]), &["alpha-a", "alpha-b"]),
+                part("alpha-a", &set(&[1]), &[]),
+                part("alpha-b", &set(&[]), &[]),
+            ],
+        };
+        let alpha = SliceName::parse("alpha").expect("a slice name");
+        let wanted = qualified(&set(&[2]));
+        assert_eq!(unnamed_items(&roadmap, &alpha), wanted);
     }
 }

@@ -18,15 +18,16 @@ use crate::pure::failure::Failure;
 use crate::pure::finding::{Class, Proof};
 use crate::pure::flags::{goal_flag, once, unknown_argument, worker_flag};
 use crate::pure::goal::GoalName;
-use crate::pure::goal_pick::{element_named, which_goal};
+use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
     ReceiptKind, Stored, TraceVerdict, Verdict, counts, latest_verdict, read_receipt,
     stored_findings, tool,
 };
-use crate::pure::roadmap::{Element, SliceName};
+use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
 use crate::pure::setup::{HEAD, Setup};
+use crate::pure::state::{carried, waiting_on};
 use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
@@ -35,7 +36,7 @@ pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answ
 pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
-    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, a shipped entry that does not match the merge, or a proof step whose slices have not all shipped",
+    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, a shipped entry that does not match the merge, a split slice logged as shipped, or a proof step whose slices have not all shipped",
     "usage, setup, goal or logbook error",
     "",
 ];
@@ -507,7 +508,7 @@ pub(crate) fn run(
 
     let entry = entry_for(
         (&git, &common, head, err),
-        (&goal, &slice, element, &entries),
+        (&goal, &slice, element, (&entries, &roadmap)),
         event,
     )?;
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
@@ -632,14 +633,29 @@ fn refuse_second_shipping(entries: &[Logged], slice: &SliceName) -> Result<(), F
     Ok(())
 }
 
+fn refuse_a_split_slice(slice: &SliceName, parts: &[SliceName]) -> Result<(), Failure> {
+    if parts.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::no(format!(
+        "{slice} is split into {}: its parts ship, not {slice}",
+        comma_list(parts)
+    )))
+}
+
 fn refuse_before_its_slices(
-    entries: &[Logged],
+    (entries, roadmap): (&[Logged], &Roadmap),
     (slice, after): (&SliceName, &[SliceName]),
 ) -> Result<(), Failure> {
-    let waiting: Vec<&SliceName> = after
+    let shipped: Vec<SliceName> = roadmap
+        .elements
         .iter()
-        .filter(|name| !is_shipped_by(entries, name))
+        .map(element_name)
+        .filter(|name| is_shipped_by(entries, name))
+        .cloned()
         .collect();
+    let splits = splits(roadmap);
+    let waiting = waiting_on(slice, after, (&carried(&shipped, &splits), &splits));
     if waiting.is_empty() {
         return Ok(());
     }
@@ -731,9 +747,21 @@ fn shipped_merge(
     })
 }
 
+// The slice an event is for: its goal, name and roadmap entry, then the goal's logbook and roadmap.
+type Target<'a> = (
+    &'a GoalName,
+    &'a SliceName,
+    &'a Element,
+    (&'a [Logged], &'a Roadmap),
+);
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each event and kind of element; split, each part would take the same arguments"
+)]
 fn entry_for(
     (git, common, head, err): (&Git, &Path, Setup, &mut dyn Write),
-    (goal, slice, element, entries): (&GoalName, &SliceName, &Element, &[Logged]),
+    (goal, slice, element, (entries, roadmap)): Target<'_>,
     event: Event,
 ) -> Result<Entry, Failure> {
     let closing = |kind, finding: &str, answering| {
@@ -808,7 +836,7 @@ fn entry_for(
         }
         (Event::ShippedProof { note }, Element::Proof(proof)) => {
             refuse_second_shipping(entries, slice)?;
-            refuse_before_its_slices(entries, (slice, &proof.after))?;
+            refuse_before_its_slices((entries, roadmap), (slice, &proof.after))?;
             Entry::ShippedProof { note }
         }
         (Event::ShippedProof { .. }, Element::Slice(_)) => {
@@ -827,8 +855,9 @@ fn entry_for(
                 unmatched,
                 note,
             },
-            Element::Slice(_),
+            Element::Slice(found),
         ) => {
+            refuse_a_split_slice(slice, &found.split_into)?;
             let (policy, base_ref) = load_policy(git, head, err)?;
             let store = store_dir(common);
             let at = (git, store.as_path(), &policy, &base_ref);

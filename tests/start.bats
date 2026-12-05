@@ -14,6 +14,14 @@ an_open_gamma() {
   sed -i '/^name = "gamma"/{n;s/after = \["alpha"\]/after = []/}' "$(store)/goals/demo/roadmap.v1.md"
 }
 
+# split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
+split_alpha() {
+  local road
+  road="$(store)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "alpha"$/a split_into = ["alpha-a"]' "$road"
+  sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
+}
+
 sh_start() {
   run --separate-stderr "$SHIPIT_BIN" start "$@"
 }
@@ -296,4 +304,13 @@ WRAP
   run --separate-stderr "$SHIPIT_BIN" check
   [ "$status" -eq 0 ]
   [[ $stderr == *"this slice changes the checks (gate.max_files); setup change: the owner approves it by merging"* ]]
+}
+
+@test "start: a split slice is refused and names its parts" {
+  make_slice_repo
+  split_alpha
+  sh_start alpha
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: alpha is split into alpha-a: start one of its parts" ]
+  [ -z "$(git branch --list slice/demo/alpha)" ]
 }

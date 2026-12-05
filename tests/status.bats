@@ -14,6 +14,14 @@ ready() {
   "$SHIPIT_BIN" receipt second-opinion "$1" --author sonnet:high --by opus:high --result approve >/dev/null
 }
 
+# split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
+split_alpha() {
+  local road
+  road="$(store)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "alpha"$/a split_into = ["alpha-a"]' "$road"
+  sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
+}
+
 READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <merge commit> --goal demo"
 
 @test "status: a slice walks from planned to shipped" {
@@ -431,4 +439,20 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   [ "$status" -eq 0 ]
   st
   [[ $(the_line alpha) == "demo/alpha: checked. Next: owner: answer disputed informed-review F1."* ]]
+}
+
+@test "status: a split slice shows its parts, and names an item no part took over" {
+  suite_repo
+  split_alpha
+  st
+  [ "$status" -eq 0 ]
+  [ "$(the_line alpha)" = "demo/alpha: split. Next: planner: name demo:DW1 in the meets of a part in a new roadmap version" ]
+  sed -i '/^name = "alpha-a"$/{n;n;s/meets = \[\]/meets = ["DW1"]/}' "$(store)/goals/demo/roadmap.v1.md"
+  plan_ready beta
+  st
+  [ "$(the_line alpha)" = "demo/alpha: split. Next: nothing: its work moved to alpha-a" ]
+  [ "$(the_line beta)" = "demo/beta: build plan ready. Next: wait for alpha-a to ship" ]
+  [[ $output != *"shipped (demo)"* ]]
+  st --json
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | [.state, .parts]' <<<"$output")" = '["split",["alpha-a"]]' ]
 }

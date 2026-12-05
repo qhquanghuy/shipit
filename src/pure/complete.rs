@@ -10,7 +10,7 @@ use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMetrics};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
-use crate::pure::roadmap::{Roadmap, SliceName};
+use crate::pure::roadmap::{Roadmap, SliceName, splits};
 use crate::pure::run_record::{RunLine, count_to_f64, newest, slice_sums};
 use crate::pure::state::rounds_used;
 use crate::pure::text::{comma_list, plain};
@@ -244,11 +244,12 @@ pub(crate) fn plan(
     records: &[MetricRecord],
     runs: &[RunLine],
 ) -> Result<Plan, Vec<SliceName>> {
+    let split: Vec<SliceName> = splits(roadmap).into_iter().map(|(name, _)| name).collect();
     let unshipped: Vec<SliceName> = roadmap
         .elements
         .iter()
         .map(element_name)
-        .filter(|name| !is_shipped_by(entries, name))
+        .filter(|name| !split.contains(name) && !is_shipped_by(entries, name))
         .cloned()
         .collect();
     if !unshipped.is_empty() {
@@ -470,17 +471,28 @@ mod tests {
     }
 
     fn roadmap(names: &[&str]) -> Roadmap {
+        roadmap_split(names, &vec![false; names.len()])
+    }
+
+    // A split slice names a part that is no element: `plan` reads only whether it has parts.
+    fn roadmap_split(names: &[&str], split: &[bool]) -> Roadmap {
         Roadmap {
             goal: goal(),
             elements: names
                 .iter()
-                .map(|name| {
+                .zip(split)
+                .map(|(name, split)| {
                     Element::Slice(Slice {
                         name: slice(name),
                         after: Vec::new(),
                         meets: Vec::new(),
                         owns: Vec::new(),
                         test_drive: false,
+                        split_into: if *split {
+                            vec![slice("part")]
+                        } else {
+                            Vec::new()
+                        },
                     })
                 })
                 .collect(),
@@ -537,8 +549,9 @@ mod tests {
         })]
 
         #[test]
-        fn a_goal_is_complete_iff_every_element_has_a_shipped_entry(
+        fn a_goal_is_complete_iff_every_element_but_a_split_slice_has_shipped(
             done in proptest::collection::vec(any::<bool>(), 4),
+            split in proptest::collection::vec(any::<bool>(), 4),
         ) {
             let names = ["alpha", "beta", "gamma", "delta"];
             let entries: Vec<Logged> = names
@@ -547,16 +560,23 @@ mod tests {
                 .filter(|(_, done)| **done)
                 .map(|(name, _)| shipped(name))
                 .collect();
-            let planned = plan(&goal(), &roadmap(&names), &entries, &Findings::new(), &[], &[]);
-            if done.iter().all(|done| *done) {
+            let planned = plan(
+                &goal(),
+                &roadmap_split(&names, &split),
+                &entries,
+                &Findings::new(),
+                &[],
+                &[],
+            );
+            let missing: Vec<SliceName> = names
+                .iter()
+                .zip(done.iter().zip(&split))
+                .filter(|(_, (done, split))| !**done && !**split)
+                .map(|(name, _)| slice(name))
+                .collect();
+            if missing.is_empty() {
                 prop_assert!(planned.is_ok());
             } else {
-                let missing: Vec<SliceName> = names
-                    .iter()
-                    .zip(&done)
-                    .filter(|(_, done)| !**done)
-                    .map(|(name, _)| slice(name))
-                    .collect();
                 prop_assert_eq!(planned, Err(missing));
             }
         }

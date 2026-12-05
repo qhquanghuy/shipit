@@ -23,6 +23,7 @@ pub(crate) enum State {
     Checked,
     ReadyToShip,
     Shipped,
+    Split,
 }
 
 impl fmt::Display for State {
@@ -34,6 +35,7 @@ impl fmt::Display for State {
             Self::Checked => "checked",
             Self::ReadyToShip => "ready to ship",
             Self::Shipped => "shipped",
+            Self::Split => "split",
         })
     }
 }
@@ -213,6 +215,10 @@ pub(crate) struct Facts {
     pub(crate) entries: Vec<Logged>,
     pub(crate) changes: Vec<String>,
     pub(crate) owns: Vec<RepoPath>,
+    // The slice's `split_into`, and the items of its that no part names; both empty for a proof
+    // step and for a slice that is not split.
+    pub(crate) parts: Vec<SliceName>,
+    pub(crate) unnamed: Vec<QualifiedDoneWhen>,
 }
 
 #[derive(Debug, Serialize)]
@@ -221,6 +227,8 @@ pub(crate) struct View {
     pub(crate) name: SliceName,
     pub(crate) state: State,
     pub(crate) next: Next,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) parts: Vec<SliceName>,
     pub(crate) open: Counts,
     pub(crate) started: bool,
     pub(crate) without_start: bool,
@@ -260,19 +268,93 @@ impl Confirmation {
     }
 }
 
-// A proof step is not tied to a version of the work, so it counts only once all it follows has shipped.
-pub(crate) fn proven(facts: &[Facts]) -> Vec<QualifiedDoneWhen> {
-    let shipped: Vec<&SliceName> = facts
+pub(crate) type Splits = [(SliceName, Vec<SliceName>)];
+
+// The shipped names plus every split slice all of whose parts are carried, repeated until nothing
+// is added: a part may itself be split, and a loop of splits is never carried.
+pub(crate) fn carried(shipped: &[SliceName], splits: &Splits) -> Vec<SliceName> {
+    let mut found = shipped.to_vec();
+    loop {
+        let more: Vec<SliceName> = splits
+            .iter()
+            .filter(|(name, parts)| {
+                !found.contains(name)
+                    && !parts.is_empty()
+                    && parts.iter().all(|part| found.contains(part))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
+    }
+}
+
+fn parts_of<'a>(name: &SliceName, splits: &'a Splits) -> &'a [SliceName] {
+    splits
         .iter()
-        .filter(|fact| is_shipped(&fact.entries))
-        .map(|fact| &fact.name)
-        .collect();
+        .find(|(split, _)| split == name)
+        .map_or(&[], |(_, parts)| parts.as_slice())
+}
+
+// Every slice below `root`, through nested splits, each once.
+fn below<'a>(root: &SliceName, splits: &'a Splits) -> Vec<&'a SliceName> {
+    let mut found: Vec<&SliceName> = Vec::new();
+    let mut stack: Vec<&SliceName> = parts_of(root, splits).iter().collect();
+    while let Some(next) = stack.pop() {
+        if !found.contains(&next) {
+            found.push(next);
+            stack.extend(parts_of(next, splits));
+        }
+    }
+    found
+}
+
+fn unfinished<'a>(
+    name: &'a SliceName,
+    (carried, splits): (&[SliceName], &'a Splits),
+    (seen, found): (&mut Vec<&'a SliceName>, &mut Vec<&'a SliceName>),
+) {
+    if carried.contains(name) || seen.contains(&name) {
+        return;
+    }
+    seen.push(name);
+    let parts = parts_of(name, splits);
+    if parts.is_empty() {
+        found.push(name);
+    }
+    for part in parts {
+        unfinished(part, (carried, splits), (&mut *seen, &mut *found));
+    }
+}
+
+// What a slice waits for: each name it follows that is not carried, a split one by its parts
+// that are not. A part never waits for a split slice it is a part of, directly or through nested
+// splits: that slice carries only once the part has shipped.
+pub(crate) fn waiting_on<'a>(
+    own: &SliceName,
+    after: &'a [SliceName],
+    (carried, splits): (&[SliceName], &'a Splits),
+) -> Vec<&'a SliceName> {
+    let (mut seen, mut found) = (Vec::new(), Vec::new());
+    for name in after {
+        if !below(name, splits).contains(&own) {
+            unfinished(name, (carried, splits), (&mut seen, &mut found));
+        }
+    }
+    found
+}
+
+// A proof step is not tied to a version of the work, so it counts only once all it follows has
+// shipped; a split slice has shipped once its parts have (`carried`).
+pub(crate) fn proven(facts: &[Facts], carried: &[SliceName]) -> Vec<QualifiedDoneWhen> {
     facts
         .iter()
         .filter(|fact| {
             matches!(fact.kind, Kind::Proof { .. })
-                && shipped.contains(&&fact.name)
-                && fact.after.iter().all(|name| shipped.contains(&name))
+                && carried.contains(&fact.name)
+                && fact.after.iter().all(|name| carried.contains(name))
         })
         .flat_map(|fact| fact.meets.iter().cloned())
         .collect()
@@ -508,12 +590,8 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
     judged
 }
 
-fn wait_for(facts: &Facts, shipped: &[SliceName]) -> Option<Next> {
-    let waiting: Vec<&SliceName> = facts
-        .after
-        .iter()
-        .filter(|name| !shipped.contains(name))
-        .collect();
+fn wait_for(facts: &Facts, policy: &Policy<'_>) -> Option<Next> {
+    let waiting = waiting_on(&facts.name, &facts.after, (policy.shipped, policy.splits));
     (!waiting.is_empty()).then(|| {
         Next::one(Part::Plain(format!(
             "wait for {} to ship",
@@ -557,7 +635,9 @@ fn plan_step(facts: &Facts, plan_open: &[Blocking]) -> Next {
 
 pub(crate) struct Policy<'a> {
     pub(crate) setup: &'a Setup,
+    // The `carried` names, not only the shipped ones.
     pub(crate) shipped: &'a [SliceName],
+    pub(crate) splits: &'a Splits,
     pub(crate) proven: &'a [QualifiedDoneWhen],
 }
 
@@ -662,6 +742,9 @@ fn review_of(facts: &Facts, setup: &Setup) -> Risk {
 pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
     let shipped = is_shipped(&facts.entries);
     let test_drive = matches!(facts.kind, Kind::Slice { test_drive: true });
+    if !shipped && !facts.parts.is_empty() {
+        return split_view(facts, test_drive);
+    }
     let review = (!shipped && matches!(facts.kind, Kind::Slice { .. }))
         .then(|| review_of(facts, policy.setup));
     let full = review
@@ -719,7 +802,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
-        (Kind::Proof { how }, _) => wait_for(facts, policy.shipped).unwrap_or_else(|| {
+        (Kind::Proof { how }, _) => wait_for(facts, policy).unwrap_or_else(|| {
             Next::one(Part::Lead(format!(
                 "{how}, then shipit log {} shipped --note <evidence> --goal {}",
                 facts.name, facts.goal
@@ -729,13 +812,14 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         (Kind::Slice { .. }, State::BuildPlanReady) if work.is_some() => {
             Next::one(Part::Maker(format!("make the slice on {}", facts.branch)))
         }
-        (Kind::Slice { .. }, State::BuildPlanReady) => wait_for(facts, policy.shipped)
-            .unwrap_or_else(|| {
+        (Kind::Slice { .. }, State::BuildPlanReady) => {
+            wait_for(facts, policy).unwrap_or_else(|| {
                 Next::one(Part::Lead(format!(
                     "start it with shipit start {} --goal {}",
                     facts.name, facts.goal
                 )))
-            }),
+            })
+        }
         (Kind::Slice { .. }, State::Made) => {
             Next::one(Part::Plain(format!("run shipit check on {}", facts.branch)))
         }
@@ -750,6 +834,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             (test_drive, full),
             &unconfirmed,
         ),
+        (Kind::Slice { .. }, State::Split) => split_next(facts),
         (Kind::Slice { .. }, State::ReadyToShip) => Next(vec![
             Part::Owner(OwnerAct::Merge),
             Part::Lead(format!(
@@ -763,6 +848,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         name: facts.name.clone(),
         state,
         next,
+        parts: Vec::new(),
         open,
         started,
         without_start,
@@ -775,6 +861,44 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         items,
         unconfirmed,
         review,
+    }
+}
+
+// A split slice is closed: its work and items moved to its parts, so it has no receipts to judge,
+// no review level, and does not count toward the cap.
+fn split_next(facts: &Facts) -> Next {
+    Next::one(if facts.unnamed.is_empty() {
+        Part::Plain(format!(
+            "nothing: its work moved to {}",
+            comma_list(&facts.parts)
+        ))
+    } else {
+        Part::Planner(format!(
+            "name {} in the meets of a part in a new roadmap version",
+            comma_list(&facts.unnamed)
+        ))
+    })
+}
+
+fn split_view(facts: &Facts, test_drive: bool) -> View {
+    View {
+        goal: facts.goal.clone(),
+        name: facts.name.clone(),
+        state: State::Split,
+        next: split_next(facts),
+        parts: facts.parts.clone(),
+        open: Counts::default(),
+        started: false,
+        without_start: false,
+        merge_note: None,
+        claims: Vec::new(),
+        changes: facts.changes.clone(),
+        branch: facts.work.as_ref().map(|_| facts.branch.clone()),
+        test_drive,
+        meets: facts.meets.clone(),
+        items: Vec::new(),
+        unconfirmed: Vec::new(),
+        review: None,
     }
 }
 
@@ -860,6 +984,13 @@ pub(crate) fn start_refusal(facts: &StartFacts<'_>) -> Option<String> {
     let view = facts.view;
     if view.state == State::Shipped {
         return Some(format!("{} is shipped", view.name));
+    }
+    if view.state == State::Split {
+        return Some(format!(
+            "{} is split into {}: start one of its parts",
+            view.name,
+            comma_list(&view.parts)
+        ));
     }
     if view.state == State::Planned {
         return Some(format!(
@@ -1048,7 +1179,11 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     if !done.is_empty() {
         lines.push(format!("shipped ({name}): {}", comma_list(done)));
     }
-    if goal.views.iter().all(|view| view.state == State::Shipped) {
+    if goal
+        .views
+        .iter()
+        .all(|view| matches!(view.state, State::Shipped | State::Split))
+    {
         let release = Next(vec![
             Part::Lead(format!("shipit complete {name} (a dry run)")),
             Part::Owner(OwnerAct::Release(name.clone())),
@@ -1216,19 +1351,30 @@ mod tests {
             entries,
             changes: Vec::new(),
             owns: Vec::new(),
+            parts: Vec::new(),
+            unnamed: Vec::new(),
         }
     }
 
-    fn judged_with(facts: &Facts, shipped: &[SliceName], proven: &[QualifiedDoneWhen]) -> View {
+    fn judged_in(
+        facts: &Facts,
+        (shipped, splits): (&[SliceName], &Splits),
+        proven: &[QualifiedDoneWhen],
+    ) -> View {
         let setup = setup_with(&[]);
         view(
             facts,
             &Policy {
                 setup: &setup,
                 shipped,
+                splits,
                 proven,
             },
         )
+    }
+
+    fn judged_with(facts: &Facts, shipped: &[SliceName], proven: &[QualifiedDoneWhen]) -> View {
+        judged_in(facts, (shipped, &[]), proven)
     }
 
     fn judged(facts: &Facts, shipped: &[SliceName]) -> View {
@@ -1377,7 +1523,7 @@ mod tests {
                 _ => {}
             }
             let proven = if proof { vec![item.clone()] } else { Vec::new() };
-            let policy = Policy { setup: &setup, shipped: &[], proven: &proven };
+            let policy = Policy { setup: &setup, shipped: &[], splits: &[], proven: &proven };
             let counted = record == 1 && !other_goal;
             let expected = if counted {
                 Confirmation::Tests(tests)
@@ -1485,7 +1631,12 @@ mod tests {
                     *shipped,
                 ));
             }
-            prop_assert_eq!(proven(&all), expected);
+            let shipped: Vec<SliceName> = all
+                .iter()
+                .filter(|fact| is_shipped(&fact.entries))
+                .map(|fact| fact.name.clone())
+                .collect();
+            prop_assert_eq!(proven(&all, &shipped), expected);
         }
 
         #[test]
@@ -1559,6 +1710,7 @@ mod tests {
                         name: name("beta"),
                         state: State::Planned,
                         next: Next(Vec::new()),
+                        parts: Vec::new(),
                         open: Counts::default(),
                         started: *started,
                         without_start: false,
@@ -1590,7 +1742,7 @@ mod tests {
 
         #[test]
         fn a_start_is_refused_in_the_order_of_the_rules(
-            state in 0..6_usize,
+            state in 0..7_usize,
             waiting in any::<bool>(),
             started in any::<bool>(),
             count in 0..6_usize,
@@ -1603,13 +1755,20 @@ mod tests {
                 State::Checked,
                 State::ReadyToShip,
                 State::Shipped,
+                State::Split,
             ];
             let state = all.get(state).copied().expect("a state");
+            let parts = if state == State::Split {
+                vec![name("alpha-a"), name("alpha-b")]
+            } else {
+                Vec::new()
+            };
             let view = View {
                 goal: goal(),
                 name: name("beta"),
                 state,
                 next: Next(Vec::new()),
+                parts,
                 open: Counts::default(),
                 started,
                 without_start: false,
@@ -1634,6 +1793,8 @@ mod tests {
             });
             let wanted = if state == State::Shipped {
                 Some("beta is shipped".to_owned())
+            } else if state == State::Split {
+                Some("beta is split into alpha-a, alpha-b: start one of its parts".to_owned())
             } else if state == State::Planned {
                 Some("beta is planned: its build plan needs a counting review first".to_owned())
             } else if waiting {
@@ -2075,7 +2236,14 @@ mod tests {
             prop_assert!(owners.len() <= 1);
             prop_assert_eq!(seen.next.to_string().matches("owner: ").count(), owners.len());
             let allowed = match (is_proof, seen.state) {
-                (true, _) | (false, State::BuildPlanReady | State::Made | State::Shipped) => {
+                (
+                    true,
+                    _,
+                )
+                | (
+                    false,
+                    State::BuildPlanReady | State::Made | State::Shipped | State::Split,
+                ) => {
                     owners.is_empty()
                 }
                 (false, State::ReadyToShip) => owners == [&OwnerAct::Merge],
@@ -2560,5 +2728,147 @@ mod tests {
             prop_assert_eq!(reasons, wanted);
             prop_assert_eq!(&shown["level"], if raises.is_empty() { "light" } else { "full" });
         }
+    }
+    // Two tops, each split into up to three children, each of those into up to two: the pairs are
+    // (name, parts) of every split slice, and `all` holds every name.
+    fn split_tree(
+        shape: &[(usize, Vec<usize>)],
+    ) -> (Vec<(SliceName, Vec<SliceName>)>, Vec<SliceName>) {
+        let mut splits = Vec::new();
+        let mut all = Vec::new();
+        for (top, (children, grand)) in shape.iter().enumerate() {
+            let top_name = format!("t{top}");
+            all.push(name(&top_name));
+            let kids: Vec<String> = (0..*children)
+                .map(|kid| format!("{top_name}c{kid}"))
+                .collect();
+            for (index, kid) in kids.iter().enumerate() {
+                all.push(name(kid));
+                let count = grand.get(index).copied().unwrap_or(0);
+                let leaves: Vec<String> = (0..count).map(|leaf| format!("{kid}g{leaf}")).collect();
+                all.extend(leaves.iter().map(|leaf| name(leaf)));
+                if !leaves.is_empty() {
+                    splits.push((name(kid), leaves.iter().map(|leaf| name(leaf)).collect()));
+                }
+            }
+            if !kids.is_empty() {
+                splits.push((name(&top_name), kids.iter().map(|kid| name(kid)).collect()));
+            }
+        }
+        (splits, all)
+    }
+
+    fn carried_by_the_book(
+        of: &SliceName,
+        shipped: &[SliceName],
+        splits: &[(SliceName, Vec<SliceName>)],
+    ) -> bool {
+        shipped.contains(of)
+            || splits.iter().any(|(split, parts)| {
+                split == of
+                    && parts
+                        .iter()
+                        .all(|part| carried_by_the_book(part, shipped, splits))
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_split_slice_counts_as_shipped_once_all_its_parts_have(
+            shape in proptest::collection::vec(
+                (0..4_usize, proptest::collection::vec(0..3_usize, 3)),
+                2,
+            ),
+            mask in proptest::collection::vec(any::<bool>(), 24),
+        ) {
+            let (splits, all) = split_tree(&shape);
+            let shipped: Vec<SliceName> = all
+                .iter()
+                .zip(&mask)
+                .filter(|(_, shipped)| **shipped)
+                .map(|(each, _)| each.clone())
+                .collect();
+            let found = carried(&shipped, &splits);
+            for each in &all {
+                prop_assert_eq!(
+                    found.contains(each),
+                    carried_by_the_book(each, &shipped, &splits),
+                    "{}", each
+                );
+            }
+        }
+
+        #[test]
+        fn a_split_slice_is_closed_and_names_its_parts(
+            given in given(),
+            parts in 1..4_usize,
+            unnamed in proptest::collection::btree_set(1..4_u64, 0..3),
+        ) {
+            let mut fact = facts(&given);
+            fact.parts = (0..parts).map(|part| name(&format!("beta-{part}"))).collect();
+            fact.unnamed = unnamed.iter().map(|n| id(&format!("demo:DW{n}"))).collect();
+            let seen = judged(&fact, &[]);
+            if given.shipped {
+                prop_assert_eq!(seen.state, State::Shipped);
+            } else {
+                prop_assert_eq!(seen.state, State::Split);
+                prop_assert!(!seen.started && !seen.without_start);
+                prop_assert!(seen.items.is_empty() && seen.unconfirmed.is_empty());
+                prop_assert!(seen.open.is_empty() && seen.review.is_none());
+                prop_assert_eq!(&seen.parts, &fact.parts);
+                let wanted = if unnamed.is_empty() {
+                    format!("nothing: its work moved to {}", comma_list(&fact.parts))
+                } else {
+                    format!(
+                        "planner: name {} in the meets of a part in a new roadmap version",
+                        comma_list(&fact.unnamed)
+                    )
+                };
+                prop_assert_eq!(seen.next.to_string(), wanted);
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_never_waits_for_its_own_split_slice() {
+        let splits = [
+            (name("alpha"), vec![name("alpha-a"), name("alpha-b")]),
+            (name("alpha-b"), vec![name("alpha-b1")]),
+        ];
+        let ready = Given {
+            plan_file: true,
+            plan_ok: true,
+            made: false,
+            checked: false,
+            informed: false,
+            second: false,
+            drive: false,
+            test_drive: false,
+            shipped: false,
+            full: false,
+        };
+        let next = |text: &str, after: &[&str]| {
+            let mut fact = facts(&ready);
+            fact.name = name(text);
+            fact.after = after.iter().map(|each| name(each)).collect();
+            let shipped = carried(&[], &splits);
+            judged_in(&fact, (&shipped, &splits), &[]).next.to_string()
+        };
+        let start = |text: &str| format!("lead: start it with shipit start {text} --goal demo");
+        assert_eq!(next("alpha-a", &["alpha"]), start("alpha-a"));
+        assert_eq!(
+            next("alpha-b", &["alpha", "alpha-a"]),
+            "wait for alpha-a to ship"
+        );
+        assert_eq!(next("alpha-b1", &["alpha"]), start("alpha-b1"));
+        assert_eq!(
+            next("beta", &["alpha"]),
+            "wait for alpha-a, alpha-b1 to ship"
+        );
     }
 }

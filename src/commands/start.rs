@@ -20,9 +20,9 @@ use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, line};
 use crate::pure::review::tool;
-use crate::pure::roadmap::{Element, SliceName};
+use crate::pure::roadmap::{Element, SliceName, splits};
 use crate::pure::setup::HEAD;
-use crate::pure::state::{StartFacts, State, start_refusal};
+use crate::pure::state::{StartFacts, State, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
 
 // Anchored and ending in a slash: it never matches `.shipit/coverage/`.
@@ -34,7 +34,7 @@ pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
 pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, refused at the parallel cap, which counts all goals; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it names and the worktrees of isolated agents stay out of git.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
-    "refused: build plan not ready, an earlier slice not shipped, the branch exists, or the cap is reached",
+    "refused: a split slice, build plan not ready, an earlier slice not shipped, the branch exists, or the cap is reached",
     "usage, setup, goal or roadmap error, or a goal name that is already used",
     "",
 ];
@@ -138,16 +138,18 @@ pub(crate) fn run(
         .iter()
         .find(|view| view.goal == goal && view.name == slice)
         .ok_or_else(unknown_slice)?;
+    let splits = splits(roadmap);
+    let shipped: Vec<SliceName> = views
+        .iter()
+        .filter(|view| view.goal == goal && view.state == State::Shipped)
+        .map(|view| view.name.clone())
+        .collect();
+    let unfinished = waiting_on(&slice, after, (&carried(&shipped, &splits), &splits));
     let waiting: Vec<&SliceName> = roadmap
         .elements
         .iter()
         .map(element_name)
-        .filter(|name| after.contains(name))
-        .filter(|name| {
-            views.iter().any(|view| {
-                view.goal == goal && view.name == **name && view.state != State::Shipped
-            })
-        })
+        .filter(|name| unfinished.contains(name))
         .collect();
     let started_goals: Vec<GoalName> = views
         .iter()

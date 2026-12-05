@@ -14,6 +14,14 @@ a_review() {
   [ "$status" -eq 0 ]
 }
 
+# split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
+split_alpha() {
+  local road
+  road="$(store)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "alpha"$/a split_into = ["alpha-a"]' "$road"
+  sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
+}
+
 @test "log: each event appends one line and keeps earlier lines" {
   make_slice_repo
   a_review beta
@@ -759,4 +767,19 @@ shared_file() {
   lg beta dispute --kind plan-review --finding F1 --reason "no" --by sonnet:high
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue" ]
+}
+
+@test "log: a split slice is not logged shipped, and a proof step after it ships once its parts have" {
+  make_slice_repo
+  split_alpha
+  sed -i '/^name = "proof"$/{n;s/after = .*/after = ["alpha"]/}' "$(store)/goals/demo/roadmap.v1.md"
+  lg alpha shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: alpha is split into alpha-a: its parts ship, not alpha" ]
+  lg proof shipped --note done
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: proof is not ready: wait for alpha-a to ship" ]
+  ship_entry alpha-a
+  lg proof shipped --note done
+  [ "$status" -eq 0 ]
 }
