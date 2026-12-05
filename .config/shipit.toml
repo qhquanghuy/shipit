@@ -79,11 +79,7 @@ setup_files = [
 prefix = ["nix", "develop", "--command"]
 
 # The models and choices of the goal's table (goal v0-2, Default models); rank is by model only,
-# in this order. Until slice ranks-recorded, a receipt does not record which model of a role's
-# list ran, so a review must outrank the highest model of the author role's list: opus, for the
-# planner and for the maker. Until then these entries are refused for a receipt and kept for after
-# it: informed_review and second_opinion on their default (each runs on its risky choice instead),
-# and a test drive by the tester.
+# in this order.
 [agents]
 max_fix_rounds = 2
 order = ["haiku", "sonnet", "opus", "fable"]
@@ -100,8 +96,6 @@ default = "sonnet:medium"
 models = ["opus"]
 default = "opus:high"
 
-# Its model opus is refused while the planner is opus: a review must outrank its author
-# (the author rule in src/pure/rank.rs).
 [agents.roles.build_plan_reviewer]
 models = ["opus", "fable"]
 default = "fable:medium"
@@ -113,18 +107,16 @@ risky = "fable:high"
 models = ["sonnet", "opus"]
 default = "sonnet:medium"
 
-# The default is refused until ranks-recorded (opus does not outrank the maker's opus), so every
-# work review runs on the risky choice until then.
+# A full review runs the informed review on its risky choice and the second opinion on its
+# default, so two models read the change.
 [agents.roles.informed_review]
 models = ["opus", "fable"]
 default = "opus:high"
 risky = "fable:high"
 
-# As informed_review: the default is refused until ranks-recorded.
 [agents.roles.second_opinion]
-models = ["opus", "fable"]
+models = ["opus"]
 default = "opus:high"
-risky = "fable:high"
 
 # Runs at the full level only.
 [agents.roles.reader]
@@ -132,8 +124,6 @@ models = ["haiku", "sonnet"]
 default = "haiku:high"
 risky = "sonnet:medium"
 
-# A test drive receipt by the tester is refused until ranks-recorded (opus does not outrank the
-# maker's opus); no slice of goal v0-2 has a test drive.
 [agents.roles.tester]
 models = ["opus"]
 default = "opus:high"
@@ -152,6 +142,7 @@ default = "sonnet:high"
 skill = "superpowers"
 domain = "coding"
 model = "claude"
+addons = ["functional", "property-tests"]
 
 [owner]
 max_lines = 30
