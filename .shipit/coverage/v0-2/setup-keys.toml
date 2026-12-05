@@ -1,0 +1,7 @@
+[DW11]
+text = "CI recheck is a setup choice; without it every pull request says \"checked locally, not rechecked\"."
+tests = ["the_summary_says_checked_locally_not_rechecked_iff_recheck_is_off", "summary: with gate.recheck = false in the base's setup the summary says checked locally, not rechecked", "the_next_lines_offer_the_ci_job_iff_recheck_is_on", "init --no-recheck writes gate.recheck = false and offers no CI job", "the_optional_setup_keys_parse_and_default_when_absent"]
+
+[DW12]
+text = "ShipIt's repo has docs/decisions.md (what holds now, why, what was ruled out); an optional setup key points to a project's decisions file, and `shipit complete` asks whether each owner decision is in it."
+tests = ["owner_decisions_are_the_answer_entries_in_logbook_order", "the_dry_run_names_owner_decisions_iff_the_setup_names_a_file", "complete: with owner.decisions and keep = false, the dry run lists each owner answer and names the deleted metrics file"]

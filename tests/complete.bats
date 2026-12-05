@@ -49,6 +49,21 @@ a_finished_goal() {
   a_metric alpha clone-ratio 99 w2
 }
 
+# log_answer <slice> <kind> <n> <finding> <text>: an owner answer in the logbook of goal demo.
+log_answer() {
+  printf '{"slice":"%s","event":"answer","kind":"%s","key":"%040d","finding":"%s","text":"%s","by":"opus:high","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$1" "$2" "$3" "$4" "$5" >>"$(store)/goals/demo/logbook.jsonl"
+}
+
+# keep_nothing [decisions-file]: commit the setup with [metrics] keep = false, and owner.decisions
+# when a file is given.
+keep_nothing() {
+  local text
+  text=$(fixture_with 'gate.check=[]')
+  [ -z "${1:-}" ] || text+=$'\n'"decisions = \"$1\""
+  write_setup "$text"$'\n\n[metrics]\nkeep = false'
+}
+
 fingerprint() {
   find "$(store)" | sort | xargs stat -c '%n %s %Y' | md5sum
 }
@@ -215,4 +230,63 @@ slice_lead = "claude-sonnet-5-5"
 
 [complete]
 issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]' ]
+}
+
+@test "complete: with owner.decisions and keep = false, the dry run lists each owner answer and names the deleted metrics file" {
+  a_finished_goal
+  keep_nothing docs/decisions.md
+  log_answer alpha second-opinion 1 F2 "owner: keep the name"
+  local before
+  before=$(fingerprint)
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo is complete. Keeps: nothing ([metrics] keep = false). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/ and metrics/demo.toml. Owner decisions (1): alpha second-opinion F2: owner: keep the name. Owner: check that each owner decision is in docs/decisions.md, then confirm, then run it again with --confirm." ]
+  [ "$(fingerprint)" = "$before" ]
+}
+
+@test "complete: with keep = false, --confirm deletes the metrics file too" {
+  a_finished_goal
+  keep_nothing
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo completed: 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ and metrics/demo.toml deleted" ]
+  [ ! -e "$(store)/goals/demo" ]
+  [ ! -e "$(store)/metrics/demo.toml" ]
+}
+
+@test "complete: with keep = false, a failing gh still records the issues made" {
+  a_finished_goal
+  keep_nothing
+  GH_FAIL_AT=2 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  [ -d "$(store)/goals/demo" ]
+  grep -q 'issues = \["https://example.invalid/issues/1"\]' "$(store)/metrics/demo.toml"
+}
+
+@test "complete: with keep = false, start refuses the name by the used mark that complete leaves" {
+  a_finished_goal
+  keep_nothing
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ -f "$(store)/used/demo" ]
+  [ ! -s "$(store)/used/demo" ]
+  rm -r "$(store)/receipts/metric"
+  add_goal demo
+  plan_ready alpha
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: goal "demo" is already used (used/demo): pick another goal name; if the remote branches are new, fetch first' ]
+  rm "$(store)/used/demo"
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 0 ]
+}
+
+@test "start: an agent labelled with the goal before the goal is stored does not take its name" {
+  make_slice_repo
+  admitted_start c1 scout haiku medium roadmap
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" g.md
+  "$SHIPIT_BIN" store put goal g.md --goal demo
+  plan_ready alpha
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 0 ]
 }

@@ -31,8 +31,8 @@ use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
-pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] | shipit init --ci-job [--base <branch>]";
-pub(crate) const SUMMARY: &str = "Writes the starting setup and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given.";
+pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] | shipit init --ci-job [--base <branch>]";
+pub(crate) const SUMMARY: &str = "Writes the starting setup and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
     "a file exists that init never overwrites",
@@ -48,11 +48,12 @@ struct Init {
     base: Option<BranchName>,
     mode: HookMode,
     ci_job: bool,
+    recheck: bool,
 }
 
 fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
     let mut base: Option<BranchName> = None;
-    let (mut no_hook, mut hook_only, mut ci_job) = (false, false, false);
+    let (mut no_hook, mut hook_only, mut ci_job, mut no_recheck) = (false, false, false, false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         if arg == "--base" {
@@ -65,6 +66,8 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             hook_only = true;
         } else if arg == "--ci-job" {
             ci_job = true;
+        } else if arg == "--no-recheck" {
+            no_recheck = true;
         } else {
             return Err(Failure::usage(format!(
                 "unknown argument '{}'; {USAGE}",
@@ -82,6 +85,11 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             "--ci-job cannot be given with --no-hook or --hook-only; {USAGE}"
         )));
     }
+    if no_recheck && (hook_only || ci_job) {
+        return Err(Failure::usage(format!(
+            "--no-recheck cannot be given with --hook-only or --ci-job; {USAGE}"
+        )));
+    }
     let mode = if no_hook {
         HookMode::NoHook
     } else if hook_only {
@@ -89,7 +97,12 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
     } else {
         HookMode::Full
     };
-    Ok(Init { base, mode, ci_job })
+    Ok(Init {
+        base,
+        mode,
+        ci_job,
+        recheck: !no_recheck,
+    })
 }
 
 fn git_text(git: &Git, args: &[&str]) -> Option<String> {
@@ -156,8 +169,8 @@ fn start_of(git: &Git, base: &BranchName, born: bool) -> Start {
     }
 }
 
-fn checked_setup(base: &BranchName, check: Option<&str>) -> Result<String, Failure> {
-    let text = starting_setup(base, embedded_file(PACK_KEY)?, check);
+fn checked_setup(base: &BranchName, check: Option<&str>, recheck: bool) -> Result<String, Failure> {
+    let text = starting_setup(base, embedded_file(PACK_KEY)?, check, recheck);
     let table = toml_table(text.as_bytes())
         .map_err(|why| Failure::usage(format!("the starting setup is not TOML: {why}")))?;
     parse_setup(&table)
@@ -425,7 +438,7 @@ pub(crate) fn run(
     let check = test_check(&config_names(git.top()));
     let setup = if steps.write_setup {
         let base = base_of(&git, init.base, born)?;
-        Some((checked_setup(&base, check)?, base))
+        Some((checked_setup(&base, check, init.recheck)?, base))
     } else {
         None
     };
@@ -451,7 +464,12 @@ pub(crate) fn run(
         if let Some(line) = tools_line(&tools) {
             writeln!(out, "{line}").ok();
         }
-        for line in next_lines(base, start_of(&git, base, born), check.is_some()) {
+        for line in next_lines(
+            base,
+            start_of(&git, base, born),
+            check.is_some(),
+            init.recheck,
+        ) {
             writeln!(out, "{line}").ok();
         }
     }
@@ -470,7 +488,26 @@ mod tests {
             Ok(Init {
                 base: None,
                 mode: HookMode::Full,
-                ci_job: false
+                ci_job: false,
+                recheck: true
+            })
+        );
+        assert_eq!(
+            parse_args(&os(&["--no-recheck"])),
+            Ok(Init {
+                base: None,
+                mode: HookMode::Full,
+                ci_job: false,
+                recheck: false
+            })
+        );
+        assert_eq!(
+            parse_args(&os(&["--no-hook", "--no-recheck"])),
+            Ok(Init {
+                base: None,
+                mode: HookMode::NoHook,
+                ci_job: false,
+                recheck: false
             })
         );
         assert_eq!(
@@ -478,7 +515,8 @@ mod tests {
             Ok(Init {
                 base: Some(name("main")),
                 mode: HookMode::HookOnly,
-                ci_job: false
+                ci_job: false,
+                recheck: true
             })
         );
         assert_eq!(
@@ -486,7 +524,8 @@ mod tests {
             Ok(Init {
                 base: Some(name("dev")),
                 mode: HookMode::Full,
-                ci_job: true
+                ci_job: true,
+                recheck: true
             })
         );
         for (words, message) in [
@@ -503,6 +542,18 @@ mod tests {
             ),
             (
                 vec!["--hook-only", "--ci-job"],
+                "--ci-job cannot be given with --no-hook or --hook-only",
+            ),
+            (
+                vec!["--no-recheck", "--hook-only"],
+                "--no-recheck cannot be given with --hook-only or --ci-job",
+            ),
+            (
+                vec!["--ci-job", "--no-recheck"],
+                "--no-recheck cannot be given with --hook-only or --ci-job",
+            ),
+            (
+                vec!["--hook-only", "--ci-job", "--no-recheck"],
                 "--ci-job cannot be given with --no-hook or --hook-only",
             ),
         ] {

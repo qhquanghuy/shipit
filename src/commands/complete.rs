@@ -6,10 +6,13 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
 use crate::edge::records::{
-    goal_runs, kept_files, load_goal, metric_records, metrics_path, read_logbook, receipt_findings,
-    remove_goal, store_dir, write_text_atomic,
+    goal_runs, kept_files, load_goal, mark_used, metric_records, metrics_path, read_logbook,
+    receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
 };
-use crate::pure::complete::{lost_receipts, metrics_toml, plan, recorded_issues};
+use crate::pure::complete::{
+    Ending, done_text, dry_run_text, lost_receipts, metrics_toml, owner_decisions, plan,
+    recorded_issues,
+};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::GoalName;
@@ -20,7 +23,7 @@ use crate::pure::text::comma_list;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit complete <goal> [--confirm]";
-pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped, prints what it would keep, create and delete; with --confirm (the owner's yes, which the tool cannot check) it keeps the metrics, opens a GitHub issue for each open known issue, then deletes the goal's own files.";
+pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped, prints what it would keep, create and delete; with --confirm (the owner's yes, which the tool cannot check) it keeps the metrics (unless the setup's metrics.keep is false, when it deletes them last), opens a GitHub issue for each open known issue, then deletes the goal's own files.";
 pub(crate) const EXITS: [&str; 4] = [
     "plan printed, or goal completed",
     "the goal is not complete, or a GitHub call failed (nothing deleted)",
@@ -69,7 +72,7 @@ pub(crate) fn run(
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let git = Git::find()?;
-    let (_head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
     let (goal, confirm) = parse_args(args)?;
     let common = git.common_dir()?;
     let store = store_dir(&common);
@@ -100,23 +103,21 @@ pub(crate) fn run(
     }
     let remaining: Vec<_> = planned.issues.iter().skip(urls.len()).collect();
 
+    let keep = head.metrics.keep;
     if !confirm {
-        let titles = if remaining.is_empty() {
-            "none".to_owned()
-        } else {
-            remaining
-                .iter()
-                .map(|issue| issue.title.as_str())
-                .collect::<Vec<_>>()
-                .join("; ")
+        let titles: Vec<&str> = remaining.iter().map(|issue| issue.title.as_str()).collect();
+        let ending = Ending {
+            keep,
+            decisions: head
+                .owner
+                .decisions
+                .as_ref()
+                .map(|path| (path, owner_decisions(&entries))),
         };
         writeln!(
             out,
-            "goal {goal} is complete. Keeps: metrics of {} slices (metrics/{goal}.toml). GitHub \
-             issues to create ({}): {titles}. Deletes: goals/{goal}/. Owner: confirm, then run it \
-             again with --confirm.",
-            planned.kept.numbers.len(),
-            remaining.len()
+            "{}",
+            dry_run_text(&goal, planned.kept.numbers.len(), &titles, &ending)
         )
         .ok();
         return Ok(());
@@ -147,12 +148,10 @@ pub(crate) fn run(
         }
     }
     remove_goal(&store, &goal)?;
-    writeln!(
-        out,
-        "goal {goal} completed: metrics kept, {} issues created ({}), goals/{goal}/ deleted",
-        urls.len(),
-        comma_list(&urls)
-    )
-    .ok();
+    if !keep {
+        mark_used(&store, &goal)?;
+        remove_kept(&store, &goal)?;
+    }
+    writeln!(out, "{}", done_text(&goal, &urls, keep)).ok();
     Ok(())
 }

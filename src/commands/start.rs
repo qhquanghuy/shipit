@@ -7,11 +7,12 @@ use crate::commands::status::{judge_goals, newest_goal_items, unknown_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::records::{
-    append_line, exists, load_goals, logbook_path, metrics_path, read_logbook, store_dir,
+    append_line, exists, load_goals, logbook_path, metrics_path, read_logbook, store_dir, used_path,
 };
 use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
 use crate::edge::write;
 use crate::pure::branch::slice_branch;
+use crate::pure::complete::{NameTraces, used_by};
 use crate::pure::coverage_map::{CoverageMap, MapItem, to_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, unknown_argument};
@@ -56,21 +57,16 @@ fn parse_args(args: &[OsString]) -> Result<(String, Option<GoalName>), Failure> 
     }
 }
 
-// The first start of a goal claims its name: a remote branch or a metrics file of that name is a goal
-// already used.
 fn refuse_used_goal(git: &Git, store: &Path, goal: &GoalName) -> Result<(), Failure> {
-    let first = !read_logbook(store, goal)?
-        .iter()
-        .any(|logged| matches!(logged.entry, Entry::Started { .. }));
-    if !first {
-        return Ok(());
-    }
-    let used = match origin_branch_of(git, goal)? {
-        Some(branch) => Some(branch),
-        None if exists(&metrics_path(store, goal)) => Some(format!("metrics/{goal}.toml")),
-        None => None,
+    let traces = NameTraces {
+        started: read_logbook(store, goal)?
+            .iter()
+            .any(|logged| matches!(logged.entry, Entry::Started { .. })),
+        branch: origin_branch_of(git, goal)?,
+        kept: exists(&metrics_path(store, goal)),
+        marked: exists(&used_path(store, goal)),
     };
-    match used {
+    match used_by(goal, traces) {
         Some(used) => Err(Failure::usage(format!(
             "goal \"{goal}\" is already used ({used}): pick another goal name; if the remote \
              branches are new, fetch first"

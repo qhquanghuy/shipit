@@ -8,10 +8,12 @@ use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::element_name;
 use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMetrics};
+use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
 use crate::pure::roadmap::{Roadmap, SliceName};
 use crate::pure::run_record::{RunLine, count_to_f64, newest, slice_sums};
 use crate::pure::state::rounds_used;
+use crate::pure::text::{comma_list, plain};
 
 const TITLE_CHARS: usize = 70;
 
@@ -346,6 +348,108 @@ pub(crate) fn recorded_issues(table: &Table) -> Option<Vec<String>> {
         .collect()
 }
 
+// One line for each owner answer of the logbook, for the owner to check against the project's
+// decisions file; the text is somebody's, so it is shown plain.
+pub(crate) fn owner_decisions(entries: &[Logged]) -> Vec<String> {
+    entries
+        .iter()
+        .filter_map(|logged| match &logged.entry {
+            Entry::Answer {
+                kind,
+                finding,
+                text,
+                ..
+            } => Some(plain(&format!("{} {kind} {finding}: {text}", logged.slice))),
+            Entry::Receipt { .. }
+            | Entry::Note { .. }
+            | Entry::KnownIssue { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => None,
+        })
+        .collect()
+}
+
+// What the setup adds to the end of a goal: whether the metrics file stays, and the project's
+// decisions file with the owner decisions to check against it.
+pub(crate) struct Ending<'a> {
+    pub(crate) keep: bool,
+    pub(crate) decisions: Option<(&'a RepoPath, Vec<String>)>,
+}
+
+pub(crate) fn dry_run_text(
+    goal: &GoalName,
+    kept_slices: usize,
+    titles: &[&str],
+    ending: &Ending<'_>,
+) -> String {
+    let issues = if titles.is_empty() {
+        "none".to_owned()
+    } else {
+        titles.join("; ")
+    };
+    let (keeps, deletes) = if ending.keep {
+        (
+            format!("metrics of {kept_slices} slices (metrics/{goal}.toml)."),
+            format!("goals/{goal}/."),
+        )
+    } else {
+        (
+            "nothing ([metrics] keep = false).".to_owned(),
+            format!("goals/{goal}/ and metrics/{goal}.toml."),
+        )
+    };
+    let plain_owner = "Owner: confirm, then run it again with --confirm.".to_owned();
+    let (decisions, owner) = match &ending.decisions {
+        None => (String::new(), plain_owner),
+        Some((_path, lines)) if lines.is_empty() => {
+            (" Owner decisions (0): none.".to_owned(), plain_owner)
+        }
+        Some((path, lines)) => (
+            format!(" Owner decisions ({}): {}.", lines.len(), lines.join("; ")),
+            format!(
+                "Owner: check that each owner decision is in {}, then confirm, then run it again with --confirm.",
+                path.as_str()
+            ),
+        ),
+    };
+    format!(
+        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({}): {issues}. Deletes: {deletes}{decisions} {owner}",
+        titles.len()
+    )
+}
+
+// What a goal name has left: a time of a record never counts, since an agent may be labelled with a
+// goal before the goal is stored.
+pub(crate) struct NameTraces {
+    pub(crate) started: bool,
+    pub(crate) branch: Option<String>,
+    pub(crate) kept: bool,
+    pub(crate) marked: bool,
+}
+
+// The first start of a goal claims its name: before it, a slice branch on the remote, the kept
+// metrics file or the used mark is an older goal of that name, named in that order.
+pub(crate) fn used_by(goal: &GoalName, traces: NameTraces) -> Option<String> {
+    if traces.started {
+        return None;
+    }
+    traces
+        .branch
+        .or_else(|| traces.kept.then(|| format!("metrics/{goal}.toml")))
+        .or_else(|| traces.marked.then(|| format!("used/{goal}")))
+}
+
+pub(crate) fn done_text(goal: &GoalName, urls: &[String], keep: bool) -> String {
+    let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
+    if keep {
+        format!("goal {goal} completed: metrics kept, {made}, goals/{goal}/ deleted")
+    } else {
+        format!("goal {goal} completed: {made}, goals/{goal}/ and metrics/{goal}.toml deleted")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -354,6 +458,7 @@ mod tests {
 
     use super::*;
     use crate::pure::metric::MetricValue;
+    use crate::pure::repo_path::RepoPath;
     use crate::pure::roadmap::{Element, Slice};
 
     fn goal() -> GoalName {
@@ -847,6 +952,135 @@ mod tests {
             planned.issues[0]
                 .body
                 .contains("Logged by opus:high. Reason: later")
+        );
+    }
+
+    fn answer(name: &str, finding: &str, text: &str) -> Logged {
+        Logged {
+            slice: slice(name),
+            entry: Entry::Answer {
+                kind: "second-opinion".to_owned(),
+                key: "k".to_owned(),
+                finding: finding.to_owned(),
+                text: text.to_owned(),
+                by: "opus:high".to_owned(),
+            },
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_goal_name_is_used_iff_it_is_not_started_and_has_a_remote_branch_its_kept_file_or_its_mark(
+            started in any::<bool>(),
+            branch in proptest::option::of("origin/slice/demo/[a-z]{1,4}"),
+            kept in any::<bool>(),
+            marked in any::<bool>(),
+        ) {
+            let traces = NameTraces { started, branch: branch.clone(), kept, marked };
+            let left: Vec<String> = [
+                branch,
+                kept.then_some("metrics/demo.toml".to_owned()),
+                marked.then_some("used/demo".to_owned()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let wanted = if started { None } else { left.first().cloned() };
+            prop_assert_eq!(used_by(&goal(), traces), wanted);
+        }
+
+        #[test]
+        fn owner_decisions_are_the_answer_entries_in_logbook_order(
+            picks in proptest::collection::vec(
+                (0..3_usize, 0..2_usize, "[a-z0-9]{1,6}", "[a-z ]{0,10}"),
+                0..8,
+            ),
+        ) {
+            let slices = ["alpha", "beta"];
+            let entries: Vec<Logged> = picks
+                .iter()
+                .map(|(kind, at, finding, text)| match kind {
+                    0 => answer(slices[*at], finding, text),
+                    1 => issue(slices[*at], "second-opinion", "k", finding),
+                    _ => Logged {
+                        slice: slice(slices[*at]),
+                        entry: Entry::Note { text: text.clone() },
+                    },
+                })
+                .collect();
+            let wanted: Vec<String> = picks
+                .iter()
+                .filter(|(kind, ..)| *kind == 0)
+                .map(|(_kind, at, finding, text)| {
+                    format!("{} second-opinion {finding}: {text}", slices[*at])
+                })
+                .collect();
+            prop_assert_eq!(owner_decisions(&entries), wanted);
+        }
+
+        #[test]
+        fn the_dry_run_names_owner_decisions_iff_the_setup_names_a_file(
+            keep in any::<bool>(),
+            has_file in any::<bool>(),
+            lines in proptest::collection::vec("[a-z]{1,6}", 0..3),
+            titles in proptest::collection::vec("[a-z0-9]{1,6}", 0..3),
+        ) {
+            let path = RepoPath::parse("docs/decisions.md").expect("a path");
+            let ending = Ending {
+                keep,
+                decisions: has_file.then(|| (&path, lines.clone())),
+            };
+            let shown: Vec<&str> = titles.iter().map(String::as_str).collect();
+            let text = dry_run_text(&goal(), 2, &shown, &ending);
+            prop_assert_eq!(text.contains("Owner decisions ("), has_file);
+            if !has_file {
+                prop_assert!(!text.contains("decision"));
+            }
+            prop_assert_eq!(text.contains("Keeps: metrics of"), keep);
+            prop_assert_eq!(text.contains("and metrics/demo.toml."), !keep);
+            prop_assert_eq!(
+                text.contains("docs/decisions.md"),
+                has_file && !lines.is_empty()
+            );
+            if keep && !has_file {
+                let listed = if shown.is_empty() { "none".to_owned() } else { shown.join("; ") };
+                prop_assert_eq!(
+                    text,
+                    format!(
+                        "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create ({}): {listed}. Deletes: goals/demo/. Owner: confirm, then run it again with --confirm.",
+                        shown.len()
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_owner_decision_shows_a_newline_escaped() {
+        assert_eq!(
+            owner_decisions(&[
+                issue("alpha", "second-opinion", "k", "F1"),
+                answer("alpha", "F2", "owner: keep\nthe name"),
+            ]),
+            ["alpha second-opinion F2: owner: keep\\nthe name"]
+        );
+    }
+
+    #[test]
+    fn the_done_line_names_the_deleted_metrics_file_only_without_keep() {
+        let urls = ["https://x/1".to_owned()];
+        assert_eq!(
+            done_text(&goal(), &urls, true),
+            "goal demo completed: metrics kept, 1 issues created (https://x/1), goals/demo/ deleted"
+        );
+        assert_eq!(
+            done_text(&goal(), &urls, false),
+            "goal demo completed: 1 issues created (https://x/1), goals/demo/ and metrics/demo.toml deleted"
         );
     }
 }

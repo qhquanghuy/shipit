@@ -132,6 +132,15 @@ foreign_hook() {
   [ "$status" -eq 0 ]
 }
 
+@test "init --no-recheck writes gate.recheck = false and offers no CI job" {
+  new_project
+  run "$SHIPIT_BIN" init --no-recheck
+  [ "$status" -eq 0 ]
+  grep -q '^recheck = false' .config/shipit.toml
+  [[ $output == *"No CI job: gate.recheck is false, so every pull request summary says checked locally, not rechecked (docs/setup.md)."* ]]
+  [[ $output != *"pull request 3"* ]]
+}
+
 @test "an unpushed base is named in the output" {
   new_repo
   echo hi >README

@@ -443,6 +443,26 @@ pub(crate) fn remove_goal(store: &Path, goal: &GoalName) -> Result<(), Failure> 
         .map_err(|_why| Failure::usage(format!("cannot delete {}", dir.display())))
 }
 
+pub(crate) fn remove_kept(store: &Path, goal: &GoalName) -> Result<(), Failure> {
+    let path = metrics_path(store, goal);
+    fs::remove_file(&path)
+        .map_err(|_why| Failure::usage(format!("cannot delete {}", path.display())))
+}
+
+// The mark of a used goal name, left when no metrics file keeps it: empty, since its name is all it
+// says.
+pub(crate) fn used_path(store: &Path, goal: &GoalName) -> PathBuf {
+    store.join("used").join(goal.to_string())
+}
+
+pub(crate) fn mark_used(store: &Path, goal: &GoalName) -> Result<(), Failure> {
+    let path = used_path(store, goal);
+    let dir = store.join("used");
+    fs::create_dir_all(&dir)
+        .map_err(|_why| Failure::usage(format!("cannot write in {}", dir.display())))?;
+    write_text_atomic(&path, "")
+}
+
 // A goal without a logbook yet has no entries; a damaged line stops the reader, naming it.
 pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>, Failure> {
     let path = logbook_path(store, goal);

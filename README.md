@@ -144,7 +144,7 @@ stale base is never mistaken for the slice's own change; a slice whose fields al
 slice's diff against the base touches only `.config/shipit.toml` and the files the base's `gate.setup_files` lists (the configs the check tools read, such as `deny.toml`), `check` runs the slice's new checks with its new `gate.max_files` and
 environment, prints `shipit: this slice changes the checks (<fields>); setup change: the owner approves it by merging` on
 stderr, and writes the receipt with `"setup_change": true` and `"setup_fields"` (the changed fields, then the changed listed files by path). `shipit verify` then
-prints `valid receipt for <tree> (setup change)`, with `; --base <ref>` before the closing parenthesis when `--base` named the base. The owner's merge is the approval, and CI rechecks.
+prints `valid receipt for <tree> (setup change)`, with `; --base <ref>` before the closing parenthesis when `--base` named the base. The owner's merge is the approval, and CI rechecks unless the base's setup says `gate.recheck = false`.
 
 A change to a listed file (or to a folder above it, as a symlink or a submodule does) counts as a setup change, with the changed path among the `<fields>`; a listed file that equals the base tip's is not a change, as for the fields. Any other file in the diff together with a setup change is refused (a check added, removed or reordered, a new cap, any
 change to `gate.environment`, another `gate.base`): the owner merges setup changes on the base first, or sends them as a slice of
@@ -161,7 +161,7 @@ and no file system monitor (`core.fsmonitor=false`); the counts and lists of cha
 
 ## Adopt ShipIt in a project
 
-Needs git 2.39 or newer. Adoption is one command and three small pull requests: the permission list, the setup, the CI job.
+Needs git 2.39 or newer. Adoption is one command and three small pull requests: the permission list, the setup, the CI job. `shipit init --no-recheck` adopts without CI, in two pull requests, and every pull request summary then says checked locally, not rechecked.
 
 1. Run `shipit init` in the project, on the base branch. It writes the starting setup and adds the pre-push and pre-commit hooks; it never overwrites a file, and its Next lines are steps 2 to 4 below.
    A new repository needs a first commit on the base branch and a push of it.
@@ -170,7 +170,7 @@ Needs git 2.39 or newer. Adoption is one command and three small pull requests: 
 3. Pull request 2 is the setup file alone: after pull request 1 merges, make `adopt/setup` from the updated base, fill in `gate.check` with your check commands and commit the setup file there, run `shipit check`, then the owner pushes it and opens the pull request.
 4. After it merges, on `adopt/ci` run `shipit init --ci-job`, set SHIPIT_COMMIT in the file it wrote to a ShipIt commit hash,
    and open pull request 3: the CI job alone, as a normal pull request (not the setup file, not a slice).
-5. Make the job a required check in the host's branch rules; otherwise a pull request that deletes the job is rechecked by nothing.
+5. Make the job a required check in the host's branch rules; otherwise a pull request that deletes the job is rechecked by nothing. With `shipit init --no-recheck` there is no job: steps 4 and 5 do not apply, and the summary says checked locally, not rechecked.
    In a new clone, `shipit init --hook-only` adds the hook again.
 
 **The hook.** `shipit pre-push` asks for a check receipt only on a `slice/*` branch, that is `slice/<goal>/<slice>` (any name

@@ -15,6 +15,7 @@ base = "main"
 max_files = 60
 check = ["nix flake check --print-build-logs"]
 setup_files = ["deny.toml", ".gitleaks.toml", ".gitleaksignore", "flake.nix", "flake.lock"]
+recheck = true
 
 [gate.environment]
 prefix = []
@@ -86,11 +87,15 @@ model = "claude"
 max_lines = 30
 status_update_max_lines = 10
 example_max_lines = 15
+decisions = "docs/decisions.md"
 
 [review]
 full_paths = ["src/auth/", "src/commands/claude_*.rs"]
 light_max_files = 10
 lock_files = ["deps.lock"]
+
+[metrics]
+keep = true
 ```
 
 `agents.order` lists the models, lowest first. A model's rank is its place in that list; effort
@@ -109,14 +114,15 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 
 | Path | Rule |
 |---|---|
-| top level | A table with exactly the keys `version`, `gate`, `agents`, `packs`, `owner`; all are required, and optionally `review`. |
+| top level | A table with exactly the keys `version`, `gate`, `agents`, `packs`, `owner`; all are required, and optionally `review` and `metrics`. |
 | `version` | The integer `1`. |
-| `gate` | Exactly `base`, `max_files`, `check`, `environment`, and optionally `setup_files`: what `shipit check` reads. |
+| `gate` | Exactly `base`, `max_files`, `check`, `environment`, and optionally `setup_files` and `recheck`: what `shipit check` reads. |
 | `gate.base` | A branch name, as `git check-ref-format --branch` accepts it: the base branch. Not a revision (`HEAD~1`), not a tag. |
 | `gate.max_files` | An integer, 1 or more: the size cap for one change, in changed files. |
 | `gate.check` | An array of non-empty strings: the check commands. It may be empty (a new project's first day). Each command runs with `SHIPIT_MERGE_BASE` (the commit where the slice left the base), `SHIPIT_BASE_TIP` (the commit the base branch is at, whose `gate.setup_files` judges the slice) and `SHIPIT_CHECK` (the command's own text, as written here) in its environment. A check command that calls `shipit` needs it on PATH: the Claude Code plugin's `bin/` puts it there in Claude sessions, the action does in CI, and in a terminal you install it or use the plugin's `bin/shipit`. |
 | `gate.environment` | Exactly `prefix`: an array of non-empty strings, the command prefix that enters the project's tool environment (for example `["nix", "develop", "--command"]`, `["mise", "exec", "--"]`, `["devbox", "run", "--"]`); an empty array means none. Each check runs as `<prefix…> bash -c "<command>"`. |
 | `gate.setup_files` | Optional; default an empty array. An array of paths inside the repository, written like `deny.toml` or `conf/` (relative, normal, no glob; a path holds itself and everything below it, so `conf/` and `conf` are one path). A path is matched by name, never by what it resolves to: list the real file, not a symlink to it, and for a path inside a submodule list the submodule's path (`vendor`, not `vendor/deny.toml`), because git shows the submodule as one name. A change to a folder above a listed path (a symlink or a submodule taking its place) counts as a change to the listed path. They are the files the checks' own tools read: a change to one counts as a change to the setup file, because a slice could otherwise weaken its own checks through them (an advisory added to the ignore list of `deny.toml`, a fingerprint in `.gitleaksignore`, a fake tool in the dev shell of `flake.nix`). The list that applies to a slice is the base branch's, never the slice's own, so a slice cannot drop a file from the list to escape it; adding or changing `gate.setup_files` is itself a setup change. |
+| `gate.recheck` | Optional; default `true`. `true` or `false`: whether CI rechecks the pull requests. When it is `false`, every pull request summary says "checked locally, not rechecked"; `shipit init --no-recheck` writes it and offers no CI job. `shipit status --summary` reads it from the base branch's setup, so a slice cannot change its own summary line. If you turn CI on later, merge the CI job first and this key after it, so that the summary never claims a recheck that does not run. Message: `.gate.recheck: must be true or false`. |
 | `agents` | Exactly `max_fix_rounds`, `order`, `roles`, and optionally `other_vendors` and `parallel`. A table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape (see The 0.1.0 shape, below). |
 | `agents.max_fix_rounds` | An integer, 0 or more. |
 | `agents.order` | A non-empty array of model names, lowest first, none twice. A model name is a non-empty string with no space, no control character, no `:` and no `@`. Messages: `.agents.order: must be a non-empty array of model names`, `.agents.order[<i>]: must be a model name, written like sonnet`, `.agents.order[<i>]: must not repeat an earlier model`. |
@@ -131,12 +137,15 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 | `agents.parallel.slices` | An integer, 1 or more; default 3: the cap on slices running in parallel. |
 | `agents.parallel.agents` | An integer, 1 or more; default 4: the cap on agents running in parallel. |
 | `packs` | Exactly `skill`, `domain`, `model`; each a non-empty string. |
-| `owner` | Exactly `max_lines` and `status_update_max_lines`, and optionally `example_max_lines`; each an integer, 1 or more. `status_update_max_lines` is not above `max_lines`. `max_lines` is the most lines any message to the owner may have, not counting example blocks. `status_update_max_lines` is the most lines a progress update to the owner may have. |
+| `owner` | Exactly `max_lines` and `status_update_max_lines`, and optionally `example_max_lines` and `decisions`; the three limits are each an integer, 1 or more. `status_update_max_lines` is not above `max_lines`. `max_lines` is the most lines any message to the owner may have, not counting example blocks. `status_update_max_lines` is the most lines a progress update to the owner may have. |
 | `owner.example_max_lines` | An integer, 1 or more; default 15: the most lines all the example blocks of one message to the owner may have together. An example block is a fenced block whose info string is exactly `example` (a fence of three or more backticks or tildes, indented by at most 3 spaces). Its lines count here and not toward `max_lines`; its two fence lines count here too, so an empty block is not free. It may be above `max_lines`. Adding or removing the key counts as a change of `owner.example_max_lines` for `shipit check`, as for `agents.parallel`, although a missing key means the default. A setup without the key means 15, so a setup written before the key existed stays valid. |
+| `owner.decisions` | Optional; no default. The path of the project's decisions file, inside the repository, written like `docs/decisions.md` (relative, normal, no glob). When it is set, `shipit complete` lists the owner decisions of the goal and asks the owner whether each is in that file; without the key ShipIt never mentions decisions. Nothing checks that the file exists or what it holds. `shipit setup` prints `null` for it when it is not set. Message: `.owner.decisions: must be a path inside the repository, written like docs/decisions.md` (also for a value that is not a string). |
 | `review` | Optional; when it is missing the defaults below hold. A table with only `full_paths`, `light_max_files` and `lock_files`, each optional. `shipit status` reads it from the base branch's setup, never the slice's, to set each slice's review level (light or full; see [goal.md](goal.md), Review levels). Messages: `.review: must be an object`, `.review.<key>: unknown key`. |
 | `review.full_paths` | An array of paths, written like `gate.setup_files`, except that a `*` inside one part matches any run of characters but `/` (`src/commands/claude_*.rs`); a `**` is refused, since no pattern crosses a `/`; default an empty array. A change that touches one makes the slice full. They are added to the setup file and `gate.setup_files`, which are always risky. Messages: `.review.full_paths: must be an array of paths`, `.review.full_paths[<i>]: must be a path inside the repository, written like src/ or src/commands/claude_*.rs (no **)`. |
 | `review.light_max_files` | An integer, 0 or more; default 10. A change of more files than this is full. Message: `.review.light_max_files: must be an integer of at least 0`. |
 | `review.lock_files` | An array of file names, no `/`; default an empty array. A changed file whose last part is one of them is full. They are added to the built-in list: `Cargo.lock`, `flake.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `uv.lock`, `go.sum`, `Gemfile.lock`. Messages: `.review.lock_files: must be an array of file names`, `.review.lock_files[<i>]: must be a file name, written like deps.lock`. |
+| `metrics` | Optional; when it is missing the default below holds. A table with only `keep`, which is optional. An empty `[metrics]` and a missing one mean the same, but `check` counts adding or removing the table as a change of `metrics`. Messages: `.metrics: must be an object`, `.metrics.<key>: unknown key`. |
+| `metrics.keep` | `true` or `false`; default `true`. With `false`, `shipit complete --confirm` deletes `metrics/<goal>.toml` too, last, after the issues are made. Before that delete it writes the empty mark `used/<goal>`, so the name stays taken: `shipit start` refuses it ([store.md](store.md), Kept metrics). Message: `.metrics.keep: must be true or false`. |
 
 ## Who reads what
 
@@ -146,7 +155,7 @@ valid for a tree and nothing else.
 `shipit receipt` and `shipit status` rank a review by `agents.order`, from the base branch's setup. A reviewer above its author is fine. The same model is allowed too, and the pull request summary says so (a same-rank second opinion is called blind, since that reviewer sees neither the goal nor the build plan). A reviewer below its author is refused with `shipit: <by> ranks below its author <author> in the setup's order: use <author model> or a model above it`. A model of `agents.other_vendors` counts as independent. Any other name, and a worker written with an `@<tier>` tag, are usage errors. Effort never counts. When the agent record holds runs of the author's role on the slice (or on `roadmap` for a roadmap review), the receipt names the author's run with `--author-agent <agent id>`, the id that the author's Agent call returned; a run counts only when the record holds its run line, so a start whose call failed does not. Every run of the author's role on the slice counts, used or not; for `roadmap` that is every planner run of the goal. The receipt writes `author_agent`. Work with no such run in the record keeps the `--author` claim. The refusals, all exit 1: `shipit: the agent record has <role> runs of <goal>/<slice>: name the author's run with --author-agent <agent id>`; `shipit: no admitted run of agent <agent> in the agent record: name the agent id that the author's Agent call returned`; `shipit: agent <agent> is not a <role> run of <goal>/<slice> in the agent record: name the author's run`; `shipit: --author <author> is not the model the gate admitted for agent <agent> (<model>:<effort>)`; `shipit: --author <author> ranks below agent <agent> (<model>:<effort>), a <role> run of <goal>/<slice>: name that run`. An agent id with a space or a symbol outside letters, digits, `_` and `-` is a usage error. A review whose author is not a model of the role's `models` is recorded with a notice (see [claude-code.md](claude-code.md)). A version 2 receipt holds each worker's `model`, `effort` and `place` (none for a model of another vendor), and the rank word `above`, `same` or `other-vendor`. A version 1 receipt, with its `tier` and `stand_in` fields and the rank words `tier` and `fresh`, is read by its models alone. The old flag for a pass on the top model is gone. The agent gate starts `shipit:maker` only on a model of `agents.roles.maker.models`, at any effort ([claude-code.md](claude-code.md)).
 
 The other roles of `agents.roles`, `packs` and `owner` are validated now and read by later parts of ShipIt (the roles that make and review work, the packs they use, the
-limits on messages to the owner). `agents.parallel.slices` is read by the commands that start slices and report on them, and `agents.parallel.agents` by the plugin (its agent cap), both from the base branch's setup. `shipit status` reads `review` and `gate.setup_files` from the base branch's setup to set each slice's review level.
+limits on messages to the owner). `agents.parallel.slices` is read by the commands that start slices and report on them, and `agents.parallel.agents` by the plugin (its agent cap), both from the base branch's setup. `shipit status` reads `review` and `gate.setup_files` from the base branch's setup to set each slice's review level. Three optional keys have one reader each: `shipit status --summary` reads `gate.recheck` from the base branch's setup, and `shipit complete` reads `owner.decisions` and `metrics.keep` from the setup at `HEAD`.
 
 ## The 0.1.0 shape
 
@@ -195,4 +204,4 @@ An old file gets one `unknown key` line for each old top-level key (`base`, `cap
 
 The setup is the branch's own word, so `--base` is trusted: CI passes the pull request's real base there. A local check
 cannot stop `--base <your own branch>`, which compares the slice with itself. The recheck in CI is the gate, and local
-receipts can be gamed by design: they say that this machine ran the checks. A slice can also name a base branch whose own setup names itself (it holds its own code): it is then judged by that branch, and `base_ref` in the receipt shows it. Stacked slices are counted against the root base their base branch's setup names.
+receipts can be gamed by design: they say that this machine ran the checks. A slice can also name a base branch whose own setup names itself (it holds its own code): it is then judged by that branch, and `base_ref` in the receipt shows it. Stacked slices are counted against the root base their base branch's setup names. With `gate.recheck = false` nothing rechecks, and the pull request summary says so.
