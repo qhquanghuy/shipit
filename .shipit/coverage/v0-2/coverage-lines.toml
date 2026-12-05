@@ -1,0 +1,3 @@
+[DW17]
+text = "The test output lines shipit coverage accepts are documented, and a test holds the doc to the code."
+tests = ["coverage: every example line of docs/formats.md Test lines counts or not as its table says", "a_line_in_no_documented_form_never_counts"]

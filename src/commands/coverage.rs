@@ -34,7 +34,7 @@ use crate::pure::tests_ran::{
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit coverage -- <program> [args…]";
-pub(crate) const SUMMARY: &str = "Runs the test command and confirms that every test the committed done-when map names ran; it runs only as a check command of shipit check, one coverage line must wrap every test run, renaming a test means editing the older map or the folded file, a test that prints a fake ok line is not caught, and SHIPIT_BRANCH set by hand forges only a local receipt.";
+pub(crate) const SUMMARY: &str = "Runs the test command and confirms that every test the committed done-when map names ran; a test ran when the output has its libtest (test <name> ... ok), nextest (PASS [<time>] <name>) or TAP (ok <n> <name>) line, as docs/formats.md, Test lines, shows; it runs only as a check command of shipit check, one coverage line must wrap every test run, renaming a test means editing the older map or the folded file, a test that prints a fake ok line is not caught, and SHIPIT_BRANCH set by hand forges only a local receipt.";
 pub(crate) const EXITS: [&str; 4] = [
     "tests passed and coverage confirmed (or the branch is not slice/*)",
     "the test command failed or coverage is incomplete",

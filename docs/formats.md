@@ -1,7 +1,7 @@
 # Formats
 
 Every machine-readable format ShipIt reads is written as a fenced `toml` block (or, for the goal, as a numbered list) in a
-Markdown file. This page says each one in plain words. Terms are in [vocab.md](vocab.md); the setup file is in
+Markdown file; the one exception is the test output that `shipit coverage` reads (Test lines). This page says each one in plain words. Terms are in [vocab.md](vocab.md); the setup file is in
 [setup.md](setup.md). Every problem is one line, `<path>: <message>`, in the same form as the setup's.
 
 The hidden command `shipit format` runs the readers and prints what they parsed as one line of compact JSON. It is how
@@ -295,6 +295,37 @@ The key `goal` is `<name>: <aim>`: the aim is the first paragraph under `## The 
 | `DW<n> names no test in <path>[, <path>…]: name its tests there, or take it out, in a plain pull request` | the maps that name the item name no test for it |
 
 A ShipIt binary built before this change refuses a folded file (`shipit format map` says `.goal: must be a done-when id such as "DW4"`, and `shipit coverage` stops every slice branch that holds one), so before a project's first fold, update the ShipIt binary that CI runs and rebuild it in every worktree.
+
+## Test lines
+
+`shipit coverage` reads the output of the test command, stdout and stderr together (nextest prints its `PASS` lines on stderr), line by line and keeps the name of each test that passed. Before a line is read, a Nix log prefix is read away: one word with no space in it, then `> ` (`demo-tests> `), once; a word with a space in it is no prefix, and the line is read whole. Then the spaces around the line are read away. A line counts in one of these forms:
+
+- libtest (`cargo test`): `test <name> ... ok`; the name is everything between `test ` and ` ... ok`, so a `#[should_panic]` test, printed `test tests::x - should panic ... ok`, is named `tests::x - should panic`, and a map that names `x` does not find it.
+- nextest: `PASS [<time>] <name>`; the name is the last word of the line, so the binary that nextest prints before it is read away.
+- TAP (as bats prints it): `ok <n> <name>` or `ok <n> - <name>`, where `<n>` is digits. A TAP line whose name holds `# skip` or `# todo`, in any case, does not count.
+
+Any other line does not count: a failed or ignored test, `not ok`, nextest's `FAIL`, a summary line. A test that prints a line in one of these forms itself is counted as run: the check cannot tell it from the runner's line.
+
+A name in a map matches a passed name that equals it, or else exactly one passed name that ends with `::<name>`: `one` finds `tests::one`. When several end so, the check refuses with `<name>: matches several tests (<names>): give the path`.
+
+Each row below is an example line, the name it gives, and whether it counts. A test in tests/coverage.bats runs `shipit coverage` over every line of the table and holds that the names of the `yes` rows ran and those of the `no` rows did not.
+
+| Line | Name | Counts |
+|---|---|---|
+| `test tests::one ... ok` | `tests::one` | yes |
+| `PASS [   0.004s] demo tests::two` | `tests::two` | yes |
+| `ok 3 coverage: three` | `coverage: three` | yes |
+| `ok 4 - coverage: four` | `coverage: four` | yes |
+| `demo-tests> ok 5 coverage: five` | `coverage: five` | yes |
+| `test tests::six ... FAILED` | `tests::six` | no |
+| `test tests::seven ... ignored` | `tests::seven` | no |
+| `FAIL [   0.004s] demo tests::eight` | `tests::eight` | no |
+| `not ok 9 coverage: nine` | `coverage: nine` | no |
+| `ok 10 coverage: ten # SKIP not run` | `coverage: ten # SKIP not run` | no |
+| `ok 11 coverage: eleven # todo later` | `coverage: eleven # todo later` | no |
+| `two words> test tests::twelve ... ok` | `tests::twelve` | no |
+| `a> b> ok 13 coverage: thirteen` | `coverage: thirteen` | no |
+| `ok 14a coverage: fourteen` | `coverage: fourteen` | no |
 
 ## Findings
 
