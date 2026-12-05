@@ -653,12 +653,13 @@ check_store_writes() {
 }
 
 # check_lead_leaves_claims: step 7 of shipit-review says the review lead never edits a reviewer's
-# claims and sends the report back.
+# claims and sends the report back, to a new reviewer.
 check_lead_leaves_claims() {
   local line bad=0
   line=$(step_line "$(skill_file "$1" shipit-review)" 7)
   [[ $line == *"never edits a reviewer's claims"* ]] || { echo "shipit-review: step 7 does not say the lead never edits a reviewer's claims"; bad=1; }
   [[ $line == *"sends the report back"* ]] || { echo "shipit-review: step 7 does not say the lead sends the report back"; bad=1; }
+  [[ $line == *"new reviewer"* ]] || { echo "shipit-review: step 7 does not say the lead starts a new reviewer"; bad=1; }
   return "$bad"
 }
 
@@ -667,7 +668,7 @@ check_lead_leaves_claims() {
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
   copy_plugin "$BATS_TEST_TMPDIR/copy"
-  sed -i "/^7\. /s/ The review lead never edits a reviewer's claims: it sends the report back to that reviewer, or records its own disagreement beside it\.//" "$BATS_TEST_TMPDIR/copy/skills/shipit-review/SKILL.md"
+  sed -i "/^7\. /s/ The review lead never edits a reviewer's claims and never resumes a reviewer: it starts a new reviewer (\`shipit:work-reviewer\`, started like the first) and sends the report back to it, or records its own disagreement beside it\.//" "$BATS_TEST_TMPDIR/copy/skills/shipit-review/SKILL.md"
   run check_lead_leaves_claims "$BATS_TEST_TMPDIR/copy"
   [ "$status" -eq 1 ]
   [[ $output == *"never edits a reviewer's claims"* ]]
@@ -961,13 +962,29 @@ check_owner_moments() {
 @test "skills: a reviewer tries a test, a script, then a search before a trace" {
   local review=$SHIPIT_SRC/skills/shipit-review/SKILL.md reviewer=$SHIPIT_SRC/agents/work-reviewer.md steps phrase
   steps=$(section "$review" Steps)
-  for phrase in '`shown`' '`traced`' 'tries a test, then a small script, then a search' 'only in a scratch worktree' \
-    'git worktree add --detach' "never in the slice's worktree" 'never a commit'; do
+  for phrase in '`shown`' '`traced`' 'tries a test, then a small script, then a search' 'in its own worktree' \
+    'git switch --detach' "never in the slice's worktree" 'never a commit'; do
     grep -qF -- "$phrase" <<<"$steps"
   done
-  for phrase in '`shown`' '`traced`' "only in a scratch worktree outside the slice's worktree" "never in the slice's worktree" 'never commit'; do
+  for phrase in '`shown`' '`traced`' 'in its own worktree' 'git switch --detach' "never in the slice's worktree" 'never commit'; do
     grep -qF -- "$phrase" "$reviewer"
   done
+  [[ $(cat "$review" "$reviewer") != *'git worktree add'* ]]
+}
+
+@test "skills: every work reviewer starts in its own worktree and takes the change with one form" {
+  local review=$SHIPIT_SRC/skills/shipit-review/SKILL.md slice=$SHIPIT_SRC/skills/shipit-slice/SKILL.md line cases n phrase
+  line=$(step_line "$review" 4)
+  [[ $line == *'isolation: "worktree"'* ]]
+  [[ $line == *'`shipit:work-reviewer`'* ]]
+  [[ $line != *'plain agent'* ]]
+  cases=$(section "$review" Cases)
+  for phrase in 'git fetch origin pull/<n>/head' 'FETCH_HEAD' 'plain/<name>' 'git switch --detach'; do
+    grep -qF -- "$phrase" <<<"$cases"
+  done
+  grep -qF -- 'git worktree remove .claude/worktrees/agent-<id> --force' "$review"
+  n=$(grep -n 'bug fix' "$slice" | grep -F 'failing' | grep -F 'before any fix' | head -1 | cut -d: -f1)
+  [[ $(sed -n "$((n + 1))p" "$slice") == *'.claude/worktrees/check-<slice>'* ]]
 }
 
 @test "skills: the maker commits a shown finding's test first and runs tests in the foreground with a timeout" {

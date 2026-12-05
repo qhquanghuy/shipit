@@ -46,6 +46,7 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
       "Bash(git checkout -b *)",
       "Bash(git switch slice/*)",
       "Bash(git checkout slice/*)",
+      "Bash(git switch --detach *)",
       "Bash(git add *)",
       "Bash(git commit *)",
       "Bash(git push -u origin slice/*)",
@@ -66,7 +67,7 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
 
 A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>` is the slice, or the goal for the roadmap), with `mkdir -p .shipit/td/<name>`, and writes the one line `*` to the `.gitignore` in it, so that git ignores the folder. The test drive has its own folder, `.shipit/drive/<slice>`, made the same way with `mkdir -p .shipit/drive/<slice>`, so that the tester sees only the built result, its docs and sample data, not the drafts. A folder inside the project is one the session may read, write and run commands in, so it needs no `--add-dir`.
 
-**Editing files and branches.** The list has no `Edit` rule. Add `--permission-mode acceptEdits` to each headless run (`claude -p --permission-mode acceptEdits ...`), which lets the session edit the files of the project, its worktree and `.shipit/td/`, and nothing outside them; in an interactive session the owner accepts the edits. The list holds `git switch -c` and `git checkout -b`, so that an agent can make an adoption branch (`adopt/setup`, `adopt/ci`, `adopt/settings`); `shipit start` makes the slice branches itself. `git switch slice/*` and `git checkout slice/*` are for an isolated maker: it switches its new worktree to its slice branch, and carries the files of a slice that was over the cap onto a new part. `git worktree list`, `git worktree remove .claude/worktrees/*` and `git branch -d worktree-agent-*` let the lead find and free the worktree of a finished maker.
+**Editing files and branches.** The list has no `Edit` rule. Add `--permission-mode acceptEdits` to each headless run (`claude -p --permission-mode acceptEdits ...`), which lets the session edit the files of the project, its worktree and `.shipit/td/`, and nothing outside them; in an interactive session the owner accepts the edits. The list holds `git switch -c` and `git checkout -b`, so that an agent can make an adoption branch (`adopt/setup`, `adopt/ci`, `adopt/settings`); `shipit start` makes the slice branches itself. `git switch slice/*` and `git checkout slice/*` are for an isolated maker: it switches its new worktree to its slice branch, and carries the files of a slice that was over the cap onto a new part. `git switch --detach` is for a work reviewer: it takes the change into its own worktree. `git worktree list`, `git worktree remove .claude/worktrees/*` and `git branch -d worktree-agent-*` let the lead find and free the worktree of a finished maker, and of a finished reviewer the same way, with `--force` after the path (`git worktree remove .claude/worktrees/agent-<id> --force`): a reviewer may leave files.
 
 **Running the result.** The tester runs the built program from its own folder as `.shipit/drive/<slice>/<program>`, which the rule `Bash(.shipit/drive/*)` allows for any agent of the session, so the folder holds only the built result that the lead put there; a maker runs the project's own check with a rule like the one for `./test.sh`, for example `Bash(./greet.sh *)` for a program `greet.sh`. A maker runs from the worktree, inside the project.
 
@@ -195,7 +196,7 @@ the base branch's check commands, never the pull request's own. The job summary 
 **Machine facts.** `shipit doctor` shows the system, the common tools, the setup's health and the machine notes
 (`docs/machine-notes.md`). Hooks and CI are guardrails, not security.
 
-**Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start, global installs and parallel agents: see `docs/claude-code.md`.
+**Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start, global installs and parallel agents, and keep makers and reviewers out of the main working copy: see `docs/claude-code.md`.
 
 Known gaps:
 
