@@ -256,36 +256,39 @@ pub(crate) fn fold(
     (version, newest): (u64, &[(DoneWhen, String)]),
     maps: &[(MapPlace, &CoverageMap)],
 ) -> Result<Folded, Vec<String>> {
-    let mut named: BTreeMap<DoneWhen, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    // The first path comes with the entry, so every named id has one.
+    let mut named: BTreeMap<DoneWhen, (Vec<String>, String, Vec<String>)> = BTreeMap::new();
     for (place, map) in maps {
         let path = place.path();
         for (id, item) in &map.items {
-            let (tests, paths) = named.entry(*id).or_default();
+            let (tests, _, _) = named
+                .entry(*id)
+                .and_modify(|(_, _, more)| more.push(path.clone()))
+                .or_insert_with(|| (Vec::new(), path.clone(), Vec::new()));
             for test in &item.tests {
                 if !tests.contains(test) {
                     tests.push(test.clone());
                 }
             }
-            paths.push(path.clone());
         }
     }
     let mut items = BTreeMap::new();
     let mut gaps = Vec::new();
-    for (id, (tests, paths)) in named {
+    for (id, (tests, first, more)) in named {
         let line = newest
             .iter()
             .find(|(found, _)| *found == id)
             .map(|(_, line)| line)
             .filter(|line| !line.trim().is_empty());
-        match (line, paths.first()) {
-            (None, Some(first)) => gaps.push(format!(
+        match line {
+            None => gaps.push(format!(
                 "{id} of {first} has no line in goal v{version}: ask the owner to restore the item, or take it out of {first} in a plain pull request"
             )),
-            (Some(_), _) if tests.is_empty() => gaps.push(format!(
+            Some(_) if tests.is_empty() => gaps.push(format!(
                 "{id} names no test in {}: name its tests there, or take it out, in a plain pull request",
-                paths.join(", ")
+                std::iter::once(first).chain(more).collect::<Vec<_>>().join(", ")
             )),
-            (Some(line), _) => {
+            Some(line) => {
                 items.insert(
                     id,
                     MapItem {
@@ -294,7 +297,6 @@ pub(crate) fn fold(
                     },
                 );
             }
-            (None, None) => {}
         }
     }
     if !gaps.is_empty() {
