@@ -188,6 +188,8 @@ start_as() {
 @test "outside a ShipIt project every agent starts" {
   local plain="$BATS_TEST_TMPDIR/plain"
   git init -q "$plain"
+  run_hook claude-agent-gate "$(agent_input "$plain" shipit:work-reviewer "Review it.")" "$plain"
+  [ -z "$output" ]
   run_hook claude-agent-gate "$(agent_input "$plain" shipit:work-reviewer "Review it." '{"isolation":"worktree"}')" "$plain"
   [ -z "$output" ]
 }
