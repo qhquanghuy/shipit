@@ -369,3 +369,19 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   run --separate-stderr "$SHIPIT_BIN" complete demo
   [ "$status" -eq 1 ]
 }
+
+@test "complete: a fix logged between a failed --confirm and its rerun loses no issue" {
+  make_slice_repo
+  fake_gh
+  local slice
+  for slice in alpha beta gamma proof; do ship_entry "$slice"; done
+  a_texts_receipt informed-review 1 "first problem" "second problem" "third problem"
+  log_issue alpha informed-review 1 F1
+  log_issue alpha informed-review 1 F2
+  log_issue alpha informed-review 1 F3
+  GH_FAIL_AT=2 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  lg alpha fixed --kind informed-review --finding F1 --by opus:high --text "fixed after the release failed"
+  complete_goal demo --confirm
+  [ "$(grep -cF "informed-review F2: second problem" "$GH_LOG")" -eq 2 ]
+}
