@@ -4,9 +4,10 @@ use std::path::Path;
 
 use crate::commands::setup::load_setup_table;
 use crate::edge::clock::now_utc;
+use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::records::{
-    append_line, goal_names, kept_files, load_goal, logbook_path, read_logbook, receipt_path,
+    append_line, goal_names, load_goal, logbook_path, metrics_path, read_logbook, receipt_path,
     store_dir,
 };
 use crate::edge::slice_git::{
@@ -15,6 +16,7 @@ use crate::edge::slice_git::{
 };
 use crate::edge::store::read_json;
 use crate::pure::base::BaseRef;
+use crate::pure::complete::recorded_issues;
 use crate::pure::failure::Failure;
 use crate::pure::finding::{Class, Proof};
 use crate::pure::flags::{goal_flag, once, unknown_argument, worker_flag};
@@ -30,7 +32,7 @@ use crate::pure::review::{
     stored_findings, tool,
 };
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
-use crate::pure::setup::{HEAD, Setup};
+use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::state::{carried, waiting_on};
 use crate::pure::text::comma_list;
 
@@ -40,7 +42,7 @@ pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answ
 pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
-    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a shipped entry that does not match the merge, a split slice logged as shipped, or a proof step whose slices have not all shipped",
+    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a shipped entry that does not match the merge, a split slice logged as shipped, a proof step whose slices have not all shipped, or a known issue, a fix or a join while a completion of the goal that made an issue is half done",
     "usage, setup, goal or logbook error",
     "",
 ];
@@ -143,6 +145,34 @@ enum Event {
     Raise {
         reason: String,
     },
+}
+
+impl Event {
+    // What `shipit complete` groups its issues by: a known issue, and a fix or a join in either
+    // form. Every new event decides here whether a half-done completion holds it back.
+    fn changes_issues(&self) -> bool {
+        match self {
+            Self::KnownIssue { .. } | Self::Same { .. } | Self::Fixed { .. } => true,
+            Self::Note { text } => {
+                FixedNote::parse(text).is_some() || SameNote::parse(text).is_some()
+            }
+            Self::Answer { .. }
+            | Self::Verdict { .. }
+            | Self::ShippedMerge { .. }
+            | Self::ShippedProof { .. }
+            | Self::Raise { .. } => false,
+        }
+    }
+}
+
+// A file that is no completion, or one whose first issue failed, made none: a rerun then opens
+// every issue anew, so nothing it reads can be skipped.
+fn issues_made(store: &Path, goal: &GoalName) -> usize {
+    read_text(&metrics_path(store, goal))
+        .ok()
+        .and_then(|text| toml_table(text.as_bytes()).ok())
+        .and_then(|table| recorded_issues(&table))
+        .map_or(0, |issues| issues.len())
 }
 
 fn required(value: Option<String>, flag: &str, event: &str) -> Result<String, Failure> {
@@ -563,12 +593,12 @@ pub(crate) fn run(
         &goal_names(&store),
     )?;
     let roadmap = load_goal(&common, &goal)?;
-    // A rerun of `shipit complete --confirm` goes on by the count of issues it made, so the
-    // logbook stays as the failed run read it.
-    if kept_files(&store).iter().any(|(kept, _)| *kept == goal) {
+    // A rerun of `shipit complete --confirm` goes on by the count of issues it made, so what
+    // groups the issues stays as the failed run read it.
+    if event.changes_issues() && issues_made(&store, &goal) > 0 {
         return Err(Failure::no(format!(
             "goal {goal} has a half-done completion (metrics/{goal}.toml): rerun shipit complete \
-             {goal} --confirm before logging"
+             {goal} --confirm before logging a known issue, a fix or a join"
         )));
     }
     let slice = SliceName::parse(&slice_text).ok_or_else(|| {
@@ -1104,5 +1134,20 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn a_note_holds_back_only_in_the_form_of_a_fix_or_a_join() {
+        let note = |text: &str| Event::Note {
+            text: text.to_owned(),
+        };
+        assert!(
+            note("fixed: informed-review F2 at 1de9 by opus:high: fixed in beta").changes_issues()
+        );
+        assert!(
+            note("same: second-opinion F1 at 77ab as informed-review F4 at 1de9 by opus:high")
+                .changes_issues()
+        );
+        assert!(!note("fixed it in beta").changes_issues());
     }
 }
