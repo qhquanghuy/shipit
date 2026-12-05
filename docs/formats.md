@@ -130,8 +130,11 @@ or shipped when the goal's logbook has a start or shipped entry for it. A shippe
 cannot go, and may change only by gaining `split_into`, its comments and table otherwise equal; one that has not started may change,
 move or go. A slice may carry `split_into` only when the logbook says it has started and not shipped, or when its stored
 entry already had the same list; a new list names only slices the newest stored roadmap does not have. A shipped
-slice's drift is noted by the plan review, not written into its entry. Until owner-moments ships, `shipit start`,
-`ready`, `complete` and `status` do not know a split slice: the lead stops work on its old branch by hand. Limits:
+slice's drift is noted by the plan review, not written into its entry. A split slice is closed: `shipit start` refuses it
+(`<slice> is split into <parts>: start one of its parts`), `shipit log <slice> shipped` refuses it (`<slice> is split into
+<parts>: its parts ship, not <slice>`), and `shipit status` shows it as split and names its parts. The goal counts it done
+when its parts, or a slice after it, name each of its items and have shipped; otherwise `shipit complete` says
+`no part of <slice> and no slice after it names <items>`. Limits:
 "started" means a start entry in the logbook, so a slice branch made without `shipit start`, or a start made on another
 clone, is not seen.
 
@@ -290,6 +293,29 @@ Each is a plain `note` in the logbook, so a tool built before proof levels reads
 | `<kind> <Fn> is already disputed` | the newest verdict is `dispute` |
 | `<kind> <Fn> is already closed` | a known issue or an answer closed it |
 | `dispute needs a --reason that is not blank; <usage>` | `--reason` is empty or only spaces |
+
+**Joins and fixes.** Two more notes of the logbook, in a fixed text, are for `shipit complete`, which makes one GitHub issue
+for each distinct finding that no fix closed:
+
+```text
+same: <kind> <Fn> at <key> as <kind> <Fn> at <key> by <w>
+fixed: <kind> <Fn> at <key> by <w>: <where>
+```
+
+`shipit log <slice> same --kind <kind> --finding <Fn> --as <kind>:<Fn> --by <w>` joins two known issues of one slice: they
+make one issue (the second goes into the draft of the first), counted as joined. `shipit log <slice> fixed --kind <kind>
+--finding <Fn> --by <w> --text <where>` says where a known issue was fixed: it makes no issue, and is counted as fixed. Each
+is a plain `note`, and a note typed by hand in the same form reads the same, without the checks of the command.
+
+| Refusal | When |
+|---|---|
+| `<kind> <Fn> is not a known issue of <slice>` | `same` or `fixed` names a finding the slice has not logged as a known issue |
+| `<kind> <Fn> is already joined with <kind> <Fn>` | `same` names two known issues that one join already links |
+| `<kind> <Fn> is already fixed` | `fixed` names a known issue that a `fixed` note already closed |
+| `fixed needs a --text that says where it was fixed; <usage>` | `fixed` with no `--text`, or a blank one |
+| `--as takes <kind>:<Fn>, for example informed-review:F2; <usage>` | `same` with an `--as` that is not `<kind>:<Fn>` |
+| `"<slice>" is a proof step: it has no known issues` | `same` or `fixed` on a proof step |
+| `goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join` | once a failed `shipit complete --confirm` has made an issue (the kept file records one), `shipit log` of a known issue, a `same`, a `fixed` or a note in either form |
 
 Ids are `F1…Fn` in the order given. Every refusal is `finding "<finding>": <why>` (a control character in the finding is
 shown escaped, so a refusal is one line); the `<why>` is one of:
