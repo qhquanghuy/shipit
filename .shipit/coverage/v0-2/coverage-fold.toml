@@ -1,0 +1,3 @@
+[DW14]
+text = "Each done-when item in a coverage map carries the goal's line as its text, written by `shipit start`; `shipit check` refuses an unknown id or a text that differs from the newest goal version, naming the fix; the pull request shows the text beside each id; `shipit complete` folds the goal's maps into one `.shipit/coverage/<goal>.toml` that a teammate without ShipIt can read."
+tests = []
