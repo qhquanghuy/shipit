@@ -50,3 +50,5 @@ repo_with() {
   done
   grep -qF 'after the switch' "$SHIPIT_SRC/agents/maker.md"
 }
+
+@test "pack: the slice skill tells the planner to run shipit pack before the build plan" { grep -qF '`shipit pack`' "$SHIPIT_SRC/skills/shipit-slice/SKILL.md"; }
