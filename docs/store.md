@@ -26,10 +26,10 @@ tracks them:
 
 `shipit check` writes `receipts/check/`; `shipit receipt` writes the review, test-drive and
 plan-review receipts; `shipit receipt`, `shipit log` and `shipit start` append to the logbook of a
-goal; `shipit coverage` writes `receipts/coverage/` and `shipit metric` writes `receipts/metric/`; the agent count (the hook `shipit claude-agent-count`) appends to `goals/<goal>/runs.jsonl` and `sessions.jsonl`; `shipit complete` writes `metrics/<goal>.toml` and then
+goal; `shipit coverage` writes `receipts/coverage/` and `shipit metric` writes `receipts/metric/`; the agent count (the hook `shipit claude-agent-count`) appends to `goals/<goal>/runs.jsonl` and `sessions.jsonl`; `shipit complete` first writes the folded coverage file in the working copy and stages it (Kept metrics), then writes `metrics/<goal>.toml` and then
 deletes the folder `goals/<goal>/` (with `metrics.keep = false` it then writes `used/<goal>` and deletes `metrics/<goal>.toml`). `shipit store put` puts a goal or roadmap version, recording it in the logbook, and the build plans, plan reviews and reviews (Store put). Later commands add files and never change this layout. Receipts are keyed by the work and not by a goal, so they
 stay at the root. The coverage map of a slice is not here: it is committed in the project, at
-`.shipit/coverage/<goal>/<slice>.toml`.
+`.shipit/coverage/<goal>/<slice>.toml` and, once the goal completes, the folded file `.shipit/coverage/<goal>.toml`.
 
 ## Rules
 
@@ -174,8 +174,8 @@ placed after `commands`; `shipit verify` says so. Receipts without a setup chang
  "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.1.0"}
 ```
 
-`maps` holds every map committed at `.shipit/coverage/<goal>/<slice>.toml`, read from git at the
-checked commit, with the tests of each done-when item; every one of them ran.
+`maps` holds every map and folded file committed under `.shipit/coverage/`, keyed `<goal>/<slice>` or `<goal>`, read from
+git at the checked commit, with the tests of each done-when item; every one of them ran.
 
 ## Metric record
 
@@ -236,7 +236,7 @@ A goal that was completed (its `metrics/<goal>.toml` exists) is told nothing. A 
 ## Kept metrics
 
 `metrics/<goal>.toml`, written by `shipit complete <goal> --confirm` when every slice and proof step of the
-goal has shipped. It is all that stays of the goal in the store: the goal's own folder, with its roadmap,
+goal has shipped (a split slice through its parts or a slice after it, which name each of its items). It is all that stays of the goal in the store: the goal's own folder, with its roadmap,
 build plans, logbook and run records, is deleted after it is written. Receipts and records are keyed by the work, so they
 stay, and so does `sessions.jsonl`, which is the store's and not a goal's.
 
@@ -264,8 +264,23 @@ Each `[slices.<slice>]` table holds numbers only: the newest record of each metr
 
 `[models.<slice>]` holds, for each role, the sorted distinct model ids of the runs that count on the slice, joined by `, `: the one other text in the file besides the issues. What no slice takes of a goal's runs stays on the goal and is not kept: the file is per slice. `[complete]`
 holds the addresses of the GitHub issues made for the goal's open known issues, in order; it is written
-before anything is deleted, so a rerun after a failure creates only the missing ones. A goal name is
+before anything is deleted, so a rerun after a failure creates only the missing ones. Until that rerun, once the file records an issue, `shipit log` refuses a known issue, a fix or a join of the goal (`goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join`), so the rerun groups the issues as the failed run did. A goal name is
 never used again: the first start of a goal (its logbook has no `started` entry) is refused when its name has a slice branch on the remote, a `metrics/<goal>.toml` or a `used/<goal>`, and by nothing else. A record that names the goal (a metric record, a session line, an admitted line of the agent record) never refuses it, whatever its time, since a lead may label an agent with a goal before the goal is stored. With `metrics.keep = false` (docs/setup.md) `shipit complete` writes the empty file `used/<goal>` after it deletes the goal's folder, then deletes this file, last. What stays of the goal is that mark and what is outside the goal's folder: the metric records (`receipts/metric/`), the lines of `sessions.jsonl` and the agent record (`shipit-makers.jsonl`); the name stays taken by the mark. If writing the mark fails, this file stays; if the last delete fails, both stay. The refusal, after `shipit: `: `goal "<goal>" is already used (<where>): pick another goal name; if the remote branches are new, fetch first`, where `<where>` is the remote branch, `metrics/<goal>.toml` or `used/<goal>`.
+
+**The fold.** For a goal with slice maps, `shipit complete <goal> --confirm` first folds them into the file `.shipit/coverage/<goal>.toml` (Folded coverage file in docs/formats.md). It reads the maps committed at HEAD and never the working tree. It removes the goal's slice maps with git, writes the file in the working copy and adds it to the index. This is the first effect, before the metrics file and the issues, so a failed stage leaves no half-done completion. The dry run shows it as `Folds: <n> coverage maps into .shipit/coverage/<goal>.toml.` (`1 coverage map` for one), and a fold that cannot be made is refused in the dry run too, before anything is written. A goal with no slice map folds nothing, and a folded file with no slice map left to fold is not folded again.
+
+The command runs only on the base branch, with every commit of its base ref in it (the last fetch decides: it asks for no network). Otherwise a local base that lacks the goal's merges, and so its maps, would fold nothing in silence. The refusal, exit 2, in the dry run too, for every goal: `shipit: the fold of goal <goal> reads its coverage maps at HEAD: run shipit complete on the branch <base> with every commit of <base ref> in it (git switch <base>, then git pull)`, where `<base ref>` is `origin/<base>`, or `<base>` when there is no remote-tracking branch. The other refusals, before anything is changed:
+
+| Refusal | Exit | When |
+|---|---|---|
+| `shipit: goal <goal> cannot be folded: <gaps>; nothing was changed` | 1 | a map names an item with no line in the newest goal version or with no test (the gaps are in docs/formats.md, joined by `; `) |
+| `shipit: goal <goal> has coverage maps but no goal version in the store: the fold takes each item's line from the newest one` | 2 | the goal has slice maps and the store holds no goal version |
+| `shipit: cannot stage the fold of goal <goal>: git rm failed; commit or restore the changes to the maps under <dir> that are not committed, or wait for the git command that holds the index, then run it again; nothing in the store was changed` | 2 | git refuses to remove the maps: one has a change that is not committed or is staged, or another git holds the index (`<dir>` is `.shipit/coverage/<goal>/`) |
+| `shipit: cannot stage the fold of goal <goal>: git add failed; take out the ignore rule that matches .shipit/coverage/<goal>.toml (git check-ignore -v .shipit/coverage/<goal>.toml names it), or wait for the git command that holds the index, then run it again; nothing in the store was changed` | 2 | git cannot add the folded file (an ignore rule matches it, or another git holds the index); the maps are already removed in this working copy, so it gives no advice to commit: a commit of that would leave HEAD with no map, and the rerun folds them again from HEAD |
+
+A failed write keeps `cannot write in <dir>`. A GitHub failure after the fold is staged leaves it staged, and its refusal ends `the coverage fold is staged in this working copy and nothing else was deleted: do not commit it before the rerun` (without a fold it ends `nothing was deleted`). Do not commit it before the rerun: the rerun stages the same change, and a commit would put the fold on the base branch, where the rerun finds no slice map, folds nothing and names no fold in its done line, so the plain pull request is easy to forget.
+
+After the done line the fold is only staged, in the index of the main working copy, and the lead moves it. In the main working copy, move the staged change to a new branch `plain/<goal>-coverage` with git switch, commit only that change, push the branch, switch back to the base, and open a plain pull request. The owner merges it. Until that commit, another session's commit of all changes or a reset in that working copy takes the fold or drops it. A lost fold loses no proof: the maps stay committed and CI still reads them. But the fold cannot be made again, since the goal's folder is deleted.
 
 `shipit metric --runs [--goal <name>]` prints these numbers for each goal of the store, or the one named, without writing anything, and works on uncommitted changes. An open goal's numbers are computed now; a completed goal's are read from its file:
 

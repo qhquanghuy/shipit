@@ -23,6 +23,44 @@ pub(crate) fn map_path(goal: &GoalName, slice: &SliceName) -> String {
     format!("{MAP_DIR}{goal}/{slice}.toml")
 }
 
+// Where a map sits: a slice's own file while the goal runs, or the goal's folded file after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MapPlace {
+    Slice(GoalName, SliceName),
+    Folded(GoalName),
+}
+
+impl MapPlace {
+    pub(crate) fn parse(path: &str) -> Option<Self> {
+        if let Some((goal, slice)) = parse_map_path(path) {
+            return Some(Self::Slice(goal, slice));
+        }
+        let rest = path.strip_prefix(MAP_DIR)?.strip_suffix(".toml")?;
+        Some(Self::Folded(GoalName::parse(rest)?))
+    }
+
+    pub(crate) fn path(&self) -> String {
+        match self {
+            Self::Slice(goal, slice) => map_path(goal, slice),
+            Self::Folded(goal) => format!("{MAP_DIR}{goal}.toml"),
+        }
+    }
+
+    pub(crate) fn goal(&self) -> &GoalName {
+        match self {
+            Self::Slice(goal, _) | Self::Folded(goal) => goal,
+        }
+    }
+
+    // The key of the coverage record and the name in the `coverage …:` line.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Slice(goal, slice) => format!("{goal}/{slice}"),
+            Self::Folded(goal) => goal.to_string(),
+        }
+    }
+}
+
 // The Nix build log puts `<derivation>> ` before every line.
 fn without_log_prefix(line: &str) -> &str {
     match line.split_once("> ") {
@@ -89,15 +127,14 @@ pub(crate) fn find(named: &str, passed: &BTreeSet<String>) -> Found {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Covered {
-    pub(crate) goal: GoalName,
-    pub(crate) slice: SliceName,
+    pub(crate) place: MapPlace,
     pub(crate) items: Vec<(DoneWhen, usize)>,
 }
 
 impl Covered {
-    // `coverage <goal>/<slice>: <goal>:DW4 ✓ (3 tests), ...`
+    // `coverage <goal>/<slice>: <goal>:DW4 ✓ (3 tests), ...`, or `coverage <goal>: …` for a folded file
     pub(crate) fn line(&self) -> String {
-        let head = format!("coverage {}/{}:", self.goal, self.slice);
+        let head = format!("coverage {}:", self.place.label());
         if self.items.is_empty() {
             return format!("{head} no done-when item");
         }
@@ -105,35 +142,44 @@ impl Covered {
             let noun = if *tests == 1 { "test" } else { "tests" };
             format!(
                 "{} ✓ ({tests} {noun})",
-                QualifiedDoneWhen::of(&self.goal, *id)
+                QualifiedDoneWhen::of(self.place.goal(), *id)
             )
         }));
         format!("{head} {items}")
     }
 }
 
-pub(crate) type Maps = [(GoalName, SliceName, CoverageMap)];
+pub(crate) type Maps = [(MapPlace, CoverageMap)];
 
 pub(crate) fn verdict(maps: &Maps, passed: &BTreeSet<String>) -> Result<Vec<Covered>, Vec<String>> {
     let mut problems = Vec::new();
     let mut covered = Vec::new();
-    for (goal, slice, map) in maps {
+    for (place, map) in maps {
         let mut items = Vec::new();
         for (id, item) in &map.items {
             let names = &item.tests;
             if names.is_empty() {
                 problems.push(format!(
-                    "{id}: names no test yet: list its tests in {}",
-                    map_path(goal, slice)
+                    "{}: names no test yet: list its tests in {}",
+                    QualifiedDoneWhen::of(place.goal(), *id),
+                    place.path()
                 ));
             }
             for named in names {
                 match find(named, passed) {
                     Found::Ran => {}
-                    Found::Missing => problems.push(format!(
-                        "{id}: test not found: {named} ({})",
-                        map_path(goal, slice)
-                    )),
+                    Found::Missing => {
+                        let text = item
+                            .text
+                            .as_deref()
+                            .map(|line| format!(" \"{line}\""))
+                            .unwrap_or_default();
+                        problems.push(format!(
+                            "{}{text}: test not found: {named} ({}); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item",
+                            QualifiedDoneWhen::of(place.goal(), *id),
+                            place.path()
+                        ));
+                    }
                     Found::Ambiguous(all) => problems.push(format!(
                         "{named}: matches several tests ({}): give the path",
                         comma_list(all)
@@ -143,8 +189,7 @@ pub(crate) fn verdict(maps: &Maps, passed: &BTreeSet<String>) -> Result<Vec<Cove
             items.push((*id, names.len()));
         }
         covered.push(Covered {
-            goal: goal.clone(),
-            slice: slice.clone(),
+            place: place.clone(),
             items,
         });
     }
@@ -313,7 +358,7 @@ impl<'a> CoverageRecord<'a> {
             check,
             maps: maps
                 .iter()
-                .map(|(goal, slice, map)| (format!("{goal}/{slice}"), map.tests()))
+                .map(|(place, map)| (place.label(), map.tests()))
                 .collect(),
             time,
             tool,
@@ -336,18 +381,22 @@ mod tests {
         SliceName::parse(text).expect("a slice name")
     }
 
-    fn map_of(names: &[&str]) -> CoverageMap {
+    fn texted_map(text: Option<&str>, names: &[&str]) -> CoverageMap {
         let mut items = BTreeMap::new();
         if let Some(id) = parse_done_when("DW4") {
             items.insert(
                 id,
                 MapItem {
-                    text: None,
+                    text: text.map(str::to_owned),
                     tests: names.iter().map(|name| (*name).to_owned()).collect(),
                 },
             );
         }
         CoverageMap { items }
+    }
+
+    fn map_of(names: &[&str]) -> CoverageMap {
+        texted_map(None, names)
     }
 
     proptest! {
@@ -507,9 +556,14 @@ mod tests {
         ) {
             prop_assume!(s != "roadmap");
             let (goal, slice) = (goal(&g), slice(&s));
-            prop_assert_eq!(parse_map_path(&map_path(&goal, &slice)), Some((goal, slice)));
+            prop_assert_eq!(parse_map_path(&map_path(&goal, &slice)), Some((goal.clone(), slice.clone())));
             prop_assert_eq!(parse_map_path(&format!(".shipit/coverage/{g}/{s}/x.toml")), None);
             prop_assert_eq!(parse_map_path(&format!(".shipit/coverage/{g}.toml")), None);
+            let place = MapPlace::Slice(goal.clone(), slice);
+            prop_assert_eq!(MapPlace::parse(&place.path()), Some(place));
+            let folded = MapPlace::Folded(goal);
+            prop_assert_eq!(MapPlace::parse(&folded.path()), Some(folded));
+            prop_assert_eq!(MapPlace::parse(&format!(".shipit/coverage/{g}/{s}/x.toml")), None);
         }
     }
 
@@ -541,13 +595,15 @@ mod tests {
         fn a_coverage_record_reads_back_as_the_items_of_its_slice(
             mine in counts(),
             other in counts(),
+            folded in counts(),
             key in "[0-9a-f]{40}",
             check in "[a-z ]{1,12}",
         ) {
             let (demo, beta) = (goal("demo"), slice("beta"));
             let maps = [
-                (demo.clone(), beta.clone(), map_from(&mine)),
-                (demo.clone(), slice("gamma"), map_from(&other)),
+                (MapPlace::Slice(demo.clone(), beta.clone()), map_from(&mine)),
+                (MapPlace::Slice(demo.clone(), slice("gamma")), map_from(&other)),
+                (MapPlace::Folded(demo.clone()), map_from(&folded)),
             ];
             let record = CoverageRecord::new(key.clone(), &check, &maps, ("time".to_owned(), "tool".to_owned()));
             let doc = serde_json::to_value(record).expect("a record is JSON");
@@ -558,6 +614,10 @@ mod tests {
                 .collect();
             let shown = doc["maps"]["demo/beta"].as_object().expect("a map of arrays");
             prop_assert!(shown.values().all(Value::is_array));
+            prop_assert_eq!(
+                &doc["maps"]["demo"],
+                &serde_json::to_value(map_from(&folded).tests()).expect("tests are JSON")
+            );
             prop_assert_eq!(recorded(&doc, &demo, &beta), Some(Tested { key: key.clone(), check: check.clone(), items }));
             let elsewhere = recorded(&doc, &demo, &slice("delta")).map(|tested| tested.items);
             prop_assert_eq!(elsewhere, Some(BTreeMap::new()));
@@ -631,7 +691,10 @@ mod tests {
 
     #[test]
     fn the_coverage_problems() {
-        let maps = [(goal("demo"), slice("beta"), map_of(&["one", "two"]))];
+        let maps = [(
+            MapPlace::Slice(goal("demo"), slice("beta")),
+            map_of(&["one", "two"]),
+        )];
         let passed: BTreeSet<String> = ["a::two", "b::two", "one"].map(str::to_owned).into();
         assert_eq!(
             verdict(&maps, &passed),
@@ -643,8 +706,24 @@ mod tests {
         assert_eq!(
             verdict(&maps, &passed),
             Err(vec![
-                "DW4: test not found: one (.shipit/coverage/demo/beta.toml)".to_owned()
+                "demo:DW4: test not found: one (.shipit/coverage/demo/beta.toml); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item".to_owned()
             ])
+        );
+        let folded = [(
+            MapPlace::Folded(goal("demo")),
+            texted_map(Some("The fourth item."), &["two"]),
+        )];
+        let passed: BTreeSet<String> = ["one"].map(str::to_owned).into();
+        assert_eq!(
+            verdict(&folded, &passed),
+            Err(vec![
+                "demo:DW4 \"The fourth item.\": test not found: two (.shipit/coverage/demo.toml); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item".to_owned()
+            ])
+        );
+        let passed: BTreeSet<String> = ["a::two"].map(str::to_owned).into();
+        assert_eq!(
+            verdict(&folded, &passed).expect("every test ran")[0].line(),
+            "coverage demo: demo:DW4 ✓ (1 test)"
         );
         let passed: BTreeSet<String> = ["one", "a::two"].map(str::to_owned).into();
         let covered = verdict(&maps, &passed).expect("every test ran");
@@ -653,8 +732,7 @@ mod tests {
             ["coverage demo/beta: demo:DW4 ✓ (2 tests)"]
         );
         let empty = [(
-            goal("demo"),
-            slice("beta"),
+            MapPlace::Slice(goal("demo"), slice("beta")),
             CoverageMap {
                 items: BTreeMap::new(),
             },
@@ -664,31 +742,18 @@ mod tests {
             "coverage demo/beta: no done-when item"
         );
         let meets = [QualifiedDoneWhen::parse("demo:DW2").expect("an id")];
-        let skeleton = CoverageMap {
-            items: BTreeMap::from([(
-                parse_done_when("DW4").expect("an id"),
-                MapItem {
-                    text: Some("x".to_owned()),
-                    tests: Vec::new(),
-                },
-            )]),
-        };
+        let skeleton = texted_map(Some("x"), &[]);
         assert_eq!(
-            verdict(&[(goal("demo"), slice("beta"), skeleton)], &passed),
+            verdict(
+                &[(MapPlace::Slice(goal("demo"), slice("beta")), skeleton)],
+                &passed
+            ),
             Err(vec![
-                "DW4: names no test yet: list its tests in .shipit/coverage/demo/beta.toml"
+                "demo:DW4: names no test yet: list its tests in .shipit/coverage/demo/beta.toml"
                     .to_owned()
             ])
         );
-        let texted = CoverageMap {
-            items: BTreeMap::from([(
-                parse_done_when("DW4").expect("an id"),
-                MapItem {
-                    text: Some("x".to_owned()),
-                    tests: vec!["one".to_owned()],
-                },
-            )]),
-        };
+        let texted = texted_map(Some("x"), &["one"]);
         let meets_dw4 = [QualifiedDoneWhen::parse("demo:DW4").expect("an id")];
         assert_eq!(
             local_problems(&texted, &meets_dw4, Some(&map_of(&["one"]))),

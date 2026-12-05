@@ -130,8 +130,11 @@ or shipped when the goal's logbook has a start or shipped entry for it. A shippe
 cannot go, and may change only by gaining `split_into`, its comments and table otherwise equal; one that has not started may change,
 move or go. A slice may carry `split_into` only when the logbook says it has started and not shipped, or when its stored
 entry already had the same list; a new list names only slices the newest stored roadmap does not have. A shipped
-slice's drift is noted by the plan review, not written into its entry. Until owner-moments ships, `shipit start`,
-`ready`, `complete` and `status` do not know a split slice: the lead stops work on its old branch by hand. Limits:
+slice's drift is noted by the plan review, not written into its entry. A split slice is closed: `shipit start` refuses it
+(`<slice> is split into <parts>: start one of its parts`), `shipit log <slice> shipped` refuses it (`<slice> is split into
+<parts>: its parts ship, not <slice>`), and `shipit status` shows it as split and names its parts. The goal counts it done
+when its parts, or a slice after it, name each of its items and have shipped; otherwise `shipit complete` says
+`no part of <slice> and no slice after it names <items>`. Limits:
 "started" means a start entry in the logbook, so a slice branch made without `shipit start`, or a start made on another
 clone, is not seen.
 
@@ -155,6 +158,10 @@ file, not the newest recorded one.
 The goal's done-when items are the lines under a line that is exactly `## Done-when`, up to the next heading, outside
 fences, as above. An item is a line that starts `<n>. ` (a number from 1, no sign, no leading zero, no leading space); it
 is the id `DW<n>`.
+
+The goal's aim is the first paragraph under a line that is exactly `## The goal`, or under `## Goal` when the first has
+no paragraph (goal v1 has only the second). Only the fold reads it (Folded coverage file): a goal with neither heading
+is folded with `goal = "<name>"` only, and the fold is not refused.
 
 | Message | When |
 |---|---|
@@ -230,7 +237,8 @@ coverage`. It prints the map as compact JSON in number order: a bare item as its
 
 | Refusal | When |
 |---|---|
-| `DW<n>: names no test yet: list its tests in <path>` | an item's `tests` is empty; CI checks it too |
+| `<goal>:DW<n>: names no test yet: list its tests in <path>` | an item's `tests` is empty; CI checks it too |
+| `<goal>:DW<n> "<text>": test not found: <name> (<path>); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item` | a test that a map or the folded file names did not run in the suite; an item with no text leaves out the quoted text |
 | `DW<n>: not a done-when item of goal v<N>: ids are never renumbered; ask the owner to restore the item or to rule on the slice` | the store's newest goal version has no item `n` |
 | `DW<n>: text differs from goal v<N>; copy its line: <line>` | the item's `text`, every run of whitespace read as one space, is not the goal's line |
 | `goal v<N> cannot be read[: <why>]` (exit 2) | the newest goal version cannot be read with certainty |
@@ -246,6 +254,47 @@ The two goal rows run only on the machine that has the store, for the slice unde
 | `usage: shipit format map <file>` | other arguments |
 
 `shipit status` reads the coverage record of a slice's current version: an item of the map counts as tested when the record holds it, its key is the version's tree, and the line that wrote it is a `shipit coverage -- ` line of the setup. A record is a local file that anyone on the machine can write: it is a guardrail, and CI's recheck is the gate. The other ways an item is confirmed are in `docs/goal.md` (Slice states).
+
+### Folded coverage file
+
+When a goal is complete, its slices' maps are folded into one file, `.shipit/coverage/<goal>.toml`, which a teammate without ShipIt can read. It starts with comment lines that say what the file is and what to do when CI fails on a test it names. Then comes the key `goal` (a non-empty string: the goal's name and its aim) and, for each done-when item, a table with the item's line from the goal as `text` and `tests`, a non-empty array of test names:
+
+```toml
+goal = "demo: The demo goal, in one paragraph."
+
+[DW1]
+text = "The first item."
+tests = ["a test name"]
+```
+
+`shipit coverage`, `shipit status` and `shipit format map` read it like a map (the last prints its items as for a map, without the goal line): a test it names that did not run fails the check with the refusal in the table above. An item no slice map names (one proved by a proof step or a test drive, for example) has no block in the file, which is not a fault. The two goal rows above (the text and the id against the newest goal version) never run on a folded file. A table with a top-level `goal` key is read as a folded file, so a slice map that holds one needs a `text` and tests for each item: stricter, never looser. A file `.shipit/coverage/<name>.toml` whose name is no goal name keeps the refusal `<path> is invalid: a coverage map is .shipit/coverage/<goal>/<slice>.toml or .shipit/coverage/<goal>.toml`. Problems come `.goal` first, then each key in file order:
+
+| Path | Message |
+|---|---|
+| `.goal` | `missing` (shared), `must be a non-empty string` |
+| `.<key>` | `must be a done-when id such as "DW4"` |
+| `.DW4` | `must be an object` (shared), `must be an array of non-empty strings` (an item with no test) |
+| `.DW4.text` | `missing` (shared), `must be a non-empty string` |
+| `.DW4.tests` | `missing` (shared), `must be an array of non-empty strings` |
+| `.DW4.<key>` | `unknown key` (shared) |
+| `.DW4.tests[j]` | `must be a non-empty string`, `a test name must not carry a done-when id`, `"<item>" is listed twice` |
+
+**Who writes it.** `shipit complete <goal> --confirm` writes it, and nobody types it (Kept metrics in docs/store.md). It starts with these three comment lines, for the goal `<goal>`:
+
+```toml
+# The done-when items of goal <goal>, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.
+# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).
+# The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit
+```
+
+The key `goal` is `<name>: <aim>`: the aim is the first paragraph under `## The goal` of the newest goal version, or under `## Goal` when it has no paragraph under the first (goal v1 has only the second), with each line break and run of spaces made one space. A goal with neither is only `<name>`. Each item's `text` is its line in the newest goal version: a text that a map holds is never kept. Its `tests` are the tests of every map of the goal that names the item, each once, in the order the maps are read: the folded file of the goal first, when HEAD holds one, then the slice maps in path order. Two gaps stop the fold, and the refusal names every one:
+
+| Gap | When |
+|---|---|
+| `DW<n> of <path> has no line in goal v<N>: ask the owner to restore the item, or take it out of <path> in a plain pull request` | the newest goal version has no such item, or its line has no words; `<path>` is the first map that names it |
+| `DW<n> names no test in <path>[, <path>…]: name its tests there, or take it out, in a plain pull request` | the maps that name the item name no test for it |
+
+A ShipIt binary built before this change refuses a folded file (`shipit format map` says `.goal: must be a done-when id such as "DW4"`, and `shipit coverage` stops every slice branch that holds one), so before a project's first fold, update the ShipIt binary that CI runs and rebuild it in every worktree.
 
 ## Findings
 
@@ -290,6 +339,29 @@ Each is a plain `note` in the logbook, so a tool built before proof levels reads
 | `<kind> <Fn> is already disputed` | the newest verdict is `dispute` |
 | `<kind> <Fn> is already closed` | a known issue or an answer closed it |
 | `dispute needs a --reason that is not blank; <usage>` | `--reason` is empty or only spaces |
+
+**Joins and fixes.** Two more notes of the logbook, in a fixed text, are for `shipit complete`, which makes one GitHub issue
+for each distinct finding that no fix closed:
+
+```text
+same: <kind> <Fn> at <key> as <kind> <Fn> at <key> by <w>
+fixed: <kind> <Fn> at <key> by <w>: <where>
+```
+
+`shipit log <slice> same --kind <kind> --finding <Fn> --as <kind>:<Fn> --by <w>` joins two known issues of one slice: they
+make one issue (the second goes into the draft of the first), counted as joined. `shipit log <slice> fixed --kind <kind>
+--finding <Fn> --by <w> --text <where>` says where a known issue was fixed: it makes no issue, and is counted as fixed. Each
+is a plain `note`, and a note typed by hand in the same form reads the same, without the checks of the command.
+
+| Refusal | When |
+|---|---|
+| `<kind> <Fn> is not a known issue of <slice>` | `same` or `fixed` names a finding the slice has not logged as a known issue |
+| `<kind> <Fn> is already joined with <kind> <Fn>` | `same` names two known issues that one join already links |
+| `<kind> <Fn> is already fixed` | `fixed` names a known issue that a `fixed` note already closed |
+| `fixed needs a --text that says where it was fixed; <usage>` | `fixed` with no `--text`, or a blank one |
+| `--as takes <kind>:<Fn>, for example informed-review:F2; <usage>` | `same` with an `--as` that is not `<kind>:<Fn>` |
+| `"<slice>" is a proof step: it has no known issues` | `same` or `fixed` on a proof step |
+| `goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join` | once a failed `shipit complete --confirm` has made an issue (the kept file records one), `shipit log` of a known issue, a `same`, a `fixed` or a note in either form |
 
 Ids are `F1…Fn` in the order given. Every refusal is `finding "<finding>": <why>` (a control character in the finding is
 shown escaped, so a refusal is one line); the `<why>` is one of:

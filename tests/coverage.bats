@@ -36,13 +36,46 @@ run_check() {
   commit_map demo beta 'DW2 = ["ghost"]'
   run_check
   [ "$status" -eq 1 ]
-  [[ $stderr == *"DW2: test not found: ghost (.shipit/coverage/demo/beta.toml)"* ]]
+  [[ $stderr == *"demo:DW2: test not found: ghost (.shipit/coverage/demo/beta.toml); if it was renamed"* ]]
   [[ $stderr == *"(one coverage line must wrap every test run)"* ]]
   [ ! -e "$(store)/receipts/check" ]
   commit_map demo beta 'DW2 = ["receipt: skipped"]'
   run_check
   [ "$status" -eq 1 ]
-  [[ $stderr == *"DW2: test not found: receipt: skipped"* ]]
+  [[ $stderr == *"demo:DW2: test not found: receipt: skipped"* ]]
+}
+
+# commit_folded <goal> <toml>: commit the folded file of the goal on the current branch.
+commit_folded() {
+  mkdir -p .shipit/coverage
+  printf '%s\n' "$2" >".shipit/coverage/$1.toml"
+  git add .shipit
+  git commit -q -m "a folded file"
+}
+
+@test "coverage: a folded file is read like a map, and a test it names that did not run fails check with the item's line, the file and what to do" {
+  suite_repo
+  local head='# The done-when items of goal demo, each with the tests that prove it.'
+  commit_folded demo "$head"$'\ngoal = "demo: The demo goal, in one paragraph."\n\n[DW1]\ntext = "The first item."\ntests = ["one"]'
+  git checkout -q -b slice/demo/beta
+  commit_map demo beta 'DW2 = ["one"]'
+  run_check
+  [ "$status" -eq 0 ]
+  [[ $output == *"coverage demo: demo:DW1 ✓ (1 test)"* ]]
+  local tree
+  tree=$(git rev-parse 'HEAD^{tree}')
+  [ "$(jq -c '.maps["demo"].DW1' "$(store)/receipts/coverage/$tree.json")" = '["one"]' ]
+  st --json
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.goals[0].slices[] | select(.name == "beta") | .review.level' <<<"$output")" = "light" ]
+  [ "$(jq -c '[.goals[0].slices[] | select(.name == "beta") | .review.reasons[] | select(contains("could not be read"))]' <<<"$output")" = "[]" ]
+  git checkout -q main
+  commit_folded demo "$head"$'\ngoal = "demo: The demo goal, in one paragraph."\n\n[DW1]\ntext = "The first item."\ntests = ["ghost"]'
+  git checkout -q slice/demo/beta
+  git rebase -q main
+  run_check
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'demo:DW1 "The first item.": test not found: ghost (.shipit/coverage/demo.toml); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item'* ]]
 }
 
 @test "coverage: on a slice/* branch with no store, a change with code and no new map fails" {

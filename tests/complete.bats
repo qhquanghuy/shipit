@@ -455,3 +455,186 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   complete_goal demo
   [ "$status" -eq 0 ]
 }
+
+# a_goal_file: goal version 1 of demo in the store, with an aim and two items.
+a_goal_file() {
+  cat >"$(store)/goals/demo/goal.v1.md" <<'GOAL'
+# Goal
+
+## The goal
+
+The demo goal, in one paragraph.
+
+## Done-when
+
+1. The first item.
+2. The second item.
+GOAL
+}
+
+@test "complete: --confirm folds the goal's maps into one file and stages it with the maps removed" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  commit_map demo beta $'[DW2]\ntext = "old words"\ntests = ["one", "two"]'
+  commit_map w2 alpha 'DW1 = ["x"]'
+  local before
+  before=$(fingerprint)
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *"Deletes: goals/demo/. Folds: 2 coverage maps into .shipit/coverage/demo.toml. Owner: confirm"* ]]
+  [ "$(fingerprint)" = "$before" ]
+  [ -z "$(git status --porcelain)" ]
+  GH_FAIL_AT=2 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'shipit: cannot create the issue "demo/beta: informed-review F1: a problem": gh issue create failed (exit 1): gh: something went wrong; issues created so far: https://example.invalid/issues/1; the coverage fold is staged in this working copy and nothing else was deleted: do not commit it before the rerun' ]
+  [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml\nD  .shipit/coverage/demo/beta.toml' ]
+  [ -d "$(store)/goals/demo" ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"goals/demo/ deleted; 2 coverage maps folded into .shipit/coverage/demo.toml and staged in this working copy: the lead commits them on plain/demo-coverage and opens a plain pull request" ]]
+  [ "$(cat .shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
+# The done-when items of goal demo, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.
+# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).
+# The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit
+goal = "demo: The demo goal, in one paragraph."
+
+[DW1]
+text = "The first item."
+tests = ["one"]
+
+[DW2]
+text = "The second item."
+tests = ["one", "two"]
+FOLDED
+)" ]
+  [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml\nD  .shipit/coverage/demo/beta.toml' ]
+  [ -f .shipit/coverage/w2/alpha.toml ]
+  [ ! -e "$(store)/goals/demo" ]
+}
+
+@test "complete: a fold takes the goal's folded file at HEAD first, and a folded file alone is not folded again" {
+  a_finished_goal
+  a_goal_file
+  mkdir -p .shipit/coverage
+  printf '%s\n' 'goal = "demo: old aim"' '' '[DW1]' 'text = "old words"' 'tests = ["one", "two"]' >.shipit/coverage/demo.toml
+  git add .shipit
+  git commit -q -m "a folded file"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output != *"Folds:"* ]]
+  commit_map demo alpha $'DW1 = ["three", "one"]\nDW2 = ["two"]'
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"; 1 coverage map folded into .shipit/coverage/demo.toml and staged in this working copy: the lead commits them on plain/demo-coverage and opens a plain pull request" ]]
+  [ "$(sed -n '4,$p' .shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
+goal = "demo: The demo goal, in one paragraph."
+
+[DW1]
+text = "The first item."
+tests = ["one", "two", "three"]
+
+[DW2]
+text = "The second item."
+tests = ["two"]
+FOLDED
+)" ]
+  [ "$(git status --porcelain)" = $'M  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
+}
+
+@test "complete: a fold takes each item's line and the aim from the newest goal version" {
+  a_finished_goal
+  a_goal_file
+  sed -e 's/The demo goal, in one paragraph\./The newer aim./' -e 's/The first item\./The first item, reworded./' "$(store)/goals/demo/goal.v1.md" >"$(store)/goals/demo/goal.v2.md"
+  commit_map demo alpha 'DW1 = ["one"]'
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(sed -n '4,$p' .shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
+goal = "demo: The newer aim."
+
+[DW1]
+text = "The first item, reworded."
+tests = ["one"]
+FOLDED
+)" ]
+}
+
+@test "complete: a fold that cannot take each item's line from the newest goal stops before anything changes" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  commit_map demo beta 'DW9 = ["one"]'
+  local before want
+  before=$(fingerprint)
+  want="shipit: goal demo cannot be folded: DW9 of .shipit/coverage/demo/beta.toml has no line in goal v1: ask the owner to restore the item, or take it out of .shipit/coverage/demo/beta.toml in a plain pull request; nothing was changed"
+  complete_goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$want" ]
+  complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$want" ]
+  [ "$(fingerprint)" = "$before" ]
+  [ ! -e "$GH_LOG" ]
+  [ -z "$(git status --porcelain)" ]
+  rm "$(store)/goals/demo/goal.v1.md"
+  complete_goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal demo has coverage maps but no goal version in the store: the fold takes each item's line from the newest one" ]
+}
+
+@test "complete: a fold that git cannot stage stops before the store changes, and the rerun folds" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  printf 'DW1 = ["two"]\n' >.shipit/coverage/demo/alpha.toml
+  complete_goal demo --confirm
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot stage the fold of goal demo: git rm failed; commit or restore the changes to the maps under .shipit/coverage/demo/ that are not committed, or wait for the git command that holds the index, then run it again; nothing in the store was changed" ]
+  [ -d "$(store)/goals/demo" ]
+  [ ! -e "$(store)/metrics/demo.toml" ]
+  [ ! -e "$GH_LOG" ]
+  [ ! -e .shipit/coverage/demo.toml ]
+  git checkout -- .shipit/coverage/demo/alpha.toml
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
+}
+
+@test "complete: a folded file that an ignore rule matches is refused with the rule to take out, and the rerun folds" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  printf '.shipit/coverage/*.toml\n' >>.git/info/exclude
+  complete_goal demo --confirm
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot stage the fold of goal demo: git add failed; take out the ignore rule that matches .shipit/coverage/demo.toml (git check-ignore -v .shipit/coverage/demo.toml names it), or wait for the git command that holds the index, then run it again; nothing in the store was changed" ]
+  [ -d "$(store)/goals/demo" ]
+  [ ! -e "$(store)/metrics/demo.toml" ]
+  [ ! -e "$GH_LOG" ]
+  sed -i '$d' .git/info/exclude
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
+}
+
+@test "complete: the fold runs only on the base branch holding every commit of its base ref" {
+  a_finished_goal
+  a_goal_file
+  local before
+  git checkout -q -b side
+  commit_map demo alpha 'DW1 = ["one"]'
+  before=$(fingerprint)
+  complete_goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: the fold of goal demo reads its coverage maps at HEAD: run shipit complete on the branch main with every commit of main in it (git switch main, then git pull)" ]
+  [ "$(fingerprint)" = "$before" ]
+  git checkout -q main
+  git update-ref refs/remotes/origin/main side
+  complete_goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: the fold of goal demo reads its coverage maps at HEAD: run shipit complete on the branch main with every commit of origin/main in it (git switch main, then git pull)" ]
+  git merge -q --ff-only side
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *"Folds: 1 coverage map into .shipit/coverage/demo.toml."* ]]
+}
