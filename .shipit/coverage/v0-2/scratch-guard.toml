@@ -11,5 +11,7 @@ tests = [
   "a_write_is_refused_iff_its_region_is_inside_the_project_and_outside_its_own_worktree",
   "a_run_is_refused_iff_its_folder_or_a_cd_is_inside_the_project_and_outside_its_own_worktree",
   "a_readable_git_worktree_add_is_refused_and_an_unreadable_one_warns",
+  "agent gate: a work reviewer starts only with isolation, after its receipt is judged",
+  "agent gate: a maker without isolation never starts in the main working copy, even on a slice branch",
   "the hook table holds only the agent gate, the install gate and the scratch guard before a tool runs, and no hook on an event that can refuse",
 ]

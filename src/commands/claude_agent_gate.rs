@@ -9,7 +9,7 @@ use crate::edge::agent_store::{Ledger, lock_record};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::hook_process::{
-    base_names, exists, gate_folder, on_slice_branch, record_text, run_gate, slice_notes,
+    base_names, exists, gate_folder, main_top, on_slice_branch, record_text, run_gate, slice_notes,
 };
 use crate::edge::records::append_line;
 use crate::edge::slice_git::load_policy;
@@ -20,9 +20,10 @@ use crate::pure::agent_ledger::{
 use crate::pure::base::BranchName;
 use crate::pure::branch::is_slice_branch;
 use crate::pure::claude_hook::{
-    Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Place, Target, Verdict, agent_call,
-    blind_review_unnamed, gate_role, label_context, label_of, label_role, owner_note_left,
-    place_of, review_target, role_list, role_refusal, safe_field, start_verdict,
+    Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Place, REVIEWER_ISOLATION, Target,
+    Verdict, agent_call, blind_review_unnamed, gate_role, label_context, label_of, label_role,
+    owner_note_left, place_of, review_target, reviewer_not_isolated, role_list, role_refusal,
+    safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
@@ -224,9 +225,10 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
 }
 
 // Without isolation a maker works in the session's folder, which must be a working copy on a
-// slice branch; the call's own `cwd` is not read: this Claude Code ignores it. With isolation it
-// works in a worktree of its own, and its prompt names the slice branch it switches to: that
-// branch is the Ok of an admitted isolated maker.
+// slice branch and not the main working copy, where the scratch guard would refuse its every call;
+// the call's own `cwd` is not read: this Claude Code ignores it. With isolation it works in a
+// worktree of its own, and its prompt names the slice branch it switches to: that branch is the
+// Ok of an admitted isolated maker.
 fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<String>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
@@ -236,6 +238,7 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
     }
     if tool_input.get("isolation").and_then(Value::as_str) != Some("worktree") {
         return on_slice_branch(&input.cwd)
+            .filter(|folder| main_top(folder).is_none_or(|main| folder.top() != main))
             .map(|_git| None)
             .ok_or_else(|| deny(NO_SLICE_FOLDER.to_owned()));
     }
@@ -350,8 +353,13 @@ fn decide(input: &Result<HookInput, String>) -> Answer {
         Ok(input) => input,
         Err(why) => return deny(cannot_start(why)),
     };
+    // The receipt is judged before the isolation, so a reviewer of unchecked work is told to check
+    // it first.
     if let Some(answer) = review_gate(&git, input) {
         return answer;
+    }
+    if reviewer_not_isolated(input) {
+        return deny(REVIEWER_ISOLATION.to_owned());
     }
     if !agent_call(input) {
         return Answer::Pass;

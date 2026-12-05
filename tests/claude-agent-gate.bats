@@ -25,12 +25,19 @@ model_of() {
   esac
 }
 
-# agent <subagent_type> <prompt> [folder]: the gates on an Agent call in the repo, on a listed model.
+# agent <subagent_type> <prompt> [folder]: the gates on an Agent call in the repo, on a listed model;
+# a work reviewer is started in a worktree of its own.
 agent() {
   local model extra='{}'
   model=$(model_of "$1")
   [[ -z $model ]] || extra="{\"model\": \"$model\"}"
+  [[ $1 != shipit:work-reviewer ]] || extra=$(jq -c '. + {isolation: "worktree"}' <<<"$extra")
   run_hook claude-agent-gate "$(agent_input "$REPO" "$1" "$2" "$extra")" "${3:-}"
+}
+
+# reviewer_isolation: the refusal of a work reviewer started without isolation.
+reviewer_isolation() {
+  printf '%s\n' 'ShipIt: start shipit:work-reviewer with isolation "worktree": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, Scratch guard).'
 }
 
 receipt() {
@@ -89,19 +96,54 @@ start_as() {
   [ -z "$output" ]
 }
 
-@test "no branch line: a clean slice branch with a receipt passes; an uncommitted change is denied" {
+@test "no branch line: without isolation the working copy's receipt is judged, then the isolation; an isolated reviewer starts" {
+  local plain='{"model":"opus"}'
   receipt
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "Review it." "$plain")"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$(reviewer_isolation)" ]
   agent shipit:work-reviewer "Review it."
   admitted
   printf 'more\n' >>work.txt
-  agent shipit:work-reviewer "Review it."
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "Review it." "$plain")"
   [ "$(decision)" = deny ]
   [[ $(reason) == *'Run "shipit check" on this working copy, then start it again.' ]]
+  agent shipit:work-reviewer "Review it."
+  admitted
+}
+
+@test "agent gate: a work reviewer starts only with isolation, after its receipt is judged" {
+  local prompt=$'shipit-branch: slice/v1/x\nReview it.'
+  start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus"}'
+  [ "$(decision)" = deny ]
+  [[ $(reason) == 'ShipIt: shipit:work-reviewer needs a check receipt: '* ]]
+  receipt
+  start_as t2 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus"}'
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$(reviewer_isolation)" ]
+  [ -z "$(record)" ]
+  start_as t3 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","isolation":"worktree"}'
+  admitted
+  [ "$(record | jq -r .call)" = t3 ]
+}
+
+@test "agent gate: an isolated work reviewer with no shipit-branch line starts with no receipt" {
+  git checkout -q main
+  start_as t1 "$REPO" shipit:work-reviewer "Review it." '{"model":"opus","isolation":"worktree"}'
+  admitted
+  [ "$(record | jq -c '[.call, .goal, .slice]')" = '["t1",null,null]' ]
+}
+
+@test "agent gate: a maker without isolation never starts in the main working copy, even on a slice branch" {
+  [ "$(git -C "$REPO" branch --show-current)" = slice/v1/x ]
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:maker "Make it." '{"model":"sonnet","effort":"high"}')"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = 'ShipIt: start shipit:maker with isolation "worktree" and a line "shipit-branch: <slice branch>" in its prompt, or from a session opened in the slice'"'"'s worktree (docs/claude-code.md, Parallel makers).' ]
 }
 
 @test "no branch line on main is denied naming shipit-branch" {
   git checkout -q main
-  agent shipit:work-reviewer "Review it."
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "Review it." '{"model":"opus"}')"
   [ "$(decision)" = deny ]
   [[ $(reason) == "ShipIt: name the slice: add a line \"shipit-branch: <branch>\" to the prompt of shipit:work-reviewer." ]]
 }
@@ -146,13 +188,13 @@ start_as() {
 @test "outside a ShipIt project every agent starts" {
   local plain="$BATS_TEST_TMPDIR/plain"
   git init -q "$plain"
-  run_hook claude-agent-gate "$(agent_input "$plain" shipit:work-reviewer "Review it.")" "$plain"
+  run_hook claude-agent-gate "$(agent_input "$plain" shipit:work-reviewer "Review it." '{"isolation":"worktree"}')" "$plain"
   [ -z "$output" ]
 }
 
 @test "the review gate answers in under one second" {
   local start end input
-  input=$(agent_input "$REPO" shipit:work-reviewer $'shipit-branch: slice/v1/x\nReview it.' '{"model":"opus"}')
+  input=$(agent_input "$REPO" shipit:work-reviewer $'shipit-branch: slice/v1/x\nReview it.' '{"model":"opus","isolation":"worktree"}')
   start=$(date +%s%N)
   run_hook claude-agent-gate "$input"
   end=$(date +%s%N)
@@ -238,10 +280,10 @@ start_as() {
 @test "agent gate: a role starts only on a model of its list or its risky choice" {
   receipt
   local prompt=$'shipit-branch: slice/v1/x\nReview it.'
-  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"fable","effort":"high"}')"
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"fable","effort":"high","isolation":"worktree"}')"
   [ "$(decision)" = deny ]
   [ "$(reason)" = 'ShipIt: start shipit:work-reviewer on a model of the setup'"'"'s informed_review list (agents.roles.informed_review.models: opus), or on the default (opus:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text "owner model: informed_review <model>:<effort>". For the blind review, write second_opinion as the role in the label.' ]
-  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"low"}')"
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"low","isolation":"worktree"}')"
   [ "$(decision)" != deny ]
   # a type that is no role is never checked
   run_hook claude-agent-gate "$(agent_input "$REPO" general-purpose "Look." '{"model":"fable"}')"
@@ -250,7 +292,7 @@ start_as() {
   git checkout -q main
   write_setup "$(ranges_with 'gate.check=[]')"
   git checkout -q slice/v1/x
-  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"fable","effort":"low"}')"
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "$prompt" '{"model":"fable","effort":"low","isolation":"worktree"}')"
   [ "$(decision)" != deny ]
   # the base setup is the word, not the slice's: a slice cannot widen its own list
   git checkout -q main
@@ -270,7 +312,7 @@ start_as() {
   git add feature.txt
   git commit -q -m feature
   receipt
-  start_as t1 "$REPO" shipit:work-reviewer "Review it." '{"model":"opus","effort":"high","description":"second_opinion·opus:high"}'
+  start_as t1 "$REPO" shipit:work-reviewer "Review it." '{"model":"opus","effort":"high","isolation":"worktree","description":"second_opinion·opus:high"}'
   [ "$(decision)" = deny ]
   [[ $(reason) == *"the setup's second_opinion list (agents.roles.second_opinion.models: fable"* ]]
   [ -z "$(record)" ]
@@ -349,9 +391,9 @@ start_as() {
   start_as t1 "$REPO" shipit:maker "shipit-branch: slice/v1/x" '{"model":"sonnet","isolation":"worktree"}'
   told "ShipIt: this agent's label is v1·x·maker·sonnet; give it as the description of the Agent call next time."
   local prompt=$'shipit-branch: slice/v1/x\nReview it.'
-  start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high"}'
+  start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree"}'
   told "ShipIt: this agent's label is v1·x·informed_review·opus:high; give it as the description of the Agent call next time. For the blind review, write second_opinion as the role in the label."
-  start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","description":"v9·y·second_opinion·haiku:low"}'
+  start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree","description":"v9·y·second_opinion·haiku:low"}'
   told "ShipIt: this agent's label is v1·x·second_opinion·opus:high; give it as the description of the Agent call next time."
   start_as t1 "$REPO" shipit:tester "$prompt" '{"model":"fable","effort":"high"}'
   [ "$(decision)" = deny ]
@@ -364,7 +406,7 @@ start_as() {
 @test "agent gate: each admitted start is recorded with its role, model, effort and label" {
   local prompt=$'shipit-branch: slice/v1/x\nReview it.' log
   receipt
-  start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","description":"v1·x·informed_review·opus:high"}'
+  start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree","description":"v1·x·informed_review·opus:high"}'
   [ -z "$output" ]
   [ "$(record | jq -r '[.call, .role, .model, .effort, .label, .goal, .slice, .owner_model] | map(tostring) | join(" ")')" = "t1 informed_review opus high v1·x·informed_review·opus:high v1 x false" ]
   log="$(common)/shipit-makers.jsonl"
@@ -376,7 +418,7 @@ start_as() {
   [ "$(record | wc -l)" -eq 1 ]
   rm -f "$log"
   mkdir "$log"
-  start_as t9 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high"}'
+  start_as t9 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree"}'
   [ "$(decision)" = deny ]
   [ "$(reason)" = "ShipIt: the agent cannot start: cannot append to $log." ]
   [ ! -e "$CLAUDE_PLUGIN_DATA/agents/s1/r-t9" ]
