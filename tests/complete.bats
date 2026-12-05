@@ -487,6 +487,7 @@ GOAL
   [ -z "$(git status --porcelain)" ]
   GH_FAIL_AT=2 complete_goal demo --confirm
   [ "$status" -eq 1 ]
+  [ "$stderr" = 'shipit: cannot create the issue "demo/beta: informed-review F1: a problem": gh issue create failed (exit 1): gh: something went wrong; issues created so far: https://example.invalid/issues/1; the coverage fold is staged in this working copy and nothing else was deleted: do not commit it before the rerun' ]
   [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml\nD  .shipit/coverage/demo/beta.toml' ]
   [ -d "$(store)/goals/demo" ]
   complete_goal demo --confirm
