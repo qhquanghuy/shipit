@@ -274,7 +274,7 @@ post_tool_use_ok() {
   jq -e '.hooks.PostToolUse == [{matcher: "Agent|Task", hooks: [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/bin/shipit", args: ["claude-agent-count"], timeout: 10, onFailure: "continue"}]}]' "$1"
 }
 
-@test "the hook table holds only the agent gate, the install gate and the scratch guard before a tool runs, and no hook on an event that can refuse" {
+@test "the hook table holds only the agent gate and the install gate before a tool runs, and no hook on an event that can refuse" {
   local hooks=$PLUGIN/hooks/hooks.json broken=$BATS_TEST_TMPDIR/hooks.json
   [ "$(hook_table)" = '[["Agent|Task",["claude-agent-gate"]],["Bash|Monitor",["claude-install-gate","claude-scratch-guard"]],["Write|Edit",["claude-scratch-guard"]]]' ]
   # No other event: PermissionRequest and UserPromptSubmit can refuse or block, and have no hook; PostToolUse

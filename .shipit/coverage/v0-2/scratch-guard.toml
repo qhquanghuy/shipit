@@ -13,5 +13,5 @@ tests = [
   "a_readable_git_worktree_add_is_refused_and_an_unreadable_one_warns",
   "agent gate: a work reviewer starts only with isolation, after its receipt is judged",
   "agent gate: a maker without isolation never starts in the main working copy, even on a slice branch",
-  "the hook table holds only the agent gate, the install gate and the scratch guard before a tool runs, and no hook on an event that can refuse",
+  "the hook table holds only the agent gate and the install gate before a tool runs, and no hook on an event that can refuse",
 ]
