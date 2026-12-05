@@ -298,7 +298,7 @@ fn parts_of<'a>(name: &SliceName, splits: &'a Splits) -> &'a [SliceName] {
         .map_or(&[], |(_, parts)| parts.as_slice())
 }
 
-// Every slice below `root`, through nested splits, each once.
+// Each slice once, so a hand-made loop of splits ends.
 fn below<'a>(root: &SliceName, splits: &'a Splits) -> Vec<&'a SliceName> {
     let mut found: Vec<&SliceName> = Vec::new();
     let mut stack: Vec<&SliceName> = parts_of(root, splits).iter().collect();

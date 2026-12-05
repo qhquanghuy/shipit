@@ -23,7 +23,7 @@ use crate::pure::text::comma_list;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit complete <goal> [--confirm]";
-pub(crate) const SUMMARY: &str = "For a goal whose every slice but a split one, and every proof step, has shipped, prints what it would keep, create and delete; with --confirm (the owner's yes, which the tool cannot check) it keeps the metrics (unless the setup's metrics.keep is false, when it deletes them last), opens a GitHub issue for each open known issue, then deletes the goal's own files.";
+pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped (a split slice through its parts, which name each of its items), prints what it would keep, create and delete; with --confirm (the owner's yes, which the tool cannot check) it keeps the metrics (unless the setup's metrics.keep is false, when it deletes them last), opens one GitHub issue per distinct finding without a fix, then deletes the goal's own files.";
 pub(crate) const EXITS: [&str; 4] = [
     "plan printed, or goal completed",
     "the goal is not complete, or a GitHub call failed (nothing deleted)",

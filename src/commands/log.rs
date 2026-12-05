@@ -887,7 +887,7 @@ fn shipped_merge(
     })
 }
 
-// The slice an event is for: its goal, name and roadmap entry, then the goal's logbook and roadmap.
+// One tuple for the slice an event is for, so `entry_for` stays within the argument count lint.
 type Target<'a> = (
     &'a GoalName,
     &'a SliceName,

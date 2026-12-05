@@ -702,7 +702,6 @@ fn unheld_problems(roadmap: &Roadmap) -> Vec<Problem> {
     problems
 }
 
-// Each split slice with its parts, in roadmap order.
 pub(crate) fn splits(roadmap: &Roadmap) -> Vec<(SliceName, Vec<SliceName>)> {
     slices_of(roadmap)
         .filter(|slice| !slice.split_into.is_empty())
