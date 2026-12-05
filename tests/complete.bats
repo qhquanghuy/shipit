@@ -84,6 +84,20 @@ a_texts_receipt() {
   printf '{"kind":"%s","version":1,"key":"%s","findings":[%s]}\n' "$kind" "$key" "$findings" >"$dir/$kind.json"
 }
 
+# write_roadmap <file>: the formats' roadmap fixture, wrapped as a stored roadmap.
+write_roadmap() {
+  {
+    printf '## Form\n\n```toml\nkind = "roadmap"\noutcome = "ready-for-review"\ninput = "a goal"\n```\n\n'
+    cat "$SHIPIT_SRC/tests/fixtures/roadmap.md"
+    printf '\n## Goal\nThe demo goal.\n\n## Shared contracts\n- none\n\n## Owner decisions\n- none\n\n## Risks\n- none\n'
+  } >"$1"
+}
+
+# add_slice <file> <name> <path>: a slice after alpha, owning <path>, before the proof step.
+add_slice() {
+  sed -i "/^\[\[proof\]\]\$/i [[slice]]\nname = \"$2\"\nafter = [\"alpha\"]\nmeets = []\nowns = [\"$3\"]\ntest_drive = false\n" "$1"
+}
+
 fingerprint() {
   find "$(store)" | sort | xargs stat -c '%n %s %Y' | md5sum
 }
@@ -335,4 +349,23 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   plan_ready alpha
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
   [ "$status" -eq 0 ]
+}
+
+@test "complete: a goal is not complete while a split slice has an item no part names" {
+  make_slice_repo
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  ship_entry alpha
+  logged_start beta
+  write_roadmap c.md
+  sed -i '/^name = "beta"$/a split_into = ["beta-a", "beta-b"]' c.md
+  add_slice c.md beta-a src/beta.rs
+  add_slice c.md beta-b src/beta/
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
+  [ "$status" -eq 0 ]
+  for s in beta-a beta-b gamma proof; do ship_entry "$s"; done
+  st --all
+  [[ $output == *"demo/beta: split. Next: planner: name demo:DW2 in the meets of a part in a new roadmap version"* ]]
+  [[ $output != *"goal demo is shipped"* ]]
+  run --separate-stderr "$SHIPIT_BIN" complete demo
+  [ "$status" -eq 1 ]
 }
