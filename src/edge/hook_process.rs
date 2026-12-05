@@ -56,12 +56,27 @@ pub(crate) fn own_worktree(cwd: &Path, git: &Git, main: &Path) -> Option<PathBuf
     (same && here.top() != main).then(|| here.top().to_path_buf())
 }
 
+// As many links as Linux follows in one path.
+const LINK_HOPS: u8 = 40;
+
 // git prints real paths; Claude Code's may go through a link, and would then read as outside the
-// project. The part that does not exist yet is kept as it is.
+// project. The part that does not exist yet is kept as it is, but a link whose target does not
+// exist yet is followed: a write through it makes the target.
 pub(crate) fn real_path(path: &Path) -> PathBuf {
+    let mut hops = LINK_HOPS;
+    follow_links(path, &mut hops)
+}
+
+// One budget for the whole path, so a loop of links ends.
+fn follow_links(path: &Path, hops: &mut u8) -> PathBuf {
     path.ancestors()
         .find_map(|ancestor| {
-            let real = std::fs::canonicalize(ancestor).ok()?;
+            let real = std::fs::canonicalize(ancestor).ok().or_else(|| {
+                let target = std::fs::read_link(ancestor).ok()?;
+                *hops = hops.checked_sub(1)?;
+                let folder = follow_links(ancestor.parent()?, hops);
+                Some(follow_links(&folder.join(target), hops))
+            })?;
             let rest = path.strip_prefix(ancestor).ok()?;
             Some(if rest.as_os_str().is_empty() {
                 real

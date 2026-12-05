@@ -109,6 +109,15 @@ EOF")"
   call shipit:work-reviewer "$BATS_TEST_TMPDIR/link" Bash "$(command_input ls)"
   [ "$(decision)" = deny ]
   [ "$(reason)" = "$(runs_text shipit:work-reviewer "$REPO")" ]
+  # A link whose target does not exist yet: the write would make the target.
+  ln -s "$REPO/by-link.txt" "$OWN/dangling"
+  ln -s ../../../by-relative-link.txt "$OWN/relative"
+  call shipit:maker "$OWN" Write "$(path_input "$OWN/dangling")"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$(write_text shipit:maker "$REPO/by-link.txt")" ]
+  call shipit:maker "$OWN" Bash "$(command_input "printf x > relative")"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$(write_text shipit:maker "$REPO/by-relative-link.txt")" ]
 }
 
 @test "scratch guard: the lead, other agents and other projects are never judged" {

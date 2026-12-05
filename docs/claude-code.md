@@ -56,8 +56,10 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   does not take an agent out of it. A path is in one of three places: its own worktree (the linked worktree
   that holds the call's folder, such as `.claude/worktrees/agent-<id>` or `.shipit/wt/<slice>`), the rest of
   the project folder (the main working copy, another worktree, the git folder), or outside the project
-  (`/tmp`, the home folder). Its own worktree and outside pass; the rest of the project is refused. Each
-  path is judged by its real path, through any symbolic link. `<type>` is `shipit:maker` or
+  (`/tmp`, the home folder). Its own worktree and outside pass; the rest of the project is refused. The
+  call's folder, a file tool's path and a redirect's target are judged by their real path, through any
+  symbolic link, also one whose target does not exist yet; a `cd` or `git -C` folder is judged by its text
+  (Known gaps). `<type>` is `shipit:maker` or
   `shipit:work-reviewer`; `<path>` is the resolved folder or file:
   - A Bash or Monitor call whose folder is in the rest of the project, or whose plain `cd <dir>` (the first
     word of a readable segment) goes there, or a readable segment whose program is `git` and whose own
@@ -272,7 +274,8 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 - The scratch guard does not judge the lead (the owner's session has no agent type: its `git worktree add`
   and its writes are not judged), the plain pull request's maker (a plain agent), or a repository with no
   main working copy (bare, or with a separate git dir). Nor does it see a `..` after a link in a file tool's
-  path (the path is made plain before the link is followed), or a link made after it judged the call.
+  path or a redirect's target (the path is made plain before the link is followed), a `git -C` folder
+  through a link, or a link made after it judged the call.
 - Outside a ShipIt session (no plugin loaded) the lead's own agents show as general ones.
 
 **Sessions and messages.** Name a session with `claude -n "$(shipit session-name <goal> <slice>)"` as under Sessions; a slice session ends with one message to the lead, which confirms with `shipit status`.
