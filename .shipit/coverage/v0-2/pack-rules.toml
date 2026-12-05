@@ -1,0 +1,3 @@
+[DW15]
+text = "The domain pack holds the rules for the work that every project gets; for code, among them: a comment only for a decision the code cannot show, never for what the code does or a state that will change. Add-ons named in the setup add more, off unless named (`functional`, `property-tests`). `shipit pack` prints the domain pack and the setup's add-ons; the maker and the planner read it at their start, and the informed review checks the change against the pack, the add-ons and the project's own guide."
+tests = []
