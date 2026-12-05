@@ -14,7 +14,7 @@ ready() {
   "$SHIPIT_BIN" receipt second-opinion "$1" --author sonnet:high --by opus:high --result approve >/dev/null
 }
 
-READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --goal demo"
+READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <merge commit> --goal demo"
 
 @test "status: a slice walks from planned to shipped" {
   suite_repo
@@ -321,7 +321,7 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   st
   [ "$status" -eq 0 ]
   [[ $output == *"shipped (demo): alpha, beta, gamma, proof"* ]]
-  [[ $output == *"goal demo is shipped. Next: owner: shipit complete demo (a dry run), then shipit complete demo --confirm" ]]
+  [[ $output == *"goal demo is shipped. Next: lead: shipit complete demo (a dry run); owner: shipit complete demo --confirm" ]]
 }
 
 @test "status: shows every goal; status --goal shows one and still counts the cap over all goals" {

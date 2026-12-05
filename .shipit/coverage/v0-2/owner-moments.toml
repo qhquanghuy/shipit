@@ -4,4 +4,4 @@ tests = []
 
 [DW3]
 text = "For one slice, the owner only answers decision points and merges; no tool question asks the owner anything else."
-tests = []
+tests = ["the_owner_is_named_only_to_answer_confirm_or_merge", "a_question_goes_to_the_owner_and_never_to_the_maker"]

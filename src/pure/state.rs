@@ -43,6 +43,84 @@ impl Serialize for State {
     }
 }
 
+// The owner is named only through these, the moments `shipit status` can see: a new line that
+// names the owner needs a new variant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OwnerAct {
+    Answer {
+        disputed: Vec<String>,
+        asked: Vec<String>,
+    },
+    Merge,
+    Release(GoalName),
+}
+
+impl fmt::Display for OwnerAct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Answer { disputed, asked } => {
+                let said: Vec<String> = [
+                    (!disputed.is_empty())
+                        .then(|| format!("answer disputed {}", comma_list(disputed))),
+                    (!asked.is_empty()).then(|| format!("answer {}", comma_list(asked))),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                f.write_str(&said.join("; "))
+            }
+            Self::Merge => f.write_str("merge the pull request"),
+            Self::Release(goal) => write!(f, "shipit complete {goal} --confirm"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Part {
+    Owner(OwnerAct),
+    Lead(String),
+    Planner(String),
+    PlanReviewer(String),
+    Maker(String),
+    Plain(String),
+}
+
+impl fmt::Display for Part {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Owner(act) => write!(f, "owner: {act}"),
+            Self::Lead(text) => write!(f, "lead: {text}"),
+            Self::Planner(text) => write!(f, "planner: {text}"),
+            Self::PlanReviewer(text) => write!(f, "build plan reviewer: {text}"),
+            Self::Maker(text) => write!(f, "maker: {text}"),
+            Self::Plain(text) => f.write_str(text),
+        }
+    }
+}
+
+// Who acts next, each part naming who; a line has at most one owner part.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Next(Vec<Part>);
+
+impl Next {
+    fn one(part: Part) -> Self {
+        Self(vec![part])
+    }
+}
+
+impl fmt::Display for Next {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let parts: Vec<String> = self.0.iter().map(ToString::to_string).collect();
+        f.write_str(&parts.join("; "))
+    }
+}
+
+impl Serialize for Next {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) struct Counts {
     pub(crate) must_fix: u64,
@@ -141,7 +219,7 @@ pub(crate) struct View {
     pub(crate) goal: GoalName,
     pub(crate) name: SliceName,
     pub(crate) state: State,
-    pub(crate) next: String,
+    pub(crate) next: Next,
     pub(crate) open: Counts,
     pub(crate) started: bool,
     pub(crate) without_start: bool,
@@ -347,14 +425,14 @@ struct Slot<'a> {
 }
 
 // Who acts next on an open blocking finding: the maker fixes it, the maker agrees with or
-// disputes a traced one, or the owner answers a disputed trace or an opinion. An opinion goes to
-// the owner, so it never starts a fix round on its own.
+// disputes a traced one, or the owner answers a disputed trace, a question or an opinion. A
+// question and an opinion go to the owner, so they never start a fix round on their own.
 #[derive(Debug, Clone, Copy)]
 enum Turn {
     Fix,
     Decide,
     Owner,
-    Opinion,
+    Answer,
 }
 
 #[derive(Debug)]
@@ -379,8 +457,8 @@ impl Judged {
 }
 
 fn turn_of(facts: &Facts, slot: &Slot<'_>, finding: &Stored) -> Turn {
-    if finding.proof == Some(Proof::Opinion) {
-        return Turn::Opinion;
+    if finding.class == Class::MustAnswer || finding.proof == Some(Proof::Opinion) {
+        return Turn::Answer;
     }
     if finding.class != Class::MustFix || finding.proof != Some(Proof::Traced) {
         return Turn::Fix;
@@ -429,30 +507,51 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
     judged
 }
 
-fn wait_for(facts: &Facts, shipped: &[SliceName]) -> Option<String> {
+fn wait_for(facts: &Facts, shipped: &[SliceName]) -> Option<Next> {
     let waiting: Vec<&SliceName> = facts
         .after
         .iter()
         .filter(|name| !shipped.contains(name))
         .collect();
-    (!waiting.is_empty()).then(|| format!("wait for {} to ship", comma_list(waiting)))
+    (!waiting.is_empty()).then(|| {
+        Next::one(Part::Plain(format!(
+            "wait for {} to ship",
+            comma_list(waiting)
+        )))
+    })
 }
 
-fn plan_step(facts: &Facts, plan_open: &[Blocking]) -> String {
+fn plan_step(facts: &Facts, plan_open: &[Blocking]) -> Next {
     if facts.plan.is_none() {
-        return format!("planner: write the build plan at {}", facts.plan_path);
+        return Next::one(Part::Planner(format!(
+            "write the build plan at {}",
+            facts.plan_path
+        )));
     }
-    let open = if plan_open.is_empty() {
-        String::new()
-    } else {
-        let names: Vec<&str> = plan_open.iter().map(|open| open.name.as_str()).collect();
-        format!(" (open: {})", names.join(", "))
+    let (asked, fixable): (Vec<&Blocking>, Vec<&Blocking>) = plan_open
+        .iter()
+        .partition(|open| matches!(open.turn, Turn::Answer));
+    let names = |blocking: &[&Blocking]| -> Vec<String> {
+        blocking.iter().map(|open| open.name.clone()).collect()
     };
-    format!(
-        "build plan reviewer: review the build plan, then shipit receipt plan-review {} \
-         --goal {}{open}",
-        facts.name, facts.goal
-    )
+    let reviewer = (asked.is_empty() || !fixable.is_empty()).then(|| {
+        let open = if fixable.is_empty() {
+            String::new()
+        } else {
+            format!(" (open: {})", names(&fixable).join(", "))
+        };
+        Part::PlanReviewer(format!(
+            "review the build plan, then shipit receipt plan-review {} --goal {}{open}",
+            facts.name, facts.goal
+        ))
+    });
+    let owner = (!asked.is_empty()).then(|| {
+        Part::Owner(OwnerAct::Answer {
+            disputed: Vec::new(),
+            asked: names(&asked),
+        })
+    });
+    Next([reviewer, owner].into_iter().flatten().collect())
 }
 
 pub(crate) struct Policy<'a> {
@@ -618,25 +717,27 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
     let next = match (&facts.kind, state) {
-        (_, State::Shipped) => "nothing".to_owned(),
+        (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
         (Kind::Proof { how }, _) => wait_for(facts, policy.shipped).unwrap_or_else(|| {
-            format!(
-                "owner: {how}, then shipit log {} shipped --note <evidence> --goal {}",
+            Next::one(Part::Lead(format!(
+                "{how}, then shipit log {} shipped --note <evidence> --goal {}",
                 facts.name, facts.goal
-            )
+            )))
         }),
         (Kind::Slice { .. }, State::Planned) => plan_step(facts, &plan.open_blocking),
         (Kind::Slice { .. }, State::BuildPlanReady) if work.is_some() => {
-            format!("maker: make the slice on {}", facts.branch)
+            Next::one(Part::Maker(format!("make the slice on {}", facts.branch)))
         }
         (Kind::Slice { .. }, State::BuildPlanReady) => wait_for(facts, policy.shipped)
             .unwrap_or_else(|| {
-                format!(
-                    "lead: start it with shipit start {} --goal {}",
+                Next::one(Part::Lead(format!(
+                    "start it with shipit start {} --goal {}",
                     facts.name, facts.goal
-                )
+                )))
             }),
-        (Kind::Slice { .. }, State::Made) => format!("run shipit check on {}", facts.branch),
+        (Kind::Slice { .. }, State::Made) => {
+            Next::one(Part::Plain(format!("run shipit check on {}", facts.branch)))
+        }
         (Kind::Slice { .. }, State::Checked) => checked_step(
             facts,
             policy.setup,
@@ -648,10 +749,13 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             (test_drive, full),
             &unconfirmed,
         ),
-        (Kind::Slice { .. }, State::ReadyToShip) => format!(
-            "owner: ship it, then shipit log {} shipped --merge <merge commit> --goal {}",
-            facts.name, facts.goal
-        ),
+        (Kind::Slice { .. }, State::ReadyToShip) => Next(vec![
+            Part::Owner(OwnerAct::Merge),
+            Part::Lead(format!(
+                "shipit log {} shipped --merge <merge commit> --goal {}",
+                facts.name, facts.goal
+            )),
+        ]),
     };
     View {
         goal: facts.goal.clone(),
@@ -679,10 +783,10 @@ fn checked_step(
     works: [(&Judged, &Slot<'_>); 3],
     (test_drive, full): (bool, bool),
     unconfirmed: &[QualifiedDoneWhen],
-) -> String {
+) -> Next {
     let limit = policy.agents.max_fix_rounds;
     let rounds = rounds_used(&facts.entries);
-    let (mut fix, mut decide, mut owner, mut opinion): (
+    let (mut fix, mut decide, mut disputed, mut asked): (
         Vec<String>,
         Vec<String>,
         Vec<String>,
@@ -699,8 +803,8 @@ fn checked_step(
                 match open.turn {
                     Turn::Fix => fix.push(open.name.clone()),
                     Turn::Decide => decide.push(open.name.clone()),
-                    Turn::Owner => owner.push(open.name.clone()),
-                    Turn::Opinion => opinion.push(open.name.clone()),
+                    Turn::Owner => disputed.push(open.name.clone()),
+                    Turn::Answer => asked.push(open.name.clone()),
                 }
             }
         } else if judged.rework {
@@ -709,19 +813,19 @@ fn checked_step(
             missing.push(slot.label.to_owned());
         }
     }
-    if fix.is_empty() && decide.is_empty() && owner.is_empty() && opinion.is_empty() {
+    if fix.is_empty() && decide.is_empty() && disputed.is_empty() && asked.is_empty() {
         let [.., (drive, _)] = &works;
         if !test_drive || drive.counts {
             missing.extend(unconfirmed.iter().map(|item| format!("proof of {item}")));
         }
-        return format!("missing: {}", comma_list(missing));
+        return Next::one(Part::Plain(format!("missing: {}", comma_list(missing))));
     }
     if rounds > limit {
-        return format!(
-            "lead: fix-round limit ({limit}) reached: decide, then record it with shipit log {} \
+        return Next::one(Part::Lead(format!(
+            "fix-round limit ({limit}) reached: decide, then record it with shipit log {} \
              note --text <decision> --goal {}",
             facts.name, facts.goal
-        );
+        )));
     }
     let maker: Vec<String> = [
         (!fix.is_empty()).then(|| format!("fix {} or log them as known issues", comma_list(fix))),
@@ -731,21 +835,15 @@ fn checked_step(
     .into_iter()
     .flatten()
     .collect();
-    let maker_line = (!maker.is_empty())
-        .then(|| format!("maker: fix round {rounds} of {limit}: {}", maker.join("; ")));
-    let owner: Vec<String> = [
-        (!owner.is_empty()).then(|| format!("answer disputed {}", comma_list(owner))),
-        (!opinion.is_empty()).then(|| format!("answer {}", comma_list(opinion))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let owner_part = (!owner.is_empty()).then(|| format!("owner: {}", owner.join("; ")));
-    [maker_line, owner_part]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<String>>()
-        .join("; ")
+    let maker_part = (!maker.is_empty()).then(|| {
+        Part::Maker(format!(
+            "fix round {rounds} of {limit}: {}",
+            maker.join("; ")
+        ))
+    });
+    let owner_part = (!disputed.is_empty() || !asked.is_empty())
+        .then_some(Part::Owner(OwnerAct::Answer { disputed, asked }));
+    Next([maker_part, owner_part].into_iter().flatten().collect())
 }
 
 pub(crate) struct StartFacts<'a> {
@@ -916,10 +1014,11 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         lines.push(format!("shipped ({name}): {}", comma_list(done)));
     }
     if goal.views.iter().all(|view| view.state == State::Shipped) {
-        lines.push(format!(
-            "goal {name} is shipped. Next: owner: shipit complete {name} (a dry run), then shipit \
-             complete {name} --confirm"
-        ));
+        let release = Next(vec![
+            Part::Lead(format!("shipit complete {name} (a dry run)")),
+            Part::Owner(OwnerAct::Release(name.clone())),
+        ]);
+        lines.push(format!("goal {name} is shipped. Next: {release}"));
     }
 }
 
@@ -1173,12 +1272,12 @@ mod tests {
             prop_assert_eq!(seen.items.is_empty(), given.shipped || confirmed.is_empty());
             if expected == State::Checked && ready {
                 let proofs = unconfirmed.iter().map(|item| format!("proof of {item}"));
-                prop_assert_eq!(&seen.next, &format!("missing: {}", comma_list(proofs)));
+                prop_assert_eq!(seen.next.to_string(), format!("missing: {}", comma_list(proofs)));
             }
             let waits_for_drive = given.plan_ok && given.made && given.checked && given.informed
                 && (given.second || !given.full) && given.test_drive && !given.drive && !given.shipped;
             if waits_for_drive {
-                prop_assert_eq!(seen.next.as_str(), "missing: test drive");
+                prop_assert_eq!(seen.next.to_string(), "missing: test drive");
             }
         }
 
@@ -1421,7 +1520,7 @@ mod tests {
                         goal: goal(),
                         name: name("beta"),
                         state: State::Planned,
-                        next: String::new(),
+                        next: Next(Vec::new()),
                         open: Counts::default(),
                         started: *started,
                         without_start: false,
@@ -1472,7 +1571,7 @@ mod tests {
                 goal: goal(),
                 name: name("beta"),
                 state,
-                next: String::new(),
+                next: Next(Vec::new()),
                 open: Counts::default(),
                 started,
                 without_start: false,
@@ -1553,7 +1652,7 @@ mod tests {
             &[],
         );
         assert_eq!(
-            (seen.state, seen.next.as_str(), seen.started),
+            (seen.state, seen.next.to_string().as_str(), seen.started),
             (State::Shipped, "nothing", false)
         );
     }
@@ -1572,7 +1671,8 @@ mod tests {
             shipped: false,
             full: false,
         };
-        let next = |given: &Given, shipped: &[SliceName]| judged(&facts(given), shipped).next;
+        let next =
+            |given: &Given, shipped: &[SliceName]| judged(&facts(given), shipped).next.to_string();
         assert_eq!(
             next(&none, &[]),
             "planner: write the build plan at /store/goals/demo/slices/beta/build-plan.md"
@@ -1595,9 +1695,12 @@ mod tests {
         );
         let mut waiting = facts(&ready);
         waiting.after = vec![name("alpha")];
-        assert_eq!(judged(&waiting, &[]).next, "wait for alpha to ship");
         assert_eq!(
-            judged(&waiting, &[name("alpha")]).next,
+            judged(&waiting, &[]).next.to_string(),
+            "wait for alpha to ship"
+        );
+        assert_eq!(
+            judged(&waiting, &[name("alpha")]).next.to_string(),
             "lead: start it with shipit start beta --goal demo"
         );
         let made = Given {
@@ -1633,7 +1736,16 @@ mod tests {
         };
         assert_eq!(
             next(&done, &[]),
-            "owner: ship it, then shipit log beta shipped --merge <merge commit> --goal demo"
+            "owner: merge the pull request; lead: shipit log beta shipped --merge <merge commit> --goal demo"
+        );
+        let mut step = facts(&none);
+        step.kind = Kind::Proof {
+            how: "run it by hand".to_owned(),
+        };
+        step.after = vec![name("alpha")];
+        assert_eq!(
+            judged(&step, &[name("alpha")]).next.to_string(),
+            "lead: run it by hand, then shipit log beta shipped --note <evidence> --goal demo"
         );
     }
 
@@ -1752,9 +1864,7 @@ mod tests {
                 prop_assert_eq!(seen.state, State::ReadyToShip);
             } else {
                 let expected = match (proof, last) {
-                    (Some(Proof::Traced), _) if question => {
-                        "maker: fix round 1 of 2: fix informed-review F1 or log them as known issues"
-                    }
+                    _ if question => "owner: answer informed-review F1",
                     (Some(Proof::Traced), None) => {
                         "maker: fix round 1 of 2: agree with or dispute traced informed-review F1"
                     }
@@ -1764,7 +1874,7 @@ mod tests {
                     }
                 };
                 prop_assert_eq!(seen.state, State::Checked);
-                prop_assert_eq!(seen.next, expected);
+                prop_assert_eq!(seen.next.to_string(), expected);
             }
         }
 
@@ -1793,7 +1903,7 @@ mod tests {
                     .map(|(index, _)| format!("informed-review F{}", index + 1))
                     .collect()
             };
-            let (fix, ask) = (named(&[0, 1]), named(&[2]));
+            let (fix, ask) = (named(&[0]), named(&[1, 2]));
             let fixes = picks.contains(&0);
             let (result, word) = if fixes {
                 (Outcome::ApproveAfterFixes, "approve-after-fixes")
@@ -1821,7 +1931,183 @@ mod tests {
                 prop_assert_eq!(seen.state, State::ReadyToShip);
             } else {
                 prop_assert_eq!(seen.state, State::Checked);
-                prop_assert_eq!(seen.next, parts.join("; "));
+                prop_assert_eq!(seen.next.to_string(), parts.join("; "));
+            }
+        }
+    }
+
+    fn stored(id: &str, class: Class, proof: Option<Proof>) -> Stored {
+        Stored {
+            proof,
+            ..finding(id, class)
+        }
+    }
+
+    const CLASSES: [Class; 3] = [Class::MustFix, Class::MustAnswer, Class::NiceToFix];
+    const PROOFS: [Option<Proof>; 4] = [
+        None,
+        Some(Proof::Shown),
+        Some(Proof::Traced),
+        Some(Proof::Opinion),
+    ];
+
+    fn owner_acts(next: &Next) -> Vec<&OwnerAct> {
+        next.0
+            .iter()
+            .filter_map(|part| match part {
+                Part::Owner(act) => Some(act),
+                Part::Lead(_)
+                | Part::Planner(_)
+                | Part::PlanReviewer(_)
+                | Part::Maker(_)
+                | Part::Plain(_) => None,
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_owner_is_named_only_to_answer_confirm_or_merge(
+            given in given(),
+            is_proof in any::<bool>(),
+            found in proptest::collection::vec((0..3_usize, 0..4_usize), 0..4),
+            verdicts in proptest::collection::vec(0..3_usize, 4),
+            answered in proptest::collection::vec(any::<bool>(), 4),
+        ) {
+            let fresh = || -> Vec<Stored> {
+                found
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (class, proof))| {
+                        stored(
+                            &format!("F{}", index + 1),
+                            CLASSES.get(*class).copied().expect("a class"),
+                            PROOFS.get(*proof).copied().expect("a proof"),
+                        )
+                    })
+                    .collect()
+            };
+            let mut facts = facts(&given);
+            if is_proof {
+                facts.kind = Kind::Proof { how: "by hand".to_owned() };
+            }
+            if let Some(review) = facts.plan.as_mut().and_then(|plan| plan.review.as_mut()) {
+                review.findings = fresh();
+            }
+            if let Some(work) = facts.work.as_mut() {
+                for review in [work.informed.as_mut(), work.second.as_mut(), work.drive.as_mut()]
+                    .into_iter()
+                    .flatten()
+                {
+                    review.findings = fresh();
+                }
+            }
+            for index in 0..found.len() {
+                let id = format!("F{}", index + 1);
+                let verdict = verdicts.get(index).copied().unwrap_or(0);
+                let slots = [
+                    (ReceiptKind::PlanReview, "plan"),
+                    (ReceiptKind::InformedReview, "patch"),
+                ];
+                for (kind, key) in slots {
+                    if verdict > 0 {
+                        facts.entries.push(verdict_note("beta", (kind, &id, key), verdict == 1));
+                    }
+                    if answered.get(index).copied().unwrap_or(false) {
+                        facts.entries.push(Logged {
+                            slice: name("beta"),
+                            entry: Entry::Answer {
+                                kind: kind.name().to_owned(),
+                                key: key.to_owned(),
+                                finding: id.clone(),
+                                text: "owner: settled".to_owned(),
+                                by: "fable:high".to_owned(),
+                            },
+                        });
+                    }
+                }
+            }
+            let seen = judged(&facts, &[]);
+            let owners = owner_acts(&seen.next);
+            prop_assert!(owners.len() <= 1);
+            prop_assert_eq!(seen.next.to_string().matches("owner: ").count(), owners.len());
+            let allowed = match (is_proof, seen.state) {
+                (true, _) | (false, State::BuildPlanReady | State::Made | State::Shipped) => {
+                    owners.is_empty()
+                }
+                (false, State::ReadyToShip) => owners == [&OwnerAct::Merge],
+                (false, State::Planned | State::Checked) => owners.iter().all(|act| match act {
+                    OwnerAct::Answer { disputed, asked } => {
+                        !disputed.is_empty() || !asked.is_empty()
+                    }
+                    OwnerAct::Merge | OwnerAct::Release(_) => false,
+                }),
+            };
+            prop_assert!(allowed, "{:?}: {}", seen.state, seen.next);
+        }
+
+        #[test]
+        fn a_question_goes_to_the_owner_and_never_to_the_maker(
+            on_plan in any::<bool>(),
+            items in proptest::collection::vec((any::<bool>(), 0..4_usize), 1..4),
+        ) {
+            let slot = if on_plan { "plan-review" } else { "informed-review" };
+            let fresh = || -> Vec<Stored> {
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (question, proof))| {
+                        let class = if *question { Class::MustAnswer } else { Class::MustFix };
+                        stored(
+                            &format!("F{}", index + 1),
+                            class,
+                            PROOFS.get(*proof).copied().expect("a proof"),
+                        )
+                    })
+                    .collect()
+            };
+            let scenario = if on_plan {
+                let mut planned = facts(&Given {
+                    plan_file: true, plan_ok: true, made: false, checked: false,
+                    informed: false, second: false, drive: false, test_drive: false,
+                    shipped: false, full: false,
+                });
+                if let Some(plan) = planned.plan.as_mut() {
+                    plan.review = Some(rework("plan", fresh()));
+                }
+                planned
+            } else {
+                traced_scenario(fresh(), None)
+            };
+            let seen = judged(&scenario, &[]);
+            prop_assert_eq!(seen.state, if on_plan { State::Planned } else { State::Checked });
+            let asked: Vec<String> = owner_acts(&seen.next)
+                .into_iter()
+                .flat_map(|act| match act {
+                    OwnerAct::Answer { asked, .. } => asked.clone(),
+                    OwnerAct::Merge | OwnerAct::Release(_) => Vec::new(),
+                })
+                .collect();
+            let maker: Vec<&str> = seen
+                .next
+                .0
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Maker(text) | Part::PlanReviewer(text) => Some(text.as_str()),
+                    Part::Owner(_) | Part::Lead(_) | Part::Planner(_) | Part::Plain(_) => None,
+                })
+                .collect();
+            let maker = maker.join(" ");
+            for (index, (question, proof)) in items.iter().enumerate() {
+                let name = format!("{slot} F{}", index + 1);
+                let to_owner = *question || PROOFS.get(*proof).copied() == Some(Some(Proof::Opinion));
+                prop_assert_eq!(asked.contains(&name), to_owner, "{}", seen.next);
+                prop_assert_eq!(maker.contains(&name), !to_owner, "{}", seen.next);
             }
         }
     }
@@ -1843,7 +2129,7 @@ mod tests {
             false,
         ));
         assert_eq!(
-            judged(&scenario, &[]).next,
+            judged(&scenario, &[]).next.to_string(),
             "maker: fix round 1 of 2: fix informed-review F2 or log them as known issues; agree with or dispute traced second-opinion F1; owner: answer disputed informed-review F1"
         );
         let mut alone = traced_scenario(vec![traced("F1")], Some(Vec::new()));
@@ -1853,7 +2139,7 @@ mod tests {
             false,
         ));
         assert_eq!(
-            judged(&alone, &[]).next,
+            judged(&alone, &[]).next.to_string(),
             "owner: answer disputed informed-review F1"
         );
     }
@@ -1897,17 +2183,17 @@ mod tests {
         };
         blocked.entries.push(receipt("t1"));
         assert_eq!(
-            judged(&blocked, &[]).next,
-            "maker: fix round 1 of 2: fix informed-review F1, informed-review F2 or log them as known issues"
+            judged(&blocked, &[]).next.to_string(),
+            "maker: fix round 1 of 2: fix informed-review F1 or log them as known issues; owner: answer informed-review F2"
         );
         blocked.entries.push(receipt("t2"));
         assert_eq!(
-            judged(&blocked, &[]).next,
-            "maker: fix round 2 of 2: fix informed-review F1, informed-review F2 or log them as known issues"
+            judged(&blocked, &[]).next.to_string(),
+            "maker: fix round 2 of 2: fix informed-review F1 or log them as known issues; owner: answer informed-review F2"
         );
         blocked.entries.push(receipt("t3"));
         assert_eq!(
-            judged(&blocked, &[]).next,
+            judged(&blocked, &[]).next.to_string(),
             "lead: fix-round limit (2) reached: decide, then record it with shipit log beta note --text <decision> --goal demo"
         );
     }
@@ -2042,6 +2328,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_shipped_goal_names_the_lead_then_the_owner() {
+        let done = GoalView {
+            goal: goal(),
+            reviewed: true,
+            flags: Vec::new(),
+            views: vec![judged(
+                &facts(&Given {
+                    plan_file: false,
+                    plan_ok: false,
+                    made: false,
+                    checked: false,
+                    informed: false,
+                    second: false,
+                    drive: false,
+                    test_drive: false,
+                    shipped: true,
+                    full: false,
+                }),
+                &[],
+            )],
+        };
+        assert_eq!(
+            render(&[&done], &[], (0, 3), None)
+                .last()
+                .map(String::as_str),
+            Some(
+                "goal demo is shipped. Next: lead: shipit complete demo (a dry run); owner: shipit complete demo --confirm"
+            )
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -2079,7 +2397,8 @@ mod tests {
             } else {
                 prop_assert_eq!(seen.state, State::Checked);
                 let named = if class == Class::NiceToFix { "second-opinion" } else { "second-opinion F1" };
-                prop_assert!(seen.next.contains(named), "{}", seen.next);
+                let line = seen.next.to_string();
+                prop_assert!(line.contains(named), "{line}");
             }
         }
 
