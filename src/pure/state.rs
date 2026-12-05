@@ -2574,6 +2574,37 @@ mod tests {
     }
 
     #[test]
+    fn a_goal_with_nothing_left_to_work_on_says_why_it_is_not_complete() {
+        let stuck = GoalView {
+            goal: goal(),
+            roadmap: RoadmapReview::Reviewed,
+            flags: Vec::new(),
+            views: vec![judged(
+                &facts(&Given {
+                    plan_file: false,
+                    plan_ok: false,
+                    made: false,
+                    checked: false,
+                    informed: false,
+                    second: false,
+                    drive: false,
+                    test_drive: false,
+                    shipped: true,
+                    full: false,
+                }),
+                &[],
+            )],
+            unfinished: vec![Open::NotShipped(name("x")), Open::NotShipped(name("y"))],
+        };
+        assert_eq!(
+            render(&[&stuck], &[], (0, 3), None)
+                .last()
+                .map(String::as_str),
+            Some("goal demo is not complete: x, y not shipped")
+        );
+    }
+
+    #[test]
     fn a_shipped_goal_names_the_lead_then_the_owner() {
         let done = GoalView {
             goal: goal(),
