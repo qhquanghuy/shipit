@@ -318,7 +318,7 @@ check_newcomer_list() {
   [[ $part == *"adopt/"* ]]
 }
 
-# check_decisions <file>: prints one line for each thing the decisions file lacks and returns 1 if there is any.
+# check_decisions <file>: prints one line for each thing the decisions file lacks or must not hold, and returns 1 if there is any.
 check_decisions() {
   local out
   [[ -f $1 ]] || { echo "${1##*/}: missing"; return 1; }
@@ -335,6 +335,10 @@ check_decisions() {
     /^```/ { fence = !fence; next }
     fence { next }
     /^#/ { flush(); next }
+    /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]|(^|[^A-Za-z0-9])(Q|F|DW)[0-9]+([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9.])v[0-9]+(-[0-9]+)?([^A-Za-z0-9.]|$)/ {
+      print name ":" NR ": a date, a goal name or an id"
+    }
+    /^\* / { flush(); entries++; print name ":" NR ": an entry starts with \"- \""; next }
     /^- / {
       flush(); entries++; open = 1; start = NR; bold = 0; why = 0; ruled = 0; sub_seen = 0
       if ($0 ~ /^- \*\*.+\*\*/) {
@@ -346,7 +350,7 @@ check_decisions() {
       }
       next
     }
-    open && /^  - / { sub_seen = 1; if ($0 ~ /^  - (Ruled out|Replaced):/) ruled = 1; next }
+    open && /^  - / { sub_seen = 1; if ($0 ~ /^  - (Ruled out|Replaced): *[^ ]/) ruled = 1; next }
     open && !sub_seen && /^  [^ ]/ { why = 1 }
     END { flush(); if (!entries) print name ": no entry" }
   ' "$1")
