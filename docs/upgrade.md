@@ -10,13 +10,14 @@ The rank rule changes with the binary, not with the file. Once you rebuild, ever
 
 ### Steps
 
-1. Rebuild ShipIt, or update the plugin whose `bin/shipit` you use.
+1. Rebuild ShipIt, or update the plugin whose `bin/shipit` you use. Then `shipit --version` prints `shipit 0.2.0`; if it still prints `shipit 0.1.0`, you run the old binary.
 2. Run `shipit setup >/dev/null`. It is a hidden command (`shipit help setup` describes it). For a 0.1.0 setup it prints, on stderr, this line and then the replacement lines built from your values: `shipit: <label> has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):`
-3. In `.config/shipit.toml`, delete every table whose name starts with `[agents` (also each `[[agents.tiers]]` entry) and paste the printed lines in their place.
-4. Read the derived roles and set the models and defaults you want, for example the ones of the starting setup. Add a `risky` choice to a reviewer role, and `agents.other_vendors`, if you use them.
+3. In `.config/shipit.toml`, delete every table whose name starts with `[agents` (also each `[[agents.tiers]]` entry) and paste the printed lines in their place. Delete the comments that describe the removed tables, above or inside them. Keep your own comments that still hold.
+4. Read the derived roles and set the models and defaults you want, for example the ones of the starting setup. The printed lines keep your 0.1.0 choices; the starting setup is the default for a new project. It is the file `data/packs/model/claude/starting-setup.toml` in the ShipIt repo. No command prints it alone. To read it, run `shipit init --no-hook` in a scratch git repository with one commit: it writes `.config/shipit.toml`, and the `[agents]` part of that file is the starting setup. Add a `risky` choice to a reviewer role, and `agents.other_vendors`, if you use them.
    A role's `models` is written lowest first, like `agents.order`, and a `risky` choice names one of the role's models. Two messages say what to change: `.agents.roles.<role>.models[<i>]: must come later in agents.order than the model before it` (reorder the list) and `.agents.roles.<role>.risky: must name a model in agents.roles.<role>.models` (add the risky model to the list, as the starting setup now does).
 5. Optional: set the `[review]` keys (`docs/setup.md`).
-6. Run `shipit setup` again: it prints the setup and no notice, and exits 0. Commit the file alone on its own branch. `shipit check` marks it a setup change, and the owner approves it by merging.
+6. Commit the file alone on its own branch. If you already work on a branch, commit it there alone, as its own commit, so the setup change is the only change of that commit. `shipit check` marks it a setup change, and the owner approves it by merging.
+   Then run `shipit setup` again: it prints the setup and no notice, and exits 0. Run it after the commit: `shipit setup` reads the setup at HEAD, so before the commit it still prints the notice.
 
 ### If `shipit setup` exits 2
 
