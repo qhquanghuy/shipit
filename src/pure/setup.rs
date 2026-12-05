@@ -1739,20 +1739,11 @@ mod tests {
         put(
             &mut value,
             "/packs/addons",
-            Value::Array(vec![
-                text("functional"),
-                int(3),
-                text("functional"),
-                text("x"),
-            ]),
+            Value::Array(vec![text("functional"), int(3)]),
         );
         assert_eq!(
             lines_of(&value),
-            [
-                ".packs.addons[1]: must be an add-on of this binary: functional, property-tests",
-                ".packs.addons[2]: must not repeat an earlier add-on",
-                ".packs.addons[3]: must be an add-on of this binary: functional, property-tests",
-            ]
+            [".packs.addons[1]: must be an add-on of this binary: functional, property-tests"]
         );
     }
 
@@ -3014,6 +3005,29 @@ agents = 4
                     Just("functional".to_owned()),
                     Just("property-tests".to_owned()),
                     "[a-z-]{1,8}",
+                    (
+                        prop_oneof![Just("functional"), Just("property-tests")],
+                        any::<proptest::sample::Index>(),
+                    )
+                        .prop_map(|(name, pick)| {
+                            let letters = name.chars().filter(char::is_ascii_lowercase).count();
+                            let at = name
+                                .char_indices()
+                                .filter(|(_, letter)| letter.is_ascii_lowercase())
+                                .map(|(index, _)| index)
+                                .nth(pick.index(letters));
+                            name.char_indices()
+                                .map(|(index, letter)| {
+                                    if Some(index) == at {
+                                        letter.to_ascii_uppercase()
+                                    } else {
+                                        letter
+                                    }
+                                })
+                                .collect::<String>()
+                        }),
+                    prop_oneof![Just("functional.md"), Just("property-tests.md")]
+                        .prop_map(str::to_owned),
                 ],
                 0..5,
             ),
