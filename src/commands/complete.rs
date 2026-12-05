@@ -117,7 +117,13 @@ pub(crate) fn run(
         writeln!(
             out,
             "{}",
-            dry_run_text(&goal, planned.kept.numbers.len(), &titles, &ending)
+            dry_run_text(
+                &goal,
+                planned.kept.numbers.len(),
+                &titles,
+                (planned.joined, planned.fixed),
+                &ending
+            )
         )
         .ok();
         return Ok(());

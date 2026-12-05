@@ -19,7 +19,10 @@ use crate::pure::finding::{Class, Proof};
 use crate::pure::flags::{goal_flag, once, unknown_argument, worker_flag};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
-use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
+use crate::pure::logbook::{
+    Entry, FixedNote, Logged, SameNote, closed, is_shipped_by, joined, line, newest_known_key,
+    newest_unfixed_key, same_notes,
+};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
     ReceiptKind, Stored, TraceVerdict, Verdict, counts, latest_verdict, read_receipt,
@@ -32,11 +35,11 @@ use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answer|agree|dispute|shipped|raise> [--text <t>] [--kind <k>] [--finding <Fn>] [--reason <t>] [--by <w>] [--merge <commit>] [--note <evidence>] [--unmatched] [--goal <name>]";
+pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answer|agree|dispute|same|fixed|shipped|raise> [--text <t>] [--kind <k>] [--finding <Fn>] [--as <kind>:<Fn>] [--reason <t>] [--by <w>] [--merge <commit>] [--note <evidence>] [--unmatched] [--goal <name>]";
 pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
-    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, a shipped entry that does not match the merge, a split slice logged as shipped, or a proof step whose slices have not all shipped",
+    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a shipped entry that does not match the merge, a split slice logged as shipped, or a proof step whose slices have not all shipped",
     "usage, setup, goal or logbook error",
     "",
 ];
@@ -48,6 +51,7 @@ struct Args {
     text: Option<String>,
     kind: Option<String>,
     finding: Option<String>,
+    also: Option<String>,
     reason: Option<String>,
     by: Option<String>,
     merge: Option<String>,
@@ -64,6 +68,7 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
             Some("--text") => ("--text", &mut parsed.text),
             Some("--kind") => ("--kind", &mut parsed.kind),
             Some("--finding") => ("--finding", &mut parsed.finding),
+            Some("--as") => ("--as", &mut parsed.also),
             Some("--reason") => ("--reason", &mut parsed.reason),
             Some("--by") => ("--by", &mut parsed.by),
             Some("--merge") => ("--merge", &mut parsed.merge),
@@ -113,6 +118,19 @@ enum Event {
         by: String,
         verdict: Verdict,
     },
+    Same {
+        kind: ReceiptKind,
+        finding: String,
+        as_kind: ReceiptKind,
+        as_finding: String,
+        by: String,
+    },
+    Fixed {
+        kind: ReceiptKind,
+        finding: String,
+        by: String,
+        text: String,
+    },
     ShippedMerge {
         merge: String,
         unmatched: bool,
@@ -144,6 +162,54 @@ fn only(given: &[&str], allowed: &[&str], event: &str) -> Result<(), Failure> {
         ))),
         None => Ok(()),
     }
+}
+
+fn parse_as(text: &str) -> Result<(ReceiptKind, String), Failure> {
+    let malformed = || {
+        Failure::usage(format!(
+            "--as takes <kind>:<Fn>, for example informed-review:F2; {USAGE}"
+        ))
+    };
+    let (kind, finding) = text.split_once(':').ok_or_else(malformed)?;
+    let kind = ReceiptKind::parse(kind).ok_or_else(malformed)?;
+    if finding.is_empty() {
+        return Err(malformed());
+    }
+    Ok((kind, finding.to_owned()))
+}
+
+fn same_event(args: Args, event: &str) -> Result<Event, Failure> {
+    only(&args.given, &["--kind", "--finding", "--as", "--by"], event)?;
+    let by = worker_flag("--by", args.by.as_deref(), USAGE)?.to_string();
+    let (as_kind, as_finding) = parse_as(&required(args.also, "--as", event)?)?;
+    Ok(Event::Same {
+        kind: receipt_kind(args.kind, event)?,
+        finding: required(args.finding, "--finding", event)?,
+        as_kind,
+        as_finding,
+        by,
+    })
+}
+
+fn fixed_event(args: Args, event: &str) -> Result<Event, Failure> {
+    only(
+        &args.given,
+        &["--kind", "--finding", "--by", "--text"],
+        event,
+    )?;
+    let text = required(args.text, "--text", event)?;
+    if text.trim().is_empty() {
+        return Err(Failure::usage(format!(
+            "fixed needs a --text that says where it was fixed; {USAGE}"
+        )));
+    }
+    let by = worker_flag("--by", args.by.as_deref(), USAGE)?.to_string();
+    Ok(Event::Fixed {
+        kind: receipt_kind(args.kind, event)?,
+        finding: required(args.finding, "--finding", event)?,
+        by,
+        text,
+    })
 }
 
 fn verdict_event(args: Args, event: &str) -> Result<Event, Failure> {
@@ -178,6 +244,8 @@ fn verdict_event(args: Args, event: &str) -> Result<Event, Failure> {
 fn event(args: Args, event: &str) -> Result<Event, Failure> {
     match event {
         "agree" | "dispute" => verdict_event(args, event),
+        "same" => same_event(args, event),
+        "fixed" => fixed_event(args, event),
         "note" => {
             only(&args.given, &["--text"], event)?;
             Ok(Event::Note {
@@ -626,6 +694,69 @@ fn verdict_checks(
     Ok(Entry::Note { text })
 }
 
+fn not_known(slice: &SliceName, kind: ReceiptKind, finding: &str) -> Failure {
+    Failure::no(format!(
+        "{} {finding} is not a known issue of {slice}",
+        kind.name()
+    ))
+}
+
+fn same_entry(
+    (entries, slice): (&[Logged], &SliceName),
+    (kind, finding): (ReceiptKind, String),
+    (as_kind, as_finding): (ReceiptKind, String),
+    by: String,
+) -> Result<Entry, Failure> {
+    let key = newest_known_key(entries, slice, kind.name(), &finding)
+        .ok_or_else(|| not_known(slice, kind, &finding))?;
+    let as_key = newest_known_key(entries, slice, as_kind.name(), &as_finding)
+        .ok_or_else(|| not_known(slice, as_kind, &as_finding))?;
+    let notes = same_notes(entries, slice);
+    if joined(
+        &notes,
+        (kind.name(), &finding, key),
+        (as_kind.name(), &as_finding, as_key),
+    ) {
+        return Err(Failure::no(format!(
+            "{} {finding} is already joined with {} {as_finding}",
+            kind.name(),
+            as_kind.name()
+        )));
+    }
+    let text = SameNote {
+        kind: kind.name().to_owned(),
+        finding,
+        key: key.to_owned(),
+        as_kind: as_kind.name().to_owned(),
+        as_finding,
+        as_key: as_key.to_owned(),
+        by,
+    }
+    .note();
+    Ok(Entry::Note { text })
+}
+
+fn fixed_entry(
+    (entries, slice): (&[Logged], &SliceName),
+    (kind, finding): (ReceiptKind, String),
+    (by, text): (String, String),
+) -> Result<Entry, Failure> {
+    if newest_known_key(entries, slice, kind.name(), &finding).is_none() {
+        return Err(not_known(slice, kind, &finding));
+    }
+    let key = newest_unfixed_key(entries, slice, kind.name(), &finding)
+        .ok_or_else(|| Failure::no(format!("{} {finding} is already fixed", kind.name())))?;
+    let text = FixedNote {
+        kind: kind.name().to_owned(),
+        finding,
+        key: key.to_owned(),
+        by,
+        text,
+    }
+    .note();
+    Ok(Entry::Note { text })
+}
+
 fn refuse_second_shipping(entries: &[Logged], slice: &SliceName) -> Result<(), Failure> {
     if is_shipped_by(entries, slice) {
         return Err(Failure::no(format!("{slice} is already shipped")));
@@ -827,11 +958,35 @@ fn entry_for(
             (kind, finding, by, verdict),
         )?,
         (
+            Event::Same {
+                kind,
+                finding,
+                as_kind,
+                as_finding,
+                by,
+            },
+            Element::Slice(_),
+        ) => same_entry((entries, slice), (kind, finding), (as_kind, as_finding), by)?,
+        (
+            Event::Fixed {
+                kind,
+                finding,
+                by,
+                text,
+            },
+            Element::Slice(_),
+        ) => fixed_entry((entries, slice), (kind, finding), (by, text))?,
+        (
             Event::KnownIssue { .. } | Event::Answer { .. } | Event::Verdict { .. },
             Element::Proof(_),
         ) => {
             return Err(Failure::usage(format!(
                 "\"{slice}\" is a proof step: it has no receipts"
+            )));
+        }
+        (Event::Same { .. } | Event::Fixed { .. }, Element::Proof(_)) => {
+            return Err(Failure::usage(format!(
+                "\"{slice}\" is a proof step: it has no known issues"
             )));
         }
         (Event::ShippedProof { note }, Element::Proof(proof)) => {

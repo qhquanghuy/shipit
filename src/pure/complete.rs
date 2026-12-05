@@ -6,7 +6,9 @@ use toml::Table;
 use crate::pure::finding::{Class, Proof};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::element_name;
-use crate::pure::logbook::{Entry, Logged, is_shipped_by};
+use crate::pure::logbook::{
+    Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
+};
 use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMetrics};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
@@ -27,6 +29,9 @@ pub(crate) struct IssueDraft {
 pub(crate) struct Plan {
     pub(crate) kept: Kept,
     pub(crate) issues: Vec<IssueDraft>,
+    // The known issues left out of the drafts: joined into another's, or fixed.
+    pub(crate) joined: u64,
+    pub(crate) fixed: u64,
 }
 
 // The findings of the receipts the known issues name, by (kind, key).
@@ -41,16 +46,26 @@ fn clipped(text: &str) -> String {
     clipped
 }
 
-fn draft(
-    goal: &GoalName,
-    slice: &SliceName,
-    issue: &KnownIssue<'_>,
-    found: Option<&Stored>,
-) -> IssueDraft {
-    let class = found.map_or(Class::NiceToFix, |stored| stored.class);
-    let text = found.map_or("(the receipt is not in the store)", |stored| {
-        stored.text.as_str()
-    });
+// A group of known issues is one finding: its draft reads like its first entry's, with the
+// highest class of its members.
+fn draft(goal: &GoalName, members: &[&Known<'_>]) -> Option<IssueDraft> {
+    let first = members.first()?;
+    let slice = first.slice;
+    let issue = &first.issue;
+    let class = members
+        .iter()
+        .map(|member| {
+            member
+                .stored
+                .map_or(Class::NiceToFix, |stored| stored.class)
+        })
+        .max_by_key(|class| urgency(*class))
+        .unwrap_or(Class::NiceToFix);
+    let text = first
+        .stored
+        .map_or("(the receipt is not in the store)", |stored| {
+            stored.text.as_str()
+        });
     let title = format!(
         "{goal}/{slice}: {} {}: {}",
         issue.kind,
@@ -66,7 +81,23 @@ fn draft(
     .ok();
     writeln!(body, "Finding {}: {text}\n", issue.finding).ok();
     writeln!(body, "Logged by {}. Reason: {}", issue.by, issue.reason).ok();
-    IssueDraft { title, body }
+    if members.len() > 1 {
+        let others: Vec<String> = members
+            .iter()
+            .skip(1)
+            .map(|member| format!("{} {}", member.issue.kind, member.issue.finding))
+            .collect();
+        writeln!(body, "Also logged as: {}", others.join(", ")).ok();
+    }
+    Some(IssueDraft { title, body })
+}
+
+const fn urgency(class: Class) -> u8 {
+    match class {
+        Class::MustFix => 2,
+        Class::MustAnswer => 1,
+        Class::NiceToFix => 0,
+    }
 }
 
 struct KnownIssue<'a> {
@@ -75,6 +106,134 @@ struct KnownIssue<'a> {
     finding: &'a str,
     reason: &'a str,
     by: &'a str,
+}
+
+struct Known<'a> {
+    slice: &'a SliceName,
+    issue: KnownIssue<'a>,
+    stored: Option<&'a Stored>,
+    // The text the way two reviews that worded one finding alike would still agree on it.
+    folded: Option<String>,
+}
+
+impl Known<'_> {
+    fn name(&self) -> (&str, &str, &str) {
+        (self.issue.kind, self.issue.finding, self.issue.key)
+    }
+}
+
+fn fold(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+type NotesOf<'a, T> = BTreeMap<&'a SliceName, Vec<T>>;
+
+// Two known issues of one slice are one finding when their texts agree once folded, or when a
+// chain of same notes joins them.
+fn linked(notes: &NotesOf<'_, SameNote>, a: &Known<'_>, b: &Known<'_>) -> bool {
+    let alike = a.folded.is_some() && a.folded == b.folded;
+    a.slice == b.slice
+        && (alike
+            || notes
+                .get(a.slice)
+                .is_some_and(|own| joined(own, a.name(), b.name())))
+}
+
+// The groups of known issues that are one finding, each as indices of its members in the order
+// they were logged, the groups in the order of their first member.
+fn groups_of(known: &[Known<'_>], notes: &NotesOf<'_, SameNote>) -> Vec<Vec<usize>> {
+    let mut groups = (0..known.len()).fold(Vec::<Vec<usize>>::new(), |groups, at| {
+        let (touching, mut apart): (Vec<_>, Vec<_>) = groups.into_iter().partition(|group| {
+            group.iter().any(|other| {
+                known
+                    .get(*other)
+                    .zip(known.get(at))
+                    .is_some_and(|(a, b)| linked(notes, a, b))
+            })
+        });
+        let mut merged: Vec<usize> = touching.into_iter().flatten().chain([at]).collect();
+        merged.sort_unstable();
+        apart.push(merged);
+        apart
+    });
+    groups.sort_unstable();
+    groups
+}
+
+fn is_fixed(members: &[&Known<'_>], fixed: &NotesOf<'_, FixedNote>) -> bool {
+    members.iter().any(|member| {
+        fixed
+            .get(member.slice)
+            .is_some_and(|own| own.iter().any(|note| note.names() == member.name()))
+    })
+}
+
+// One draft for each group of the goal's known issues that no fix closed, and how many known
+// issues went into another's draft or were fixed.
+fn issue_drafts(
+    goal: &GoalName,
+    entries: &[Logged],
+    findings: &Findings,
+) -> (Vec<IssueDraft>, u64, u64) {
+    let known: Vec<Known<'_>> = entries
+        .iter()
+        .filter_map(|logged| match &logged.entry {
+            Entry::KnownIssue {
+                kind,
+                key,
+                finding,
+                reason,
+                by,
+            } => {
+                let stored = findings
+                    .get(&(kind.clone(), key.clone()))
+                    .and_then(|all| all.iter().find(|stored| stored.id == *finding));
+                Some(Known {
+                    slice: &logged.slice,
+                    issue: KnownIssue {
+                        kind,
+                        key,
+                        finding,
+                        reason,
+                        by,
+                    },
+                    stored,
+                    folded: stored.map(|stored| fold(&stored.text)),
+                })
+            }
+            Entry::Receipt { .. }
+            | Entry::Note { .. }
+            | Entry::Answer { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => None,
+        })
+        .collect();
+    let slices: Vec<&SliceName> = known.iter().map(|each| each.slice).collect();
+    let same_by_slice: NotesOf<'_, SameNote> = slices
+        .iter()
+        .map(|slice| (*slice, same_notes(entries, slice)))
+        .collect();
+    let fixed_by_slice: NotesOf<'_, FixedNote> = slices
+        .iter()
+        .map(|slice| (*slice, fixed_notes(entries, slice)))
+        .collect();
+    let (mut drafts, mut into_others, mut fixed) = (Vec::new(), 0_u64, 0_u64);
+    for group in groups_of(&known, &same_by_slice) {
+        let members: Vec<&Known<'_>> = group.iter().filter_map(|at| known.get(*at)).collect();
+        let size = u64::try_from(members.len()).unwrap_or(u64::MAX);
+        if is_fixed(&members, &fixed_by_slice) {
+            fixed += size;
+        } else if let Some(made) = draft(goal, &members) {
+            drafts.push(made);
+            into_others += size.saturating_sub(1);
+        }
+    }
+    (drafts, into_others, fixed)
 }
 
 // The newest record of each metric of each slice of the goal: numbers, one per slice and name.
@@ -255,43 +414,12 @@ pub(crate) fn plan(
     if !unshipped.is_empty() {
         return Err(unshipped);
     }
-    let issues = entries
-        .iter()
-        .filter_map(|logged| match &logged.entry {
-            Entry::KnownIssue {
-                kind,
-                key,
-                finding,
-                reason,
-                by,
-            } => Some((
-                &logged.slice,
-                KnownIssue {
-                    kind,
-                    key,
-                    finding,
-                    reason,
-                    by,
-                },
-            )),
-            Entry::Receipt { .. }
-            | Entry::Note { .. }
-            | Entry::Answer { .. }
-            | Entry::ShippedMerge { .. }
-            | Entry::ShippedProof { .. }
-            | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
-        })
-        .map(|(slice, issue)| {
-            let found = findings
-                .get(&(issue.kind.to_owned(), issue.key.to_owned()))
-                .and_then(|all| all.iter().find(|stored| stored.id == issue.finding));
-            draft(goal, slice, &issue, found)
-        })
-        .collect();
+    let (issues, joined, fixed) = issue_drafts(goal, entries, findings);
     Ok(Plan {
         kept: kept(goal, records, runs, entries, findings),
         issues,
+        joined,
+        fixed,
     })
 }
 
@@ -383,8 +511,14 @@ pub(crate) fn dry_run_text(
     goal: &GoalName,
     kept_slices: usize,
     titles: &[&str],
+    (joined, fixed): (u64, u64),
     ending: &Ending<'_>,
 ) -> String {
+    let issue_count = if joined + fixed == 0 {
+        titles.len().to_string()
+    } else {
+        format!("{}; {joined} joined, {fixed} fixed", titles.len())
+    };
     let issues = if titles.is_empty() {
         "none".to_owned()
     } else {
@@ -416,8 +550,7 @@ pub(crate) fn dry_run_text(
         ),
     };
     format!(
-        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({}): {issues}. Deletes: {deletes}{decisions} {owner}",
-        titles.len()
+        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({issue_count}): {issues}. Deletes: {deletes}{decisions} {owner}"
     )
 }
 
@@ -458,6 +591,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::logbook::{FixedNote, SameNote};
     use crate::pure::metric::MetricValue;
     use crate::pure::repo_path::RepoPath;
     use crate::pure::roadmap::{Element, Slice};
@@ -975,6 +1109,236 @@ mod tests {
         );
     }
 
+    fn same(name: &str, (a, b): (usize, usize)) -> Logged {
+        let note = SameNote {
+            kind: "second-opinion".to_owned(),
+            finding: format!("F{}", a + 1),
+            key: "k".to_owned(),
+            as_kind: "second-opinion".to_owned(),
+            as_finding: format!("F{}", b + 1),
+            as_key: "k".to_owned(),
+            by: "opus:high".to_owned(),
+        };
+        Logged {
+            slice: slice(name),
+            entry: Entry::Note { text: note.note() },
+        }
+    }
+
+    fn fixed(name: &str, key: &str, finding: &str) -> Logged {
+        let note = FixedNote {
+            kind: "second-opinion".to_owned(),
+            finding: finding.to_owned(),
+            key: key.to_owned(),
+            by: "opus:high".to_owned(),
+            text: "fixed in beta".to_owned(),
+        };
+        Logged {
+            slice: slice(name),
+            entry: Entry::Note { text: note.note() },
+        }
+    }
+
+    // Known issues F1..Fn of one receipt (second-opinion, key k) of each slice named, in order, with
+    // the texts given; the goal's slices are alpha and beta, both shipped.
+    fn known_goal(issues: &[(&str, String)]) -> (Vec<Logged>, Findings) {
+        let mut entries = vec![shipped("alpha"), shipped("beta")];
+        let mut findings = Findings::new();
+        for (index, (name, text)) in issues.iter().enumerate() {
+            let id = format!("F{}", index + 1);
+            entries.push(issue(name, "second-opinion", "k", &id));
+            findings
+                .entry(("second-opinion".to_owned(), "k".to_owned()))
+                .or_default()
+                .push(stored(&id, Class::MustFix, text));
+        }
+        (entries, findings)
+    }
+
+    fn drafts(entries: &[Logged], findings: &Findings) -> Plan {
+        plan(
+            &goal(),
+            &roadmap(&["alpha", "beta"]),
+            entries,
+            findings,
+            &[],
+            &[],
+        )
+        .expect("complete")
+    }
+
+    const PHRASES: [&str; 3] = [
+        "the path is not quoted",
+        "a lock is never released",
+        "the exit code is lost",
+    ];
+
+    fn variant(phrase: usize, how: usize) -> String {
+        let text = PHRASES.get(phrase).copied().unwrap_or_default();
+        match how {
+            0 => text.to_owned(),
+            1 => text.to_uppercase(),
+            2 => text.replace(' ', "  "),
+            _ => format!("  {}\n", text.to_uppercase()),
+        }
+    }
+
+    // The groups a model of the joins makes: each group the indices of its members, first member
+    // first, the groups in the order of their first member.
+    fn model_groups(n: usize, joins: &[(usize, usize)]) -> Vec<Vec<usize>> {
+        let mut label: Vec<usize> = (0..n).collect();
+        for (a, b) in joins {
+            let (from, to) = (label[*a], label[*b]);
+            for found in &mut label {
+                if *found == from {
+                    *found = to;
+                }
+            }
+        }
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (index, found) in label.iter().enumerate() {
+            match groups.iter_mut().find(|group| label[group[0]] == *found) {
+                Some(group) => group.push(index),
+                None => groups.push(vec![index]),
+            }
+        }
+        groups
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_same_text_in_one_slice_is_one_issue(
+            picks in proptest::collection::vec((0..2_usize, 0..3_usize, 0..4_usize), 1..8),
+            extra in (0..3_usize, 0..4_usize),
+        ) {
+            let slices = ["alpha", "beta"];
+            let issues: Vec<(&str, String)> = picks
+                .iter()
+                .map(|(at, phrase, how)| (slices[*at], variant(*phrase, *how)))
+                .collect();
+            let (entries, findings) = known_goal(&issues);
+            let distinct: BTreeSet<(usize, usize)> = picks.iter().map(|(at, phrase, _how)| (*at, *phrase)).collect();
+            let planned = drafts(&entries, &findings);
+            prop_assert_eq!(planned.issues.len(), distinct.len());
+            prop_assert_eq!(planned.joined, u64::try_from(picks.len() - distinct.len()).expect("small"));
+            prop_assert_eq!(planned.fixed, 0);
+
+            let (at, how) = extra;
+            let present = picks.iter().find(|(slice_at, _phrase, _how)| *slice_at == at % 2);
+            if let Some((slice_at, phrase, _how)) = present {
+                let mut more = issues.clone();
+                more.push((slices[*slice_at], variant(*phrase, how)));
+                let (entries, findings) = known_goal(&more);
+                let again = drafts(&entries, &findings);
+                let titles = |plan: &Plan| plan.issues.iter().map(|issue| issue.title.clone()).collect::<Vec<_>>();
+                prop_assert_eq!(titles(&again), titles(&planned));
+                prop_assert_eq!(again.joined, planned.joined + 1);
+            }
+        }
+
+        #[test]
+        fn a_joined_known_issue_goes_into_the_issue_it_names(
+            n in 2..7_usize,
+            joins in proptest::collection::vec((0..7_usize, 0..7_usize), 0..8),
+        ) {
+            let joins: Vec<(usize, usize)> = joins.into_iter().map(|(a, b)| (a % n, b % n)).collect();
+            let issues: Vec<(&str, String)> = (0..n).map(|index| ("alpha", format!("problem number {index}"))).collect();
+            let (mut entries, findings) = known_goal(&issues);
+            entries.extend(joins.iter().map(|pair| same("alpha", *pair)));
+            let planned = drafts(&entries, &findings);
+            let groups = model_groups(n, &joins);
+            let titles: Vec<String> = groups
+                .iter()
+                .map(|group| format!("demo/alpha: second-opinion F{}: problem number {}", group[0] + 1, group[0]))
+                .collect();
+            prop_assert_eq!(planned.issues.iter().map(|issue| issue.title.clone()).collect::<Vec<_>>(), titles);
+            prop_assert_eq!(planned.joined, u64::try_from(n - groups.len()).expect("small"));
+            for (draft, group) in planned.issues.iter().zip(&groups) {
+                let others: Vec<String> = group.iter().skip(1).map(|index| format!("second-opinion F{}", index + 1)).collect();
+                if others.is_empty() {
+                    prop_assert!(!draft.body.contains("Also logged as"));
+                } else {
+                    prop_assert!(draft.body.ends_with(&format!("Also logged as: {}\n", others.join(", "))), "{}", draft.body);
+                }
+            }
+        }
+
+        #[test]
+        fn a_fixed_finding_makes_no_issue(
+            n in 2..7_usize,
+            joins in proptest::collection::vec((0..7_usize, 0..7_usize), 0..4),
+            fixes in proptest::collection::vec((0..7_usize, 0..4_usize), 0..5),
+        ) {
+            let joins: Vec<(usize, usize)> = joins.into_iter().map(|(a, b)| (a % n, b % n)).collect();
+            let issues: Vec<(&str, String)> = (0..n).map(|index| ("alpha", format!("problem number {index}"))).collect();
+            let (mut entries, findings) = known_goal(&issues);
+            entries.extend(joins.iter().map(|pair| same("alpha", *pair)));
+            let mut hits: Vec<usize> = Vec::new();
+            for (member, how) in &fixes {
+                let member = member % n;
+                let finding = format!("F{}", member + 1);
+                entries.push(match how {
+                    0 => {
+                        hits.push(member);
+                        fixed("alpha", "k", &finding)
+                    }
+                    1 => fixed("beta", "k", &finding),
+                    2 => fixed("alpha", "other", &finding),
+                    _ => fixed("alpha", "k", "F99"),
+                });
+            }
+            let planned = drafts(&entries, &findings);
+            let groups = model_groups(n, &joins);
+            let (gone, kept): (Vec<_>, Vec<_>) = groups.iter().partition(|group| group.iter().any(|member| hits.contains(member)));
+            prop_assert_eq!(planned.issues.len(), kept.len());
+            prop_assert_eq!(planned.fixed, u64::try_from(gone.iter().map(|group| group.len()).sum::<usize>()).expect("small"));
+            prop_assert_eq!(planned.joined, u64::try_from(kept.iter().map(|group| group.len() - 1).sum::<usize>()).expect("small"));
+        }
+    }
+
+    #[test]
+    fn equal_texts_join_into_the_first_entrys_issue_and_the_class_is_the_highest() {
+        let known = Findings::from([
+            (
+                ("informed-review".to_owned(), "k1".to_owned()),
+                vec![stored("F4", Class::NiceToFix, "The path is not quoted")],
+            ),
+            (
+                ("second-opinion".to_owned(), "k2".to_owned()),
+                vec![stored("F1", Class::MustFix, "the path  is not quoted")],
+            ),
+        ]);
+        let planned = plan(
+            &goal(),
+            &roadmap(&["alpha"]),
+            &[
+                shipped("alpha"),
+                issue("alpha", "informed-review", "k1", "F4"),
+                issue("alpha", "second-opinion", "k2", "F1"),
+            ],
+            &known,
+            &[],
+            &[],
+        )
+        .expect("complete");
+        assert_eq!(planned.issues.len(), 1);
+        assert_eq!(
+            planned.issues[0].title,
+            "demo/alpha: informed-review F4: The path is not quoted"
+        );
+        assert!(planned.issues[0].body.contains("(must fix)"));
+        assert!(
+            planned.issues[0]
+                .body
+                .ends_with("Also logged as: second-opinion F1\n")
+        );
+    }
+
     fn answer(name: &str, finding: &str, text: &str) -> Logged {
         Logged {
             slice: slice(name),
@@ -1049,6 +1413,8 @@ mod tests {
             has_file in any::<bool>(),
             lines in proptest::collection::vec("[a-z]{1,6}", 0..3),
             titles in proptest::collection::vec("[a-z0-9]{1,6}", 0..3),
+            joined in 0..3_u64,
+            fixed in 0..3_u64,
         ) {
             let path = RepoPath::parse("docs/decisions.md").expect("a path");
             let ending = Ending {
@@ -1056,8 +1422,10 @@ mod tests {
                 decisions: has_file.then(|| (&path, lines.clone())),
             };
             let shown: Vec<&str> = titles.iter().map(String::as_str).collect();
-            let text = dry_run_text(&goal(), 2, &shown, &ending);
+            let text = dry_run_text(&goal(), 2, &shown, (joined, fixed), &ending);
             prop_assert_eq!(text.contains("Owner decisions ("), has_file);
+            let counted = format!("GitHub issues to create ({}; {joined} joined, {fixed} fixed)", shown.len());
+            prop_assert_eq!(text.contains(&counted), joined + fixed > 0);
             if !has_file {
                 prop_assert!(!text.contains("decision"));
             }
@@ -1067,7 +1435,7 @@ mod tests {
                 text.contains("docs/decisions.md"),
                 has_file && !lines.is_empty()
             );
-            if keep && !has_file {
+            if keep && !has_file && joined + fixed == 0 {
                 let listed = if shown.is_empty() { "none".to_owned() } else { shown.join("; ") };
                 prop_assert_eq!(
                     text,

@@ -64,6 +64,26 @@ keep_nothing() {
   write_setup "$text"$'\n\n[metrics]\nkeep = false'
 }
 
+# log_note <slice> <text>: a note in the logbook of goal demo.
+log_note() {
+  jq -cn --arg slice "$1" --arg text "$2" '{slice: $slice, event: "note", text: $text, time: "2026-11-21T10:00:00Z", tool: "shipit 0.1.0"}' \
+    >>"$(store)/goals/demo/logbook.jsonl"
+}
+
+# a_texts_receipt <kind> <n> <text>...: a review receipt whose findings F1, F2, ... have these texts.
+a_texts_receipt() {
+  local kind=$1 key dir findings='' id=0 text
+  key=$(printf '%040d' "$2")
+  shift 2
+  for text in "$@"; do
+    id=$((id + 1))
+    findings+="${findings:+,}{\"id\":\"F$id\",\"label\":\"issue\",\"class\":\"must fix\",\"perspectives\":[],\"text\":\"$text\"}"
+  done
+  dir="$(store)/receipts/review/$key"
+  mkdir -p "$dir"
+  printf '{"kind":"%s","version":1,"key":"%s","findings":[%s]}\n' "$kind" "$key" "$findings" >"$dir/$kind.json"
+}
+
 fingerprint() {
   find "$(store)" | sort | xargs stat -c '%n %s %Y' | md5sum
 }
@@ -81,6 +101,32 @@ complete_goal() {
   [ "$output" = "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. Owner: confirm, then run it again with --confirm." ]
   [ "$(fingerprint)" = "$before" ]
   [ ! -e "$GH_LOG" ]
+}
+
+@test "complete: one issue per distinct finding, none for a fixed one" {
+  make_slice_repo
+  fake_gh
+  local slice key
+  for slice in alpha beta gamma proof; do
+    ship_entry "$slice"
+  done
+  key=$(printf '%040d' 1)
+  a_texts_receipt informed-review 1 "The path is not quoted" "a lock leaks" "the exit code is lost"
+  a_texts_receipt second-opinion 2 "the path  is not quoted"
+  log_issue alpha informed-review 1 F1
+  log_issue alpha second-opinion 2 F1
+  log_issue alpha informed-review 1 F2
+  log_issue alpha informed-review 1 F3
+  log_note alpha "same: informed-review F2 at $key as informed-review F1 at $key by opus:high"
+  log_note alpha "fixed: informed-review F3 at $key by opus:high: fixed in beta"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *"GitHub issues to create (1; 2 joined, 1 fixed): demo/alpha: informed-review F1: The path is not quoted. Deletes"* ]]
+  [ ! -e "$GH_LOG" ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo completed: metrics kept, 1 issues created (https://example.invalid/issues/1), goals/demo/ deleted" ]
+  [ "$(wc -l <"$GH_LOG")" -eq 1 ]
 }
 
 @test "complete: a goal with an unshipped slice exits 1 and changes nothing" {
