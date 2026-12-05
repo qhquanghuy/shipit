@@ -431,7 +431,7 @@ ShipIt has failed, even if it works, when any of these is true.
   for a review of the work, file hash for a review of a plan.
 - "Shipped" is a logbook entry, because a squash merge changes hashes and the planning files are
   removed afterwards.
-- Packs are text: the skills read them, and `shipit pack` prints them; the tool is wired to git and changed files.
+- Packs are text: the skills read them, and `shipit pack` prints the domain pack and the add-ons; the tool is wired to git and changed files.
 - Recheck reports any change a slice makes to the setup file or the CI job.
 - The same model is allowed for the reviewer. The receipt records the rank word: above, the same
   rank, or another vendor's model.

@@ -31,7 +31,7 @@ Flow: goal → roadmap → build plan → make → check → informed review + s
 | setup | the project's one config file: cap, fix-round limit, tiers → models, packs | repo config file |
 | tier | a level of model strength | 1 Haiku, 2 Sonnet, 3 Opus, 4 Fable |
 | stand-in | model used when a tier's model is unavailable | Opus high for Fable |
-| pack | plug-in: skill pack (how phases are done), domain pack (what slice/cap/check/test drive mean), model pack (other LLMs). Rules beat pack defaults | Superpowers; coding; Claude |
+| pack | plug-in: skill pack (how phases are done), domain pack (what slice/cap/check/test drive mean, and the rules for the code), model pack (other LLMs). Rules beat pack defaults | Superpowers; coding; Claude |
 | add-on | an optional part of the domain pack, named in the setup, that adds rules for the work; off unless named | `functional`, `property-tests` |
 | logbook | append-only record per slice of what happened: events, known issues, stand-ins used. A slice's state is computed from it and from the receipts; it is never written down as a status | shared file outside git history, removed after merge |
 
