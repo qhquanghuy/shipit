@@ -9,11 +9,13 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 
 - **ShipIt enforces only what keeps the proof honest; the rest is advice.**
   0.1.0 asked the owner too much and was heavy for small changes. 0.2.0 keeps the proof and drops the ceremony.
-  - Replaced: the ship gate that read shell commands, and the author-rule hooks. The ship gate was 15% of the code
-    and refused about 30 commands in one session, and its own docs said it was not security.
+  - Replaced: the ship gate that read shell commands, and the author-rule hooks. The ship gate guessed from the
+    text of a command whether it shipped, and its own docs said it was not security.
 - **Only the owner ships: by merging the pull request, or by saying yes to a named tag.**
-  An agent that can ship is a failure of ShipIt, and a tag counts as shipping like a merge. On the host, branch
-  protection with the required check is the guard, and three deny rules in the settings are optional.
+  An agent that can ship is a failure of ShipIt, and a tag counts as shipping like a merge. Branch protection with
+  the required check proves only that the check ran. What stops an agent is a required approving review with admin
+  bypass off, or an agent token without merge, release or tag rights; deny rules in the settings are optional, a
+  guardrail and not a guard.
   - Replaced: the ship gate's questions on a merge, a push to the base branch and a tag.
   - Ruled out: a separate login for agents, which cannot merge or tag, as a requirement. It stays optional hardening.
 - **A rule a tool can enforce lives in the tool, not in prose.**
@@ -165,7 +167,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 ## Records
 
 - **Planning files stay out of git; only the setup, the CI job and the coverage maps are in git.**
-  Planning files describe what was intended and mislead later, so they are removed after the slice ships.
+  Planning files describe what was intended and mislead later, so they are removed when the goal is completed.
   - Ruled out: planning files in the repository.
 - **The planning files and the receipts live in one place that every working copy of the project shares, in the git common directory.** (lead's call)
   Every working copy sees the same roadmap, logbook and receipts.
@@ -174,7 +176,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   A slice moves back by itself when the work changes, because its receipts no longer match.
   - Ruled out: a status field someone sets.
 - **"Shipped" is a logbook entry.** (lead's call)
-  A squash merge changes the commit hashes, and the planning files are removed after the merge.
+  A squash merge changes the commit hashes, and the planning files are removed when the goal is completed.
   - Ruled out: finding the merge by its commit hashes.
 - **The setup is TOML.**
   It takes comments. Receipts and the logbook stay JSON.
