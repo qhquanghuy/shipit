@@ -442,22 +442,31 @@ mod tests {
         }
         #[test]
         fn a_fold_takes_each_items_newest_line_and_every_test_its_maps_name_once(
-            lines in proptest::collection::btree_map(
+            // Map ids are drawn mostly from the goal's ids, whose lines mostly have words, and most
+            // items name a test: so most cases fold, and two maps often name one test for one id.
+            (lines, maps) in proptest::collection::btree_map(
                 1_u64..8,
-                prop_oneof![Just(String::new()), "[a-z]{1,6}( [a-z]{1,6}){0,2}"],
-                0..8,
-            ),
-            maps in proptest::collection::vec(
-                proptest::collection::btree_map(
-                    1_u64..10,
-                    (
-                        proptest::option::of("[a-z]{1,5}"),
-                        proptest::collection::vec(0_usize..4, 0..3),
+                prop_oneof![1 => Just(String::new()), 9 => "[a-z]{1,6}( [a-z]{1,6}){0,2}"],
+                1..8,
+            )
+            .prop_flat_map(|lines| {
+                let ids: Vec<u64> = lines.keys().copied().collect();
+                let maps = proptest::collection::vec(
+                    proptest::collection::btree_map(
+                        prop_oneof![9 => proptest::sample::select(ids), 1 => 8_u64..10],
+                        (
+                            proptest::option::of("[a-z]{1,5}"),
+                            prop_oneof![
+                                1 => proptest::collection::vec(0_usize..4, 0..1),
+                                9 => proptest::collection::vec(0_usize..4, 1..4),
+                            ],
+                        ),
+                        0..4,
                     ),
-                    0..4,
-                ),
-                1..4,
-            ),
+                    1..4,
+                );
+                (Just(lines), maps)
+            }),
             aim in proptest::option::of("[a-z]{1,8}"),
             version in 1_u64..5,
         ) {
