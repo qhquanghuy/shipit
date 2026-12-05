@@ -82,6 +82,7 @@ agents = 4
 skill = "superpowers"
 domain = "coding"
 model = "claude"
+addons = ["functional", "property-tests"]
 
 [owner]
 max_lines = 30
@@ -136,7 +137,8 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 | `agents.parallel` | Optional; when it is missing the defaults below hold. A table with only `slices` and `agents`, both optional. An empty `[agents.parallel]` and a missing one mean the same caps, but `check` counts adding or removing the table as a change of `agents.parallel`. |
 | `agents.parallel.slices` | An integer, 1 or more; default 3: the cap on slices running in parallel. |
 | `agents.parallel.agents` | An integer, 1 or more; default 4: the cap on agents running in parallel. |
-| `packs` | Exactly `skill`, `domain`, `model`; each a non-empty string. |
+| `packs` | Exactly `skill`, `domain`, `model`, each a non-empty string, and optionally `addons`. |
+| `packs.addons` | Optional; default an empty array (no add-on). An array of the add-on names this binary holds, `functional` and `property-tests`, none twice; each adds rules for the code to the domain pack. Adding or removing the key counts as a change of `packs.addons` for `shipit check`, as for `owner.example_max_lines`, although an empty array means no add-on. A binary that does not hold a named add-on refuses the setup, so a project names an add-on only once the binary of its base branch and of its CI holds it. Messages: `.packs.addons: must be an array of add-on names`, `.packs.addons[<i>]: must be an add-on of this binary: functional, property-tests` (also for an item that is not a string), `.packs.addons[<i>]: must not repeat an earlier add-on`. |
 | `owner` | Exactly `max_lines` and `status_update_max_lines`, and optionally `example_max_lines` and `decisions`; the three limits are each an integer, 1 or more. `status_update_max_lines` is not above `max_lines`. `max_lines` is the most lines any message to the owner may have, not counting example blocks. `status_update_max_lines` is the most lines a progress update to the owner may have. |
 | `owner.example_max_lines` | An integer, 1 or more; default 15: the most lines all the example blocks of one message to the owner may have together. An example block is a fenced block whose info string is exactly `example` (a fence of three or more backticks or tildes, indented by at most 3 spaces). Its lines count here and not toward `max_lines`; its two fence lines count here too, so an empty block is not free. It may be above `max_lines`. Adding or removing the key counts as a change of `owner.example_max_lines` for `shipit check`, as for `agents.parallel`, although a missing key means the default. A setup without the key means 15, so a setup written before the key existed stays valid. |
 | `owner.decisions` | Optional; no default. The path of the project's decisions file, inside the repository, written like `docs/decisions.md` (relative, normal, no glob). When it is set, `shipit complete` lists the owner decisions of the goal and asks the owner whether each is in that file; without the key ShipIt never mentions decisions. Nothing checks that the file exists or what it holds. `shipit setup` prints `null` for it when it is not set. Message: `.owner.decisions: must be a path inside the repository, written like docs/decisions.md` (also for a value that is not a string). |

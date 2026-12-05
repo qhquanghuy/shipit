@@ -6,6 +6,7 @@ use crate::pure::model_order::{
     Choice, Model, NAME as MODEL_NAME, Order, parse_choice, parse_models, parse_order,
     parse_other_vendors,
 };
+use crate::pure::packs::Addon;
 use crate::pure::quote::json_string;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::risk::{LockName, RiskPath};
@@ -13,6 +14,7 @@ use crate::pure::rules::{
     Parsed, Problem, Problems, at, fail, integer_at_most, non_empty, object_at, optional, present,
     shape, whole,
 };
+use crate::pure::text::comma_list;
 
 pub(crate) const SETUP_PATH: &str = ".config/shipit.toml";
 pub(crate) const HEAD: &str = "HEAD";
@@ -36,6 +38,7 @@ pub(crate) const AGENTS_KEYS: [&str; 3] = ["max_fix_rounds", "order", "roles"];
 pub(crate) const AGENTS_OPTIONAL: [&str; 2] = ["other_vendors", "parallel"];
 const TIER_AGENTS_KEYS: [&str; 4] = ["max_fix_rounds", "effort_cap", "tiers", "roles"];
 pub(crate) const PACKS_KEYS: [&str; 3] = ["skill", "domain", "model"];
+pub(crate) const PACKS_OPTIONAL: [&str; 1] = ["addons"];
 pub(crate) const OWNER_KEYS: [&str; 2] = ["max_lines", "status_update_max_lines"];
 pub(crate) const OWNER_OPTIONAL: [&str; 2] = ["example_max_lines", "decisions"];
 const DEFAULT_EXAMPLE_LINES: u64 = 15;
@@ -262,6 +265,7 @@ pub(crate) struct Packs {
     pub(crate) skill: NonEmpty,
     pub(crate) domain: NonEmpty,
     pub(crate) model: NonEmpty,
+    pub(crate) addons: Vec<Addon>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -859,17 +863,50 @@ fn parse_packs(value: &Value) -> Parsed<Packs> {
     let path = ".packs";
     let object = object_at(value, path)?;
     let mut problems = Problems::default();
-    problems.add(shape(path, object, &PACKS_KEYS, &[]));
+    problems.add(shape(path, object, &PACKS_KEYS, &PACKS_OPTIONAL));
     let skill = problems.take(at(object, "skill", path, non_empty_value, NOT_EMPTY));
     let domain = problems.take(at(object, "domain", path, non_empty_value, NOT_EMPTY));
     let model = problems.take(at(object, "model", path, non_empty_value, NOT_EMPTY));
+    let addons = problems.take(optional(object, "addons", parse_addons));
     problems.finish(|| {
         Some(Packs {
             skill: skill?,
             domain: domain?,
             model: model?,
+            addons: addons?.unwrap_or_default(),
         })
     })
+}
+
+// Every item is read; an unknown one and a repeat of a known one are each reported at their index.
+fn parse_addons(value: &Value) -> Parsed<Vec<Addon>> {
+    let path = ".packs.addons";
+    let Some(items) = value.as_array() else {
+        return fail(path, "must be an array of add-on names");
+    };
+    let unknown = format!(
+        "must be an add-on of this binary: {}",
+        comma_list(Addon::all().into_iter().map(Addon::name))
+    );
+    let mut problems = Vec::new();
+    let mut found: Vec<Addon> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let at = format!("{path}[{index}]");
+        match item.as_str().and_then(Addon::parse) {
+            None => problems.push(Problem::new(at, &unknown)),
+            Some(addon) => {
+                if found.contains(&addon) {
+                    problems.push(Problem::new(at, "must not repeat an earlier add-on"));
+                }
+                found.push(addon);
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(found)
+    } else {
+        Err(problems)
+    }
 }
 
 fn lines(value: &Value) -> Option<Lines> {
@@ -1452,6 +1489,7 @@ mod tests {
         put(&mut expected, "/agents/parallel/slices", int(3));
         put(&mut expected, "/agents/parallel/agents", int(4));
         put(&mut expected, "/owner/example_max_lines", int(15));
+        put(&mut expected, "/packs/addons", Value::Array(Vec::new()));
         put(&mut expected, "/gate/setup_files", Value::Array(Vec::new()));
         put(&mut expected, "/gate/recheck", Value::Boolean(true));
         put(&mut expected, "/metrics", Value::Table(Table::new()));
@@ -1685,6 +1723,35 @@ mod tests {
                 ".gate.max_files: must be an integer of at least 1",
                 ".agents.roles.maker.effort: must not be above agents.effort_cap",
                 ".packs.model: must be a non-empty string",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_addons_value_names_its_place_and_rule() {
+        let mut value = fixture();
+        put(&mut value, "/packs/addons", text("functional"));
+        assert_eq!(
+            lines_of(&value),
+            [".packs.addons: must be an array of add-on names"]
+        );
+        let mut value = fixture();
+        put(
+            &mut value,
+            "/packs/addons",
+            Value::Array(vec![
+                text("functional"),
+                int(3),
+                text("functional"),
+                text("x"),
+            ]),
+        );
+        assert_eq!(
+            lines_of(&value),
+            [
+                ".packs.addons[1]: must be an add-on of this binary: functional, property-tests",
+                ".packs.addons[2]: must not repeat an earlier add-on",
+                ".packs.addons[3]: must be an add-on of this binary: functional, property-tests",
             ]
         );
     }
@@ -2340,6 +2407,7 @@ agents = 4
             any::<bool>(),
             proptest::option::of(arb_repo_path()),
             any::<bool>(),
+            proptest::sample::subsequence(Addon::all(), 0..=Addon::all().len()).prop_shuffle(),
         );
         let strings = (arb_text(), arb_text(), arb_text());
         let limits = (
@@ -2355,7 +2423,7 @@ agents = 4
                 (skill, domain, model),
                 limits,
                 (order, other_vendors, roles),
-                (recheck, decisions, keep),
+                (recheck, decisions, keep, addons),
             )| {
                 let (max_lines, update_offset, slices, agents, example) = limits;
                 Setup {
@@ -2384,6 +2452,7 @@ agents = 4
                         skill: NonEmpty(skill),
                         domain: NonEmpty(domain),
                         model: NonEmpty(model),
+                        addons,
                     },
                     owner: Owner {
                         max_lines: Lines(max_lines),
@@ -2542,7 +2611,10 @@ agents = 4
             key in "[a-z_]{1,10}",
         ) {
             prop_assume!(
-                !["effort", "stand_in", "parallel", "order", "recheck", "decisions", "metrics"]
+                ![
+                    "effort", "stand_in", "parallel", "order", "recheck", "decisions", "metrics",
+                    "addons",
+                ]
                     .contains(&key.as_str())
             );
             let mut value = fixture();
@@ -2933,6 +3005,52 @@ agents = 4
             let written = toml::to_string(&setup).unwrap();
             let table = toml_table(written.as_bytes()).unwrap();
             prop_assert_eq!(parse_setup(&table), Ok(setup));
+        }
+
+        #[test]
+        fn the_addons_parse_iff_each_is_known_and_none_repeats(
+            names in proptest::collection::vec(
+                prop_oneof![
+                    Just("functional".to_owned()),
+                    Just("property-tests".to_owned()),
+                    "[a-z-]{1,8}",
+                ],
+                0..5,
+            ),
+        ) {
+            let known = ["functional", "property-tests"];
+            let expected: Vec<String> = names
+                .iter()
+                .enumerate()
+                .filter_map(|(index, name)| {
+                    let earlier = names.iter().take(index).any(|other| other == name);
+                    if !known.contains(&name.as_str()) {
+                        Some(format!(
+                            ".packs.addons[{index}]: must be an add-on of this binary: functional, property-tests"
+                        ))
+                    } else if earlier {
+                        Some(format!(".packs.addons[{index}]: must not repeat an earlier add-on"))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let mut value = fixture();
+            put(
+                &mut value,
+                "/packs/addons",
+                Value::Array(names.iter().map(|name| text(name)).collect()),
+            );
+            prop_assert_eq!(lines_of(&value), expected.clone());
+            if expected.is_empty() {
+                let setup = value.as_table().map(parse_setup);
+                let parsed: Vec<&str> = setup
+                    .iter()
+                    .filter_map(|result| result.as_ref().ok())
+                    .flat_map(|setup| setup.packs.addons.iter().map(|addon| addon.name()))
+                    .collect();
+                prop_assert_eq!(parsed, names.iter().map(String::as_str).collect::<Vec<_>>());
+            }
         }
     }
 }

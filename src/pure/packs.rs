@@ -1,8 +1,46 @@
-#![cfg(test)]
+use serde::{Serialize, Serializer};
 
+const ADDON_DIR: &str = "packs/addon/";
+
+// A value exists only for an embedded file, so every add-on a setup names has its rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Addon {
+    name: &'static str,
+}
+
+impl Addon {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Self::all().into_iter().find(|addon| addon.name == name)
+    }
+
+    // In the order of `crate::DATA`, which `build.rs` sorts.
+    pub(crate) fn all() -> Vec<Self> {
+        crate::DATA
+            .iter()
+            .filter_map(|(path, _)| {
+                let name = path.strip_prefix(ADDON_DIR)?.strip_suffix(".md")?;
+                Some(Self { name })
+            })
+            .collect()
+    }
+
+    pub(crate) const fn name(self) -> &'static str {
+        self.name
+    }
+}
+
+impl Serialize for Addon {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name)
+    }
+}
+
+#[cfg(test)]
 use crate::pure::markdown::{lines, section};
+#[cfg(test)]
 use crate::pure::markdown_parts::list_item;
 
+#[cfg(test)]
 fn pack(key: &str) -> &'static str {
     crate::DATA
         .iter()
@@ -11,6 +49,7 @@ fn pack(key: &str) -> &'static str {
         .expect("the pack is embedded")
 }
 
+#[cfg(test)]
 fn items(text: &str, heading: &str) -> Vec<String> {
     let all = lines(text).expect("closed fences");
     section(&all, heading)
@@ -22,6 +61,7 @@ fn items(text: &str, heading: &str) -> Vec<String> {
 }
 
 // The fifteen skill folders of Superpowers 7.0.2.
+#[cfg(test)]
 const SKILLS: [&str; 15] = [
     "brainstorming",
     "diagnosing-superpowers",
@@ -82,6 +122,7 @@ fn every_skill_has_an_override() {
 
 // The files of Superpowers 7.0.2 that the pack cites, by their path under `skills/`, with their
 // line counts; a new citation adds its file here after counting its lines.
+#[cfg(test)]
 const CITED_FILES: [(&str, usize); 24] = [
     ("brainstorming/SKILL.md", 316),
     ("brainstorming/visual-companion.md", 299),
@@ -112,6 +153,7 @@ const CITED_FILES: [(&str, usize); 24] = [
     ("writing-skills/SKILL.md", 399),
 ];
 
+#[cfg(test)]
 struct Cited {
     file: String,
     first: usize,
@@ -122,6 +164,7 @@ struct Cited {
 // `(<file>:<lines>; <file>:<lines>)`, where lines are `a` or `a-b`, joined by `, `. A file in
 // a code span is the same file: a file whose name the lint refuses (a harness name or a rejected
 // term) may be cited only so.
+#[cfg(test)]
 fn citations(item: &str) -> Vec<Cited> {
     let head = item.split(" · ").next().unwrap_or_default();
     let mut found = Vec::new();
@@ -213,6 +256,7 @@ fn no_override_cites_a_file_whole() {
 
 // The places the informed review of the proof step superpowers-overrides-check (2026-11-22) and the
 // later reviews of the fix rounds found with no override or with a wrong citation, one line of each.
+#[cfg(test)]
 const FOUND_BY_THE_REVIEWS: [(&str, usize); 59] = [
     ("subagent-driven-development/references/final-review.md", 12),
     ("subagent-driven-development/references/final-review.md", 18),
@@ -352,4 +396,54 @@ fn the_secret_scan_needs_the_merge_base_first() {
         "`base=\"$(shipit measure merge-base)\" && gitleaks git --redact --no-banner --log-opts=\"--text $base..HEAD\" .`"
     ));
     assert!(!text.contains("--log-opts=\"$(shipit"));
+}
+
+#[cfg(test)]
+fn rules(text: &str) -> Vec<String> {
+    let all = lines(text).expect("closed fences");
+    all.iter()
+        .filter_map(|line| list_item(line.text))
+        .map(str::to_lowercase)
+        .collect()
+}
+
+#[test]
+fn each_addon_is_a_rule_list_named_by_its_file() {
+    let addons = Addon::all();
+    let names: Vec<&str> = addons.iter().map(|addon| addon.name()).collect();
+    assert_eq!(names, ["functional", "property-tests"]);
+    for addon in addons {
+        let name = addon.name();
+        let text = pack(&format!("packs/addon/{name}.md"));
+        assert_eq!(
+            text.lines().next(),
+            Some(format!("# Add-on: {name}").as_str())
+        );
+        let items = rules(text);
+        assert_ne!(items.len(), 0, "{name} has no rule");
+        let phrases: &[&str] = match name {
+            "functional" => &[
+                "pure core with effects at the edge",
+                "immutable data first",
+                "parse, don't validate",
+                "newtypes",
+                "total functions",
+                "errors as values",
+                "every case matched",
+            ],
+            "property-tests" => &[
+                "property tests over examples",
+                "an example only for what a property cannot state",
+                "each behaviour proven once",
+                "at the lowest level that can",
+            ],
+            other => panic!("no phrases for {other}"),
+        };
+        for phrase in phrases {
+            assert!(
+                items.iter().any(|item| item.contains(phrase)),
+                "{name} has no rule {phrase}"
+            );
+        }
+    }
 }

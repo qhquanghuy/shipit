@@ -7,7 +7,8 @@ use crate::pure::repo_path::RepoPath;
 use crate::pure::rules::{Parsed, Problem};
 use crate::pure::setup::{
     AGENTS_KEYS, AGENTS_OPTIONAL, GATE_KEYS, GATE_OPTIONAL, METRICS_OPTIONAL, OWNER_KEYS,
-    OWNER_OPTIONAL, PACKS_KEYS, REVIEW_OPTIONAL, SETUP_PATH, TOP_KEYS, TOP_OPTIONAL,
+    OWNER_OPTIONAL, PACKS_KEYS, PACKS_OPTIONAL, REVIEW_OPTIONAL, SETUP_PATH, TOP_KEYS,
+    TOP_OPTIONAL,
 };
 
 // A setup file as the comparison sees it: the base it names, and every key kept raw, so the
@@ -99,7 +100,7 @@ fn schema_of(table: &str) -> Vec<&'static str> {
             .chain(&AGENTS_OPTIONAL)
             .copied()
             .collect(),
-        "packs" => PACKS_KEYS.to_vec(),
+        "packs" => PACKS_KEYS.iter().chain(&PACKS_OPTIONAL).copied().collect(),
         "owner" => OWNER_KEYS.iter().chain(&OWNER_OPTIONAL).copied().collect(),
         "review" => REVIEW_OPTIONAL.to_vec(),
         "metrics" => METRICS_OPTIONAL.to_vec(),
@@ -236,8 +237,9 @@ mod tests {
 
     // Every field path of the schema, then one unknown key inside `gate` (placed after its
     // schema keys), the two 0.1.0 keys of `agents` (outside the schema, so by name) and one at the
-    // top; `zzz` is a top-level table with no keys.
-    const PATHS: [&str; 27] = [
+    // top; `zzz` is a top-level table with no keys. `packs.aaa` sorts before `packs.addons`, so
+    // the test fails until `schema_of` lists the optional keys of `packs`.
+    const PATHS: [&str; 29] = [
         "version",
         "gate.base",
         "gate.max_files",
@@ -256,6 +258,8 @@ mod tests {
         "packs.skill",
         "packs.domain",
         "packs.model",
+        "packs.addons",
+        "packs.aaa",
         "owner.max_lines",
         "owner.status_update_max_lines",
         "owner.example_max_lines",
