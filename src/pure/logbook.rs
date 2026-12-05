@@ -723,7 +723,26 @@ mod tests {
     }
 
     fn word() -> impl Strategy<Value = String> {
-        "[a-z0-9:]{1,8}"
+        prop_oneof![
+            "[a-z0-9:]{1,8}",
+            Just("at".to_owned()),
+            Just("by".to_owned()),
+            Just("as".to_owned()),
+        ]
+    }
+
+    fn broken_fixed(note: &FixedNote) -> Vec<String> {
+        [("fixed: ", "fix: "), (" at ", " on "), (" by ", " via ")]
+            .iter()
+            .map(|(from, to)| note.note().replacen(from, to, 1))
+            .collect()
+    }
+
+    fn broken_same(note: &SameNote) -> Vec<String> {
+        [("same: ", "join: "), (" at ", " in "), (" as ", " is "), (" by ", " via ")]
+            .iter()
+            .map(|(from, to)| note.note().replacen(from, to, 1))
+            .collect()
     }
 
     fn same_note() -> impl Strategy<Value = SameNote> {
@@ -779,6 +798,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_field_equal_to_a_separator_word_does_not_hide_the_broken_separator() {
+        let fixed = FixedNote {
+            kind: "plan-review".to_owned(),
+            finding: "F1".to_owned(),
+            key: "by".to_owned(),
+            by: "a".to_owned(),
+            text: "a".to_owned(),
+        };
+        for broken in broken_fixed(&fixed) {
+            assert_eq!(FixedNote::parse(&broken), None, "{broken}");
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -797,11 +830,11 @@ mod tests {
             let verdict = format!("agree: {} {} at {} by {}", fixed.kind, fixed.finding, fixed.key, fixed.by);
             prop_assert_eq!(FixedNote::parse(&verdict), None);
             prop_assert_eq!(SameNote::parse(&verdict), None);
-            for (from, to) in [("fixed: ", "fix: "), (" at ", " on "), (" by ", " via ")] {
-                prop_assert_eq!(FixedNote::parse(&fixed.note().replacen(from, to, 1)), None);
+            for broken in broken_fixed(&fixed) {
+                prop_assert_eq!(FixedNote::parse(&broken), None);
             }
-            for (from, to) in [("same: ", "join: "), (" at ", " in "), (" as ", " is "), (" by ", " via ")] {
-                prop_assert_eq!(SameNote::parse(&same.note().replacen(from, to, 1)), None);
+            for broken in broken_same(&same) {
+                prop_assert_eq!(SameNote::parse(&broken), None);
             }
             let head = format!("fixed: {} {} at {} by {}", fixed.kind, fixed.finding, fixed.key, fixed.by);
             prop_assert_eq!(FixedNote::parse(&format!("{head}; {}", fixed.text)), None);
