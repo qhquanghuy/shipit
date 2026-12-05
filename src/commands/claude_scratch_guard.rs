@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::io::Write;
+use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -10,7 +11,7 @@ use crate::edge::hook_process::{
 };
 use crate::pure::claude_hook::{Answer, HookInput};
 use crate::pure::failure::Failure;
-use crate::pure::scratch_guard::{Call, Ground, Guarded, judge, normalize};
+use crate::pure::scratch_guard::{Call, Ground, Guarded, judge, normalize, write_targets};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -68,7 +69,14 @@ fn guard(input: &HookInput) -> Answer {
     };
     match input.tool_name.as_deref() {
         Some("Bash" | "Monitor") => match field("command") {
-            Some(command) => judge(who, &Call::Run(command), &ground),
+            Some(command) => {
+                let writes: Vec<PathBuf> =
+                    write_targets(command, &ground.cwd, ground.home.as_deref())
+                        .iter()
+                        .map(|path| real_path(path))
+                        .collect();
+                judge(who, &Call::Run(command, &writes), &ground)
+            }
             None => unreadable("the hook input has no tool_input.command"),
         },
         // A file tool takes "~" as a plain name, so no home folder is read into its path.

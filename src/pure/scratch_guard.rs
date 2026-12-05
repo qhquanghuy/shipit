@@ -33,7 +33,8 @@ impl Guarded {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Call<'a> {
-    Run(&'a str),
+    // The command, and the files its redirects write (`write_targets`, made real by the edge).
+    Run(&'a str, &'a [PathBuf]),
     // Absolute, normalized and real: the edge resolves it once.
     Write(&'a Path),
 }
@@ -80,6 +81,26 @@ pub(crate) fn resolve(base: &Path, dir: &str, home: Option<&Path>) -> Option<Pat
     Some(normalize(&joined))
 }
 
+// A word of a readable command names a folder or file: absolute and `~/` ones need no base; a
+// relative one in a folder that is not known is not judged.
+fn locate(base: Option<&Path>, text: &str, home: Option<&Path>) -> Option<PathBuf> {
+    if text.starts_with("~/") || Path::new(text).is_absolute() {
+        resolve(Path::new("/"), text, home)
+    } else {
+        resolve(base?, text, home)
+    }
+}
+
+// A word that reached a readable command with `~/` was quoted (the reader refuses a bare one
+// anywhere but after `cd`), so it names a folder called `~`.
+fn literal(word: &str) -> String {
+    if word.starts_with("~/") {
+        format!("./{word}")
+    } else {
+        word.to_owned()
+    }
+}
+
 // Whole components: "/r/ab" is not under "/r/a".
 fn region(path: &Path, ground: &Ground) -> Region {
     if ground
@@ -119,6 +140,14 @@ fn changes_folder(segment: &Segment) -> bool {
     leading_program(segment.words.iter().map(String::as_str)) == Some("cd")
 }
 
+fn writes_in(who: Guarded, path: &Path) -> Answer {
+    Answer::Deny(format!(
+        "ShipIt: {} never writes in the owner's main working copy or another worktree ({}); write in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).",
+        who.name(),
+        path.display()
+    ))
+}
+
 fn runs_in(who: Guarded, folder: &Path) -> Answer {
     Answer::Deny(format!(
         "ShipIt: {} works only in its own worktree or outside the project, and this call runs in {}. Never cd out of its own worktree; an agent that was resumed stops and tells the lead to start a new one (docs/claude-code.md, Scratch guard).",
@@ -127,11 +156,24 @@ fn runs_in(who: Guarded, folder: &Path) -> Answer {
     ))
 }
 
-// A command ShipIt cannot read is never refused for its words; it can only be warned.
-fn judge_run(who: Guarded, command: &str, ground: &Ground) -> Answer {
+// A command ShipIt cannot read is never refused for its words; it can only be warned. A redirect
+// writes as a file tool does, so its target is judged as a Write.
+fn judge_run(who: Guarded, command: &str, writes: &[PathBuf], ground: &Ground) -> Answer {
     if region(&ground.cwd, ground) == Region::Foreign {
         return runs_in(who, &ground.cwd);
     }
+    let ran = judge_command(who, command, ground);
+    match ran {
+        Answer::Deny(_) => ran,
+        Answer::Pass | Answer::Warn(_) => writes
+            .iter()
+            .find(|path| region(path, ground) == Region::Foreign)
+            .map_or(ran, |path| writes_in(who, path)),
+    }
+}
+
+fn judge_command(who: Guarded, command: &str, ground: &Ground) -> Answer {
+    let home = ground.home.as_deref();
     match parse(command) {
         Parse::Plain { segments, .. } => {
             if segments
@@ -146,9 +188,7 @@ fn judge_run(who: Guarded, command: &str, ground: &Ground) -> Answer {
             segments
                 .iter()
                 .filter(|segment| !changes_folder(segment))
-                .filter_map(|segment| {
-                    resolve(&ground.cwd, segment.dir.as_deref()?, ground.home.as_deref())
-                })
+                .filter_map(|segment| resolve(&ground.cwd, segment.dir.as_deref()?, home))
                 .find(|folder| region(folder, ground) == Region::Foreign)
                 .map_or(Answer::Pass, |folder| runs_in(who, &folder))
         }
@@ -170,16 +210,298 @@ fn judge_run(who: Guarded, command: &str, ground: &Ground) -> Answer {
     }
 }
 
+// What the shell reader drops: each redirect's target, in the folder its segment runs in. It reads
+// only a command the reader has read as plain, so it relies on the reader's checks (closed quotes,
+// no expansion and no group, a `cd` only where it can be followed). An unreadable command has no
+// target read with certainty (a known gap).
+pub(crate) fn write_targets(command: &str, cwd: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    match parse(command) {
+        Parse::Plain { .. } => Targets::new(command, cwd, home).run(),
+        Parse::Complex(_why) => Vec::new(),
+    }
+}
+
+// The start of the one form with `$(` a plain command can hold: a long message (shell_words).
+const MESSAGE_OPEN: &str = "\"$(cat <<'";
+
+#[derive(Clone, Copy)]
+enum Op {
+    Write,
+    Duplicate,
+    Read,
+}
+
+struct Piece {
+    text: String,
+    quoted: bool,
+    tilde: bool,
+}
+
+struct Targets<'a> {
+    chars: Vec<char>,
+    at: usize,
+    home: Option<&'a Path>,
+    folder: Option<PathBuf>,
+    words: Vec<Piece>,
+    pending: Vec<(String, bool)>,
+    found: Vec<PathBuf>,
+}
+
+impl<'a> Targets<'a> {
+    fn new(command: &str, cwd: &Path, home: Option<&'a Path>) -> Self {
+        Self {
+            chars: command.chars().collect(),
+            at: 0,
+            home,
+            folder: Some(cwd.to_path_buf()),
+            words: Vec::new(),
+            pending: Vec::new(),
+            found: Vec::new(),
+        }
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.at).copied()
+    }
+
+    // Consumes the next char when it is the one asked for.
+    fn take(&mut self, wanted: char) -> bool {
+        let taken = self.peek() == Some(wanted);
+        if taken {
+            self.at += 1;
+        }
+        taken
+    }
+
+    fn skip_blanks(&mut self) {
+        loop {
+            match (self.peek(), self.chars.get(self.at + 1)) {
+                (Some(' ' | '\t'), _) => self.at += 1,
+                (Some('\\'), Some('\n')) => self.at += 2,
+                _ => return,
+            }
+        }
+    }
+
+    fn run(mut self) -> Vec<PathBuf> {
+        loop {
+            self.skip_blanks();
+            let Some(c) = self.peek() else { break };
+            if !matches!(c, '\n' | ';' | '&' | '|' | '>' | '<') {
+                self.word();
+                continue;
+            }
+            self.at += 1;
+            match c {
+                '\n' => {
+                    self.end_segment();
+                    self.skip_bodies();
+                }
+                ';' => self.end_segment(),
+                '&' => {
+                    if self.take('>') {
+                        self.take('>');
+                        self.target(Op::Write);
+                    } else {
+                        self.take('&');
+                        self.end_segment();
+                    }
+                }
+                '|' => {
+                    if !self.take('|') {
+                        self.take('&');
+                    }
+                    self.end_segment();
+                }
+                '>' => {
+                    let duplicate = !self.take('>') && self.take('&');
+                    self.target(if duplicate { Op::Duplicate } else { Op::Write });
+                }
+                '<' => {
+                    if self.take('<') {
+                        self.heredoc();
+                    } else {
+                        self.take('&');
+                        self.target(Op::Read);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.end_segment();
+        self.found
+    }
+
+    // `>&` writes a file unless its word names a descriptor (`2>&1`, `>&-`). A bare `~/` is the
+    // home folder; another bare tilde (`~user`) is not followed.
+    fn target(&mut self, op: Op) {
+        self.skip_blanks();
+        let piece = self.read_word();
+        let descriptor = piece.text == "-" || piece.text.chars().all(|c| c.is_ascii_digit());
+        let writes = match op {
+            Op::Write => true,
+            Op::Duplicate => !descriptor,
+            Op::Read => false,
+        };
+        let text = match (piece.tilde, piece.text.starts_with("~/")) {
+            (true, true) => Some(piece.text),
+            (true, false) => None,
+            (false, _) => Some(literal(&piece.text)),
+        };
+        if let Some(text) = text.filter(|text| writes && !text.is_empty()) {
+            self.found
+                .extend(locate(self.folder.as_deref(), &text, self.home));
+        }
+    }
+
+    fn heredoc(&mut self) {
+        let strip_tabs = self.take('-');
+        self.skip_blanks();
+        let delimiter = self.read_word();
+        self.pending.push((delimiter.text, strip_tabs));
+    }
+
+    fn skip_bodies(&mut self) {
+        for (delimiter, strip_tabs) in std::mem::take(&mut self.pending) {
+            while self.peek().is_some() {
+                let mut line = String::new();
+                while let Some(c) = self.peek() {
+                    self.at += 1;
+                    if c == '\n' {
+                        break;
+                    }
+                    line.push(c);
+                }
+                let compared = if strip_tabs {
+                    line.trim_start_matches('\t')
+                } else {
+                    line.as_str()
+                };
+                if compared == delimiter {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn word(&mut self) {
+        let piece = self.read_word();
+        let descriptor = !piece.quoted
+            && !piece.text.is_empty()
+            && piece.text.chars().all(|c| c.is_ascii_digit())
+            && matches!(self.peek(), Some('>' | '<'));
+        if !descriptor && (piece.quoted || !piece.text.is_empty()) {
+            self.words.push(piece);
+        }
+    }
+
+    // A `cd` the reader read sets the folder of the later segments; a redirect of the `cd` itself
+    // is opened before it runs.
+    fn end_segment(&mut self) {
+        let words = std::mem::take(&mut self.words);
+        if let [cd, dir] = words.as_slice()
+            && cd.text == "cd"
+        {
+            let text = if dir.tilde {
+                dir.text.clone()
+            } else {
+                literal(&dir.text)
+            };
+            self.folder = locate(self.folder.as_deref(), &text, self.home);
+        }
+    }
+
+    fn read_word(&mut self) -> Piece {
+        let mut piece = Piece {
+            text: String::new(),
+            quoted: false,
+            tilde: false,
+        };
+        while let Some(c) = self.peek() {
+            match c {
+                ' ' | '\t' | '\n' | ';' | '&' | '|' | '<' | '>' => break,
+                '\'' => {
+                    self.at += 1;
+                    piece.quoted = true;
+                    while let Some(inside) = self.peek() {
+                        self.at += 1;
+                        if inside == '\'' {
+                            break;
+                        }
+                        piece.text.push(inside);
+                    }
+                }
+                '"' => {
+                    piece.quoted = true;
+                    if !self.skip_message() {
+                        self.double_quoted(&mut piece.text);
+                    }
+                }
+                '\\' => self.at += 2,
+                plain => {
+                    self.at += 1;
+                    if piece.text.is_empty() && plain == '~' {
+                        piece.tilde = true;
+                    }
+                    piece.text.push(plain);
+                }
+            }
+        }
+        piece
+    }
+
+    fn double_quoted(&mut self, text: &mut String) {
+        self.at += 1;
+        while let Some(c) = self.peek() {
+            self.at += 1;
+            match c {
+                '"' => return,
+                '\\' => match self.peek() {
+                    Some(escaped @ ('"' | '\\' | '$' | '`')) => {
+                        self.at += 1;
+                        text.push(escaped);
+                    }
+                    Some('\n') => self.at += 1,
+                    Some(_) | None => text.push('\\'),
+                },
+                other => text.push(other),
+            }
+        }
+    }
+
+    // The long message's body is text, whatever quotes or `>` it holds.
+    fn skip_message(&mut self) -> bool {
+        let rest: String = self
+            .chars
+            .get(self.at..)
+            .unwrap_or_default()
+            .iter()
+            .collect();
+        let Some((delimiter, body)) = rest
+            .strip_prefix(MESSAGE_OPEN)
+            .and_then(|open| open.split_once("'\n"))
+        else {
+            return false;
+        };
+        let close = format!("{delimiter}\n)\"");
+        let after = body.strip_prefix(&close).or_else(|| {
+            body.split_once(&format!("\n{close}"))
+                .map(|(_body, after)| after)
+        });
+        let Some(after) = after else {
+            return false;
+        };
+        self.at += rest.chars().count() - after.chars().count();
+        true
+    }
+}
+
 // The cwd is not judged for a file tool: the path is what the call changes.
 pub(crate) fn judge(who: Guarded, call: &Call<'_>, ground: &Ground) -> Answer {
     match call {
-        Call::Run(command) => judge_run(who, command, ground),
+        Call::Run(command, writes) => judge_run(who, command, writes, ground),
         Call::Write(path) => match region(path, ground) {
-            Region::Foreign => Answer::Deny(format!(
-                "ShipIt: {} never writes in the owner's main working copy or another worktree ({}); write in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).",
-                who.name(),
-                path.display()
-            )),
+            Region::Foreign => writes_in(who, path),
             Region::Own | Region::Outside => Answer::Pass,
         },
     }
@@ -336,6 +658,12 @@ mod tests {
         }
     }
 
+    // A Bash call as the hook makes it: the targets of its redirects next to the command.
+    fn bash(who: Guarded, command: &str, ground: &Ground) -> Answer {
+        let writes = write_targets(command, &ground.cwd, ground.home.as_deref());
+        judge(who, &Call::Run(command, &writes), ground)
+    }
+
     fn denies_naming(answer: &Answer, needle: &str) -> bool {
         matches!(answer, Answer::Deny(text) if text.contains(needle))
     }
@@ -471,13 +799,68 @@ mod tests {
             };
             let refused = if cwd_foreign { Some(cwd.clone()) } else { refused };
             let ground = ground(own.as_deref(), &cwd, home.as_deref());
-            let answer = judge(Guarded::WorkReviewer, &Call::Run(&command), &ground);
+            let answer = bash(Guarded::WorkReviewer, &command, &ground);
             if let Some(folder) = refused {
                 let needle = format!("runs in {}.", at(&folder).display());
                 prop_assert!(denies_naming(&answer, &needle));
             } else {
                 prop_assert_eq!(answer, Answer::Pass);
             }
+        }
+
+        #[test]
+        fn a_redirect_writes_the_path_its_target_names_and_is_judged_as_a_write_of_it(
+            own in own(),
+            at_cd in proptest::option::of(spot()),
+            at_path in spot(),
+            op in proptest::sample::select(vec![">", ">>", "1>", "2>", "&>", "&>>", ">&", "2>>"]),
+            form in 0u8..3,
+            quote in 0u8..3,
+            relative in any::<bool>(),
+            extra in 0usize..3,
+            noise in vec(any::<u8>(), 0..8),
+            junk in name(),
+        ) {
+            let cwd = own.clone().unwrap_or_else(|| strings(&["tmp", "w"]));
+            // A cd first, to a folder that is not refused for itself, and the target from there.
+            let (folder, cd) = match at_cd.map(|at| place(&at, own.as_deref())) {
+                Some((dir, false)) => {
+                    let spelled = from_folder(&cwd, &dir, relative, extra, &noise, &junk);
+                    (dir, format!("cd {spelled} && "))
+                }
+                Some((_, true)) | None => (cwd.clone(), String::new()),
+            };
+            let (path, foreign) = place(&at_path, own.as_deref());
+            let target = from_folder(&folder, &path, relative, extra, &noise, &junk);
+            let target = match quote {
+                0 => target,
+                1 => format!("'{target}'"),
+                _ => format!("\"{target}\""),
+            };
+            // A descriptor, a read and a heredoc's body write nothing.
+            let command = match form {
+                0 => format!("{cd}printf x {op} {target}"),
+                1 => format!("{cd}printf x {op}{target} 2>&1 < in"),
+                _ => format!("{cd}cat {op} {target} <<'EOF'\nx\ny > /r/README.md\nEOF\nls"),
+            };
+            let ground = ground(own.as_deref(), &cwd, None);
+            prop_assert_eq!(
+                write_targets(&command, &ground.cwd, None),
+                vec![at(&path)],
+                "{}",
+                command
+            );
+            let answer = bash(Guarded::Maker, &command, &ground);
+            prop_assert_eq!(&answer, &judge(Guarded::Maker, &Call::Write(&at(&path)), &ground));
+            if foreign {
+                let needle = format!("({});", at(&path).display());
+                prop_assert!(denies_naming(&answer, &needle));
+            } else {
+                prop_assert_eq!(answer, Answer::Pass);
+            }
+            // A target the reader cannot read is not judged: the known issue.
+            let unread = format!("printf x > \"$D\"/{}", at(&path).display());
+            prop_assert!(write_targets(&unread, &ground.cwd, None).is_empty());
         }
 
         #[test]
@@ -490,7 +873,7 @@ mod tests {
         ) {
             let own = strings(&["r", ".claude", "worktrees", "agent-a1"]);
             let ground = ground(Some(&own), &own, None);
-            let run = |command: &str| judge(Guarded::WorkReviewer, &Call::Run(command), &ground);
+            let run = |command: &str| bash(Guarded::WorkReviewer, command, &ground);
             let mut words = Vec::new();
             if let Some(before) = before {
                 words.extend(strings(&[before, "&&"]));
