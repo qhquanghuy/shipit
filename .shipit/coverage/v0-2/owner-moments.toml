@@ -1,0 +1,7 @@
+[DW1]
+text = "A 3-line setup change ships as a plain pull request with at most one reviewer, without a goal, roadmap or plan."
+tests = []
+
+[DW3]
+text = "For one slice, the owner only answers decision points and merges; no tool question asks the owner anything else."
+tests = []
