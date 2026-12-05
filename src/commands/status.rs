@@ -37,7 +37,7 @@ use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::state::{
     Check, Counts, Facts, GoalView, Kind, Plan, Policy, RoadmapReview, Unknown, View, Work,
-    carried, is_shipped, proven, render, roadmap_review, started_count, view,
+    carried, is_shipped, open_in_goal, proven, render, roadmap_review, started_count, view,
 };
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
@@ -521,8 +521,14 @@ pub(crate) fn judge_goals(
     for (goal, roadmap) in loaded {
         let (facts, flags) = collect(git, common, base_ref, (goal, roadmap))?;
         let splits = splits(roadmap);
-        let shipped = carried(&shipped_names(&facts), &splits);
+        let done = shipped_names(&facts);
+        let shipped = carried(&done, &splits);
         let proven = proven(&facts, &shipped);
+        let elements: Vec<_> = facts
+            .iter()
+            .map(|fact| (&fact.name, fact.unnamed.as_slice()))
+            .collect();
+        let unfinished = open_in_goal(&elements, &done, &splits);
         let context = Policy {
             setup: policy,
             shipped: &shipped,
@@ -535,6 +541,7 @@ pub(crate) fn judge_goals(
             roadmap: roadmap_review_of(git, common, policy, goal),
             flags,
             views,
+            unfinished,
         });
     }
     Ok(goals)

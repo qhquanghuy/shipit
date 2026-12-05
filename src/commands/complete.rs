@@ -10,8 +10,8 @@ use crate::edge::records::{
     receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
 };
 use crate::pure::complete::{
-    Ending, done_text, dry_run_text, lost_receipts, metrics_toml, owner_decisions, plan,
-    recorded_issues,
+    Ending, done_text, dry_run_text, lost_receipts, metrics_toml, not_complete_text,
+    owner_decisions, plan, recorded_issues,
 };
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
@@ -88,12 +88,8 @@ pub(crate) fn run(
     for lost in lost_receipts(&entries, &findings) {
         writeln!(err, "shipit: {lost}").ok();
     }
-    let planned = plan(&goal, &roadmap, &entries, &findings, &records, &runs).map_err(|names| {
-        Failure::no(format!(
-            "goal {goal} is not complete: {} not shipped",
-            comma_list(names)
-        ))
-    })?;
+    let planned = plan(&goal, &roadmap, &entries, &findings, &records, &runs)
+        .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
     let recorded = recorded_so_far(&store, &goal)?;
     let mut urls = recorded.clone().unwrap_or_default();
     if urls.len() > planned.issues.len() {

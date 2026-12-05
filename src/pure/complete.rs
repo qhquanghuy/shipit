@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use toml::Table;
 
 use crate::pure::finding::{Class, Proof};
-use crate::pure::goal::GoalName;
+use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::element_name;
 use crate::pure::logbook::{
     Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
@@ -12,9 +12,9 @@ use crate::pure::logbook::{
 use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMetrics};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
-use crate::pure::roadmap::{Roadmap, SliceName, splits};
+use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::{RunLine, count_to_f64, newest, slice_sums};
-use crate::pure::state::rounds_used;
+use crate::pure::state::{Open, open_in_goal, rounds_used};
 use crate::pure::text::{comma_list, plain};
 
 const TITLE_CHARS: usize = 70;
@@ -394,7 +394,7 @@ pub(crate) fn kept(
     Kept { numbers, models }
 }
 
-// Err names the slices and proof steps that have not shipped.
+// Err says what keeps the goal open, by the rule `shipit status` uses (`open_in_goal`).
 pub(crate) fn plan(
     goal: &GoalName,
     roadmap: &Roadmap,
@@ -402,17 +402,25 @@ pub(crate) fn plan(
     findings: &Findings,
     records: &[MetricRecord],
     runs: &[RunLine],
-) -> Result<Plan, Vec<SliceName>> {
-    let split: Vec<SliceName> = splits(roadmap).into_iter().map(|(name, _)| name).collect();
-    let unshipped: Vec<SliceName> = roadmap
+) -> Result<Plan, Vec<Open>> {
+    let unnamed: Vec<(&SliceName, Vec<QualifiedDoneWhen>)> = roadmap
         .elements
         .iter()
         .map(element_name)
-        .filter(|name| !split.contains(name) && !is_shipped_by(entries, name))
-        .cloned()
+        .map(|name| (name, unnamed_items(roadmap, name)))
         .collect();
-    if !unshipped.is_empty() {
-        return Err(unshipped);
+    let elements: Vec<(&SliceName, &[QualifiedDoneWhen])> = unnamed
+        .iter()
+        .map(|(name, items)| (*name, items.as_slice()))
+        .collect();
+    let shipped: Vec<SliceName> = elements
+        .iter()
+        .filter(|(name, _)| is_shipped_by(entries, name))
+        .map(|(name, _)| (*name).clone())
+        .collect();
+    let open = open_in_goal(&elements, &shipped, &splits(roadmap));
+    if !open.is_empty() {
+        return Err(open);
     }
     let (issues, joined, fixed) = issue_drafts(goal, entries, findings);
     Ok(Plan {
@@ -575,6 +583,23 @@ pub(crate) fn used_by(goal: &GoalName, traces: NameTraces) -> Option<String> {
         .or_else(|| traces.marked.then(|| format!("used/{goal}")))
 }
 
+pub(crate) fn not_complete_text(goal: &GoalName, open: &[Open]) -> String {
+    let mut names = Vec::new();
+    let mut gaps = Vec::new();
+    for why in open {
+        match why {
+            Open::NotShipped(name) => names.push(name),
+            Open::Unnamed(name, items) => {
+                gaps.push(format!("no part of {name} names {}", comma_list(items)));
+            }
+        }
+    }
+    if !names.is_empty() {
+        gaps.insert(0, format!("{} not shipped", comma_list(names)));
+    }
+    format!("goal {goal} is not complete: {}", gaps.join("; "))
+}
+
 pub(crate) fn done_text(goal: &GoalName, urls: &[String], keep: bool) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
     if keep {
@@ -711,7 +736,7 @@ mod tests {
             if missing.is_empty() {
                 prop_assert!(planned.is_ok());
             } else {
-                prop_assert_eq!(planned, Err(missing));
+                prop_assert_eq!(planned, Err(missing.into_iter().map(Open::NotShipped).collect()));
             }
         }
 
@@ -1069,6 +1094,20 @@ mod tests {
             prop_assert_eq!(crate::pure::metric::kept_models(&table), kept.models);
             prop_assert_eq!(recorded_issues(&table), Some(issues));
         }
+    }
+
+    #[test]
+    fn a_goal_that_is_not_complete_names_the_slices_then_each_unnamed_item() {
+        let item = QualifiedDoneWhen::parse("demo:DW2").expect("a done-when id");
+        let open = [
+            Open::NotShipped(slice("gamma")),
+            Open::Unnamed(slice("beta"), vec![item]),
+            Open::NotShipped(slice("proof")),
+        ];
+        assert_eq!(
+            not_complete_text(&goal(), &open),
+            "goal demo is not complete: gamma, proof not shipped; no part of beta names demo:DW2"
+        );
     }
 
     #[test]

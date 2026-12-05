@@ -346,6 +346,42 @@ pub(crate) fn waiting_on<'a>(
     found
 }
 
+// Why a goal is not done yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Open {
+    NotShipped(SliceName),
+    Unnamed(SliceName, Vec<QualifiedDoneWhen>),
+}
+
+// The one rule for `shipit status` and `shipit complete`: a split slice is done only when its
+// parts carry it (a loop of splits never is) and they name every item it had. A split slice not
+// carried counts as not shipped only when nothing below it is left to ship, so a loop is named and
+// a slice whose parts are still to ship is named by its parts alone. Each element is its name and
+// the items no part names.
+pub(crate) fn open_in_goal(
+    elements: &[(&SliceName, &[QualifiedDoneWhen])],
+    shipped: &[SliceName],
+    splits: &Splits,
+) -> Vec<Open> {
+    let carried = carried(shipped, splits);
+    let mut open = Vec::new();
+    for (name, unnamed) in elements {
+        let parts = parts_of(name, splits);
+        let looped = !parts.is_empty()
+            && !carried.contains(name)
+            && below(name, splits)
+                .iter()
+                .all(|slice| !parts_of(slice, splits).is_empty() || shipped.contains(slice));
+        if (parts.is_empty() && !shipped.contains(name)) || looped {
+            open.push(Open::NotShipped((*name).clone()));
+        }
+        if !parts.is_empty() && !unnamed.is_empty() {
+            open.push(Open::Unnamed((*name).clone(), unnamed.to_vec()));
+        }
+    }
+    open
+}
+
 // A proof step is not tied to a version of the work, so it counts only once all it follows has
 // shipped; a split slice has shipped once its parts have (`carried`).
 pub(crate) fn proven(facts: &[Facts], carried: &[SliceName]) -> Vec<QualifiedDoneWhen> {
@@ -1095,6 +1131,7 @@ pub(crate) struct GoalView {
     pub(crate) roadmap: RoadmapReview,
     pub(crate) flags: Vec<String>,
     pub(crate) views: Vec<View>,
+    pub(crate) unfinished: Vec<Open>,
 }
 
 impl GoalView {
@@ -1179,11 +1216,7 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     if !done.is_empty() {
         lines.push(format!("shipped ({name}): {}", comma_list(done)));
     }
-    if goal
-        .views
-        .iter()
-        .all(|view| matches!(view.state, State::Shipped | State::Split))
-    {
+    if goal.unfinished.is_empty() {
         let release = Next(vec![
             Part::Lead(format!("shipit complete {name} (a dry run)")),
             Part::Owner(OwnerAct::Release(name.clone())),
@@ -1734,7 +1767,7 @@ mod tests {
                 total,
                 started_count(&one, 0) + started_count(&b.iter().collect::<Vec<_>>(), unknown)
             );
-            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed, flags: Vec::new(), views: a };
+            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed, flags: Vec::new(), views: a, unfinished: Vec::new() };
             let lines = render(&[&shown], &[], (total, 3), None);
             let wanted = format!("started: {total} of 3");
             prop_assert!(lines.first().is_some_and(|line| line.contains(&wanted)));
@@ -1817,7 +1850,7 @@ mod tests {
                     informed: false, second: false, drive: false, test_drive: false, shipped: false, full: false,
                 }), &[]))
                 .collect();
-            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Missing, flags: Vec::new(), views };
+            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Missing, flags: Vec::new(), views, unfinished: Vec::new() };
             let full = render(&[&shown], &[], (0, 3), None);
             let cut = render(&[&shown], &[], (0, 3), Some(limit));
             let wanted = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -2433,6 +2466,7 @@ mod tests {
             roadmap: RoadmapReview::Reviewed,
             flags: Vec::new(),
             views: vec![seen],
+            unfinished: vec![Open::NotShipped(name("beta"))],
         };
         let lines = render(&[&shown], &[], (1, 3), None);
         assert!(
@@ -2503,6 +2537,10 @@ mod tests {
             roadmap: RoadmapReview::Missing,
             flags: vec!["goal v3: stored by hand, not recorded".to_owned()],
             views: vec![view, gamma],
+            unfinished: vec![
+                Open::NotShipped(name("beta")),
+                Open::NotShipped(name("gamma")),
+            ],
         };
         let head = [
             "open findings: must fix 1, must answer 0, nice to fix 2 · started: 1 of 3",
@@ -2555,6 +2593,7 @@ mod tests {
                 }),
                 &[],
             )],
+            unfinished: Vec::new(),
         };
         assert_eq!(
             render(&[&done], &[], (0, 3), None)
@@ -2629,6 +2668,7 @@ mod tests {
                 roadmap: found,
                 flags: Vec::new(),
                 views: Vec::new(),
+                unfinished: Vec::new(),
             };
             let lines = render(&[&shown], &[], (0, 3), None);
             prop_assert_eq!(lines.get(1), Some(&head));
@@ -2831,6 +2871,70 @@ mod tests {
                 };
                 prop_assert_eq!(seen.next.to_string(), wanted);
             }
+        }
+
+        #[test]
+        fn a_goal_is_done_iff_every_slice_below_has_shipped_and_its_parts_name_every_item(
+            shape in proptest::collection::vec(
+                (0..4_usize, proptest::collection::vec(0..3_usize, 3)),
+                2,
+            ),
+            mask in proptest::collection::vec(any::<bool>(), 24),
+            looped in any::<bool>(),
+            unnamed in proptest::collection::vec(any::<bool>(), 24),
+        ) {
+            let (mut splits, mut all) = split_tree(&shape);
+            if looped {
+                splits.push((name("x"), vec![name("y")]));
+                splits.push((name("y"), vec![name("x")]));
+                all.extend([name("x"), name("y")]);
+            }
+            let is_split = |each: &SliceName| splits.iter().any(|(split, _)| split == each);
+            let shipped: Vec<SliceName> = all
+                .iter()
+                .zip(&mask)
+                .filter(|(each, shipped)| **shipped && !is_split(each))
+                .map(|(each, _)| each.clone())
+                .collect();
+            let items = [id("demo:DW1")];
+            let elements: Vec<(&SliceName, &[QualifiedDoneWhen])> = all
+                .iter()
+                .zip(unnamed.iter().chain(std::iter::repeat(&false)))
+                .map(|(each, gap)| {
+                    let own: &[QualifiedDoneWhen] = if *gap { &items } else { &[] };
+                    (each, own)
+                })
+                .collect();
+            let open = open_in_goal(&elements, &shipped, &splits);
+            let mut wanted: Vec<SliceName> = all
+                .iter()
+                .filter(|each| !is_split(each) && !shipped.contains(each))
+                .cloned()
+                .collect();
+            if looped {
+                wanted.extend([name("x"), name("y")]);
+            }
+            let not_shipped: Vec<SliceName> = open
+                .iter()
+                .filter_map(|why| match why {
+                    Open::NotShipped(each) => Some(each.clone()),
+                    Open::Unnamed(..) => None,
+                })
+                .collect();
+            prop_assert_eq!(&not_shipped, &wanted);
+            let gaps: Vec<&SliceName> = elements
+                .iter()
+                .filter(|(each, own)| is_split(each) && !own.is_empty())
+                .map(|(each, _)| *each)
+                .collect();
+            let named: Vec<&SliceName> = open
+                .iter()
+                .filter_map(|why| match why {
+                    Open::Unnamed(each, _) => Some(each),
+                    Open::NotShipped(_) => None,
+                })
+                .collect();
+            prop_assert_eq!(&named, &gaps);
         }
     }
 
