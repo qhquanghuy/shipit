@@ -334,11 +334,11 @@ check_decisions() {
     }
     /^```/ { fence = !fence; next }
     fence { next }
-    /^#/ { flush(); next }
-    /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]|(^|[^A-Za-z0-9])(Q|F|DW)[0-9]+([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9.])v[0-9]+(-[0-9]+)?([^A-Za-z0-9.]|$)/ {
+    /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]|(^|[^A-Za-z0-9])(Q|F|DW)[0-9]+([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9.])v[0-9]+(-[0-9]+)?([^A-Za-z0-9.]|\.([^0-9]|$)|$)/ {
       print name ":" NR ": a date, a goal name or an id"
     }
-    /^\* / { flush(); entries++; print name ":" NR ": an entry starts with \"- \""; next }
+    /^#/ { flush(); next }
+    /^([*+]|[0-9]+\.) / { flush(); entries++; print name ":" NR ": an entry starts with \"- \""; next }
     /^- / {
       flush(); entries++; open = 1; start = NR; bold = 0; why = 0; ruled = 0; sub_seen = 0
       if ($0 ~ /^- \*\*.+\*\*/) {
