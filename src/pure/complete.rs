@@ -1155,6 +1155,20 @@ mod tests {
         (entries, findings)
     }
 
+    // n distinct known issues of alpha, then a same note for each join (a, b), both taken modulo n.
+    fn joined_goal(
+        n: usize,
+        joins: &[(usize, usize)],
+    ) -> (Vec<Logged>, Findings, Vec<(usize, usize)>) {
+        let joins: Vec<(usize, usize)> = joins.iter().map(|(a, b)| (a % n, b % n)).collect();
+        let issues: Vec<(&str, String)> = (0..n)
+            .map(|index| ("alpha", format!("problem number {index}")))
+            .collect();
+        let (mut entries, findings) = known_goal(&issues);
+        entries.extend(joins.iter().map(|pair| same("alpha", *pair)));
+        (entries, findings, joins)
+    }
+
     fn drafts(entries: &[Logged], findings: &Findings) -> Plan {
         plan(
             &goal(),
@@ -1246,10 +1260,7 @@ mod tests {
             n in 2..7_usize,
             joins in proptest::collection::vec((0..7_usize, 0..7_usize), 0..8),
         ) {
-            let joins: Vec<(usize, usize)> = joins.into_iter().map(|(a, b)| (a % n, b % n)).collect();
-            let issues: Vec<(&str, String)> = (0..n).map(|index| ("alpha", format!("problem number {index}"))).collect();
-            let (mut entries, findings) = known_goal(&issues);
-            entries.extend(joins.iter().map(|pair| same("alpha", *pair)));
+            let (entries, findings, joins) = joined_goal(n, &joins);
             let planned = drafts(&entries, &findings);
             let groups = model_groups(n, &joins);
             let titles: Vec<String> = groups
@@ -1274,10 +1285,7 @@ mod tests {
             joins in proptest::collection::vec((0..7_usize, 0..7_usize), 0..4),
             fixes in proptest::collection::vec((0..7_usize, 0..4_usize), 0..5),
         ) {
-            let joins: Vec<(usize, usize)> = joins.into_iter().map(|(a, b)| (a % n, b % n)).collect();
-            let issues: Vec<(&str, String)> = (0..n).map(|index| ("alpha", format!("problem number {index}"))).collect();
-            let (mut entries, findings) = known_goal(&issues);
-            entries.extend(joins.iter().map(|pair| same("alpha", *pair)));
+            let (mut entries, findings, joins) = joined_goal(n, &joins);
             let mut hits: Vec<usize> = Vec::new();
             for (member, how) in &fixes {
                 let member = member % n;
