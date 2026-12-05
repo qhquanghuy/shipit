@@ -20,7 +20,7 @@ The rank rule changes with the binary, not with the file. Once you rebuild, ever
    Then run `shipit setup` again: it prints the setup and no notice, and exits 0. Run it after the commit: `shipit setup` reads the setup at HEAD, so before the commit it still prints the notice.
 7. Move the ShipIt pin to a 0.2.0 commit in the same pull request as the setup change, as a second commit. A 0.1.0 binary refuses the new setup (`.agents.roles.reader.tier: missing`, exit 2), and GitHub runs the workflow file of the pull request itself, so the CI of this pull request must already use 0.2.0. A project pins ShipIt in up to two places:
    - the CI workflow: `uses: qhquanghuy/shipit@<commit>`, set to the 0.2.0 commit hash;
-   - `flake.lock`, if your flake has a `shipit` input: `nix flake lock --override-input shipit github:qhquanghuy/shipit/<commit>` (or a tag, once there is one).
+   - `flake.lock`, if your flake has an input for ShipIt: `nix flake lock --override-input <input> github:qhquanghuy/shipit/<commit>`, with the name of that input (or a tag instead of the commit, once there is one).
    Keep both on the same commit. `shipit check` takes the setup together with other files only when the base's `gate.setup_files` lists them (`docs/setup.md`): if it does not list the workflow file, list it in an earlier pull request.
 
 ### If `shipit setup` exits 2
