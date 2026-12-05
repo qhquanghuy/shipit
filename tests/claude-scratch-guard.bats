@@ -40,6 +40,25 @@ write_text() {
   printf "ShipIt: %s never writes in the owner's main working copy or another worktree (%s); write in its own worktree, or outside the project (docs/claude-code.md, Scratch guard)." "$1" "$2"
 }
 
+names_text() {
+  printf "ShipIt: %s never reads or changes the owner's main working copy or another worktree, and this command names %s; work in its own worktree, or outside the project (docs/claude-code.md, Scratch guard)." "$1" "$2"
+}
+
+cdpath_text() {
+  printf 'ShipIt: %s never runs cd %s in a command that names CDPATH: the shell may look the folder up there, so ShipIt cannot tell where it runs; write cd ./%s or a full path (docs/claude-code.md, Scratch guard).' "$1" "$2" "$2"
+}
+
+# denied_as <command> <text>: a maker's Bash call from its own worktree is refused with the text.
+denied_as() {
+  call shipit:maker "$OWN" Bash "$(command_input "$1")"
+  [ "$(decision)" = deny ] && [ "$(reason)" = "$2" ]
+}
+
+passes() {
+  call shipit:maker "$OWN" Bash "$(command_input "$1")"
+  [ -z "$output" ]
+}
+
 @test "scratch guard: a work reviewer whose call runs in the main working copy is refused (the README.md incident)" {
   call shipit:work-reviewer "$REPO" Bash "$(command_input "printf 'x\n' > README.md")"
   [ "$(decision)" = deny ]
@@ -149,4 +168,47 @@ EOF")"
   unset CLAUDE_PROJECT_DIR
   run_hook claude-scratch-guard "{}"
   [ -z "$output" ]
+}
+
+@test "scratch guard: a redirect target the shell expands is refused where it may land in the main working copy" {
+  local parent=${REPO%/*} name=${REPO##*/}
+  denied_as "printf x > $parent/${name%?}?/README.md" "$(write_text shipit:maker "$REPO")"
+  denied_as "printf x > $parent/{${name:0:1}..${name:0:1}}${name:1}/README.md" "$(write_text shipit:maker "$REPO")"
+  denied_as "printf x > ~nobody/README.md" "$(write_text shipit:maker "$REPO")"
+  denied_as "printf x > $REPO/R*.md" "$(write_text shipit:maker "$REPO")"
+  passes "printf x > out*.txt"
+}
+
+@test "scratch guard: GIT_WORK_TREE, GIT_DIR and --git-dir run git in the folder they name" {
+  denied_as "GIT_WORK_TREE=$REPO git checkout -- ." "$(runs_text shipit:maker "$REPO")"
+  denied_as "GIT_DIR=$REPO/.git git add ." "$(runs_text shipit:maker "$REPO/.git")"
+  denied_as "git --git-dir=$REPO/.git add ." "$(runs_text shipit:maker "$REPO/.git")"
+  denied_as "git --git-dir $REPO/.git status" "$(runs_text shipit:maker "$REPO/.git")"
+}
+
+@test "scratch guard: in a command that names CDPATH a cd to a bare name is refused" {
+  local name=${REPO##*/}
+  denied_as "export CDPATH=${REPO%/*}; cd $name && printf x > README.md" "$(cdpath_text shipit:maker "$name")"
+  passes "export CDPATH=${REPO%/*}; cd ./src && ls"
+}
+
+@test "scratch guard: a readable word that names a path in the main working copy is refused, whatever the program" {
+  denied_as "sed -i s/a/b/ $REPO/README.md" "$(names_text shipit:maker "$REPO/README.md")"
+  denied_as "rm $REPO/README.md" "$(names_text shipit:maker "$REPO/README.md")"
+  denied_as "tee $REPO/README.md" "$(names_text shipit:maker "$REPO/README.md")"
+  denied_as "cat ../../../README.md" "$(names_text shipit:maker "$REPO/README.md")"
+  denied_as "cp a $REPO/zz" "$(names_text shipit:maker "$REPO/zz")"
+  denied_as "dd if=a of=$REPO/zz" "$(names_text shipit:maker "$REPO/zz")"
+  denied_as "env git -C $REPO status" "$(names_text shipit:maker "$REPO")"
+  denied_as "cat $REPO/R*.md" "$(names_text shipit:maker "$REPO")"
+  passes "cat README.md $OWN/README.md /tmp/x"
+  passes "git log @{u}.."
+  passes "sed -i 's/a.*b/c/' README.md"
+}
+
+@test "scratch guard: a link through a folder that does not exist yet and .. is judged where it lands" {
+  ln -s "${REPO%/*}/zz/../${REPO##*/}/README.md" "$OWN/lz"
+  call shipit:maker "$OWN" Write "$(path_input "$OWN/lz")"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$(write_text shipit:maker "$REPO/README.md")" ]
 }
