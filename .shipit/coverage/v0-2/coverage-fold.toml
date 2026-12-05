@@ -7,4 +7,12 @@ tests = [
   "the_coverage_problems",
   "a_coverage_record_reads_back_as_the_items_of_its_slice",
   "coverage: a folded file is read like a map, and a test it names that did not run fails check with the item's line, the file and what to do",
+  "the_aim_is_the_first_paragraph_under_the_goal_heading",
+  "a_fold_takes_each_items_newest_line_and_every_test_its_maps_name_once",
+  "a_printed_folded_file_parses_back_to_itself",
+  "the_dry_run_and_the_done_line_name_the_fold_only_when_there_are_maps",
+  "complete: --confirm folds the goal's maps into one file and stages it with the maps removed",
+  "complete: a fold that cannot take each item's line from the newest goal stops before anything changes",
+  "complete: a fold that git cannot stage stops before the store changes, and the rerun folds",
+  "complete: the fold runs only on the base branch holding every commit of its base ref",
 ]

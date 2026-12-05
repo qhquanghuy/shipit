@@ -2,32 +2,39 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
+use crate::commands::coverage::committed_maps;
 use crate::commands::setup::load_setup_table;
+use crate::commands::status::newest_goal_items;
+use crate::edge::base::base_ref;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
 use crate::edge::records::{
     goal_runs, kept_files, load_goal, mark_used, metric_records, metrics_path, read_logbook,
-    receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
+    read_store_text, receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
 };
+use crate::pure::base::BranchName;
 use crate::pure::complete::{
-    Ending, done_text, dry_run_text, lost_receipts, metrics_toml, not_complete_text,
+    Ending, done_text, dry_run_text, lost_receipts, maps_refusal, metrics_toml, not_complete_text,
     owner_decisions, plan, recorded_issues,
 };
+use crate::pure::coverage_map::{Folded, fold, folded_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
-use crate::pure::goal::GoalName;
+use crate::pure::goal::{GoalName, goal_aim};
 use crate::pure::metric::read_record;
 use crate::pure::setup::{HEAD, toml_table};
+use crate::pure::store_path::OwnerFile;
+use crate::pure::tests_ran::MapPlace;
 use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit complete <goal> [--confirm]";
-pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped (a split slice through its parts or a slice after it, which name each of its items), prints what it would keep, create and delete; with --confirm (the owner's yes, which the tool cannot check) it keeps the metrics (unless the setup's metrics.keep is false, when it deletes them last), opens one GitHub issue per distinct finding without a fix, then deletes the goal's own files.";
+pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped (a split slice through its parts or a slice after it, which name each of its items), prints what it would keep, create, fold and delete (on the base branch at its newest commit only); with --confirm (the owner's yes, which the tool cannot check) it folds the goal's coverage maps into .shipit/coverage/<goal>.toml and stages the change in this working copy, keeps the metrics (unless the setup's metrics.keep is false, when it deletes them last), opens one GitHub issue per distinct finding without a fix, then deletes the goal's own files.";
 pub(crate) const EXITS: [&str; 4] = [
     "plan printed, or goal completed",
-    "the goal is not complete, or a GitHub call failed (nothing deleted)",
-    "usage, setup or goal error",
+    "the goal is not complete, its maps cannot be folded, or a GitHub call failed (the goal's files kept; a staged fold stays staged)",
+    "usage, setup or goal error, not on the base tip, or the fold cannot be written or staged",
     "",
 ];
 
@@ -66,6 +73,100 @@ fn recorded_so_far(store: &Path, goal: &GoalName) -> Result<Option<Vec<String>>,
     recorded_issues(&table).map(Some).ok_or_else(not_ours)
 }
 
+// The fold reads the maps at HEAD, so HEAD must be the base branch holding every commit of its base
+// ref: a local base that lacks the goal's merges would fold nothing in silence. The last fetch decides.
+fn on_base_tip(git: &Git, goal: &GoalName, base: &BranchName) -> Result<(), Failure> {
+    let base_ref = base_ref(git, base)?;
+    let refused = || {
+        Failure::usage(format!(
+            "the fold of goal {goal} reads its coverage maps at HEAD: run shipit complete on the branch {base} with every commit of {base_ref} in it (git switch {base}, then git pull)"
+        ))
+    };
+    if git.current_branch().as_deref() != Some(base.as_str()) {
+        return Err(refused());
+    }
+    let head = git.commit_of(OsStr::new(HEAD)).ok_or_else(refused)?;
+    let tip = git
+        .commit_of(OsStr::new(&base_ref.full()))
+        .ok_or_else(refused)?;
+    if git.is_ancestor(&tip, &head) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
+// The slice maps of this goal at HEAD, and the folded file that takes them; none when no slice map
+// is left to fold (a folded file alone is not folded again).
+fn goal_fold(
+    git: &Git,
+    store: &Path,
+    goal: &GoalName,
+    base: &BranchName,
+) -> Result<Option<(usize, Folded)>, Failure> {
+    on_base_tip(git, goal, base)?;
+    let maps: Vec<_> = committed_maps(git)?
+        .into_iter()
+        .filter(|(place, _)| place.goal() == goal)
+        .collect();
+    let slice_maps = maps
+        .iter()
+        .filter(|(place, _)| matches!(place, MapPlace::Slice(..)))
+        .count();
+    if slice_maps == 0 {
+        return Ok(None);
+    }
+    let (version, items) = newest_goal_items(store, goal)
+        .map_err(Failure::usage)?
+        .ok_or_else(|| {
+            Failure::usage(format!(
+                "goal {goal} has coverage maps but no goal version in the store: the fold takes each item's line from the newest one"
+            ))
+        })?;
+    let parts = [
+        "goals".to_owned(),
+        goal.to_string(),
+        OwnerFile::Goal.name(version),
+    ];
+    let text = read_store_text(store, &parts)
+        .map_err(|_why| Failure::usage(format!("goal v{version} cannot be read")))?;
+    let refs: Vec<_> = maps
+        .iter()
+        .map(|(place, map)| (place.clone(), map))
+        .collect();
+    fold(goal, goal_aim(&text).as_deref(), (version, &items), &refs)
+        .map(|folded| Some((slice_maps, folded)))
+        .map_err(|gaps| Failure::no(maps_refusal(goal, &gaps)))
+}
+
+// `git rm` first, then the file, then `git add`: a failed `git add` leaves the maps removed in this
+// working copy and no advice to commit, since the rerun folds them again from HEAD.
+fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
+    let dir = format!(".shipit/coverage/{goal}/");
+    let file = format!(".shipit/coverage/{goal}.toml");
+    git.output(&[
+        OsStr::new("rm"),
+        OsStr::new("-r"),
+        OsStr::new("-q"),
+        OsStr::new("--ignore-unmatch"),
+        OsStr::new("--"),
+        OsStr::new(&dir),
+    ])
+    .map_err(|_why| {
+        Failure::usage(format!(
+            "cannot stage the fold of goal {goal}: git rm failed; commit or restore the changes to the maps under {dir} that are not committed, or wait for the git command that holds the index, then run it again; nothing in the store was changed"
+        ))
+    })?;
+    write_text_atomic(&git.top().join(&file), text)?;
+    git.output(&[OsStr::new("add"), OsStr::new("--"), OsStr::new(&file)])
+        .map(|_staged| ())
+        .map_err(|_why| {
+            Failure::usage(format!(
+                "cannot stage the fold of goal {goal}: git add failed; wait for the git command that holds the index, then run it again; nothing in the store was changed"
+            ))
+        })
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -90,6 +191,8 @@ pub(crate) fn run(
     }
     let planned = plan(&goal, &roadmap, &entries, &findings, &records, &runs)
         .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
+    let folded = goal_fold(&git, &store, &goal, &head.gate.base)?;
+    let maps_folded = folded.as_ref().map_or(0, |(count, _)| *count);
     let recorded = recorded_so_far(&store, &goal)?;
     let mut urls = recorded.clone().unwrap_or_default();
     if urls.len() > planned.issues.len() {
@@ -118,6 +221,7 @@ pub(crate) fn run(
                 planned.kept.numbers.len(),
                 &titles,
                 (planned.joined, planned.fixed),
+                maps_folded,
                 &ending
             )
         )
@@ -125,6 +229,9 @@ pub(crate) fn run(
         return Ok(());
     }
 
+    if let Some((_, folded)) = &folded {
+        stage_fold(&git, &goal, &folded_toml(&goal, folded))?;
+    }
     let kept_file = metrics_path(&store, &goal);
     if recorded.is_none() {
         write_text_atomic(&kept_file, &metrics_toml(&planned.kept, &urls))?;
@@ -154,6 +261,6 @@ pub(crate) fn run(
         mark_used(&store, &goal)?;
         remove_kept(&store, &goal)?;
     }
-    writeln!(out, "{}", done_text(&goal, &urls, keep)).ok();
+    writeln!(out, "{}", done_text(&goal, &urls, keep, maps_folded)).ok();
     Ok(())
 }

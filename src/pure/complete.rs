@@ -515,11 +515,27 @@ pub(crate) struct Ending<'a> {
     pub(crate) decisions: Option<(&'a RepoPath, Vec<String>)>,
 }
 
+fn maps_noun(count: usize) -> String {
+    if count == 1 {
+        "1 coverage map".to_owned()
+    } else {
+        format!("{count} coverage maps")
+    }
+}
+
+pub(crate) fn maps_refusal(goal: &GoalName, gaps: &[String]) -> String {
+    format!(
+        "goal {goal} cannot be folded: {}; nothing was changed",
+        gaps.join("; ")
+    )
+}
+
 pub(crate) fn dry_run_text(
     goal: &GoalName,
     kept_slices: usize,
     titles: &[&str],
     (joined, fixed): (u64, u64),
+    maps_folded: usize,
     ending: &Ending<'_>,
 ) -> String {
     let issue_count = if joined + fixed == 0 {
@@ -543,6 +559,14 @@ pub(crate) fn dry_run_text(
             format!("goals/{goal}/ and metrics/{goal}.toml."),
         )
     };
+    let folds = if maps_folded == 0 {
+        String::new()
+    } else {
+        format!(
+            " Folds: {} into .shipit/coverage/{goal}.toml.",
+            maps_noun(maps_folded)
+        )
+    };
     let plain_owner = "Owner: confirm, then run it again with --confirm.".to_owned();
     let (decisions, owner) = match &ending.decisions {
         None => (String::new(), plain_owner),
@@ -558,7 +582,7 @@ pub(crate) fn dry_run_text(
         ),
     };
     format!(
-        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({issue_count}): {issues}. Deletes: {deletes}{decisions} {owner}"
+        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({issue_count}): {issues}. Deletes: {deletes}{folds}{decisions} {owner}"
     )
 }
 
@@ -603,12 +627,25 @@ pub(crate) fn not_complete_text(goal: &GoalName, open: &[Open]) -> String {
     format!("goal {goal} is not complete: {}", gaps.join("; "))
 }
 
-pub(crate) fn done_text(goal: &GoalName, urls: &[String], keep: bool) -> String {
+pub(crate) fn done_text(
+    goal: &GoalName,
+    urls: &[String],
+    keep: bool,
+    maps_folded: usize,
+) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
-    if keep {
+    let line = if keep {
         format!("goal {goal} completed: metrics kept, {made}, goals/{goal}/ deleted")
     } else {
         format!("goal {goal} completed: {made}, goals/{goal}/ and metrics/{goal}.toml deleted")
+    };
+    if maps_folded == 0 {
+        line
+    } else {
+        format!(
+            "{line}; {} folded into .shipit/coverage/{goal}.toml and staged in this working copy: the lead commits them on plain/{goal}-coverage and opens a plain pull request",
+            maps_noun(maps_folded)
+        )
     }
 }
 
@@ -1506,7 +1543,7 @@ mod tests {
                 decisions: has_file.then(|| (&path, lines.clone())),
             };
             let shown: Vec<&str> = titles.iter().map(String::as_str).collect();
-            let text = dry_run_text(&goal(), 2, &shown, (joined, fixed), &ending);
+            let text = dry_run_text(&goal(), 2, &shown, (joined, fixed), 0, &ending);
             prop_assert_eq!(text.contains("Owner decisions ("), has_file);
             let counted = format!("GitHub issues to create ({}; {joined} joined, {fixed} fixed)", shown.len());
             prop_assert_eq!(text.contains(&counted), joined + fixed > 0);
@@ -1532,6 +1569,47 @@ mod tests {
         }
     }
 
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_dry_run_and_the_done_line_name_the_fold_only_when_there_are_maps(
+            keep in any::<bool>(),
+            has_file in any::<bool>(),
+            lines in proptest::collection::vec("[a-z]{1,6}", 0..3),
+            titles in proptest::collection::vec("[a-z0-9]{1,6}", 0..3),
+            joined in 0..3_u64,
+            fixed in 0..3_u64,
+            n in 1..4_usize,
+        ) {
+            let path = RepoPath::parse("docs/decisions.md").expect("a path");
+            let ending = Ending {
+                keep,
+                decisions: has_file.then(|| (&path, lines.clone())),
+            };
+            let shown: Vec<&str> = titles.iter().map(String::as_str).collect();
+            let count = if n == 1 { "1 coverage map".to_owned() } else { format!("{n} coverage maps") };
+            let none = dry_run_text(&goal(), 2, &shown, (joined, fixed), 0, &ending);
+            let some = dry_run_text(&goal(), 2, &shown, (joined, fixed), n, &ending);
+            let sentence = format!(" Folds: {count} into .shipit/coverage/demo.toml.");
+            prop_assert_eq!(some.replacen(&sentence, "", 1), none);
+            let (before, after) = some.split_once(&sentence).expect("the fold sentence");
+            prop_assert!(before.contains("Deletes: ") && !before.contains("Owner"));
+            prop_assert!(after.starts_with(" Owner"));
+            let urls = ["https://x/1".to_owned()];
+            prop_assert_eq!(
+                done_text(&goal(), &urls, keep, n),
+                format!(
+                    "{}; {count} folded into .shipit/coverage/demo.toml and staged in this working copy: the lead commits them on plain/demo-coverage and opens a plain pull request",
+                    done_text(&goal(), &urls, keep, 0)
+                )
+            );
+        }
+    }
+
     #[test]
     fn an_owner_decision_shows_a_newline_escaped() {
         assert_eq!(
@@ -1547,11 +1625,11 @@ mod tests {
     fn the_done_line_names_the_deleted_metrics_file_only_without_keep() {
         let urls = ["https://x/1".to_owned()];
         assert_eq!(
-            done_text(&goal(), &urls, true),
+            done_text(&goal(), &urls, true, 0),
             "goal demo completed: metrics kept, 1 issues created (https://x/1), goals/demo/ deleted"
         );
         assert_eq!(
-            done_text(&goal(), &urls, false),
+            done_text(&goal(), &urls, false, 0),
             "goal demo completed: 1 issues created (https://x/1), goals/demo/ and metrics/demo.toml deleted"
         );
     }

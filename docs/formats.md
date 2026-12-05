@@ -275,6 +275,21 @@ tests = ["a test name"]
 | `.DW4.<key>` | `unknown key` (shared) |
 | `.DW4.tests[j]` | `must be a non-empty string`, `a test name must not carry a done-when id`, `"<item>" is listed twice` |
 
+**Who writes it.** `shipit complete <goal> --confirm` writes it, and nobody types it (Kept metrics in docs/store.md). It starts with these three comment lines, for the goal `<goal>`:
+
+```toml
+# The done-when items of goal <goal>, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.
+# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).
+# The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit
+```
+
+The key `goal` is `<name>: <aim>`: the aim is the first paragraph under `## The goal` of the newest goal version, or under `## Goal` when it has no paragraph under the first (goal v1 has only the second), with each line break and run of spaces made one space. A goal with neither is only `<name>`. Each item's `text` is its line in the newest goal version: a text that a map holds is never kept. Its `tests` are the tests of every map of the goal that names the item, each once, in the order the maps are read: the folded file of the goal first, when HEAD holds one, then the slice maps in path order. Two gaps stop the fold, and the refusal names every one:
+
+| Gap | When |
+|---|---|
+| `DW<n> of <path> has no line in goal v<N>: ask the owner to restore the item, or take it out of <path> in a plain pull request` | the newest goal version has no such item, or its line has no words; `<path>` is the first map that names it |
+| `DW<n> names no test in <path>[, <path>…]: name its tests there, or take it out, in a plain pull request` | the maps that name the item name no test for it |
+
 A ShipIt binary built before this change refuses a folded file (`shipit format map` says `.goal: must be a done-when id such as "DW4"`, and `shipit coverage` stops every slice branch that holds one), so before a project's first fold, update the ShipIt binary that CI runs and rebuild it in every worktree.
 
 ## Findings

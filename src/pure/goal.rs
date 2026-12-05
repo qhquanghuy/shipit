@@ -2,10 +2,11 @@ use std::fmt;
 
 use serde::{Serialize, Serializer};
 
-use crate::pure::markdown::{Kind, lines, section};
+use crate::pure::markdown::{Kind, Line, lines, section};
 use crate::pure::messages::{GOAL_NONE, GOAL_PROBLEM, GOAL_TWICE, say};
 
 const HEADING: &str = "## Done-when";
+const AIM_HEADINGS: [&str; 2] = ["## The goal", "## Goal"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DoneWhen(u64);
@@ -137,6 +138,27 @@ pub(crate) fn goal_item_texts(text: &str) -> Result<Vec<(DoneWhen, String)>, Str
     } else {
         Ok(items)
     }
+}
+
+fn first_paragraph(under: &[Line<'_>]) -> Option<String> {
+    let prose = |line: &&Line<'_>| matches!(line.kind, Kind::Prose) && !line.text.trim().is_empty();
+    let words: Vec<&str> = under
+        .iter()
+        .skip_while(|line| !prose(line))
+        .take_while(prose)
+        .map(|line| line.text)
+        .collect();
+    (!words.is_empty()).then(|| collapse(&words.join(" ")))
+}
+
+// Goal v1 has `## Goal` and no `## The goal`; a goal that cannot be read has no aim, and
+// `goal_item_texts` has already refused it.
+pub(crate) fn goal_aim(text: &str) -> Option<String> {
+    let all = lines(text).ok()?;
+    AIM_HEADINGS.iter().find_map(|heading| {
+        let under = section(&all, heading).ok()?;
+        first_paragraph(under)
+    })
 }
 
 pub(crate) fn goal_items(text: &str) -> Result<Vec<DoneWhen>, String> {
@@ -334,6 +356,44 @@ mod tests {
             }
             prop_assert_eq!(GoalName::parse(&format!("{goal}{bad}")), None);
             prop_assert_eq!(GoalName::parse(&digit_first), None);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_aim_is_the_first_paragraph_under_the_goal_heading(
+            words in proptest::collection::vec("[a-z]{1,6}", 1..8),
+            breaks in proptest::collection::vec(0_u8..3, 8),
+            pick in 0_u8..5,
+            blanks in 0_usize..3,
+            fenced in any::<bool>(),
+        ) {
+            let mut paragraph = String::new();
+            for (word, space) in words.iter().zip(&breaks) {
+                paragraph.push_str(word);
+                paragraph.push_str(match space {
+                    0 => " ",
+                    1 => "\n",
+                    _ => "\n   ",
+                });
+            }
+            let paragraph = paragraph.trim_end();
+            let fence = if fenced { "```\nfenced words\n```\n" } else { "" };
+            let body = format!("{}{fence}{paragraph}\n\nmore words\n", "\n".repeat(blanks));
+            let text = match pick {
+                0 => format!("# Title\n\n## The goal\n{body}"),
+                1 => format!("# Title\n\n## Goal\n{body}"),
+                2 => format!("## The goal\n{body}\n## Goal\nother words\n"),
+                3 => format!("## The goal\n\n## Goal\n{body}"),
+                _ => format!("# Title\n\n{paragraph}\n"),
+            };
+            let wanted = (pick < 4).then(|| words.join(" "));
+            prop_assert_eq!(goal_aim(&text), wanted);
         }
     }
 

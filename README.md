@@ -186,6 +186,8 @@ to a husky or `core.hooksPath` hook inside the project, or to lefthook (`lefthoo
 `lefthook install`), and only when that is safe. Otherwise it prints the line with the reason, and for pre-commit it always prints.
 The v1 limit, plainly: coverage proves that a mapped test exists and ran, not what it asserts. A teammate's pull request on a branch that is not `slice/*` is not checked against the coverage maps, so renaming, removing or weakening a mapped test there is caught only later, by the next slice whose map names it (a CI notice for this comes after v1).
 
+`.shipit/coverage/` holds, for each done-when item, the tests that prove it: one file per slice while a goal runs and one `<goal>.toml` after `shipit complete`. When CI fails on a test named there, write its new name there if it was renamed, or name the test that now proves the item if it was removed.
+
 **CI.** `shipit recheck --base <base> --branch <branch>` is what the action runs, and it trusts no receipt. On a `slice/*` branch it
 runs the full `shipit check`: the size cap, the comparison of the setup with the base's, and the checks. On any other branch it runs only
 the base branch's check commands, never the pull request's own. The job summary reports changes to the setup and to the CI job.

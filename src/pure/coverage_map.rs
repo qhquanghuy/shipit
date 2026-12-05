@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 use serde::{Serialize, Serializer};
 use toml::{Table, Value};
 
-use crate::pure::goal::{DoneWhen, parse_done_when};
+use crate::pure::goal::{DoneWhen, GoalName, parse_done_when};
 use crate::pure::messages::{
     LISTED_TWICE, MAP_ARRAY, MAP_KEY, MAP_NONE, NAME_HAS_ID, NOT_EMPTY, say,
 };
 use crate::pure::quote::json_string;
 use crate::pure::rules::{Parsed, Problem, Problems, fail, non_empty, object_at, shape};
+use crate::pure::tests_ran::MapPlace;
 
 // The goal's line is optional: a bare item has none. The tests of a table item may be empty: that is the skeleton `shipit start` writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,12 +247,87 @@ pub(crate) fn to_toml(map: &CoverageMap) -> String {
         .join("\n")
 }
 
+// Each id any map names becomes one item: its text is the newest goal's line and never a map's own,
+// its tests are every test the maps name, once. An id with no line or no test is a gap, and a gap
+// never becomes a half item.
+pub(crate) fn fold(
+    goal: &GoalName,
+    aim: Option<&str>,
+    (version, newest): (u64, &[(DoneWhen, String)]),
+    maps: &[(MapPlace, &CoverageMap)],
+) -> Result<Folded, Vec<String>> {
+    let mut named: BTreeMap<DoneWhen, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    for (place, map) in maps {
+        let path = place.path();
+        for (id, item) in &map.items {
+            let (tests, paths) = named.entry(*id).or_default();
+            for test in &item.tests {
+                if !tests.contains(test) {
+                    tests.push(test.clone());
+                }
+            }
+            paths.push(path.clone());
+        }
+    }
+    let mut items = BTreeMap::new();
+    let mut gaps = Vec::new();
+    for (id, (tests, paths)) in named {
+        let line = newest
+            .iter()
+            .find(|(found, _)| *found == id)
+            .map(|(_, line)| line)
+            .filter(|line| !line.trim().is_empty());
+        match (line, paths.first()) {
+            (None, Some(first)) => gaps.push(format!(
+                "{id} of {first} has no line in goal v{version}: ask the owner to restore the item, or take it out of {first} in a plain pull request"
+            )),
+            (Some(_), _) if tests.is_empty() => gaps.push(format!(
+                "{id} names no test in {}: name its tests there, or take it out, in a plain pull request",
+                paths.join(", ")
+            )),
+            (Some(line), _) => {
+                items.insert(
+                    id,
+                    MapItem {
+                        text: Some(line.clone()),
+                        tests,
+                    },
+                );
+            }
+            (None, None) => {}
+        }
+    }
+    if !gaps.is_empty() {
+        return Err(gaps);
+    }
+    let goal = aim.map_or_else(|| goal.to_string(), |aim| format!("{goal}: {aim}"));
+    Ok(Folded {
+        goal,
+        map: CoverageMap { items },
+    })
+}
+
+// The header is built from the goal's name only: the free text of the goal's line could hold a line break.
+pub(crate) fn folded_toml(goal: &GoalName, folded: &Folded) -> String {
+    let items = to_toml(&folded.map);
+    let gap = if items.is_empty() { "" } else { "\n" };
+    format!(
+        "# The done-when items of goal {goal}, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.\n\
+         # If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).\n\
+         # The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit\n\
+         goal = {}\n{gap}{items}",
+        toml_string(&folded.goal)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::roadmap::SliceName;
     use crate::pure::setup::toml_table;
+    use crate::pure::tests_ran::MapPlace;
 
     fn names_or_empty() -> impl Strategy<Value = Vec<String>> {
         proptest::collection::btree_set("[a-z][a-z :,_-]{0,12}", 0..4)
@@ -363,6 +439,122 @@ mod tests {
                 parse_folded(&table).expect("a folded file parses"),
                 Folded { goal: goal_line, map: CoverageMap { items: wanted } }
             );
+        }
+        #[test]
+        fn a_fold_takes_each_items_newest_line_and_every_test_its_maps_name_once(
+            lines in proptest::collection::btree_map(
+                1_u64..8,
+                prop_oneof![Just(String::new()), "[a-z]{1,6}( [a-z]{1,6}){0,2}"],
+                0..8,
+            ),
+            maps in proptest::collection::vec(
+                proptest::collection::btree_map(
+                    1_u64..10,
+                    (
+                        proptest::option::of("[a-z]{1,5}"),
+                        proptest::collection::vec(0_usize..4, 0..3),
+                    ),
+                    0..4,
+                ),
+                1..4,
+            ),
+            aim in proptest::option::of("[a-z]{1,8}"),
+            version in 1_u64..5,
+        ) {
+            let pool = ["one", "two", "three", "four"];
+            let demo = GoalName::parse("demo").expect("a goal name");
+            let id = |n: u64| parse_done_when(&format!("DW{n}")).expect("an id");
+            let mut tests: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+            let mut paths: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+            let mut built: Vec<(MapPlace, CoverageMap)> = Vec::new();
+            for (at, items) in maps.iter().enumerate() {
+                let slice = SliceName::parse(&format!("s{at}")).expect("a slice name");
+                let place = MapPlace::Slice(demo.clone(), slice);
+                let mut map = CoverageMap { items: BTreeMap::new() };
+                for (n, (text, picks)) in items {
+                    let mut names: Vec<String> = Vec::new();
+                    for pick in picks {
+                        let name = (*pool.get(*pick).expect("a pool name")).to_owned();
+                        if !names.contains(&name) {
+                            names.push(name);
+                        }
+                    }
+                    let seen = tests.entry(*n).or_default();
+                    for name in &names {
+                        if !seen.contains(name) {
+                            seen.push(name.clone());
+                        }
+                    }
+                    paths.entry(*n).or_default().push(place.path());
+                    map.items.insert(id(*n), MapItem { text: text.clone(), tests: names });
+                }
+                built.push((place, map));
+            }
+            let mut gaps = Vec::new();
+            let mut wanted = BTreeMap::new();
+            for (n, found) in &tests {
+                let line = lines.get(n).filter(|line| !line.trim().is_empty());
+                let named = paths.get(n).expect("a path per id");
+                match (line, found.is_empty()) {
+                    (None, _) => {
+                        let first = named.first().expect("a first path");
+                        gaps.push(format!(
+                            "DW{n} of {first} has no line in goal v{version}: ask the owner to restore the item, or take it out of {first} in a plain pull request"
+                        ));
+                    }
+                    (Some(_), true) => gaps.push(format!(
+                        "DW{n} names no test in {}: name its tests there, or take it out, in a plain pull request",
+                        named.join(", ")
+                    )),
+                    (Some(line), false) => {
+                        wanted.insert(id(*n), MapItem { text: Some(line.clone()), tests: found.clone() });
+                    }
+                }
+            }
+            let newest: Vec<(DoneWhen, String)> =
+                lines.iter().map(|(n, line)| (id(*n), line.clone())).collect();
+            let refs: Vec<(MapPlace, &CoverageMap)> =
+                built.iter().map(|(place, map)| (place.clone(), map)).collect();
+            let got = fold(&demo, aim.as_deref(), (version, &newest), &refs);
+            if gaps.is_empty() {
+                let goal = aim.as_ref().map_or_else(|| "demo".to_owned(), |aim| format!("demo: {aim}"));
+                prop_assert_eq!(got, Ok(Folded { goal, map: CoverageMap { items: wanted } }));
+            } else {
+                prop_assert_eq!(got, Err(gaps));
+            }
+        }
+        #[test]
+        fn a_printed_folded_file_parses_back_to_itself(
+            goal_line in any::<String>().prop_filter("non-empty", |text| !text.is_empty()),
+            items in proptest::collection::btree_map(
+                1_u64..40,
+                (
+                    any::<String>().prop_filter("non-empty", |text| !text.is_empty()),
+                    names_or_empty().prop_filter("non-empty", |names| !names.is_empty()),
+                ),
+                0..6,
+            ),
+            name in "[a-z][a-z0-9-]{0,8}",
+        ) {
+            let goal = GoalName::parse(&name).expect("a goal name");
+            let folded = Folded {
+                goal: goal_line,
+                map: CoverageMap {
+                    items: items
+                        .into_iter()
+                        .filter_map(|(n, (text, tests))| {
+                            Some((parse_done_when(&format!("DW{n}"))?, MapItem { text: Some(text), tests }))
+                        })
+                        .collect(),
+                },
+            };
+            let printed = folded_toml(&goal, &folded);
+            let header = format!(
+                "# The done-when items of goal {name}, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.\n# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).\n# The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit\n"
+            );
+            prop_assert!(printed.starts_with(&header));
+            let table = toml_table(printed.as_bytes()).expect("it prints valid toml");
+            prop_assert_eq!(parse_folded(&table).expect("a printed folded file parses"), folded);
         }
         #[test]
         fn a_printed_map_parses_back_to_itself(
