@@ -1,6 +1,6 @@
 #![expect(
     clippy::disallowed_methods,
-    reason = "this is the only module that tests for a file, reads CLAUDE_PROJECT_DIR, makes the store folder and asks whether the input is a terminal for the hooks"
+    reason = "this is the only module that tests for a file, reads CLAUDE_PROJECT_DIR, makes the store folder and asks whether the input is a terminal for the hooks, and resolves a hook's paths to real ones"
 )]
 
 use std::ffi::{OsStr, OsString};
@@ -36,6 +36,40 @@ pub(crate) fn project_dir() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_PROJECT_DIR")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
+}
+
+// The top of the main working copy: the parent of the git common dir named `.git`. A bare
+// repository or a separate git dir has none.
+pub(crate) fn main_top(git: &Git) -> Option<PathBuf> {
+    let common = git.common_dir().ok()?;
+    if common.file_name() != Some(OsStr::new(".git")) {
+        return None;
+    }
+    common.parent().map(real_path)
+}
+
+// The linked worktree of the same repository that holds the folder; none in the main working
+// copy or outside the repository.
+pub(crate) fn own_worktree(cwd: &Path, git: &Git, main: &Path) -> Option<PathBuf> {
+    let here = Git::at(cwd).ok()?;
+    let same = here.common_dir().ok()? == git.common_dir().ok()?;
+    (same && here.top() != main).then(|| here.top().to_path_buf())
+}
+
+// git prints real paths; Claude Code's may go through a link, and would then read as outside the
+// project. The part that does not exist yet is kept as it is.
+pub(crate) fn real_path(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|ancestor| {
+            let real = std::fs::canonicalize(ancestor).ok()?;
+            let rest = path.strip_prefix(ancestor).ok()?;
+            Some(if rest.as_os_str().is_empty() {
+                real
+            } else {
+                real.join(rest)
+            })
+        })
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 // The store folder of a project, made when a session starts in it.
