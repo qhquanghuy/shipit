@@ -541,6 +541,23 @@ FOLDED
   [ "$(git status --porcelain)" = $'M  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
 }
 
+@test "complete: a fold takes each item's line and the aim from the newest goal version" {
+  a_finished_goal
+  a_goal_file
+  sed -e 's/The demo goal, in one paragraph\./The newer aim./' -e 's/The first item\./The first item, reworded./' "$(store)/goals/demo/goal.v1.md" >"$(store)/goals/demo/goal.v2.md"
+  commit_map demo alpha 'DW1 = ["one"]'
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(sed -n '4,$p' .shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
+goal = "demo: The newer aim."
+
+[DW1]
+text = "The first item, reworded."
+tests = ["one"]
+FOLDED
+)" ]
+}
+
 @test "complete: a fold that cannot take each item's line from the newest goal stops before anything changes" {
   a_finished_goal
   a_goal_file
