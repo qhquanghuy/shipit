@@ -446,7 +446,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   split_alpha
   st
   [ "$status" -eq 0 ]
-  [ "$(the_line alpha)" = "demo/alpha: split. Next: planner: name demo:DW1 in the meets of a part in a new roadmap version" ]
+  [ "$(the_line alpha)" = "demo/alpha: split. Next: planner: name demo:DW1 in the meets of a part or of a slice after alpha in a new roadmap version" ]
   sed -i '/^name = "alpha-a"$/{n;n;s/meets = \[\]/meets = ["DW1"]/}' "$(store)/goals/demo/roadmap.v1.md"
   plan_ready beta
   st

@@ -710,8 +710,10 @@ pub(crate) fn splits(roadmap: &Roadmap) -> Vec<(SliceName, Vec<SliceName>)> {
 }
 
 // The new roadmap version moves a split slice's items into its parts; a part counts through its
-// own parts, and a slice that is not split has none to move. Each slice is visited once, so a
-// hand-made loop of splits ends.
+// own parts, and a slice that is not split has none to move. A slice that follows the split slice
+// takes an item over as a part does: once every part has shipped, no roadmap version may change a
+// part, so a new slice after it is the only way to carry a forgotten item. Each slice is visited
+// once, so a hand-made loop of splits ends.
 pub(crate) fn unnamed_items(roadmap: &Roadmap, slice: &SliceName) -> Vec<QualifiedDoneWhen> {
     let Some(own) = slices_of(roadmap).find(|found| found.name == *slice) else {
         return Vec::new();
@@ -720,7 +722,15 @@ pub(crate) fn unnamed_items(roadmap: &Roadmap, slice: &SliceName) -> Vec<Qualifi
         return Vec::new();
     }
     let mut seen: Vec<&SliceName> = vec![&own.name];
-    let mut stack: Vec<&SliceName> = own.split_into.iter().collect();
+    let mut stack: Vec<&SliceName> = own
+        .split_into
+        .iter()
+        .chain(
+            slices_of(roadmap)
+                .filter(|follower| follower.after.contains(&own.name))
+                .map(|follower| &follower.name),
+        )
+        .collect();
     let mut named: Vec<&QualifiedDoneWhen> = Vec::new();
     while let Some(next) = stack.pop() {
         if seen.contains(&next) {
@@ -1397,9 +1407,16 @@ branch = \"slice/g/pf\"
     }
 
     fn part(name: &str, meets: &BTreeSet<u64>, split_into: &[&str]) -> Element {
+        follower(name, meets, split_into, &[])
+    }
+
+    fn follower(name: &str, meets: &BTreeSet<u64>, split_into: &[&str], after: &[&str]) -> Element {
         Element::Slice(Slice {
             name: SliceName::parse(name).expect("a slice name"),
-            after: Vec::new(),
+            after: after
+                .iter()
+                .map(|each| SliceName::parse(each).expect("a slice name"))
+                .collect(),
             meets: qualified(meets),
             owns: Vec::new(),
             test_drive: false,
@@ -1417,10 +1434,12 @@ branch = \"slice/g/pf\"
         })]
 
         #[test]
-        fn the_items_no_part_names_are_listed_in_order(
+        fn the_items_no_part_and_no_slice_after_it_names_are_listed_in_order(
             own in proptest::collection::btree_set(1..7_u64, 0..7),
             firsts in proptest::collection::vec(proptest::collection::btree_set(1..7_u64, 0..4), 1..4),
             deeper in proptest::collection::vec(proptest::collection::btree_set(1..7_u64, 0..4), 0..3),
+            after in proptest::collection::btree_set(1..7_u64, 0..4),
+            apart in proptest::collection::btree_set(1..7_u64, 0..4),
         ) {
             let first_names = ["p0", "p1", "p2"];
             let deep_names = ["d0", "d1"];
@@ -1438,8 +1457,11 @@ branch = \"slice/g/pf\"
             for (index, meets) in deeper.iter().enumerate() {
                 elements.push(part(&format!("d{index}"), meets, &[]));
             }
+            elements.push(follower("f", &after, &[], &["s"]));
+            elements.push(follower("o", &apart, &[], &["p0"]));
             let roadmap = Roadmap { goal: GoalName::parse("demo").expect("a goal name"), elements };
-            let named: BTreeSet<u64> = firsts.iter().chain(&deeper).flatten().copied().collect();
+            let named: BTreeSet<u64> =
+                firsts.iter().chain(&deeper).chain([&after]).flatten().copied().collect();
             let wanted: Vec<QualifiedDoneWhen> =
                 qualified(&own.iter().copied().filter(|n| !named.contains(n)).collect());
             let slice = |text: &str| SliceName::parse(text).expect("a slice name");

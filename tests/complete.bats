@@ -364,10 +364,11 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   [ "$status" -eq 0 ]
   for s in beta-a beta-b gamma proof; do ship_entry "$s"; done
   st --all
-  [[ $output == *"demo/beta: split. Next: planner: name demo:DW2 in the meets of a part in a new roadmap version"* ]]
+  [[ $output == *"demo/beta: split. Next: planner: name demo:DW2 in the meets of a part or of a slice after beta in a new roadmap version"* ]]
   [[ $output != *"goal demo is shipped"* ]]
   run --separate-stderr "$SHIPIT_BIN" complete demo
   [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: goal demo is not complete: no part of beta and no slice after it names demo:DW2" ]
 }
 
 @test "complete: a fix logged between a failed --confirm and its rerun loses no issue" {
@@ -450,7 +451,7 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   [ "$stderr" = "shipit: goal demo is not complete: beta-c not shipped" ]
   ship_entry beta-c
   st --all
-  [ "$(the_line beta)" = "demo/beta: split. Next: nothing: its work moved to beta-a, beta-b" ]
+  [[ $(the_line beta) == "demo/beta: split. Next: nothing: its work moved to beta-a, beta-b. "* ]]
   complete_goal demo
   [ "$status" -eq 0 ]
 }

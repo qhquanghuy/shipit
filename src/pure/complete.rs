@@ -590,7 +590,10 @@ pub(crate) fn not_complete_text(goal: &GoalName, open: &[Open]) -> String {
         match why {
             Open::NotShipped(name) => names.push(name),
             Open::Unnamed(name, items) => {
-                gaps.push(format!("no part of {name} names {}", comma_list(items)));
+                gaps.push(format!(
+                    "no part of {name} and no slice after it names {}",
+                    comma_list(items)
+                ));
             }
         }
     }
@@ -1106,7 +1109,7 @@ mod tests {
         ];
         assert_eq!(
             not_complete_text(&goal(), &open),
-            "goal demo is not complete: gamma, proof not shipped; no part of beta names demo:DW2"
+            "goal demo is not complete: gamma, proof not shipped; no part of beta and no slice after it names demo:DW2"
         );
     }
 

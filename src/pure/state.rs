@@ -215,8 +215,8 @@ pub(crate) struct Facts {
     pub(crate) entries: Vec<Logged>,
     pub(crate) changes: Vec<String>,
     pub(crate) owns: Vec<RepoPath>,
-    // The slice's `split_into`, and the items of its that no part names; both empty for a proof
-    // step and for a slice that is not split.
+    // The slice's `split_into`, and the items of its that no part and no slice after it names;
+    // both empty for a proof step and for a slice that is not split.
     pub(crate) parts: Vec<SliceName>,
     pub(crate) unnamed: Vec<QualifiedDoneWhen>,
 }
@@ -910,8 +910,9 @@ fn split_next(facts: &Facts) -> Next {
         ))
     } else {
         Part::Planner(format!(
-            "name {} in the meets of a part in a new roadmap version",
-            comma_list(&facts.unnamed)
+            "name {} in the meets of a part or of a slice after {} in a new roadmap version",
+            comma_list(&facts.unnamed),
+            facts.name
         ))
     })
 }
@@ -2865,8 +2866,10 @@ mod tests {
                     format!("nothing: its work moved to {}", comma_list(&fact.parts))
                 } else {
                     format!(
-                        "planner: name {} in the meets of a part in a new roadmap version",
-                        comma_list(&fact.unnamed)
+                        "planner: name {} in the meets of a part or of a slice after {} in a new \
+                         roadmap version",
+                        comma_list(&fact.unnamed),
+                        fact.name
                     )
                 };
                 prop_assert_eq!(seen.next.to_string(), wanted);
