@@ -1,11 +1,17 @@
 use serde::{Serialize, Serializer};
 
+use crate::pure::failure::Failure;
+use crate::pure::quote::json_string;
+use crate::pure::text::comma_list;
+
 const ADDON_DIR: &str = "packs/addon/";
+const DOMAIN_DIR: &str = "packs/domain/";
 
 // A value exists only for an embedded file, so every add-on a setup names has its rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Addon {
     name: &'static str,
+    text: &'static str,
 }
 
 impl Addon {
@@ -17,9 +23,9 @@ impl Addon {
     pub(crate) fn all() -> Vec<Self> {
         crate::DATA
             .iter()
-            .filter_map(|(path, _)| {
+            .filter_map(|(path, text)| {
                 let name = path.strip_prefix(ADDON_DIR)?.strip_suffix(".md")?;
-                Some(Self { name })
+                Some(Self { name, text })
             })
             .collect()
     }
@@ -27,12 +33,47 @@ impl Addon {
     pub(crate) const fn name(self) -> &'static str {
         self.name
     }
+
+    pub(crate) const fn text(self) -> &'static str {
+        self.text
+    }
 }
 
 impl Serialize for Addon {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.name)
     }
+}
+
+fn domain_packs() -> Vec<(&'static str, &'static str)> {
+    crate::DATA
+        .iter()
+        .filter_map(|(path, text)| {
+            let name = path.strip_prefix(DOMAIN_DIR)?.strip_suffix(".md")?;
+            Some((name, *text))
+        })
+        .collect()
+}
+
+// Every embedded file ends with a newline, so one `\n` between the parts leaves one empty line.
+pub(crate) fn pack_text(domain: &str, addons: &[Addon]) -> Result<String, Failure> {
+    let packs = domain_packs();
+    let (_, base) = packs
+        .iter()
+        .find(|(name, _)| *name == domain)
+        .ok_or_else(|| {
+            Failure::usage(format!(
+                "this binary has no domain pack {} (packs.domain); it has: {}",
+                json_string(domain),
+                comma_list(packs.iter().map(|(name, _)| name))
+            ))
+        })?;
+    let mut text = (*base).to_owned();
+    for addon in addons {
+        text.push('\n');
+        text.push_str(addon.text());
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -443,6 +484,80 @@ fn each_addon_is_a_rule_list_named_by_its_file() {
             assert!(
                 items.iter().any(|item| item.contains(phrase)),
                 "{name} has no rule {phrase}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_code_part_comes_first_and_holds_every_rule() {
+    let text = pack("packs/domain/coding.md");
+    assert_eq!(
+        text.lines().find(|line| line.starts_with("## ")),
+        Some("## Code")
+    );
+    let items: Vec<String> = items(text, "## Code")
+        .iter()
+        .map(|item| item.to_lowercase())
+        .collect();
+    for phrase in [
+        "reuse before adding",
+        "no dead code and no duplicate code",
+        "the simplest change that meets the done-when",
+        "the pull request leads with the changed types and interfaces",
+        "code is the source of truth",
+        "a comment only for a decision the code cannot show, never for what the code does or a state that will change",
+        "a rule a lint can state belongs in the project's lint",
+    ] {
+        assert!(
+            items.iter().any(|item| item.contains(phrase)),
+            "the Code part has no rule {phrase}"
+        );
+    }
+}
+
+#[test]
+fn the_coding_pack_stays_under_200_lines() {
+    assert!(pack("packs/domain/coding.md").lines().count() < 200);
+}
+
+#[cfg(test)]
+mod pack_text_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_pack_text_is_the_domain_pack_then_each_addon_in_the_given_order(
+            addons in proptest::sample::subsequence(Addon::all(), 0..=Addon::all().len())
+                .prop_shuffle(),
+        ) {
+            let mut expected = pack("packs/domain/coding.md").to_owned();
+            for addon in &addons {
+                expected.push('\n');
+                expected.push_str(pack(&format!("packs/addon/{}.md", addon.name())));
+            }
+            prop_assert_eq!(pack_text("coding", &addons).ok(), Some(expected));
+        }
+
+        #[test]
+        fn an_unknown_domain_pack_is_refused_naming_it(name in "[a-z]{1,8}") {
+            prop_assume!(name != "coding");
+            let failure = pack_text(&name, &[]).err();
+            prop_assert_eq!(
+                failure.as_ref().map(|failure| failure.exit),
+                Some(crate::pure::failure::Exit::Usage)
+            );
+            prop_assert_eq!(
+                failure.map(|failure| failure.message),
+                Some(format!(
+                    "this binary has no domain pack \"{name}\" (packs.domain); it has: coding"
+                ))
             );
         }
     }
