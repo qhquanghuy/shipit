@@ -60,6 +60,23 @@ write_text() {
   [ -z "$output" ]
 }
 
+@test "scratch guard: from its own worktree a Bash redirect into the main working copy is refused, as a Write is" {
+  local command
+  for command in "printf x > $REPO/README.md" "printf x >> ../../../README.md" "printf x 2> $REPO/README.md" \
+    "printf x &> ../../../README.md"; do
+    call shipit:maker "$OWN" Bash "$(command_input "$command")"
+    [ "$(decision)" = deny ]
+    [ "$(reason)" = "$(write_text shipit:maker "$REPO/README.md")" ]
+  done
+  call shipit:work-reviewer "$OWN" Bash "$(command_input "cat > $REPO/t.bats <<'EOF'
+x
+EOF")"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$(write_text shipit:work-reviewer "$REPO/t.bats")" ]
+  call shipit:maker "$OWN" Bash "$(command_input "printf x > README.md")"
+  [ -z "$output" ]
+}
+
 @test "scratch guard: from its own worktree a write to /tmp is allowed" {
   call shipit:work-reviewer "$OWN" Bash "$(command_input "printf x > /tmp/scratch-guard-test")"
   [ -z "$output" ]
