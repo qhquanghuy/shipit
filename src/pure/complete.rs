@@ -394,7 +394,7 @@ pub(crate) fn kept(
     Kept { numbers, models }
 }
 
-// Err says what keeps the goal open, by the rule `shipit status` uses (`open_in_goal`).
+// The rule of `shipit status` (`open_in_goal`), so the two never disagree on a goal.
 pub(crate) fn plan(
     goal: &GoalName,
     roadmap: &Roadmap,
@@ -633,31 +633,47 @@ mod tests {
     }
 
     fn roadmap(names: &[&str]) -> Roadmap {
-        roadmap_split(names, &vec![false; names.len()])
+        roadmap_split(names, &vec![false; names.len()], &[])
     }
 
-    // A split slice names a part that is no element: `plan` reads only whether it has parts.
-    fn roadmap_split(names: &[&str], split: &[bool]) -> Roadmap {
+    fn element(name: &str, meets: Vec<QualifiedDoneWhen>, split_into: Vec<SliceName>) -> Element {
+        Element::Slice(Slice {
+            name: slice(name),
+            after: Vec::new(),
+            meets,
+            owns: Vec::new(),
+            test_drive: false,
+            split_into,
+        })
+    }
+
+    fn item() -> QualifiedDoneWhen {
+        QualifiedDoneWhen::parse("demo:DW1").expect("a done-when id")
+    }
+
+    // A split slice meets demo:DW1 and has one part, `<name>-a`, after every element; the part
+    // names the item where `carries` says so.
+    fn roadmap_split(names: &[&str], split: &[bool], carries: &[bool]) -> Roadmap {
+        let mut elements = Vec::new();
+        let mut parts = Vec::new();
+        for (at, (name, split)) in names.iter().zip(split).enumerate() {
+            if *split {
+                let part = format!("{name}-a");
+                elements.push(element(name, vec![item()], vec![slice(&part)]));
+                let meets = if carries.get(at) == Some(&true) {
+                    vec![item()]
+                } else {
+                    Vec::new()
+                };
+                parts.push(element(&part, meets, Vec::new()));
+            } else {
+                elements.push(element(name, Vec::new(), Vec::new()));
+            }
+        }
+        elements.extend(parts);
         Roadmap {
             goal: goal(),
-            elements: names
-                .iter()
-                .zip(split)
-                .map(|(name, split)| {
-                    Element::Slice(Slice {
-                        name: slice(name),
-                        after: Vec::new(),
-                        meets: Vec::new(),
-                        owns: Vec::new(),
-                        test_drive: false,
-                        split_into: if *split {
-                            vec![slice("part")]
-                        } else {
-                            Vec::new()
-                        },
-                    })
-                })
-                .collect(),
+            elements,
         }
     }
 
@@ -711,35 +727,53 @@ mod tests {
         })]
 
         #[test]
-        fn a_goal_is_complete_iff_every_element_but_a_split_slice_has_shipped(
+        fn a_goal_is_complete_iff_every_slice_below_has_shipped_and_its_parts_name_every_item(
             done in proptest::collection::vec(any::<bool>(), 4),
             split in proptest::collection::vec(any::<bool>(), 4),
+            carries in proptest::collection::vec(any::<bool>(), 4),
         ) {
             let names = ["alpha", "beta", "gamma", "delta"];
+            let leaf = |at: usize, name: &str| {
+                if split.get(at) == Some(&true) {
+                    format!("{name}-a")
+                } else {
+                    name.to_owned()
+                }
+            };
             let entries: Vec<Logged> = names
                 .iter()
-                .zip(&done)
-                .filter(|(_, done)| **done)
-                .map(|(name, _)| shipped(name))
+                .enumerate()
+                .filter(|(at, _)| done.get(*at) == Some(&true))
+                .map(|(at, name)| shipped(&leaf(at, name)))
                 .collect();
             let planned = plan(
                 &goal(),
-                &roadmap_split(&names, &split),
+                &roadmap_split(&names, &split, &carries),
                 &entries,
                 &Findings::new(),
                 &[],
                 &[],
             );
-            let missing: Vec<SliceName> = names
-                .iter()
-                .zip(done.iter().zip(&split))
-                .filter(|(_, (done, split))| !**done && !**split)
-                .map(|(name, _)| slice(name))
-                .collect();
-            if missing.is_empty() {
+            let mut open = Vec::new();
+            let mut parts = Vec::new();
+            for (at, name) in names.iter().enumerate() {
+                let shipped = done.get(at) == Some(&true);
+                if split.get(at) == Some(&true) {
+                    if carries.get(at) != Some(&true) {
+                        open.push(Open::Unnamed(slice(name), vec![item()]));
+                    }
+                    if !shipped {
+                        parts.push(Open::NotShipped(slice(&leaf(at, name))));
+                    }
+                } else if !shipped {
+                    open.push(Open::NotShipped(slice(name)));
+                }
+            }
+            open.extend(parts);
+            if open.is_empty() {
                 prop_assert!(planned.is_ok());
             } else {
-                prop_assert_eq!(planned, Err(missing.into_iter().map(Open::NotShipped).collect()));
+                prop_assert_eq!(planned, Err(open));
             }
         }
 

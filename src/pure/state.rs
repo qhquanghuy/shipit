@@ -3,6 +3,7 @@ use std::fmt::{self, Write as _};
 
 use serde::{Serialize, Serializer};
 
+use crate::pure::complete::not_complete_text;
 use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::logbook::{Entry, Logged, closed};
@@ -346,7 +347,6 @@ pub(crate) fn waiting_on<'a>(
     found
 }
 
-// Why a goal is not done yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Open {
     NotShipped(SliceName),
@@ -1223,6 +1223,14 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
             Part::Owner(OwnerAct::Release(name.clone())),
         ]);
         lines.push(format!("goal {name} is shipped. Next: {release}"));
+    } else if goal
+        .views
+        .iter()
+        .all(|view| view.state == State::Shipped || view.state == State::Split)
+    {
+        // A hand-made loop of splits, or a split slice with a shipped entry of its own, names
+        // nobody in its line; the goal then says what keeps it open, as `shipit complete` does.
+        lines.push(not_complete_text(name, &goal.unfinished));
     }
 }
 
