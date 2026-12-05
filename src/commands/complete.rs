@@ -4,7 +4,6 @@ use std::path::Path;
 
 use crate::commands::coverage::committed_maps;
 use crate::commands::setup::load_setup_table;
-use crate::commands::status::newest_goal_items;
 use crate::edge::base::base_ref;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
@@ -12,6 +11,7 @@ use crate::edge::records::{
     goal_runs, kept_files, load_goal, mark_used, metric_records, metrics_path, read_logbook,
     read_store_text, receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
 };
+use crate::edge::store::versions;
 use crate::pure::base::BranchName;
 use crate::pure::complete::{
     Ending, done_text, dry_run_text, lost_receipts, maps_refusal, metrics_toml, not_complete_text,
@@ -20,7 +20,7 @@ use crate::pure::complete::{
 use crate::pure::coverage_map::{Folded, fold, folded_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
-use crate::pure::goal::{GoalName, goal_aim};
+use crate::pure::goal::{GoalName, goal_aim, goal_item_texts};
 use crate::pure::metric::read_record;
 use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::store_path::OwnerFile;
@@ -116,8 +116,10 @@ fn goal_fold(
     if slice_maps == 0 {
         return Ok(None);
     }
-    let (version, items) = newest_goal_items(store, goal)
-        .map_err(Failure::usage)?
+    // The newest goal version is read once: its items give each line and its text gives the aim.
+    let version = versions(store, goal, OwnerFile::Goal)
+        .last()
+        .copied()
         .ok_or_else(|| {
             Failure::usage(format!(
                 "goal {goal} has coverage maps but no goal version in the store: the fold takes each item's line from the newest one"
@@ -130,6 +132,8 @@ fn goal_fold(
     ];
     let text = read_store_text(store, &parts)
         .map_err(|_why| Failure::usage(format!("goal v{version} cannot be read")))?;
+    let items = goal_item_texts(&text)
+        .map_err(|why| Failure::usage(format!("goal v{version} cannot be read: {why}")))?;
     let refs: Vec<_> = maps
         .iter()
         .map(|(place, map)| (place.clone(), map))
