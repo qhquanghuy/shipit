@@ -250,9 +250,15 @@ pub(crate) fn run(
                 } else {
                     comma_list(&urls)
                 };
+                // The maps are already removed in this working copy, so "nothing was deleted" would not
+                // be true after a fold; a commit before the rerun would put the fold on the base branch.
+                let kept = if folded.is_some() {
+                    "the coverage fold is staged in this working copy and nothing else was deleted: do not commit it before the rerun"
+                } else {
+                    "nothing was deleted"
+                };
                 return Err(Failure::no(format!(
-                    "cannot create the issue \"{}\": {why}; issues created so far: {made}; \
-                     nothing was deleted",
+                    "cannot create the issue \"{}\": {why}; issues created so far: {made}; {kept}",
                     issue.title
                 )));
             }
