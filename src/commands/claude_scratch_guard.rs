@@ -67,7 +67,15 @@ fn guard(input: &HookInput) -> Answer {
             .and_then(|tool_input| tool_input.get(key))
             .and_then(Value::as_str)
     };
+    let has = |key: &str| {
+        input
+            .tool_input
+            .as_ref()
+            .is_some_and(|tool_input| tool_input.get(key).is_some())
+    };
     match input.tool_name.as_deref() {
+        // A Monitor that opens a WebSocket runs no command and writes no file, wherever it is.
+        Some("Monitor") if has("ws") && !has("command") => Answer::Pass,
         Some("Bash" | "Monitor") => match field("command") {
             Some(command) => {
                 let writes: Vec<PathBuf> =

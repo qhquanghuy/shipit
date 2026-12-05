@@ -132,6 +132,13 @@ EOF")"
   [ -z "$output" ]
 }
 
+@test "scratch guard: a Monitor call that opens a WebSocket runs no command and passes" {
+  call shipit:maker "$REPO" Monitor '{"description": "d", "timeout_ms": 1000, "ws": {"url": "ws://localhost:1"}}'
+  [ -z "$output" ]
+  call shipit:maker "$OWN" Monitor '{"description": "d", "timeout_ms": 1000}'
+  [ "$(decision)" = deny ]
+}
+
 @test "scratch guard: an unreadable hook input in a ShipIt project is refused, and outside one allowed" {
   run_hook claude-scratch-guard "{}" "$REPO"
   [ "$(decision)" = deny ]

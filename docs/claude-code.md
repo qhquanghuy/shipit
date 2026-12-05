@@ -74,8 +74,8 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   - A hook input it cannot read: `ShipIt: the scratch guard cannot read the hook input (<why>).`
 
   What passes: the lead (the session's own calls carry no agent type), every other agent type, everything
-  outside a ShipIt project, and everything outside the project folder. What it does not follow is listed
-  under Known gaps (Skills).
+  outside a ShipIt project, everything outside the project folder, and a Monitor call that opens a WebSocket
+  (`ws`) and runs no command. What it does not follow is listed under Known gaps (Skills).
 - **Agent cap.** At most `agents.parallel.agents` agents run at once in a session, read from the
   base branch's setup. A start in flight counts for 120 seconds; a `Stop` of the session drops what
   the session no longer lists as running.
