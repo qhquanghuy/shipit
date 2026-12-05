@@ -163,7 +163,7 @@ pub(crate) fn agent_call(input: &HookInput) -> bool {
     matches!(input.tool_name.as_deref(), Some("Agent" | "Task"))
 }
 
-fn isolated(input: &HookInput) -> bool {
+pub(crate) fn isolated(input: &HookInput) -> bool {
     input
         .tool_input
         .as_ref()

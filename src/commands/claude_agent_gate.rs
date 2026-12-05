@@ -21,9 +21,9 @@ use crate::pure::base::BranchName;
 use crate::pure::branch::is_slice_branch;
 use crate::pure::claude_hook::{
     Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Place, REVIEWER_ISOLATION, Target,
-    Verdict, agent_call, blind_review_unnamed, gate_role, label_context, label_of, label_role,
-    owner_note_left, place_of, review_target, reviewer_not_isolated, role_list, role_refusal,
-    safe_field, start_verdict,
+    Verdict, agent_call, blind_review_unnamed, gate_role, isolated, label_context, label_of,
+    label_role, owner_note_left, place_of, review_target, reviewer_not_isolated, role_list,
+    role_refusal, safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
@@ -236,7 +236,7 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
     if role != GateRole::Maker {
         return Ok(None);
     }
-    if tool_input.get("isolation").and_then(Value::as_str) != Some("worktree") {
+    if !isolated(input) {
         return on_slice_branch(&input.cwd)
             .filter(|folder| main_top(folder).is_none_or(|main| folder.top() != main))
             .map(|_git| None)
