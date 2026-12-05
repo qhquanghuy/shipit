@@ -878,7 +878,7 @@ fn parse_packs(value: &Value) -> Parsed<Packs> {
     })
 }
 
-// Every item is read; an unknown one and a repeat of a known one are each reported at their index.
+// A repeated unknown name is reported as unknown each time, never as a repeat.
 fn parse_addons(value: &Value) -> Parsed<Vec<Addon>> {
     let path = ".packs.addons";
     let Some(items) = value.as_array() else {

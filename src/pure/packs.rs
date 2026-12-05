@@ -19,14 +19,9 @@ impl Addon {
         Self::all().into_iter().find(|addon| addon.name == name)
     }
 
-    // In the order of `crate::DATA`, which `build.rs` sorts.
     pub(crate) fn all() -> Vec<Self> {
-        crate::DATA
-            .iter()
-            .filter_map(|(path, text)| {
-                let name = path.strip_prefix(ADDON_DIR)?.strip_suffix(".md")?;
-                Some(Self { name, text })
-            })
+        embedded(ADDON_DIR)
+            .map(|(name, text)| Self { name, text })
             .collect()
     }
 
@@ -45,14 +40,16 @@ impl Serialize for Addon {
     }
 }
 
+// In the order of `crate::DATA`, which `build.rs` sorts.
+fn embedded(dir: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    crate::DATA.iter().filter_map(move |(path, text)| {
+        let name = path.strip_prefix(dir)?.strip_suffix(".md")?;
+        Some((name, *text))
+    })
+}
+
 fn domain_packs() -> Vec<(&'static str, &'static str)> {
-    crate::DATA
-        .iter()
-        .filter_map(|(path, text)| {
-            let name = path.strip_prefix(DOMAIN_DIR)?.strip_suffix(".md")?;
-            Some((name, *text))
-        })
-        .collect()
+    embedded(DOMAIN_DIR).collect()
 }
 
 // Every embedded file ends with a newline, so one `\n` between the parts leaves one empty line.
@@ -460,6 +457,7 @@ fn each_addon_is_a_rule_list_named_by_its_file() {
             text.lines().next(),
             Some(format!("# Add-on: {name}").as_str())
         );
+        assert!(text.ends_with('\n'), "{name} does not end with a newline");
         let items = rules(text);
         assert_ne!(items.len(), 0, "{name} has no rule");
         let phrases: &[&str] = match name {
