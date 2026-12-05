@@ -58,15 +58,27 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   the project folder (the main working copy, another worktree, the git folder), or outside the project
   (`/tmp`, the home folder). Its own worktree and outside pass; the rest of the project is refused. The
   call's folder, a file tool's path and a redirect's target are judged by their real path, through any
-  symbolic link, also one whose target does not exist yet; a `cd` or `git -C` folder is judged by its text
-  (Known gaps). `<type>` is `shipit:maker` or
+  symbolic link, also one whose target does not exist yet; a `cd` or `git -C` folder and every other word
+  of a command are judged by their text (Known gaps). `<type>` is `shipit:maker` or
   `shipit:work-reviewer`; `<path>` is the resolved folder or file:
   - A Bash or Monitor call whose folder is in the rest of the project, or whose plain `cd <dir>` (the first
     word of a readable segment) goes there, or a readable segment whose program is `git` and whose own
-    `-C <dir>` or `--work-tree <dir>` goes there: `ShipIt: <type> works only in its own worktree or outside the project, and this call runs in <path>. Never cd out of its own worktree; an agent that was resumed stops and tells the lead to start a new one (docs/claude-code.md, Scratch guard).`
+    `-C <dir>`, `--work-tree <dir>` or `--git-dir <dir>`, or a `GIT_WORK_TREE=<dir>` or `GIT_DIR=<dir>`
+    before it, goes there: `ShipIt: <type> works only in its own worktree or outside the project, and this call runs in <path>. Never cd out of its own worktree; an agent that was resumed stops and tells the lead to start a new one (docs/claude-code.md, Scratch guard).`
   - A Write or Edit whose path is in the rest of the project, and the same for the target of a redirect
     (`>`, `>>`, `&>`, `2>`, `>&` to a file) in a readable Bash or Monitor command, taken from the call's
-    folder or from the folder a plain `cd` set before it: `ShipIt: <type> never writes in the owner's main working copy or another worktree (<path>); write in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).`
+    folder or from the folder a plain `cd` set before it. A target with a glob (`*`, `?`, `[`), a brace
+    (`{a,b}`, `{a..z}`) or a `~user` may land anywhere under the folder its fixed part names (any folder
+    for `~user`), less one folder for each `..` after it; it is refused when that folder is in the rest of
+    the project, or holds the main working copy, which `<path>` then names (`> /p/shipi?/README.md`): `ShipIt: <type> never writes in the owner's main working copy or another worktree (<path>); write in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).`
+  - Any other word of a readable segment that names a path in the rest of the project, whatever the
+    program, a read too (`cat`, `cp`, `sed -i`, `rm`, `env git -C <dir>`): the word itself, the value after
+    each `=` or `:` (`of=<path>`), and a value glued to a one-letter option. It is taken from the folder
+    its segment runs in (for git's subcommand, from the folder git runs in) and made plain as text; a word
+    with a glob is judged by the folder before the glob: `ShipIt: <type> never reads or changes the owner's main working copy or another worktree, and this command names <path>; work in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).`
+  - A readable command that names `CDPATH` anywhere (`export CDPATH=…`, `unset CDPATH`) and runs `cd` to a
+    folder whose first part is a name (not `/`, `.` or `..`), which the shell may look up in `CDPATH`:
+    `ShipIt: <type> never runs cd <dir> in a command that names CDPATH: the shell may look the folder up there, so ShipIt cannot tell where it runs; write cd ./<dir> or a full path (docs/claude-code.md, Scratch guard).`
   - A readable command with a segment whose program is `git` and that runs `git worktree add`: `ShipIt: <type> never makes a worktree: it works in its own; take the change there with git switch (docs/claude-code.md, Scratch guard).`
   - A command that ShipIt cannot read as plain commands (as for the install gate) and that names `git`,
     `worktree` and `add` is not refused; the agent gets this warning next to the result, after the command
@@ -197,7 +209,7 @@ One lead session runs the makers of several slices at once. Each maker works in 
 4. The maker's last step runs `shipit check` in its worktree.
 5. After a maker ends, the lead finds its worktree with `git worktree list`, then runs `git worktree remove .claude/worktrees/agent-<id>` and `git branch -d worktree-agent-<id>` from the main working copy, each alone in its call, before the next maker of that slice starts.
 
-Never resume an isolated maker or a work reviewer: start a new one. Where a resumed agent works is not certain: on Claude Code 2.1.327 a resumed maker worked in the session's folder, outside its worktree, where the hooks cannot see it; on 2.1.332 a resumed reviewer whose worktree still existed worked in that worktree.
+Never resume an isolated maker or a work reviewer: start a new one. Where a resumed agent works is not certain: on Claude Code 2.1.327 a resumed maker worked in the session's folder, outside its worktree, where the commit hook does not hold it to its branch; on 2.1.332 a resumed reviewer whose worktree still existed worked in that worktree.
 
 **The record.** The agent hooks write one append-only file, `<git common dir>/shipit-makers.jsonl`, outside the store folder. Every line is one JSON object, written whole, so parallel writers never mix:
 
@@ -260,13 +272,16 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 
 **Known gaps.**
 - The plain pull request of the `shipit` skill starts one plain agent given the text of `agents/maker.md`, isolated, which makes `plain/<name>`, because the agent gate admits `shipit:maker` only on a slice branch. The agent gate does not see an agent started as a plain agent: that maker is not role-checked against `agents.roles.maker.models`, not recorded, and not held to its branch by the commit hook. The gate change is left to a later slice.
-- The scratch guard (The gates) does not follow, by kind: (1) a Bash write whose target is not a file
-  tool's path or the target of a readable redirect: a redirect in a command ShipIt cannot read
-  (`printf x > "$R/README.md"`, `>|`, one inside `$(…)`), `cp`, `tee`, `sed -i`, a string given to
-  `bash -c`; (2) a folder change it does not follow: any in a command the shell reader cannot read
-  (`cd "$D" && …`, `cd /r || exit; …`, `(cd /r && …)`), one that is not a plain `cd <dir>` as the first word
-  (`X=1 cd /r && …`, `builtin cd`, `command cd`, `eval cd`, `env -C /r …`, a heredoc given to a shell), and a
-  `cd` through a symbolic link; (3) a `git worktree add` that is not the program of a readable segment: an
+- The scratch guard (The gates) does not follow, by kind: (1) a path in a command ShipIt cannot read
+  (`printf x > "$R/README.md"`, `cat "$R/README.md"`, `>|`, one inside `$(…)`), a path inside a string
+  given to a shell (`bash -c '…'`), a word with a line break (a long message), and a word, not a redirect
+  target, whose glob comes after a folder that holds the main working copy (`cat /*/README.md`), so that a
+  regular expression such as `/a.*/` passes; (2) a folder change it does not follow: any in a command the
+  shell reader cannot read (`cd "$D" && …`, `cd /r || exit; …`, `(cd /r && …)`), a `CDPATH` the command
+  does not name (one set before the call), a heredoc given to a shell, and a `cd` through a symbolic link.
+  A folder change that is not a plain `cd <dir>` as the first word (`X=1 cd /r`, `builtin cd`, `env -C /r …`)
+  is refused when its folder is in the rest of the project, as a word the command names, but the words
+  after it are taken from the folder before it; (3) a `git worktree add` that is not the program of a readable segment: an
   unreadable one only warns, after the command ran; one run through another program (`env git`,
   `command git`, `nix develop -c git`, `bash -c '…'`) is not seen, nor one after a git option other than
   `-C`, `-c`, `--git-dir` and `--work-tree` that takes its value as a separate word (git's namespace
@@ -275,7 +290,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
   and its writes are not judged), the plain pull request's maker (a plain agent), or a repository with no
   main working copy (bare, or with a separate git dir). Nor does it see a `..` after a link in a file tool's
   path or a redirect's target (the path is made plain before the link is followed), a `git -C` folder
-  through a link, or a link made after it judged the call.
+  or another word through a link, or a link made after it judged the call.
 - Outside a ShipIt session (no plugin loaded) the lead's own agents show as general ones.
 
 **Sessions and messages.** Name a session with `claude -n "$(shipit session-name <goal> <slice>)"` as under Sessions; a slice session ends with one message to the lead, which confirms with `shipit status`.
