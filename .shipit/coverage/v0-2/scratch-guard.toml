@@ -1,0 +1,3 @@
+[DW16]
+text = "A maker or work reviewer never runs or writes in the owner's main working copy, and never makes a worktree of its own; a hook enforces it."
+tests = []
