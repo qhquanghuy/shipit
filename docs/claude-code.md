@@ -197,7 +197,7 @@ One lead session runs the makers of several slices at once. Each maker works in 
 4. The maker's last step runs `shipit check` in its worktree.
 5. After a maker ends, the lead finds its worktree with `git worktree list`, then runs `git worktree remove .claude/worktrees/agent-<id>` and `git branch -d worktree-agent-<id>` from the main working copy, each alone in its call, before the next maker of that slice starts.
 
-Never resume an isolated maker or a work reviewer: start a new one. A resumed agent works in the session's folder, outside its worktree, where the hook cannot see it.
+Never resume an isolated maker or a work reviewer: start a new one. Where a resumed agent works is not certain: on Claude Code 2.1.327 a resumed maker worked in the session's folder, outside its worktree, where the hooks cannot see it; on 2.1.332 a resumed reviewer whose worktree still existed worked in that worktree.
 
 **The record.** The agent hooks write one append-only file, `<git common dir>/shipit-makers.jsonl`, outside the store folder. Every line is one JSON object, written whole, so parallel writers never mix:
 
