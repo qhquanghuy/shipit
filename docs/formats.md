@@ -159,6 +159,10 @@ The goal's done-when items are the lines under a line that is exactly `## Done-w
 fences, as above. An item is a line that starts `<n>. ` (a number from 1, no sign, no leading zero, no leading space); it
 is the id `DW<n>`.
 
+The goal's aim is the first paragraph under a line that is exactly `## The goal`, or under `## Goal` when the first has
+no paragraph (goal v1 has only the second). Only the fold reads it (Folded coverage file): a goal with neither heading
+is folded with `goal = "<name>"` only, and the fold is not refused.
+
 | Message | When |
 |---|---|
 | `goal: DW<n> is numbered twice` | a number is used by two items |
