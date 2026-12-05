@@ -20,7 +20,7 @@ Status: early. `shipit help` lists the commands, and `shipit help <command>` giv
 
 An adopter of 0.1.0 follows `docs/upgrade.md`.
 
-The owner's guide is `docs/guide.md`: the three jobs of the owner, the skills, the roles and the decision points.
+The owner's guide is `docs/guide.md`: the owner's moments, the skills, the roles and the decision points.
 
 ### Permissions the skills need
 
@@ -49,11 +49,13 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
       "Bash(git add *)",
       "Bash(git commit *)",
       "Bash(git push -u origin slice/*)",
+      "Bash(git push -u origin plain/*)",
       "Bash(gh pr create *)",
       "Bash(gh pr view *)",
       "Bash(gh pr diff *)",
       "Bash(mkdir -p .shipit/td/*)",
       "Bash(mkdir -p .shipit/drive/*)",
+      "Bash(.shipit/drive/*)",
       "Bash(sha256sum *)",
       "Bash(./test.sh *)",
       "Read(~/.claude/plugins/cache/shipit/**)"
@@ -66,7 +68,7 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 
 **Editing files and branches.** The list has no `Edit` rule. Add `--permission-mode acceptEdits` to each headless run (`claude -p --permission-mode acceptEdits ...`), which lets the session edit the files of the project, its worktree and `.shipit/td/`, and nothing outside them; in an interactive session the owner accepts the edits. The list holds `git switch -c` and `git checkout -b`, so that an agent can make an adoption branch (`adopt/setup`, `adopt/ci`, `adopt/settings`); `shipit start` makes the slice branches itself. `git switch slice/*` and `git checkout slice/*` are for an isolated maker: it switches its new worktree to its slice branch, and carries the files of a slice that was over the cap onto a new part. `git worktree list`, `git worktree remove .claude/worktrees/*` and `git branch -d worktree-agent-*` let the lead find and free the worktree of a finished maker.
 
-**Running the result.** The test drive runs the built program, and a maker runs the project's own check: give each a rule like the one for `./test.sh`, for example `Bash(./greet.sh *)` for a program `greet.sh`. They run from the worktree or from `.shipit/drive/<slice>`, both inside the project.
+**Running the result.** The tester runs the built program from its own folder as `.shipit/drive/<slice>/<program>`, which the rule `Bash(.shipit/drive/*)` allows for any agent of the session, so the folder holds only the built result that the lead put there; a maker runs the project's own check with a rule like the one for `./test.sh`, for example `Bash(./greet.sh *)` for a program `greet.sh`. A maker runs from the worktree, inside the project.
 
 **The worktree.** `shipit start` prints `git worktree add <path> <branch>`, with the absolute path `.shipit/wt/<slice>` under the top of the main working copy, whatever folder or worktree it ran in: the worktree sits inside the project, where the session may read, write and run commands, so no `--add-dir` is needed (it needs a folder that exists, and the worktree is made later). `shipit start` adds `/.shipit/wt/` to `<git common dir>/info/exclude`, so git, and the search tools that read git's ignore rules, skip it in every working copy; nothing is committed. A tool of the project that walks the folder without git's rules (a test runner, a linter) may still see it: add `.shipit/wt` to its own ignore list. An isolated maker needs no such worktree, and none may hold its slice branch (Parallel makers in docs/claude-code.md).
 

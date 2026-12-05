@@ -26,27 +26,29 @@ fill() {
 
 # forbidden_text <skills dir>: one line for each thing a skill must never say, in a code span or out
 # of one, with any whitespace between the words: a merge, a skipped hook, or a push that is not
-# exactly the slice push (the form, then the end of the span, a comma, a stop or the end of the line; no option between git and push).
+# exactly the slice push or the plain push (the form, then the end of the span, a comma, a stop or the end of the line; no option between git and push).
 forbidden_text() {
-  local dir=$1 pattern pushes slice_pushes file
+  local dir=$1 pattern pushes slice_pushes plain_pushes file
   for pattern in 'git[[:space:]]+merge' '--no-verify' 'gh[[:space:]]+pr[[:space:]]+merge'; do
     grep -rnE -- "$pattern" "$dir" | sed "s/^/forbidden: /" || true
   done
   for file in "$dir"/*/SKILL.md; do
     pushes=$(grep -oE 'git[[:space:]]+([^[:space:]`]+[[:space:]]+)*push([^[:alnum:]]|$)' "$file" | wc -l)
     slice_pushes=$(grep -oE 'git push -u origin slice/<goal>/<slice>([`,;)]|\.?$|\.[[:space:]`)])' "$file" | wc -l)
-    [[ $pushes -eq $slice_pushes ]] || echo "a push other than the slice push in $file"
+    plain_pushes=$(grep -oE 'git push -u origin plain/<name>([`,;)]|\.?$|\.[[:space:]`)])' "$file" | wc -l)
+    [[ $pushes -eq $((slice_pushes + plain_pushes)) ]] || echo "a push other than the slice push or the plain push in $file"
   done
 }
 
-@test "claude skills: no skill merges, skips a hook, or pushes anything but the slice branch" {
+@test "claude skills: no skill merges, skips a hook, or pushes anything but the slice branch or a plain branch" {
   run forbidden_text "$SKILLS"
   [ "$output" = "" ]
   local text broken n=0
   for text in 'git merge main' 'git   merge main' 'a --no-verify push' 'gh pr merge 1' 'gh  pr  merge 1' \
     'git push origin main' 'git push -u origin main' 'git push -u origin slice/<goal>/<slice> --force' \
     'git push -u origin slice/<goal>/<slice> main' 'git  push -u origin slice/<goal>/<slice>' \
-    'git push -u origin slice/<goal>/<slice>: now' 'then git push' 'git push -u origin slice/<goal>/<slice>.main' 'git -C . push origin main' 'git -C . push -u origin slice/<goal>/<slice>'; do
+    'git push -u origin slice/<goal>/<slice>: now' 'then git push' 'git push -u origin slice/<goal>/<slice>.main' 'git -C . push origin main' 'git -C . push -u origin slice/<goal>/<slice>' \
+    'git push -u origin plain/<name> --force' 'git push -u origin plain/<name> main' 'git push origin plain/<name>' 'git push -u origin plain/main' 'git -C . push -u origin plain/<name>'; do
     n=$((n + 1))
     broken=$BATS_TEST_TMPDIR/broken-$n
     mkdir -p "$broken"
@@ -55,6 +57,12 @@ forbidden_text() {
     run forbidden_text "$broken"
     [ -n "$output" ] || { echo "not found: $text"; return 1; }
   done
+  broken=$BATS_TEST_TMPDIR/plain-push
+  mkdir -p "$broken"
+  cp -r "$SKILLS"/* "$broken"/
+  printf '\nPush it: `git push -u origin plain/<name>`.\n' >>"$broken/shipit-review/SKILL.md"
+  run forbidden_text "$broken"
+  [ "$output" = "" ]
 }
 
 # allow_rules <doc>: the Bash(...) rules of the allow list under "Permissions the skills need".
@@ -138,6 +146,9 @@ uncovered_commands() {
   grep -v '"Bash(git push' "$doc" >"$broken"
   run uncovered_commands "$SKILLS" "$broken"
   [[ $output == *"no allow rule for: git push -u origin slice/v1/demo"* ]]
+  grep -vF '"Bash(git push -u origin plain/*)"' "$doc" >"$broken"
+  run uncovered_commands "$SKILLS" "$broken"
+  [[ $output == *"no allow rule for: git push -u origin plain/sample"* ]]
   grep -v '^- Asks: the review' "$doc" >"$broken"
   run uncovered_commands "$SKILLS" "$broken"
   [[ $output == *"no allow rule for: printf"* ]]
