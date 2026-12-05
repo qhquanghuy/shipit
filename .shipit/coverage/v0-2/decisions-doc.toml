@@ -1,0 +1,3 @@
+[DW12]
+text = "ShipIt's repo has docs/decisions.md (what holds now, why, what was ruled out); an optional setup key points to a project's decisions file, and `shipit complete` asks whether each owner decision is in it."
+tests = ["docs: docs/decisions.md exists and each entry has what, why and what it ruled out"]
