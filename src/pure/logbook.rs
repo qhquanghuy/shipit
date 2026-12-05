@@ -731,18 +731,27 @@ mod tests {
         ]
     }
 
-    fn broken_fixed(note: &FixedNote) -> Vec<String> {
-        [("fixed: ", "fix: "), (" at ", " on "), (" by ", " via ")]
-            .iter()
-            .map(|(from, to)| note.note().replacen(from, to, 1))
-            .collect()
+    // Built from the fields, one separator broken each: replacing the first match in the finished
+    // note can land inside a field that is itself "at", "by" or "as".
+    fn broken_fixed(n: &FixedNote) -> Vec<String> {
+        let (k, f, key, by, t) = (&n.kind, &n.finding, &n.key, &n.by, &n.text);
+        vec![
+            format!("fix: {k} {f} at {key} by {by}: {t}"),
+            format!("fixed: {k} {f} on {key} by {by}: {t}"),
+            format!("fixed: {k} {f} at {key} via {by}: {t}"),
+        ]
     }
 
-    fn broken_same(note: &SameNote) -> Vec<String> {
-        [("same: ", "join: "), (" at ", " in "), (" as ", " is "), (" by ", " via ")]
-            .iter()
-            .map(|(from, to)| note.note().replacen(from, to, 1))
-            .collect()
+    fn broken_same(n: &SameNote) -> Vec<String> {
+        let (k, f, key) = (&n.kind, &n.finding, &n.key);
+        let (ak, af, akey, by) = (&n.as_kind, &n.as_finding, &n.as_key, &n.by);
+        vec![
+            format!("join: {k} {f} at {key} as {ak} {af} at {akey} by {by}"),
+            format!("same: {k} {f} in {key} as {ak} {af} at {akey} by {by}"),
+            format!("same: {k} {f} at {key} is {ak} {af} at {akey} by {by}"),
+            format!("same: {k} {f} at {key} as {ak} {af} in {akey} by {by}"),
+            format!("same: {k} {f} at {key} as {ak} {af} at {akey} via {by}"),
+        ]
     }
 
     fn same_note() -> impl Strategy<Value = SameNote> {
