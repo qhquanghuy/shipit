@@ -147,6 +147,7 @@ addons = ["functional", "property-tests"]
 [owner]
 max_lines = 30
 status_update_max_lines = 10
+decisions = "docs/decisions.md"
 
 # The setup file and gate.setup_files are always risky, so they are not repeated here. These add
 # the gate and hook files, rank and risk, the receipt, recheck, store and pre-commit commands,
