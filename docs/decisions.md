@@ -92,9 +92,8 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 
 ## Models
 
-- **The maker starts on its role's default; it is raised only on evidence (two failed checks or one shown must-fix): effort first, then the next model.**
-  The review of the build plan may advise a model and effort for the maker, with a reason, and the lead follows the advice or says why not.
-  Without advice the role's default holds.
+- **The maker starts on the model and effort the review of the build plan advises, else on its role's default; it is raised after that only on evidence (two failed checks or one shown must-fix): effort first, then the next model.**
+  The advice comes with a reason, and the lead follows it or says why not. Without advice the role's default holds.
   - Ruled out: raising the maker one step on the last fix round.
 - **The owner may name a model for one run; it is recorded and shown, and a review below its author is still refused.**
   The lead logs the choice before the run starts, the start check allows it for that run, and the pull request shows it.

@@ -2,7 +2,7 @@
 
 Framework name: **ShipIt**. Skills: `shipit`, `shipit-roadmap`, `shipit-slice`, `shipit-test-drive`, `shipit-review`.
 
-Flow: goal → roadmap → build plan → make → check → informed review + second opinion + test drive* → fix rounds → recheck → ship
+Flow: goal → roadmap → build plan → make → check → review (light: informed review; full: + second opinion) + test drive* → fix rounds → recheck → ship
 (* only slices the roadmap marks)
 
 ## Terms
@@ -20,35 +20,42 @@ Flow: goal → roadmap → build plan → make → check → informed review + s
 | receipt | record of a check, review or test drive: who, on exactly which version, result | stamp keyed by git tree hash |
 | informed review | review that knows the goal and build plan | code review with context |
 | second opinion | review that sees only the work | fresh code review |
+| light, full | the two review levels: light is the informed review; full adds the second opinion and the reader | a small diff is light; a risky one is full |
+| risky | one rule decides it: a risky path, more than `[review] light_max_files` files (default 10), a mapped test edited or removed, or a lock file changed; a risky slice is reviewed at the full level | a change to the setup file |
 | test drive | using the result as its audience would, knowing only goal and done-when; never sees the code | fresh agent in a temp dir with binary, docs, seed data |
 | finding | one problem reported by a review or test drive | |
+| shown, traced, opinion | the proof levels of a finding: shown (a failing test or command; blocks), traced (steps with file and line; blocks if the maker agrees, else an owner question), opinion (never starts a fix round alone) | |
 | fix round | fix findings, then check and review / test drive again; limited | at most 2 per slice |
 | known issue | a finding left open on purpose, written down with a reason, passed to the owner | listed in the PR body |
 | recheck | every check rerun where the maker has no control; trusts no receipt | CI on the PR |
 | ship | the owner's yes that lets work out; only the owner | owner merges; owner says go for tags |
 | decision point | where the flow stops and asks the owner | roadmap approval, disagreements, merge |
+| the owner's moments | the only times ShipIt asks the owner: a decision point, verifying (the Inferred list of a pull request), an optional code review, and the merge or the release | |
+| small change | a change that meets no done-when item of any goal (a few lines, a setup value) | a setup value |
+| plain pull request | the path of a small change: no goal, roadmap or build plan, on the branch `plain/<name>`; a reviewer reads it only when it touches a risky path or a setup file | `plain/fix-typo` |
 | rule | holds in every domain; no pack or setup can switch it off | the four rules |
-| setup | the project's one config file: cap, fix-round limit, tiers → models, packs | repo config file |
-| tier | a level of model strength | 1 Haiku, 2 Sonnet, 3 Opus, 4 Fable |
-| stand-in | model used when a tier's model is unavailable | Opus high for Fable |
+| setup | the project's one config file: cap, fix-round limit, model order and each role's models, packs | repo config file |
+| model order | `agents.order`: the models, lowest first; a model's rank is its place in it; effort is not part of rank | haiku, sonnet, opus, fable |
+| agent label | the description of an Agent call, `<goal>·<slice>·<role>·<model>:<effort>` | `shop·cart·maker·sonnet:high` |
 | pack | plug-in: skill pack (how phases are done), domain pack (what slice/cap/check/test drive mean, and the rules for the code), model pack (other LLMs). Rules beat pack defaults | Superpowers; coding; Claude |
 | add-on | an optional part of the domain pack, named in the setup, that adds rules for the work; off unless named | `functional`, `property-tests` |
-| logbook | append-only record per slice of what happened: events, known issues, stand-ins used. A slice's state is computed from it and from the receipts; it is never written down as a status | shared file outside git history, removed after merge |
+| logbook | append-only record per slice of what happened: events, known issues. A slice's state is computed from it and from the receipts; it is never written down as a status | shared file outside git history, removed after merge |
 
 ## Roles
 | Role | Job | Coding-pack example |
 |---|---|---|
 | owner | sets the goal, answers decision points, ships; always a person | the user |
-| lead | runs the flow, hands out roles | main session |
-| scout | collects background facts | tier 1 subagent |
+| lead | runs the flow at the goal level, hands out roles | main session |
+| slice lead | runs one slice | a session or subagent for one slice |
+| scout | collects background facts | haiku agent |
 | planner | writes the roadmap and build plans | usually the lead |
-| maker | does make | tier 2, high effort |
-| reviewer | informed review or second opinion; one tier above whoever made the thing | Opus reviewing Sonnet |
+| maker | does make | sonnet, medium effort |
+| reviewer | informed review or second opinion; not ranked below whoever made the thing | Opus reviewing Sonnet |
 | tester | does the test drive | fresh isolated agent |
-| reader | teach-back: explains the diff without the plan, as a signal for the informed reviewer | tier 1 agent, ranked below the maker |
+| reader | teach-back: explains the diff without the plan, as a signal for the informed reviewer | haiku agent, ranked below the maker |
 
 ## Four rules
-1. Someone else confirms your work, one tier up.
+1. Someone else confirms your work, never ranked below you.
 2. Nothing counts without a receipt.
 3. Known issues are written down, never hidden.
 4. Only the owner ships.
