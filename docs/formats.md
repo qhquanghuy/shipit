@@ -233,7 +233,7 @@ coverage`. It prints the map as compact JSON in number order: a bare item as its
 
 | Refusal | When |
 |---|---|
-| `DW<n>: names no test yet: list its tests in <path>` | an item's `tests` is empty; CI checks it too |
+| `<goal>:DW<n>: names no test yet: list its tests in <path>` | an item's `tests` is empty; CI checks it too |
 | `<goal>:DW<n> "<text>": test not found: <name> (<path>); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item` | a test that a map or the folded file names did not run in the suite; an item with no text leaves out the quoted text |
 | `DW<n>: not a done-when item of goal v<N>: ids are never renumbered; ask the owner to restore the item or to rule on the slice` | the store's newest goal version has no item `n` |
 | `DW<n>: text differs from goal v<N>; copy its line: <line>` | the item's `text`, every run of whitespace read as one space, is not the goal's line |

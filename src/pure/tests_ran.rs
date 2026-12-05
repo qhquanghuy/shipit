@@ -160,7 +160,8 @@ pub(crate) fn verdict(maps: &Maps, passed: &BTreeSet<String>) -> Result<Vec<Cove
             let names = &item.tests;
             if names.is_empty() {
                 problems.push(format!(
-                    "{id}: names no test yet: list its tests in {}",
+                    "{}: names no test yet: list its tests in {}",
+                    QualifiedDoneWhen::of(place.goal(), *id),
                     place.path()
                 ));
             }
@@ -748,7 +749,7 @@ mod tests {
                 &passed
             ),
             Err(vec![
-                "DW4: names no test yet: list its tests in .shipit/coverage/demo/beta.toml"
+                "demo:DW4: names no test yet: list its tests in .shipit/coverage/demo/beta.toml"
                     .to_owned()
             ])
         );
