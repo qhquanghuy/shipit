@@ -362,12 +362,18 @@ check_decisions() {
     [ "$output" = "$1" ]
   }
   run check_decisions "$SHIPIT_SRC/docs/decisions.md"
+  echo "$output"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
   refuses 'decisions.md:1: no why' $'- **Rank is by model only.** (lead\'s call)\n  - Ruled out: tiers with stand-ins.\n'
   refuses 'decisions.md:1: no Ruled out or Replaced line' $'- **Rank is by model only.** (lead\'s call)\n  Effort is a choice for the run.\n'
   refuses 'decisions.md:1: no why' $'- **Rank is by model only.**\n  - Ruled out: tiers with stand-ins. A stand-in\n    hid which model ran.\n'
   refuses 'decisions.md:1: no bold sentence' $'- Rank is by model only. Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins.\n'
+  refuses 'decisions.md:1: no Ruled out or Replaced line' $'- **Rank is by model only.**\n  Effort is a choice for the run.\n  - Ruled out:\n'
+  refuses 'decisions.md:1: an entry starts with "- "' $'* **Rank is by model only.**\n  Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins.\n'
+  refuses 'decisions.md:2: a date, a goal name or an id' $'- **Rank is by model only.**\n  The owner said so on 2026-11-24.\n  - Ruled out: tiers with stand-ins.\n'
+  refuses 'decisions.md:3: a date, a goal name or an id' $'- **Rank is by model only.**\n  Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins (Q3, F2).\n'
+  refuses 'decisions.md:1: a date, a goal name or an id' $'- **Rank is by model only, since v0-2.**\n  Effort is a choice for the run.\n  - Ruled out: tiers with stand-ins.\n'
   refuses 'decisions.md: no entry' $'# Decisions\n\nWhy ShipIt is the way it is.\n'
   rm "$file"
   run check_decisions "$file"
