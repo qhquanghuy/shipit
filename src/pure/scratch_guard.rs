@@ -5,7 +5,9 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::pure::claude_hook::{Answer, MAKER, WORK_REVIEWER};
-use crate::pure::shell_words::{Parse, Segment, leading_program, parse, raw_words_unquoted};
+use crate::pure::shell_words::{
+    Parse, Segment, leading_program, parse, program, raw_words_unquoted,
+};
 
 // Every other agent type and the session itself pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,10 +33,27 @@ impl Guarded {
     }
 }
 
+// Where the shell takes a path word of a readable command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reach {
+    At(PathBuf),
+    // A glob, a brace or a `~user` makes it some path under this folder.
+    Under(PathBuf),
+}
+
+impl Reach {
+    pub(crate) fn map(self, real: impl Fn(&Path) -> PathBuf) -> Self {
+        match self {
+            Self::At(path) => Self::At(real(&path)),
+            Self::Under(folder) => Self::Under(real(&folder)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Call<'a> {
     // The command, and the files its redirects write (`write_targets`, made real by the edge).
-    Run(&'a str, &'a [PathBuf]),
+    Run(&'a str, &'a [Reach]),
     // Absolute, normalized and real: the edge resolves it once.
     Write(&'a Path),
 }
@@ -101,6 +120,81 @@ fn literal(word: &str) -> String {
     }
 }
 
+const GLOB: [char; 3] = ['*', '?', '['];
+
+// The `..` a word climbs after its first expanded part. A brace sequence such as `{a..z}` makes
+// names, never a step up; a brace list may (`{..,x}`).
+fn steps_up(rest: &str) -> usize {
+    rest.split('{')
+        .enumerate()
+        .map(|(index, piece)| {
+            let counted = match piece.split_once('}') {
+                Some((inside, tail)) if index > 0 && !inside.contains([',', '/']) => tail,
+                Some(_) | None => piece,
+            };
+            counted.matches("..").count()
+        })
+        .sum()
+}
+
+// Past a glob (and, in a redirect target the reader does not check, a brace) the shell may take a
+// word to any path under the folder its fixed part names, less one folder for each `..` after it.
+// A word that starts with a brace and holds a `/` may be made absolute.
+fn reach(base: Option<&Path>, text: &str, home: Option<&Path>, braces: bool) -> Option<Reach> {
+    let expands = |part: &str| part.contains(GLOB) || (braces && part.contains('{'));
+    if braces && text.starts_with('{') && text.contains('/') {
+        return Some(Reach::Under(PathBuf::from("/")));
+    }
+    let parts: Vec<&str> = text.split('/').collect();
+    let Some(first) = parts.iter().position(|part| expands(part)) else {
+        return locate(base, text, home).map(Reach::At);
+    };
+    let (fixed, rest) = parts.split_at(first);
+    let folder = if fixed.is_empty() {
+        base?.to_path_buf()
+    } else {
+        locate(base, &format!("{}/", fixed.join("/")), home)?
+    };
+    let steps = if braces {
+        steps_up(&rest.join("/"))
+    } else {
+        rest.iter().filter(|part| **part == "..").count()
+    };
+    Some(Reach::Under((0..steps).fold(folder, |folder, _step| {
+        folder
+            .parent()
+            .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
+    })))
+}
+
+// The paths a word may name: the word itself (a quoted `~/` is a folder called `~`), the value after
+// each `=` or `:` (`of=<path>`, a list such as `PATH`, where the shell takes `~/` as the home
+// folder) and a value glued to a one-letter option (`-o<path>`). An option, or a word whose first
+// part holds the `=` or `:`, is not read whole: its `..` would climb out of a folder no one
+// named. A word with a line break is a message, not a path.
+fn path_pieces(word: &str) -> Vec<String> {
+    if word.contains('\n') {
+        return Vec::new();
+    }
+    let first = word.split('/').next().unwrap_or_default();
+    let mut pieces = Vec::new();
+    if !word.starts_with('-') && !first.contains(['=', ':']) {
+        pieces.push(literal(word));
+    }
+    pieces.extend(word.split(['=', ':']).skip(1).map(str::to_owned));
+    let glued = word
+        .strip_prefix('-')
+        .filter(|rest| !rest.starts_with('-'))
+        .and_then(|rest| {
+            let mut chars = rest.chars();
+            chars.next()?;
+            Some(chars.as_str())
+        });
+    pieces.extend(glued.map(literal));
+    pieces.retain(|piece| !piece.is_empty());
+    pieces
+}
+
 // Whole components: "/r/ab" is not under "/r/a".
 fn region(path: &Path, ground: &Ground) -> Region {
     if ground
@@ -140,33 +234,154 @@ fn changes_folder(segment: &Segment) -> bool {
     leading_program(segment.words.iter().map(String::as_str)) == Some("cd")
 }
 
-// `git -C <dir>` and `--work-tree <dir>` run git in that folder, as a `cd` would; each `-C` is
-// taken from the one before. Only git's own options count, not those after its subcommand.
-fn git_folders(words: &[String], base: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+// The shell looks a `cd` folder whose first part is a name (not `/`, `.` or `..`) up in CDPATH, and
+// a command that names CDPATH may set it: where such a `cd` goes cannot be told. An inherited
+// CDPATH is not seen (a known gap).
+fn cd_through_cdpath(segments: &[Segment]) -> Option<&str> {
+    if !segments
+        .iter()
+        .flat_map(|segment| &segment.words)
+        .any(|word| word.contains("CDPATH"))
+    {
+        return None;
+    }
+    segments
+        .iter()
+        .filter(|segment| changes_folder(segment))
+        .flat_map(|segment| {
+            segment
+                .words
+                .iter()
+                .skip_while(|word| program(word) != "cd")
+                .skip(1)
+        })
+        .find(|dir| {
+            matches!(
+                Path::new(dir.as_str()).components().next(),
+                Some(Component::Normal(_))
+            )
+        })
+        .map(String::as_str)
+}
+
+// Where a git segment runs. `git -C <dir>`, `--work-tree <dir>` and `--git-dir <dir>`, and a
+// `GIT_WORK_TREE=` or `GIT_DIR=` before git, run git in that folder, as a `cd` would; each `-C` is
+// taken from the one before, and git reads a relative `GIT_DIR` after it has gone there. Only
+// git's own options count, not those after its subcommand, whose paths git takes from the folder
+// of the last `-C`. The shell takes `~/` as the home folder in a `NAME=value` word only.
+struct GitRun {
+    folders: Vec<PathBuf>,
+    folder: Option<PathBuf>,
+    subcommand: usize,
+    // The words judged as folders, so not again as paths.
+    values: Vec<usize>,
+}
+
+fn git_run(words: &[String], base: Option<&Path>, home: Option<&Path>) -> Option<GitRun> {
     let mut rest = words.iter().map(String::as_str);
     if leading_program(&mut rest) != Some("git") {
-        return Vec::new();
+        return None;
+    }
+    let start = words.len().saturating_sub(rest.len());
+    let mut values = Vec::new();
+    let mut set = Vec::new();
+    for (index, word) in words.iter().enumerate().take(start.saturating_sub(1)) {
+        if let Some(dir) = word
+            .strip_prefix("GIT_WORK_TREE=")
+            .or_else(|| word.strip_prefix("GIT_DIR="))
+        {
+            set.push(dir);
+            values.push(index);
+        }
     }
     let mut folder = base.map(Path::to_path_buf);
+    let mut bases = vec![folder.clone()];
     let mut folders = Vec::new();
-    while let Some(word) = rest.next() {
+    let mut at = start;
+    while let Some(word) = words.get(at).map(String::as_str) {
+        let next = words.get(at + 1).map(String::as_str);
         if word == "-C" {
-            folder = rest
-                .next()
-                .and_then(|dir| locate(folder.as_deref(), &literal(dir), home));
+            folder = next.and_then(|dir| locate(folder.as_deref(), &literal(dir), home));
             folders.extend(folder.clone());
+            bases.push(folder.clone());
+            values.push(at + 1);
+            at += 2;
         } else if let Some(tree) = word
             .strip_prefix("--work-tree=")
-            .or_else(|| (word == "--work-tree").then(|| rest.next()).flatten())
+            .or_else(|| word.strip_prefix("--git-dir="))
         {
             folders.extend(locate(folder.as_deref(), &literal(tree), home));
+            values.push(at);
+            at += 1;
+        } else if matches!(word, "--work-tree" | "--git-dir") {
+            folders.extend(next.and_then(|tree| locate(folder.as_deref(), &literal(tree), home)));
+            values.push(at + 1);
+            at += 2;
         } else if VALUED.contains(&word) {
-            rest.next();
-        } else if !word.starts_with('-') {
+            at += 2;
+        } else if word.starts_with('-') {
+            at += 1;
+        } else {
             break;
         }
     }
-    folders
+    for dir in set {
+        folders.extend(
+            bases
+                .iter()
+                .filter_map(|base| locate(base.as_deref(), dir, home)),
+        );
+    }
+    Some(GitRun {
+        folders,
+        folder,
+        subcommand: at,
+        values,
+    })
+}
+
+fn git_folders(words: &[String], base: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+    git_run(words, base, home).map_or_else(Vec::new, |git| git.folders)
+}
+
+// A `cd` the reader follows is judged as a folder; every other word as a path, from the folder its
+// segment runs in, or for git's subcommand from the folder git runs in.
+fn named_path(segment: &Segment, here: Option<&Path>, ground: &Ground) -> Option<PathBuf> {
+    let home = ground.home.as_deref();
+    let git = git_run(&segment.words, here, home);
+    segment
+        .words
+        .iter()
+        .enumerate()
+        .filter(|(index, _word)| !git.as_ref().is_some_and(|git| git.values.contains(index)))
+        .flat_map(|(index, word)| {
+            let base = match &git {
+                Some(git) if index >= git.subcommand => git.folder.clone(),
+                Some(_) | None => here.map(Path::to_path_buf),
+            };
+            path_pieces(word)
+                .into_iter()
+                .map(move |piece| (base.clone(), piece))
+        })
+        .find_map(|(base, piece)| {
+            let reached = reach(base.as_deref(), &piece, home, false)?;
+            foreign(&reached, ground, false)
+        })
+}
+
+// The path a refusal names. A redirect may also land in the main working copy from a folder above
+// it (`/p/shipi?`); a word only from a folder inside the project, so a regular expression such as
+// `/a.*/` is not refused (a known gap).
+fn foreign(reach: &Reach, ground: &Ground, from_above: bool) -> Option<PathBuf> {
+    match reach {
+        Reach::At(path) | Reach::Under(path) if region(path, ground) == Region::Foreign => {
+            Some(path.clone())
+        }
+        Reach::Under(folder) if from_above && ground.main.starts_with(folder) => {
+            Some(ground.main.clone())
+        }
+        Reach::At(_) | Reach::Under(_) => None,
+    }
 }
 
 fn writes_in(who: Guarded, path: &Path) -> Answer {
@@ -174,6 +389,21 @@ fn writes_in(who: Guarded, path: &Path) -> Answer {
         "ShipIt: {} never writes in the owner's main working copy or another worktree ({}); write in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).",
         who.name(),
         path.display()
+    ))
+}
+
+fn names(who: Guarded, path: &Path) -> Answer {
+    Answer::Deny(format!(
+        "ShipIt: {} never reads or changes the owner's main working copy or another worktree, and this command names {}; work in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).",
+        who.name(),
+        path.display()
+    ))
+}
+
+fn cd_by_cdpath(who: Guarded, dir: &str) -> Answer {
+    Answer::Deny(format!(
+        "ShipIt: {} never runs cd {dir} in a command that names CDPATH: the shell may look the folder up there, so ShipIt cannot tell where it runs; write cd ./{dir} or a full path (docs/claude-code.md, Scratch guard).",
+        who.name()
     ))
 }
 
@@ -187,7 +417,7 @@ fn runs_in(who: Guarded, folder: &Path) -> Answer {
 
 // A command ShipIt cannot read is never refused for its words; it can only be warned. A redirect
 // writes as a file tool does, so its target is judged as a Write.
-fn judge_run(who: Guarded, command: &str, writes: &[PathBuf], ground: &Ground) -> Answer {
+fn judge_run(who: Guarded, command: &str, writes: &[Reach], ground: &Ground) -> Answer {
     if region(&ground.cwd, ground) == Region::Foreign {
         return runs_in(who, &ground.cwd);
     }
@@ -196,8 +426,8 @@ fn judge_run(who: Guarded, command: &str, writes: &[PathBuf], ground: &Ground) -
         Answer::Deny(_) => ran,
         Answer::Pass | Answer::Warn(_) => writes
             .iter()
-            .find(|path| region(path, ground) == Region::Foreign)
-            .map_or(ran, |path| writes_in(who, path)),
+            .find_map(|reach| foreign(reach, ground, true))
+            .map_or(ran, |path| writes_in(who, &path)),
     }
 }
 
@@ -214,19 +444,30 @@ fn judge_command(who: Guarded, command: &str, ground: &Ground) -> Answer {
                     who.name()
                 ));
             }
-            segments
+            if let Some(dir) = cd_through_cdpath(&segments) {
+                return cd_by_cdpath(who, dir);
+            }
+            let here = |segment: &Segment| match segment.dir.as_deref() {
+                Some(dir) => resolve(&ground.cwd, dir, home),
+                None => Some(ground.cwd.clone()),
+            };
+            let ran = segments
                 .iter()
                 .filter(|segment| !changes_folder(segment))
                 .flat_map(|segment| {
-                    let here = match segment.dir.as_deref() {
-                        Some(dir) => resolve(&ground.cwd, dir, home),
-                        None => Some(ground.cwd.clone()),
-                    };
+                    let here = here(segment);
                     let git = git_folders(&segment.words, here.as_deref(), home);
                     segment.dir.as_ref().and(here).into_iter().chain(git)
                 })
-                .find(|folder| region(folder, ground) == Region::Foreign)
-                .map_or(Answer::Pass, |folder| runs_in(who, &folder))
+                .find(|folder| region(folder, ground) == Region::Foreign);
+            if let Some(folder) = ran {
+                return runs_in(who, &folder);
+            }
+            segments
+                .iter()
+                .filter(|segment| segment.words.first().map(String::as_str) != Some("cd"))
+                .find_map(|segment| named_path(segment, here(segment).as_deref(), ground))
+                .map_or(Answer::Pass, |path| names(who, &path))
         }
         Parse::Complex(_why) => {
             let words = raw_words_unquoted(command);
@@ -248,9 +489,10 @@ fn judge_command(who: Guarded, command: &str, ground: &Ground) -> Answer {
 
 // What the shell reader drops: each redirect's target, in the folder its segment runs in. It reads
 // only a command the reader has read as plain, so it relies on the reader's checks (closed quotes,
-// no expansion and no group, a `cd` only where it can be followed). An unreadable command has no
-// target read with certainty (a known gap).
-pub(crate) fn write_targets(command: &str, cwd: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+// no `$` expansion and no group, a `cd` only where it can be followed); the reader does not check a
+// target for a glob, a brace or a tilde, so `reach` does. An unreadable command has no target read
+// with certainty (a known gap).
+pub(crate) fn write_targets(command: &str, cwd: &Path, home: Option<&Path>) -> Vec<Reach> {
     match parse(command) {
         Parse::Plain { .. } => Targets::new(command, cwd, home).run(),
         Parse::Complex(_why) => Vec::new(),
@@ -280,7 +522,7 @@ struct Targets<'a> {
     folder: Option<PathBuf>,
     words: Vec<Piece>,
     pending: Vec<(String, bool)>,
-    found: Vec<PathBuf>,
+    found: Vec<Reach>,
 }
 
 impl<'a> Targets<'a> {
@@ -319,7 +561,7 @@ impl<'a> Targets<'a> {
         }
     }
 
-    fn run(mut self) -> Vec<PathBuf> {
+    fn run(mut self) -> Vec<Reach> {
         loop {
             self.skip_blanks();
             let Some(c) = self.peek() else { break };
@@ -368,8 +610,9 @@ impl<'a> Targets<'a> {
         self.found
     }
 
-    // `>&` writes a file unless its word names a descriptor (`2>&1`, `>&-`). A bare `~/` is the
-    // home folder; another bare tilde (`~user`) is not followed.
+    // `>&` writes a file unless its word names a descriptor (`2>&1`, `>&-`). A bare `~` or `~/` is
+    // the home folder; another bare tilde (`~user`, `~+`, `~-`) names a folder ShipIt does not
+    // read, so the target may be anywhere.
     fn target(&mut self, op: Op) {
         self.skip_blanks();
         let piece = self.read_word();
@@ -379,15 +622,24 @@ impl<'a> Targets<'a> {
             Op::Duplicate => !descriptor,
             Op::Read => false,
         };
-        let text = match (piece.tilde, piece.text.starts_with("~/")) {
-            (true, true) => Some(piece.text),
-            (true, false) => None,
-            (false, _) => Some(literal(&piece.text)),
-        };
-        if let Some(text) = text.filter(|text| writes && !text.is_empty()) {
-            self.found
-                .extend(locate(self.folder.as_deref(), &text, self.home));
+        if !writes || piece.text.is_empty() {
+            return;
         }
+        let reached = if !piece.tilde {
+            reach(
+                self.folder.as_deref(),
+                &literal(&piece.text),
+                self.home,
+                true,
+            )
+        } else if piece.text == "~" {
+            self.home.map(|home| Reach::At(home.to_path_buf()))
+        } else if piece.text.starts_with("~/") {
+            reach(self.folder.as_deref(), &piece.text, self.home, true)
+        } else {
+            Some(Reach::Under(PathBuf::from("/")))
+        };
+        self.found.extend(reached);
     }
 
     fn heredoc(&mut self) {
@@ -820,25 +1072,31 @@ mod tests {
                 let dir = from_folder(&cwd, &path, how == 1, extra, &noise, &junk);
                 (dir, foreign.then_some(path))
             };
-            let (command, refused) = match (form, own.as_ref().and_then(|own| own.last())) {
-                (1, _) => (format!("cd {dir} && printf x > f"), dir_refused),
-                (2, _) => (format!("cd {dir}; ls"), dir_refused),
+            let runs = |folder: &[String]| format!("runs in {}.", at(folder).display());
+            let (command, needle) = match (form, own.as_ref().and_then(|own| own.last())) {
+                (1, _) => (format!("cd {dir} && printf x > f"), dir_refused.map(|dir| runs(&dir))),
+                (2, _) => (format!("cd {dir}; ls"), dir_refused.map(|dir| runs(&dir))),
                 (3, Some(last)) => {
                     cwd = own.clone().unwrap_or_default();
                     cwd_foreign = false;
                     (format!("cd .. && cd {last} && ls"), None)
                 }
                 (4, _) => (String::new(), None),
-                // A cd that is not the first word is not followed: the known issue.
-                (5, _) => (format!("X=1 cd {dir} && ls"), None),
+                // A cd that is not the first word is not followed; its folder is a word the
+                // command names. With a tilde it is not read at all: the known issue.
+                (5, _) => (
+                    format!("X=1 cd {dir} && ls"),
+                    dir_refused
+                        .filter(|_| how != 2)
+                        .map(|dir| format!("names {};", at(&dir).display())),
+                ),
                 (_, _) => ("printf x > f".to_owned(), None),
             };
-            let refused = if cwd_foreign { Some(cwd.clone()) } else { refused };
+            let needle = if cwd_foreign { Some(runs(&cwd)) } else { needle };
             let ground = ground(own.as_deref(), &cwd, home.as_deref());
             let answer = bash(Guarded::WorkReviewer, &command, &ground);
-            if let Some(folder) = refused {
-                let needle = format!("runs in {}.", at(&folder).display());
-                prop_assert!(denies_naming(&answer, &needle));
+            if let Some(needle) = needle {
+                prop_assert!(denies_naming(&answer, &needle), "{}", command);
             } else {
                 prop_assert_eq!(answer, Answer::Pass);
             }
@@ -882,7 +1140,7 @@ mod tests {
             let ground = ground(own.as_deref(), &cwd, None);
             prop_assert_eq!(
                 write_targets(&command, &ground.cwd, None),
-                vec![at(&path)],
+                vec![Reach::At(at(&path))],
                 "{}",
                 command
             );
@@ -904,8 +1162,10 @@ mod tests {
             own in own(),
             at_dir in spot(),
             flag in proptest::sample::select(vec![
-                "-C ", "--work-tree ", "--work-tree=", "-c x=y -C ", "--no-pager -C ",
+                "-C ", "--work-tree ", "--work-tree=", "-c x=y -C ", "--no-pager -C ", "--git-dir ",
+                "--git-dir=",
             ]),
+            set in proptest::sample::select(vec!["GIT_WORK_TREE=", "GIT_DIR=", "X=1 GIT_DIR="]),
             relative in any::<bool>(),
             extra in 0usize..3,
             noise in vec(any::<u8>(), 0..8),
@@ -917,7 +1177,8 @@ mod tests {
             let ground = ground(own.as_deref(), &cwd, None);
             // A second -C is taken from the folder of the first.
             let chained = format!("git -C / -C {} status", spelled(&path, &noise, &junk));
-            for command in [format!("git {flag}{dir} status"), chained] {
+            let commands = [format!("git {flag}{dir} status"), format!("{set}{dir} git status"), chained];
+            for command in commands {
                 let answer = bash(Guarded::Maker, &command, &ground);
                 if foreign {
                     let needle = format!("runs in {}.", at(&path).display());
@@ -926,8 +1187,143 @@ mod tests {
                     prop_assert_eq!(answer, Answer::Pass, "{}", command);
                 }
             }
-            // After the subcommand, -C is the subcommand's own option.
-            prop_assert_eq!(bash(Guarded::Maker, &format!("git log -C {dir}"), &ground), Answer::Pass);
+            // After the subcommand, -C is the subcommand's own option; its folder is a word the
+            // command names.
+            let answer = bash(Guarded::Maker, &format!("git log -C {dir}"), &ground);
+            if foreign {
+                let needle = format!("names {};", at(&path).display());
+                prop_assert!(denies_naming(&answer, &needle));
+            } else {
+                prop_assert_eq!(answer, Answer::Pass);
+            }
+            // A relative GIT_DIR is read after git has gone to its -C folder.
+            let relative_dir = spelled(&path, &noise, &junk);
+            let answer = bash(Guarded::Maker, &format!("GIT_DIR={relative_dir} git -C / status"), &ground);
+            if foreign {
+                let needle = format!("runs in {}.", at(&path).display());
+                prop_assert!(denies_naming(&answer, &needle));
+            }
+        }
+
+        #[test]
+        fn a_readable_word_that_names_a_path_in_the_project_outside_its_own_worktree_is_refused(
+            own in own(),
+            at_path in spot(),
+            program in proptest::sample::select(vec![
+                "cat", "rm -rf", "sed -i s/a/b/", "cp x", "tee -a", "X=1 cd", "env git -C", "ls -C",
+            ]),
+            glue in proptest::sample::select(vec!["", "of=", "--file=", "-o", "a:", "X=y:"]),
+            relative in any::<bool>(),
+            extra in 0usize..3,
+            noise in vec(any::<u8>(), 0..8),
+            junk in name(),
+        ) {
+            let cwd = own.clone().unwrap_or_else(|| strings(&["tmp", "w"]));
+            let (path, foreign) = place(&at_path, own.as_deref());
+            let word = from_folder(&cwd, &path, relative, extra, &noise, &junk);
+            let ground = ground(own.as_deref(), &cwd, None);
+            // A glob is judged by the folder before it.
+            for command in [format!("{program} {glue}{word}"), format!("{program} {word}/*.md")] {
+                let answer = bash(Guarded::Maker, &command, &ground);
+                if foreign {
+                    let needle = format!("names {};", at(&path).display());
+                    prop_assert!(denies_naming(&answer, &needle), "{}", command);
+                } else {
+                    prop_assert_eq!(answer, Answer::Pass, "{}", command);
+                }
+            }
+            // A glob whose folder is above the project, as in a regular expression, and a long
+            // message are not judged: the known issue.
+            let passing = [
+                "sed -n '/a.*/p' f".to_owned(),
+                format!("cat /*/{}", path.join("/")),
+                format!("git commit -m \"$(cat <<'EOF'\nx\n{}\nEOF\n)\"", at(&path).display()),
+            ];
+            for command in passing {
+                prop_assert_eq!(bash(Guarded::Maker, &command, &ground), Answer::Pass, "{}", command);
+            }
+        }
+
+        #[test]
+        fn a_redirect_target_the_shell_expands_is_refused_where_it_may_land_in_the_project(
+            own in own(),
+            at_path in spot(),
+            cut in any::<proptest::sample::Index>(),
+            how in 0u8..5,
+            relative in any::<bool>(),
+            extra in 0usize..3,
+            user in name(),
+        ) {
+            let cwd = own.clone().unwrap_or_else(|| strings(&["tmp", "w"]));
+            let (path, _) = place(&at_path, own.as_deref());
+            let cut = cut.index(path.len());
+            // The part at the cut, as a pattern the shell expands back to it.
+            let mut parts = path.clone();
+            if let Some(part) = parts.get_mut(cut) {
+                let mut chars = part.chars();
+                let first = chars.next().unwrap_or('x');
+                let rest = chars.as_str().to_owned();
+                *part = match how {
+                    0 => format!("{part}*"),
+                    1 => format!("[{first}]{rest}"),
+                    2 => format!("{{{first}..{first}}}{rest}"),
+                    3 => format!("{{{first},{first}}}{rest}"),
+                    _ => format!("?{rest}"),
+                };
+            }
+            let target = from_folder(&cwd, &parts, relative, extra, &[], "");
+            let ground = ground(own.as_deref(), &cwd, None);
+            let command = format!("printf x > {target}");
+            let fixed = path.get(..cut).unwrap_or_default().to_vec();
+            prop_assert_eq!(
+                write_targets(&command, &ground.cwd, None),
+                vec![Reach::Under(at(&fixed))],
+                "{}",
+                command
+            );
+            // Refused when the fixed folder is in the rest of the project, or holds the main
+            // working copy ("/" here), which it then names.
+            let main = strings(&["r"]);
+            let inside = fixed.starts_with(&main)
+                && !own.as_ref().is_some_and(|own| fixed.starts_with(own));
+            let answer = bash(Guarded::Maker, &command, &ground);
+            if inside {
+                let needle = format!("({});", at(&fixed).display());
+                prop_assert!(denies_naming(&answer, &needle));
+            } else if fixed.is_empty() {
+                prop_assert!(denies_naming(&answer, "(/r);"));
+            } else {
+                prop_assert_eq!(answer, Answer::Pass);
+            }
+            // A tilde with a user name may be any home folder.
+            let tilde = bash(Guarded::Maker, &format!("printf x > ~{user}/f"), &ground);
+            prop_assert!(denies_naming(&tilde, "(/r);"));
+        }
+
+        #[test]
+        fn a_cd_to_a_bare_name_is_refused_in_a_command_that_names_cdpath(
+            a in name(),
+            b in name(),
+            mention in proptest::sample::select(vec![
+                "export CDPATH=/x; ", "CDPATH=/x ", "unset CDPATH; ", "printf -v CDPATH /x; ",
+            ]),
+            form in 0u8..3,
+        ) {
+            let own = strings(&["r", ".claude", "worktrees", "agent-a1"]);
+            let ground = ground(Some(&own), &own, None);
+            let run = |command: &str| bash(Guarded::Maker, command, &ground);
+            let bare = match form {
+                0 => a.clone(),
+                1 => format!("{a}/{b}"),
+                _ => format!(".{a}"),
+            };
+            let needle = format!("never runs cd {bare} in a command that names CDPATH");
+            let refused = run(&format!("{mention}cd {bare} && ls"));
+            prop_assert!(denies_naming(&refused, &needle));
+            prop_assert_eq!(run(&format!("cd {bare} && ls")), Answer::Pass);
+            for dir in [format!("./{a}"), format!("/tmp/{a}")] {
+                prop_assert_eq!(run(&format!("{mention}cd {dir} && ls")), Answer::Pass);
+            }
         }
 
         #[test]

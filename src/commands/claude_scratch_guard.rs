@@ -1,6 +1,5 @@
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -11,7 +10,7 @@ use crate::edge::hook_process::{
 };
 use crate::pure::claude_hook::{Answer, HookInput};
 use crate::pure::failure::Failure;
-use crate::pure::scratch_guard::{Call, Ground, Guarded, judge, normalize, write_targets};
+use crate::pure::scratch_guard::{Call, Ground, Guarded, Reach, judge, normalize, write_targets};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -78,10 +77,10 @@ fn guard(input: &HookInput) -> Answer {
         Some("Monitor") if has("ws") && !has("command") => Answer::Pass,
         Some("Bash" | "Monitor") => match field("command") {
             Some(command) => {
-                let writes: Vec<PathBuf> =
+                let writes: Vec<Reach> =
                     write_targets(command, &ground.cwd, ground.home.as_deref())
-                        .iter()
-                        .map(|path| real_path(path))
+                        .into_iter()
+                        .map(|reach| reach.map(real_path))
                         .collect();
                 judge(who, &Call::Run(command, &writes), &ground)
             }
