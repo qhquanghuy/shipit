@@ -60,7 +60,8 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   path is judged by its real path, through any symbolic link. `<type>` is `shipit:maker` or
   `shipit:work-reviewer`; `<path>` is the resolved folder or file:
   - A Bash or Monitor call whose folder is in the rest of the project, or whose plain `cd <dir>` (the first
-    word of a readable segment) goes there: `ShipIt: <type> works only in its own worktree or outside the project, and this call runs in <path>. Never cd out of its own worktree; an agent that was resumed stops and tells the lead to start a new one (docs/claude-code.md, Scratch guard).`
+    word of a readable segment) goes there, or a readable segment whose program is `git` and whose own
+    `-C <dir>` or `--work-tree <dir>` goes there: `ShipIt: <type> works only in its own worktree or outside the project, and this call runs in <path>. Never cd out of its own worktree; an agent that was resumed stops and tells the lead to start a new one (docs/claude-code.md, Scratch guard).`
   - A Write or Edit whose path is in the rest of the project, and the same for the target of a redirect
     (`>`, `>>`, `&>`, `2>`, `>&` to a file) in a readable Bash or Monitor command, taken from the call's
     folder or from the folder a plain `cd` set before it: `ShipIt: <type> never writes in the owner's main working copy or another worktree (<path>); write in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).`
@@ -259,8 +260,8 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 - The plain pull request of the `shipit` skill starts one plain agent given the text of `agents/maker.md`, isolated, which makes `plain/<name>`, because the agent gate admits `shipit:maker` only on a slice branch. The agent gate does not see an agent started as a plain agent: that maker is not role-checked against `agents.roles.maker.models`, not recorded, and not held to its branch by the commit hook. The gate change is left to a later slice.
 - The scratch guard (The gates) does not follow, by kind: (1) a Bash write whose target is not a file
   tool's path or the target of a readable redirect: a redirect in a command ShipIt cannot read
-  (`printf x > "$R/README.md"`, `>|`, one inside `$(…)`), `cp`, `tee`, `sed -i`, `git -C`, a string given
-  to `bash -c`; (2) a folder change it does not follow: any in a command the shell reader cannot read
+  (`printf x > "$R/README.md"`, `>|`, one inside `$(…)`), `cp`, `tee`, `sed -i`, a string given to
+  `bash -c`; (2) a folder change it does not follow: any in a command the shell reader cannot read
   (`cd "$D" && …`, `cd /r || exit; …`, `(cd /r && …)`), one that is not a plain `cd <dir>` as the first word
   (`X=1 cd /r && …`, `builtin cd`, `command cd`, `eval cd`, `env -C /r …`, a heredoc given to a shell), and a
   `cd` through a symbolic link; (3) a `git worktree add` that is not the program of a readable segment: an

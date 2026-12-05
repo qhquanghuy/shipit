@@ -140,6 +140,35 @@ fn changes_folder(segment: &Segment) -> bool {
     leading_program(segment.words.iter().map(String::as_str)) == Some("cd")
 }
 
+// `git -C <dir>` and `--work-tree <dir>` run git in that folder, as a `cd` would; each `-C` is
+// taken from the one before. Only git's own options count, not those after its subcommand.
+fn git_folders(words: &[String], base: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut rest = words.iter().map(String::as_str);
+    if leading_program(&mut rest) != Some("git") {
+        return Vec::new();
+    }
+    let mut folder = base.map(Path::to_path_buf);
+    let mut folders = Vec::new();
+    while let Some(word) = rest.next() {
+        if word == "-C" {
+            folder = rest
+                .next()
+                .and_then(|dir| locate(folder.as_deref(), &literal(dir), home));
+            folders.extend(folder.clone());
+        } else if let Some(tree) = word
+            .strip_prefix("--work-tree=")
+            .or_else(|| (word == "--work-tree").then(|| rest.next()).flatten())
+        {
+            folders.extend(locate(folder.as_deref(), &literal(tree), home));
+        } else if VALUED.contains(&word) {
+            rest.next();
+        } else if !word.starts_with('-') {
+            break;
+        }
+    }
+    folders
+}
+
 fn writes_in(who: Guarded, path: &Path) -> Answer {
     Answer::Deny(format!(
         "ShipIt: {} never writes in the owner's main working copy or another worktree ({}); write in its own worktree, or outside the project (docs/claude-code.md, Scratch guard).",
@@ -188,7 +217,14 @@ fn judge_command(who: Guarded, command: &str, ground: &Ground) -> Answer {
             segments
                 .iter()
                 .filter(|segment| !changes_folder(segment))
-                .filter_map(|segment| resolve(&ground.cwd, segment.dir.as_deref()?, home))
+                .flat_map(|segment| {
+                    let here = match segment.dir.as_deref() {
+                        Some(dir) => resolve(&ground.cwd, dir, home),
+                        None => Some(ground.cwd.clone()),
+                    };
+                    let git = git_folders(&segment.words, here.as_deref(), home);
+                    segment.dir.as_ref().and(here).into_iter().chain(git)
+                })
                 .find(|folder| region(folder, ground) == Region::Foreign)
                 .map_or(Answer::Pass, |folder| runs_in(who, &folder))
         }
@@ -861,6 +897,37 @@ mod tests {
             // A target the reader cannot read is not judged: the known issue.
             let unread = format!("printf x > \"$D\"/{}", at(&path).display());
             prop_assert!(write_targets(&unread, &ground.cwd, None).is_empty());
+        }
+
+        #[test]
+        fn git_dash_c_and_work_tree_run_git_in_the_folder_they_name(
+            own in own(),
+            at_dir in spot(),
+            flag in proptest::sample::select(vec![
+                "-C ", "--work-tree ", "--work-tree=", "-c x=y -C ", "--no-pager -C ",
+            ]),
+            relative in any::<bool>(),
+            extra in 0usize..3,
+            noise in vec(any::<u8>(), 0..8),
+            junk in name(),
+        ) {
+            let cwd = own.clone().unwrap_or_else(|| strings(&["tmp", "w"]));
+            let (path, foreign) = place(&at_dir, own.as_deref());
+            let dir = from_folder(&cwd, &path, relative, extra, &noise, &junk);
+            let ground = ground(own.as_deref(), &cwd, None);
+            // A second -C is taken from the folder of the first.
+            let chained = format!("git -C / -C {} status", spelled(&path, &noise, &junk));
+            for command in [format!("git {flag}{dir} status"), chained] {
+                let answer = bash(Guarded::Maker, &command, &ground);
+                if foreign {
+                    let needle = format!("runs in {}.", at(&path).display());
+                    prop_assert!(denies_naming(&answer, &needle), "{}", command);
+                } else {
+                    prop_assert_eq!(answer, Answer::Pass, "{}", command);
+                }
+            }
+            // After the subcommand, -C is the subcommand's own option.
+            prop_assert_eq!(bash(Guarded::Maker, &format!("git log -C {dir}"), &ground), Answer::Pass);
         }
 
         #[test]
