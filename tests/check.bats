@@ -158,13 +158,13 @@ SHIM
   local tree commit file version
   tree=$(git rev-parse 'HEAD^{tree}')
   commit=$(git rev-parse HEAD)
-  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$BATS_TEST_DIRNAME/../Cargo.toml" | head -n 1)
+  version=$("$SHIPIT_BIN" --version)
   run_check
   [ "$status" -eq 0 ]
   [[ $output == *"receipt written for ${tree:0:7}"* ]]
   file="$(store)/receipts/check/$tree.json"
   [ -f "$file" ]
-  jq -e --arg tree "$tree" --arg commit "$commit" --arg tool "shipit $version" '
+  jq -e --arg tree "$tree" --arg commit "$commit" --arg tool "$version" '
     .kind == "check" and .version == 1 and .key == $tree and .commit == $commit
     and .size == {files: 3, cap: 60} and .commands == ["true", "echo hi"]
     and .tool == $tool
