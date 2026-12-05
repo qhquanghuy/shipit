@@ -4,9 +4,12 @@ bats_require_minimum_version 1.5.0
 load helpers
 
 @test "--version prints the version from Cargo.toml" {
+  local version
+  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$BATS_TEST_DIRNAME/../Cargo.toml" | head -n 1)
+  [ -n "$version" ]
   run_shipit --version
   [ "$status" -eq 0 ]
-  [ "$output" = "shipit 0.1.0" ]
+  [ "$output" = "shipit $version" ]
 }
 
 @test "an unknown command exits 2 and names shipit help" {

@@ -155,18 +155,19 @@ SHIM
 @test "a pass writes a receipt that matches the commit and tree" {
   start_repo "gate.check=$(checks true 'echo hi')"
   commit_files 3
-  local tree commit file
+  local tree commit file version
   tree=$(git rev-parse 'HEAD^{tree}')
   commit=$(git rev-parse HEAD)
+  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$BATS_TEST_DIRNAME/../Cargo.toml" | head -n 1)
   run_check
   [ "$status" -eq 0 ]
   [[ $output == *"receipt written for ${tree:0:7}"* ]]
   file="$(store)/receipts/check/$tree.json"
   [ -f "$file" ]
-  jq -e --arg tree "$tree" --arg commit "$commit" '
+  jq -e --arg tree "$tree" --arg commit "$commit" --arg tool "shipit $version" '
     .kind == "check" and .version == 1 and .key == $tree and .commit == $commit
     and .size == {files: 3, cap: 60} and .commands == ["true", "echo hi"]
-    and .tool == "shipit 0.1.0"
+    and .tool == $tool
     and (.time | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' "$file"
   # no temporary file is left behind
   [ "$(ls -A "$(store)/receipts/check")" = "$tree.json" ]
