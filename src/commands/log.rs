@@ -4,9 +4,11 @@ use std::path::Path;
 
 use crate::commands::setup::load_setup_table;
 use crate::edge::clock::now_utc;
+use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::records::{
-    append_line, goal_names, load_goal, logbook_path, read_logbook, receipt_path, store_dir,
+    append_line, goal_names, load_goal, logbook_path, metrics_path, read_logbook, receipt_path,
+    store_dir,
 };
 use crate::edge::slice_git::{
     Merged, current_key, load_policy, merge_base, merged_tree, on_first_parent_line, parents,
@@ -14,28 +16,33 @@ use crate::edge::slice_git::{
 };
 use crate::edge::store::read_json;
 use crate::pure::base::BaseRef;
+use crate::pure::complete::recorded_issues;
 use crate::pure::failure::Failure;
 use crate::pure::finding::{Class, Proof};
 use crate::pure::flags::{goal_flag, once, unknown_argument, worker_flag};
 use crate::pure::goal::GoalName;
-use crate::pure::goal_pick::{element_named, which_goal};
-use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
+use crate::pure::goal_pick::{element_name, element_named, which_goal};
+use crate::pure::logbook::{
+    Entry, FixedNote, Logged, SameNote, closed, is_shipped_by, joined, line, newest_known_key,
+    newest_unfixed_key, same_notes,
+};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
     ReceiptKind, Stored, TraceVerdict, Verdict, counts, latest_verdict, read_receipt,
     stored_findings, tool,
 };
-use crate::pure::roadmap::{Element, SliceName};
-use crate::pure::setup::{HEAD, Setup};
+use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
+use crate::pure::setup::{HEAD, Setup, toml_table};
+use crate::pure::state::{carried, waiting_on};
 use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answer|agree|dispute|shipped|raise> [--text <t>] [--kind <k>] [--finding <Fn>] [--reason <t>] [--by <w>] [--merge <commit>] [--note <evidence>] [--unmatched] [--goal <name>]";
+pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answer|agree|dispute|same|fixed|shipped|raise> [--text <t>] [--kind <k>] [--finding <Fn>] [--as <kind>:<Fn>] [--reason <t>] [--by <w>] [--merge <commit>] [--note <evidence>] [--unmatched] [--goal <name>]";
 pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
-    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, a shipped entry that does not match the merge, or a proof step whose slices have not all shipped",
+    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a shipped entry that does not match the merge, a split slice logged as shipped, a proof step whose slices have not all shipped, or a known issue, a fix or a join while a completion of the goal that made an issue is half done",
     "usage, setup, goal or logbook error",
     "",
 ];
@@ -47,6 +54,7 @@ struct Args {
     text: Option<String>,
     kind: Option<String>,
     finding: Option<String>,
+    also: Option<String>,
     reason: Option<String>,
     by: Option<String>,
     merge: Option<String>,
@@ -63,6 +71,7 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
             Some("--text") => ("--text", &mut parsed.text),
             Some("--kind") => ("--kind", &mut parsed.kind),
             Some("--finding") => ("--finding", &mut parsed.finding),
+            Some("--as") => ("--as", &mut parsed.also),
             Some("--reason") => ("--reason", &mut parsed.reason),
             Some("--by") => ("--by", &mut parsed.by),
             Some("--merge") => ("--merge", &mut parsed.merge),
@@ -112,6 +121,19 @@ enum Event {
         by: String,
         verdict: Verdict,
     },
+    Same {
+        kind: ReceiptKind,
+        finding: String,
+        as_kind: ReceiptKind,
+        as_finding: String,
+        by: String,
+    },
+    Fixed {
+        kind: ReceiptKind,
+        finding: String,
+        by: String,
+        text: String,
+    },
     ShippedMerge {
         merge: String,
         unmatched: bool,
@@ -123,6 +145,34 @@ enum Event {
     Raise {
         reason: String,
     },
+}
+
+impl Event {
+    // What `shipit complete` groups its issues by: a known issue, and a fix or a join in either
+    // form. Every new event decides here whether a half-done completion holds it back.
+    fn changes_issues(&self) -> bool {
+        match self {
+            Self::KnownIssue { .. } | Self::Same { .. } | Self::Fixed { .. } => true,
+            Self::Note { text } => {
+                FixedNote::parse(text).is_some() || SameNote::parse(text).is_some()
+            }
+            Self::Answer { .. }
+            | Self::Verdict { .. }
+            | Self::ShippedMerge { .. }
+            | Self::ShippedProof { .. }
+            | Self::Raise { .. } => false,
+        }
+    }
+}
+
+// A file that is no completion, or one whose first issue failed, made none: a rerun then opens
+// every issue anew, so nothing it reads can be skipped.
+fn issues_made(store: &Path, goal: &GoalName) -> usize {
+    read_text(&metrics_path(store, goal))
+        .ok()
+        .and_then(|text| toml_table(text.as_bytes()).ok())
+        .and_then(|table| recorded_issues(&table))
+        .map_or(0, |issues| issues.len())
 }
 
 fn required(value: Option<String>, flag: &str, event: &str) -> Result<String, Failure> {
@@ -143,6 +193,54 @@ fn only(given: &[&str], allowed: &[&str], event: &str) -> Result<(), Failure> {
         ))),
         None => Ok(()),
     }
+}
+
+fn parse_as(text: &str) -> Result<(ReceiptKind, String), Failure> {
+    let malformed = || {
+        Failure::usage(format!(
+            "--as takes <kind>:<Fn>, for example informed-review:F2; {USAGE}"
+        ))
+    };
+    let (kind, finding) = text.split_once(':').ok_or_else(malformed)?;
+    let kind = ReceiptKind::parse(kind).ok_or_else(malformed)?;
+    if finding.is_empty() {
+        return Err(malformed());
+    }
+    Ok((kind, finding.to_owned()))
+}
+
+fn same_event(args: Args, event: &str) -> Result<Event, Failure> {
+    only(&args.given, &["--kind", "--finding", "--as", "--by"], event)?;
+    let by = worker_flag("--by", args.by.as_deref(), USAGE)?.to_string();
+    let (as_kind, as_finding) = parse_as(&required(args.also, "--as", event)?)?;
+    Ok(Event::Same {
+        kind: receipt_kind(args.kind, event)?,
+        finding: required(args.finding, "--finding", event)?,
+        as_kind,
+        as_finding,
+        by,
+    })
+}
+
+fn fixed_event(args: Args, event: &str) -> Result<Event, Failure> {
+    only(
+        &args.given,
+        &["--kind", "--finding", "--by", "--text"],
+        event,
+    )?;
+    let text = required(args.text, "--text", event)?;
+    if text.trim().is_empty() {
+        return Err(Failure::usage(format!(
+            "fixed needs a --text that says where it was fixed; {USAGE}"
+        )));
+    }
+    let by = worker_flag("--by", args.by.as_deref(), USAGE)?.to_string();
+    Ok(Event::Fixed {
+        kind: receipt_kind(args.kind, event)?,
+        finding: required(args.finding, "--finding", event)?,
+        by,
+        text,
+    })
 }
 
 fn verdict_event(args: Args, event: &str) -> Result<Event, Failure> {
@@ -177,6 +275,8 @@ fn verdict_event(args: Args, event: &str) -> Result<Event, Failure> {
 fn event(args: Args, event: &str) -> Result<Event, Failure> {
     match event {
         "agree" | "dispute" => verdict_event(args, event),
+        "same" => same_event(args, event),
+        "fixed" => fixed_event(args, event),
         "note" => {
             only(&args.given, &["--text"], event)?;
             Ok(Event::Note {
@@ -493,6 +593,14 @@ pub(crate) fn run(
         &goal_names(&store),
     )?;
     let roadmap = load_goal(&common, &goal)?;
+    // A rerun of `shipit complete --confirm` goes on by the count of issues it made, so what
+    // groups the issues stays as the failed run read it.
+    if event.changes_issues() && issues_made(&store, &goal) > 0 {
+        return Err(Failure::no(format!(
+            "goal {goal} has a half-done completion (metrics/{goal}.toml): rerun shipit complete \
+             {goal} --confirm before logging a known issue, a fix or a join"
+        )));
+    }
     let slice = SliceName::parse(&slice_text).ok_or_else(|| {
         Failure::usage(format!(
             "no slice named \"{slice_text}\" in the roadmap of goal \"{goal}\""
@@ -507,7 +615,7 @@ pub(crate) fn run(
 
     let entry = entry_for(
         (&git, &common, head, err),
-        (&goal, &slice, element, &entries),
+        (&goal, &slice, element, (&entries, &roadmap)),
         event,
     )?;
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
@@ -625,6 +733,69 @@ fn verdict_checks(
     Ok(Entry::Note { text })
 }
 
+fn not_known(slice: &SliceName, kind: ReceiptKind, finding: &str) -> Failure {
+    Failure::no(format!(
+        "{} {finding} is not a known issue of {slice}",
+        kind.name()
+    ))
+}
+
+fn same_entry(
+    (entries, slice): (&[Logged], &SliceName),
+    (kind, finding): (ReceiptKind, String),
+    (as_kind, as_finding): (ReceiptKind, String),
+    by: String,
+) -> Result<Entry, Failure> {
+    let key = newest_known_key(entries, slice, kind.name(), &finding)
+        .ok_or_else(|| not_known(slice, kind, &finding))?;
+    let as_key = newest_known_key(entries, slice, as_kind.name(), &as_finding)
+        .ok_or_else(|| not_known(slice, as_kind, &as_finding))?;
+    let notes = same_notes(entries, slice);
+    if joined(
+        &notes,
+        (kind.name(), &finding, key),
+        (as_kind.name(), &as_finding, as_key),
+    ) {
+        return Err(Failure::no(format!(
+            "{} {finding} is already joined with {} {as_finding}",
+            kind.name(),
+            as_kind.name()
+        )));
+    }
+    let text = SameNote {
+        kind: kind.name().to_owned(),
+        finding,
+        key: key.to_owned(),
+        as_kind: as_kind.name().to_owned(),
+        as_finding,
+        as_key: as_key.to_owned(),
+        by,
+    }
+    .note();
+    Ok(Entry::Note { text })
+}
+
+fn fixed_entry(
+    (entries, slice): (&[Logged], &SliceName),
+    (kind, finding): (ReceiptKind, String),
+    (by, text): (String, String),
+) -> Result<Entry, Failure> {
+    if newest_known_key(entries, slice, kind.name(), &finding).is_none() {
+        return Err(not_known(slice, kind, &finding));
+    }
+    let key = newest_unfixed_key(entries, slice, kind.name(), &finding)
+        .ok_or_else(|| Failure::no(format!("{} {finding} is already fixed", kind.name())))?;
+    let text = FixedNote {
+        kind: kind.name().to_owned(),
+        finding,
+        key: key.to_owned(),
+        by,
+        text,
+    }
+    .note();
+    Ok(Entry::Note { text })
+}
+
 fn refuse_second_shipping(entries: &[Logged], slice: &SliceName) -> Result<(), Failure> {
     if is_shipped_by(entries, slice) {
         return Err(Failure::no(format!("{slice} is already shipped")));
@@ -632,14 +803,29 @@ fn refuse_second_shipping(entries: &[Logged], slice: &SliceName) -> Result<(), F
     Ok(())
 }
 
+fn refuse_a_split_slice(slice: &SliceName, parts: &[SliceName]) -> Result<(), Failure> {
+    if parts.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::no(format!(
+        "{slice} is split into {}: its parts ship, not {slice}",
+        comma_list(parts)
+    )))
+}
+
 fn refuse_before_its_slices(
-    entries: &[Logged],
+    (entries, roadmap): (&[Logged], &Roadmap),
     (slice, after): (&SliceName, &[SliceName]),
 ) -> Result<(), Failure> {
-    let waiting: Vec<&SliceName> = after
+    let shipped: Vec<SliceName> = roadmap
+        .elements
         .iter()
-        .filter(|name| !is_shipped_by(entries, name))
+        .map(element_name)
+        .filter(|name| is_shipped_by(entries, name))
+        .cloned()
         .collect();
+    let splits = splits(roadmap);
+    let waiting = waiting_on(slice, after, (&carried(&shipped, &splits), &splits));
     if waiting.is_empty() {
         return Ok(());
     }
@@ -731,9 +917,21 @@ fn shipped_merge(
     })
 }
 
+// One tuple for the slice an event is for, so `entry_for` stays within the argument count lint.
+type Target<'a> = (
+    &'a GoalName,
+    &'a SliceName,
+    &'a Element,
+    (&'a [Logged], &'a Roadmap),
+);
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each event and kind of element; split, each part would take the same arguments"
+)]
 fn entry_for(
     (git, common, head, err): (&Git, &Path, Setup, &mut dyn Write),
-    (goal, slice, element, entries): (&GoalName, &SliceName, &Element, &[Logged]),
+    (goal, slice, element, (entries, roadmap)): Target<'_>,
     event: Event,
 ) -> Result<Entry, Failure> {
     let closing = |kind, finding: &str, answering| {
@@ -799,6 +997,25 @@ fn entry_for(
             (kind, finding, by, verdict),
         )?,
         (
+            Event::Same {
+                kind,
+                finding,
+                as_kind,
+                as_finding,
+                by,
+            },
+            Element::Slice(_),
+        ) => same_entry((entries, slice), (kind, finding), (as_kind, as_finding), by)?,
+        (
+            Event::Fixed {
+                kind,
+                finding,
+                by,
+                text,
+            },
+            Element::Slice(_),
+        ) => fixed_entry((entries, slice), (kind, finding), (by, text))?,
+        (
             Event::KnownIssue { .. } | Event::Answer { .. } | Event::Verdict { .. },
             Element::Proof(_),
         ) => {
@@ -806,9 +1023,14 @@ fn entry_for(
                 "\"{slice}\" is a proof step: it has no receipts"
             )));
         }
+        (Event::Same { .. } | Event::Fixed { .. }, Element::Proof(_)) => {
+            return Err(Failure::usage(format!(
+                "\"{slice}\" is a proof step: it has no known issues"
+            )));
+        }
         (Event::ShippedProof { note }, Element::Proof(proof)) => {
             refuse_second_shipping(entries, slice)?;
-            refuse_before_its_slices(entries, (slice, &proof.after))?;
+            refuse_before_its_slices((entries, roadmap), (slice, &proof.after))?;
             Entry::ShippedProof { note }
         }
         (Event::ShippedProof { .. }, Element::Slice(_)) => {
@@ -827,8 +1049,9 @@ fn entry_for(
                 unmatched,
                 note,
             },
-            Element::Slice(_),
+            Element::Slice(found),
         ) => {
+            refuse_a_split_slice(slice, &found.split_into)?;
             let (policy, base_ref) = load_policy(git, head, err)?;
             let store = store_dir(common);
             let at = (git, store.as_path(), &policy, &base_ref);
@@ -911,5 +1134,20 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn a_note_holds_back_only_in_the_form_of_a_fix_or_a_join() {
+        let note = |text: &str| Event::Note {
+            text: text.to_owned(),
+        };
+        assert!(
+            note("fixed: informed-review F2 at 1de9 by opus:high: fixed in beta").changes_issues()
+        );
+        assert!(
+            note("same: second-opinion F1 at 77ab as informed-review F4 at 1de9 by opus:high")
+                .changes_issues()
+        );
+        assert!(!note("fixed it in beta").changes_issues());
     }
 }

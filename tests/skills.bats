@@ -715,13 +715,17 @@ check_drafts_in_project() {
 }
 
 @test "skills: the test drive has its own folder, apart from the drafts folder of the slice" {
-  local slice drive drafts
+  local slice drive drafts file
   slice=$SHIPIT_SRC/skills/shipit-slice/SKILL.md
   drive=$(grep -oE '\.shipit/(td|drive)/<slice>' "$SHIPIT_SRC/skills/shipit-test-drive/SKILL.md" | sort -u)
   drafts=$(grep -oE '\.shipit/(td|drive)/<slice>' "$slice" | sort -u)
   [ "$drive" = ".shipit/drive/<slice>" ]
   [ "$drafts" = ".shipit/td/<slice>" ]
   [ "$drive" != "$drafts" ]
+  for file in "$SHIPIT_SRC/skills/shipit-test-drive/SKILL.md" "$SHIPIT_SRC/agents/tester.md"; do
+    grep -qF '.shipit/drive/<slice>/<program>' "$file"
+    grep -qiF 'driven sessions exist only when the result under test is an agent tool' "$file"
+  done
 }
 
 @test "skills: the owner-answer command of shipit-slice runs against the binary" {
@@ -836,6 +840,122 @@ check_run_modes() {
   grep -qF 'new roadmap version' "$slice"
   grep -qF '`git checkout slice/<goal>/<old-slice> -- <paths>`' "$slice"
   grep -qF '80%' "$SHIPIT_SRC/agents/maker.md"
+  grep -qF 'split_into' "$slice"
+  grep -qF 'split_into' "$SHIPIT_SRC/skills/shipit-roadmap/SKILL.md"
+}
+
+# check_plain_pr <root>: the shipit skill has the small change outcome, the plain pull request: no goal,
+# roadmap or build plan, a plain agent given agents/maker.md (never shipit:maker, which the agent gate
+# admits only on a slice branch), one reviewer only for a risky path or a setup file; the review skill has
+# the plain case, with one reviewer and no reader, and the slice skill starts no plain maker.
+check_plain_pr() {
+  local root=$1 shipit review slice outcome row part bad=0
+  five_skills "$root" || return 1
+  shipit=$(skill_file "$root" shipit)
+  review=$(skill_file "$root" shipit-review)
+  slice=$(skill_file "$root" shipit-slice)
+  outcome=$(section "$shipit" Outcomes | grep -F -- '- **small change**:' || true)
+  if [[ -z $outcome ]]; then
+    echo "shipit: the plain pull request route is missing the small change outcome"
+    return 1
+  fi
+  for part in 'plain pull request' 'no goal, roadmap or build plan' 'one reviewer' '[review] full_paths' 'gate.setup_files' 'shipit-review' 'general-purpose' 'agents/maker.md'; do
+    [[ $outcome == *"$part"* ]] || { echo "shipit: the plain pull request route is missing $part"; bad=1; }
+  done
+  [[ $outcome != *'shipit:maker'* ]] || { echo "shipit: the plain pull request route starts shipit:maker"; bad=1; }
+  row=$(section "$review" Cases | grep -E '^\| [0-9]+\. a plain pull request' || true)
+  [[ -n $row ]] || { echo "shipit-review: the plain pull request route is missing the plain case"; return 1; }
+  for part in 'one reviewer' 'no reader'; do
+    [[ $row == *"$part"* ]] || { echo "shipit-review: the plain pull request route is missing $part"; bad=1; }
+  done
+  [[ $(sed 's/no second opinion//g' <<<"$row") != *'second opinion'* ]] || { echo "shipit-review: the plain pull request route starts a second opinion"; bad=1; }
+  for part in 'general-purpose' 'agents/maker.md'; do
+    [[ $(cat "$slice") != *"$part"* ]] || { echo "shipit-slice: names $part, the plain maker of the plain pull request"; bad=1; }
+  done
+  return "$bad"
+}
+
+@test "skills: the shipit skill offers a plain pull request for a small change, with one reviewer only for a risky path or a setup file" {
+  run check_plain_pr "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  sed -i '/^- \*\*small change\*\*/s/one reviewer/a reviewer/g' "$BATS_TEST_TMPDIR/copy/skills/shipit/SKILL.md"
+  run check_plain_pr "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit: the plain pull request route is missing one reviewer"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy2"
+  sed -i '/^| [0-9]*\. a plain pull request/s/one reviewer/a reviewer/g' "$BATS_TEST_TMPDIR/copy2/skills/shipit-review/SKILL.md"
+  run check_plain_pr "$BATS_TEST_TMPDIR/copy2"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-review: the plain pull request route is missing one reviewer"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy3"
+  sed -i '/^| [0-9]*\. a plain pull request/s/no second opinion/a second opinion/' "$BATS_TEST_TMPDIR/copy3/skills/shipit-review/SKILL.md"
+  run check_plain_pr "$BATS_TEST_TMPDIR/copy3"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-review: the plain pull request route starts a second opinion"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy4"
+  sed -i '/^- \*\*small change\*\*/s/Next: /Next: the lead starts `shipit:maker`. /' "$BATS_TEST_TMPDIR/copy4/skills/shipit/SKILL.md"
+  run check_plain_pr "$BATS_TEST_TMPDIR/copy4"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit: the plain pull request route starts shipit:maker"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy5"
+  printf '\nA plain maker is a general-purpose agent.\n' >>"$BATS_TEST_TMPDIR/copy5/skills/shipit-slice/SKILL.md"
+  run check_plain_pr "$BATS_TEST_TMPDIR/copy5"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-slice: names general-purpose"* ]]
+}
+
+# check_owner_moments <root>: in the five skills and the guide, the owner (or "you", in the guide) only
+# decides, verifies, reviews or merges. (1) A line where the owner runs, copies, creates, writes, stores,
+# logs or opens something fails, unless it names a session or is the release, shipit complete --confirm.
+# (2) A line that asks the owner, and does not say never, holds decision point.
+check_owner_moments() {
+  local root=$1 file rel n line bad=0 verbs='(run|runs|copy|copies|create|creates|write|writes|store|stores|log|logs|open|opens)'
+  five_skills "$root" || return 1
+  for file in "$root"/skills/*/SKILL.md "$root/docs/guide.md"; do
+    rel=${file#"$root"/}
+    while IFS=: read -r n line; do
+      [[ $line == *session* || $line == *'--confirm'* ]] && continue
+      if [[ ${line,,} =~ (^|[^a-z])(the\ owner|you)[[:space:]]+$verbs([^a-z]|$) ]]; then
+        echo "$rel:$n: the owner ${BASH_REMATCH[3]}: only decide, verify, review or merge"
+        bad=1
+      fi
+    done < <(grep -n '' "$file")
+    while IFS=: read -r n line; do
+      if [[ ${line,,} =~ (^|[^a-z])(asks?|asking)[[:space:]]+the[[:space:]]+owner ]] && [[ ! ${line,,} =~ (^|[^a-z])never([^a-z]|$) ]] && [[ ! ${line,,} =~ decision[\ -]point ]]; then
+        echo "$rel:$n: a question to the owner that is not a decision point"
+        bad=1
+      fi
+    done < <(grep -n '' "$file")
+  done
+  return "$bad"
+}
+
+@test "skills: the owner only decides, verifies, reviews or merges, and every question to the owner is a decision point" {
+  run check_owner_moments "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  printf '\nNext: the owner runs `shipit log`.\n' >>"$BATS_TEST_TMPDIR/copy/skills/shipit-slice/SKILL.md"
+  run check_owner_moments "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"skills/shipit-slice/SKILL.md:"*": the owner runs: only decide, verify, review or merge"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy2"
+  printf '\nYou copy the file to the store.\n' >>"$BATS_TEST_TMPDIR/copy2/docs/guide.md"
+  run check_owner_moments "$BATS_TEST_TMPDIR/copy2"
+  [ "$status" -eq 1 ]
+  [[ $output == *"docs/guide.md:"*": the owner copy: only decide, verify, review or merge"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy3"
+  printf '\nThe lead asks the owner which branch to use.\n' >>"$BATS_TEST_TMPDIR/copy3/skills/shipit-review/SKILL.md"
+  run check_owner_moments "$BATS_TEST_TMPDIR/copy3"
+  [ "$status" -eq 1 ]
+  [[ $output == *"skills/shipit-review/SKILL.md:"*": a question to the owner that is not a decision point"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy4"
+  printf '\nIt never asks the owner for one.\nThe lead asks the owner as a decision point.\nThe owner opens a slice session.\n' >>"$BATS_TEST_TMPDIR/copy4/skills/shipit-review/SKILL.md"
+  run check_owner_moments "$BATS_TEST_TMPDIR/copy4"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
 }
 
 @test "skills: a reviewer tries a test, a script, then a search before a trace" {

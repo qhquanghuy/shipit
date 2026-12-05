@@ -1,0 +1,7 @@
+[DW1]
+text = "A 3-line setup change ships as a plain pull request with at most one reviewer, without a goal, roadmap or plan."
+tests = ["skills: the shipit skill offers a plain pull request for a small change, with one reviewer only for a risky path or a setup file"]
+
+[DW3]
+text = "For one slice, the owner only answers decision points and merges; no tool question asks the owner anything else."
+tests = ["the_owner_is_named_only_to_answer_confirm_or_merge", "a_question_goes_to_the_owner_and_never_to_the_maker", "skills: the owner only decides, verifies, reviews or merges, and every question to the owner is a decision point"]

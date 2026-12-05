@@ -20,7 +20,7 @@ load helpers
 # prefix, receipt fields, store paths and default values.
 
 # Flags of git, gh, nix, cargo and claude (--allowed reads the start of --allowedTools; --add-dir) that the docs mention; any other flag must be one of shipit's.
-EXTERNAL_FLAGS=(--all-targets --branch --check --command --ignore-submodules --print-build-logs --release --pager --pre --short --template --numstat --separate-git-dir --stat --target-directory --body-file --allowed --add-dir --shortstat --title --git-common-dir --name-status --comments --detach --format --git-dir --work-tree --settings --permission-mode --admin --no-index)
+EXTERNAL_FLAGS=(--all-targets --branch --check --command --ignore-submodules --print-build-logs --release --pager --pre --short --template --numstat --separate-git-dir --stat --target-directory --body-file --allowed --add-dir --shortstat --title --git-common-dir --name-status --comments --detach --format --git-dir --work-tree --settings --permission-mode --admin --no-index --head)
 
 # files_in <root>: README.md, every file in docs/ and every skill under <root>.
 files_in() {
@@ -279,7 +279,7 @@ user_settings_mentions() {
 check_newcomer_list() {
   local part need bad=0
   part=$(permission_part "$1")
-  for need in 'acceptEdits' '"Bash(git switch -c *)"' '"Bash(git checkout -b *)"' '"Bash(mkdir -p .shipit/td/*)"' '"Bash(mkdir -p .shipit/drive/*)"' '.shipit/td/' '.shipit/drive/'; do
+  for need in 'acceptEdits' '"Bash(git switch -c *)"' '"Bash(git checkout -b *)"' '"Bash(mkdir -p .shipit/td/*)"' '"Bash(mkdir -p .shipit/drive/*)"' '"Bash(.shipit/drive/*)"' '.shipit/td/' '.shipit/drive/'; do
     [[ $part == *"$need"* ]] || { echo "${1##*/}: the permission part lacks $need"; bad=1; }
   done
   for need in '"Edit(//tmp' '"Bash(*)"' '"Edit(*)"' 'mktemp'; do
@@ -304,6 +304,11 @@ check_newcomer_list() {
   run check_newcomer_list "$BATS_TEST_TMPDIR/docs/docs/claude-code.md"
   [ "$status" -eq 1 ]
   [[ $output == *'holds "Bash(*)"'* ]]
+  copy_docs "$BATS_TEST_TMPDIR/docs2"
+  sed -i 's|"Bash(.shipit/drive/\*)",||' "$BATS_TEST_TMPDIR/docs2/README.md"
+  run check_newcomer_list "$BATS_TEST_TMPDIR/docs2/README.md"
+  [ "$status" -eq 1 ]
+  [[ $output == *'lacks "Bash(.shipit/drive/*)"'* ]]
 }
 
 @test "docs: the owner pushes the adoption branches" {

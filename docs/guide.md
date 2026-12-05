@@ -1,6 +1,6 @@
 # ShipIt guide for the owner
 
-You are the owner. You have three jobs: set the goal, answer the decision points, and ship. An agent does the rest.
+You are the owner. You set the goal. After that ShipIt asks you only at your moments: a decision point, verifying (the Inferred list of a pull request), an optional code review, and the merge or the release. An agent does the rest.
 Words are in [vocab.md](vocab.md). How to install and adopt is in [README.md](../README.md). How it runs in Claude Code is in [claude-code.md](claude-code.md). The setup file is in [setup.md](setup.md).
 
 ## Write a goal
@@ -57,7 +57,11 @@ Each slice ends as a pull request. Its body leads with the changed types and int
 - **Inferred**: reasoned, not run. This is your list to check. If it is long, look hard.
 - **Unverifiable**: could not be checked here, and why.
 
-You read the pull request and merge it. After the merge the lead runs `shipit log <slice> shipped --merge <commit>`. When every slice has shipped, you run `shipit complete <goal>`.
+You read the pull request and merge it. After the merge the lead runs `shipit log <slice> shipped --merge <commit>`. When every slice has shipped, the lead runs the dry run of `shipit complete <goal>` and shows it to you in a decision point; then you run `shipit complete <goal> --confirm`, the release of the goal.
+
+## Small changes
+
+A change that meets no done-when item of a goal (a few lines, a setup value) goes as a plain pull request, as the `shipit` skill says: no goal, roadmap or build plan. A plain agent makes it on a branch `plain/<name>`, and a reviewer reads it only when it touches a risky path or a setup file. The lead pushes the branch and opens the pull request; you merge it.
 
 ## Where things live
 

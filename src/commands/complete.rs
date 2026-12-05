@@ -10,8 +10,8 @@ use crate::edge::records::{
     receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
 };
 use crate::pure::complete::{
-    Ending, done_text, dry_run_text, lost_receipts, metrics_toml, owner_decisions, plan,
-    recorded_issues,
+    Ending, done_text, dry_run_text, lost_receipts, metrics_toml, not_complete_text,
+    owner_decisions, plan, recorded_issues,
 };
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
@@ -23,7 +23,7 @@ use crate::pure::text::comma_list;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit complete <goal> [--confirm]";
-pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped, prints what it would keep, create and delete; with --confirm (the owner's yes, which the tool cannot check) it keeps the metrics (unless the setup's metrics.keep is false, when it deletes them last), opens a GitHub issue for each open known issue, then deletes the goal's own files.";
+pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped (a split slice through its parts, which name each of its items), prints what it would keep, create and delete; with --confirm (the owner's yes, which the tool cannot check) it keeps the metrics (unless the setup's metrics.keep is false, when it deletes them last), opens one GitHub issue per distinct finding without a fix, then deletes the goal's own files.";
 pub(crate) const EXITS: [&str; 4] = [
     "plan printed, or goal completed",
     "the goal is not complete, or a GitHub call failed (nothing deleted)",
@@ -88,12 +88,8 @@ pub(crate) fn run(
     for lost in lost_receipts(&entries, &findings) {
         writeln!(err, "shipit: {lost}").ok();
     }
-    let planned = plan(&goal, &roadmap, &entries, &findings, &records, &runs).map_err(|names| {
-        Failure::no(format!(
-            "goal {goal} is not complete: {} not shipped",
-            comma_list(names)
-        ))
-    })?;
+    let planned = plan(&goal, &roadmap, &entries, &findings, &records, &runs)
+        .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
     let recorded = recorded_so_far(&store, &goal)?;
     let mut urls = recorded.clone().unwrap_or_default();
     if urls.len() > planned.issues.len() {
@@ -117,7 +113,13 @@ pub(crate) fn run(
         writeln!(
             out,
             "{}",
-            dry_run_text(&goal, planned.kept.numbers.len(), &titles, &ending)
+            dry_run_text(
+                &goal,
+                planned.kept.numbers.len(),
+                &titles,
+                (planned.joined, planned.fixed),
+                &ending
+            )
         )
         .ok();
         return Ok(());

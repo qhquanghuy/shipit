@@ -14,6 +14,14 @@ a_review() {
   [ "$status" -eq 0 ]
 }
 
+# split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
+split_alpha() {
+  local road
+  road="$(store)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "alpha"$/a split_into = ["alpha-a"]' "$road"
+  sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
+}
+
 @test "log: each event appends one line and keeps earlier lines" {
   make_slice_repo
   a_review beta
@@ -63,6 +71,71 @@ a_review() {
   lg beta known-issue --kind second-opinion --finding F3 --reason r --by sonnet:high
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: beta has no second-opinion receipt for its current version" ]
+}
+
+# two_issue_review: a second opinion on beta's current version with two must-fix findings, F1 and F2.
+two_issue_review() {
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking): F1 text" --finding "issue (blocking): F2 text"
+  [ "$status" -eq 0 ]
+}
+
+@test "log: fixed and same name the newest open known issue, once each" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  two_issue_review
+  local book key first
+  book="$(store)/goals/demo/logbook.jsonl"
+  lg beta known-issue --kind second-opinion --finding F1 --reason r --by opus:high
+  [ "$status" -eq 0 ]
+  lg beta known-issue --kind second-opinion --finding F2 --reason r --by opus:high
+  [ "$status" -eq 0 ]
+  key=$(jq -r 'select(.event == "known-issue") | .key' "$book" | head -n 1)
+  lg beta same --kind second-opinion --finding F2 --as second-opinion:F1 --by opus:high
+  [ "$status" -eq 0 ]
+  [ "$output" = "logged same for beta" ]
+  [ "$(tail -n 1 "$book" | jq -r .text)" = "same: second-opinion F2 at $key as second-opinion F1 at $key by opus:high" ]
+  lg beta same --kind second-opinion --finding F2 --as second-opinion:F1 --by opus:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F2 is already joined with second-opinion F1" ]
+  lg beta same --kind second-opinion --finding F2 --as informed-review:F7 --by opus:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: informed-review F7 is not a known issue of beta" ]
+  lg beta same --kind second-opinion --finding F2 --as F1 --by opus:high
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: --as takes <kind>:<Fn>, for example informed-review:F2; usage: shipit log"* ]]
+  lg beta fixed --kind second-opinion --finding F1 --by opus:high --text " "
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: fixed needs a --text that says where it was fixed; usage: shipit log"* ]]
+  lg proof fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in beta"
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: "proof" is a proof step: it has no known issues' ]
+  lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in beta"
+  [ "$status" -eq 0 ]
+  [ "$output" = "logged fixed for beta" ]
+  [ "$(tail -n 1 "$book" | jq -r .text)" = "fixed: second-opinion F1 at $key by opus:high: fixed in beta" ]
+  lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in beta"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F1 is already fixed" ]
+  lg beta fixed --kind second-opinion --finding F3 --by opus:high --text "fixed in beta"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F3 is not a known issue of beta" ]
+  first=$key
+  printf 'more\n' >>beta-1
+  git commit -q -am "a second round"
+  check_here
+  two_issue_review
+  lg beta known-issue --kind second-opinion --finding F1 --reason r --by opus:high
+  [ "$status" -eq 0 ]
+  key=$(jq -r 'select(.event == "known-issue") | .key' "$book" | tail -n 1)
+  [ "$key" != "$first" ]
+  lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in round 2"
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "$book" | jq -r .text)" = "fixed: second-opinion F1 at $key by opus:high: fixed in round 2" ]
+  lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in round 2"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F1 is already fixed" ]
 }
 
 @test "log: an answer closes only a question" {
@@ -759,4 +832,19 @@ shared_file() {
   lg beta dispute --kind plan-review --finding F1 --reason "no" --by sonnet:high
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: a plan-review finding is not agreed or disputed: fix the plan, or log it as a known issue" ]
+}
+
+@test "log: a split slice is not logged shipped, and a proof step after it ships once its parts have" {
+  make_slice_repo
+  split_alpha
+  sed -i '/^name = "proof"$/{n;s/after = .*/after = ["alpha"]/}' "$(store)/goals/demo/roadmap.v1.md"
+  lg alpha shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: alpha is split into alpha-a: its parts ship, not alpha" ]
+  lg proof shipped --note done
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: proof is not ready: wait for alpha-a to ship" ]
+  ship_entry alpha-a
+  lg proof shipped --note done
+  [ "$status" -eq 0 ]
 }

@@ -3,7 +3,7 @@ name: shipit-test-drive
 description: Use when a slice needs its test drive: using the built result as its audience would, knowing only the goal and the done-when.
 ---
 # shipit-test-drive
-Does the test drive of one slice. The tester (`shipit:tester`) runs it, started by the lead or by `shipit-slice` once the reviews approve. Terms: [vocabulary](../../docs/vocab.md).
+Does the test drive of one slice. The tester (`shipit:tester`) runs it, started by the lead or by `shipit-slice` once the reviews approve, on the default of `agents.roles.tester`. Terms: [vocabulary](../../docs/vocab.md).
 ## Inputs
 - The goal and its done-when: in the prompt, from the lead.
 - A folder with only the built result, its docs and sample data: the lead prepares it as the domain pack says, at `.shipit/drive/<slice>` inside the project, apart from the drafts folder of the slice (made with `mkdir -p .shipit/drive/<slice>` and the one line `*` in its `.gitignore`), so that the tester may run the result there.
@@ -12,8 +12,8 @@ Does the test drive of one slice. The tester (`shipit:tester`) runs it, started 
 ## Output
 One `test-drive`: `shipit template test-drive`, checked with `shipit validate test-drive <file>`.
 ## Effects
-Runs the result inside the folder, with the commands its docs give, and `shipit validate` for the report. Writes files only inside the folder. For a missing tool it follows the recipe of the machine notes.
-Never: read the source, the build plan or the repository; edit anything outside the folder; install a tool globally (the plugin's install gate refuses it); start agents.
+Runs the result from the session's own folder as `.shipit/drive/<slice>/<program> <args>`, never with `cd` or an absolute path, which the permission list does not allow; the rule `Bash(.shipit/drive/*)` allows it for any agent of the session, so the folder holds only the built result that the lead put there. Such a run has the session's folder as its working folder, so a result that reads or writes relative paths, or acts on the repository it stands in, is given its paths as arguments into the drive folder. Driven sessions exist only when the result under test is an agent tool (ShipIt itself, for example), and each runs on the setup default of the role it plays. Runs `shipit validate` for the report. Writes files only inside the folder. For a missing tool it follows the recipe of the machine notes.
+Never: read the source, the build plan or the repository; edit anything outside the folder; install a tool globally (the plugin's install gate refuses a plain install command, and only warns about one it cannot read); start an agent with the Agent tool (a driven session of an agent tool under test is not one).
 ## Outcomes
 - **pass**: every done-when item is `[pass]` and no finding is a must fix. Next: the lead records it with `shipit receipt test-drive <slice>`, then the slice goes on to the pull request.
 - **findings**: at least one must-fix finding. Next: a fix round; the lead records the receipt with each finding as `--finding`, then the slice is checked and reviewed again.

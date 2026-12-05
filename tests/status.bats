@@ -14,7 +14,15 @@ ready() {
   "$SHIPIT_BIN" receipt second-opinion "$1" --author sonnet:high --by opus:high --result approve >/dev/null
 }
 
-READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --goal demo"
+# split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
+split_alpha() {
+  local road
+  road="$(store)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "alpha"$/a split_into = ["alpha-a"]' "$road"
+  sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
+}
+
+READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <merge commit> --goal demo"
 
 @test "status: a slice walks from planned to shipped" {
   suite_repo
@@ -55,6 +63,14 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   [[ $output == *"started: 0 of 3"* ]]
   [[ $output == *"shipped (demo): alpha"* ]]
   [ "$(the_line beta)" = "demo/beta: build plan ready. Next: lead: start it with shipit start beta --goal demo" ]
+}
+
+@test "status: a roadmap reviewed with fixes is reviewed" {
+  suite_repo
+  run "$SHIPIT_BIN" receipt plan-review roadmap --author opus:high --by fable:high --result approve-after-fixes --finding 'issue (blocking): one slice is too big'
+  [ "$status" -eq 0 ]
+  st
+  [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap reviewed. roadmap v1: stored by hand, not recorded." ]
 }
 
 @test "status: a light slice is ready to ship with the informed review alone" {
@@ -321,7 +337,7 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   st
   [ "$status" -eq 0 ]
   [[ $output == *"shipped (demo): alpha, beta, gamma, proof"* ]]
-  [[ $output == *"goal demo is shipped. Next: owner: shipit complete demo (a dry run), then shipit complete demo --confirm" ]]
+  [[ $output == *"goal demo is shipped. Next: lead: shipit complete demo (a dry run); owner: shipit complete demo --confirm" ]]
 }
 
 @test "status: shows every goal; status --goal shows one and still counts the cap over all goals" {
@@ -423,4 +439,20 @@ READY="owner: ship it, then shipit log alpha shipped --merge <merge commit> --go
   [ "$status" -eq 0 ]
   st
   [[ $(the_line alpha) == "demo/alpha: checked. Next: owner: answer disputed informed-review F1."* ]]
+}
+
+@test "status: a split slice shows its parts, and names an item no part took over" {
+  suite_repo
+  split_alpha
+  st
+  [ "$status" -eq 0 ]
+  [ "$(the_line alpha)" = "demo/alpha: split. Next: planner: name demo:DW1 in the meets of a part or of a slice after alpha in a new roadmap version" ]
+  sed -i '/^name = "alpha-a"$/{n;n;s/meets = \[\]/meets = ["DW1"]/}' "$(store)/goals/demo/roadmap.v1.md"
+  plan_ready beta
+  st
+  [ "$(the_line alpha)" = "demo/alpha: split. Next: nothing: its work moved to alpha-a" ]
+  [ "$(the_line beta)" = "demo/beta: build plan ready. Next: wait for alpha-a to ship" ]
+  [[ $output != *"shipped (demo)"* ]]
+  st --json
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | [.state, .parts]' <<<"$output")" = '["split",["alpha-a"]]' ]
 }

@@ -2,6 +2,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::pure::receipt::Oid;
+use crate::pure::review::ReceiptKind;
 use crate::pure::roadmap::SliceName;
 use crate::pure::store_path::OwnerFile;
 
@@ -253,6 +254,232 @@ pub(crate) fn is_shipped_by(entries: &[Logged], slice: &SliceName) -> bool {
     })
 }
 
+// review.rs keeps its own copies of these two private; the note forms below read the same words.
+fn is_word(text: &str) -> bool {
+    !text.is_empty() && !text.contains(' ')
+}
+
+fn is_finding_id(text: &str) -> bool {
+    text.strip_prefix('F').is_some_and(|digits| {
+        digits.chars().all(|c| c.is_ascii_digit()) && !digits.is_empty() && !digits.starts_with('0')
+    })
+}
+
+fn is_kind(text: &str) -> bool {
+    ReceiptKind::parse(text).is_some()
+}
+
+// A known issue as the notes name it: its kind, its finding and the key of its receipt.
+pub(crate) type IssueRef<'a> = (&'a str, &'a str, &'a str);
+
+// Two known issues of a slice that are one finding, kept as a plain note so every older tool reads
+// the line as a note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SameNote {
+    pub(crate) kind: String,
+    pub(crate) finding: String,
+    pub(crate) key: String,
+    pub(crate) as_kind: String,
+    pub(crate) as_finding: String,
+    pub(crate) as_key: String,
+    pub(crate) by: String,
+}
+
+impl SameNote {
+    pub(crate) fn note(&self) -> String {
+        format!(
+            "same: {} {} at {} as {} {} at {} by {}",
+            self.kind, self.finding, self.key, self.as_kind, self.as_finding, self.as_key, self.by
+        )
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let rest = text.strip_prefix("same: ")?;
+        let (kind, rest) = rest.split_once(' ')?;
+        let (finding, rest) = rest.split_once(" at ")?;
+        let (key, rest) = rest.split_once(" as ")?;
+        let (as_kind, rest) = rest.split_once(' ')?;
+        let (as_finding, rest) = rest.split_once(" at ")?;
+        let (as_key, by) = rest.split_once(" by ")?;
+        let fits = is_kind(kind)
+            && is_finding_id(finding)
+            && is_word(key)
+            && is_kind(as_kind)
+            && is_finding_id(as_finding)
+            && is_word(as_key)
+            && is_word(by);
+        fits.then(|| Self {
+            kind: kind.to_owned(),
+            finding: finding.to_owned(),
+            key: key.to_owned(),
+            as_kind: as_kind.to_owned(),
+            as_finding: as_finding.to_owned(),
+            as_key: as_key.to_owned(),
+            by: by.to_owned(),
+        })
+    }
+
+    pub(crate) fn sides(&self) -> (IssueRef<'_>, IssueRef<'_>) {
+        (
+            (&self.kind, &self.finding, &self.key),
+            (&self.as_kind, &self.as_finding, &self.as_key),
+        )
+    }
+}
+
+// A known issue that a later change fixed, kept as a plain note like the trace verdicts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixedNote {
+    pub(crate) kind: String,
+    pub(crate) finding: String,
+    pub(crate) key: String,
+    pub(crate) by: String,
+    pub(crate) text: String,
+}
+
+impl FixedNote {
+    pub(crate) fn note(&self) -> String {
+        format!(
+            "fixed: {} {} at {} by {}: {}",
+            self.kind, self.finding, self.key, self.by, self.text
+        )
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let rest = text.strip_prefix("fixed: ")?;
+        let (kind, rest) = rest.split_once(' ')?;
+        let (finding, rest) = rest.split_once(" at ")?;
+        let (key, rest) = rest.split_once(" by ")?;
+        let (by, said) = rest.split_once(": ")?;
+        let fits = is_kind(kind)
+            && is_finding_id(finding)
+            && is_word(key)
+            && is_word(by)
+            && !said.trim().is_empty();
+        fits.then(|| Self {
+            kind: kind.to_owned(),
+            finding: finding.to_owned(),
+            key: key.to_owned(),
+            by: by.to_owned(),
+            text: said.to_owned(),
+        })
+    }
+
+    pub(crate) fn names(&self) -> IssueRef<'_> {
+        (&self.kind, &self.finding, &self.key)
+    }
+}
+
+fn note_text(logged: &Logged) -> Option<&str> {
+    match &logged.entry {
+        Entry::Note { text } => Some(text),
+        Entry::Receipt { .. }
+        | Entry::KnownIssue { .. }
+        | Entry::Answer { .. }
+        | Entry::ShippedMerge { .. }
+        | Entry::ShippedProof { .. }
+        | Entry::Started { .. }
+        | Entry::Raise { .. } => None,
+    }
+}
+
+pub(crate) fn same_notes(entries: &[Logged], slice: &SliceName) -> Vec<SameNote> {
+    entries
+        .iter()
+        .filter(|logged| logged.slice == *slice)
+        .filter_map(|logged| SameNote::parse(note_text(logged)?))
+        .collect()
+}
+
+pub(crate) fn fixed_notes(entries: &[Logged], slice: &SliceName) -> Vec<FixedNote> {
+    entries
+        .iter()
+        .filter(|logged| logged.slice == *slice)
+        .filter_map(|logged| FixedNote::parse(note_text(logged)?))
+        .collect()
+}
+
+// Whether a chain of notes joins the two known issues; a known issue is joined with itself.
+pub(crate) fn joined<'a>(notes: &'a [SameNote], a: IssueRef<'a>, b: IssueRef<'a>) -> bool {
+    let mut seen: Vec<IssueRef<'a>> = Vec::new();
+    let mut queue = vec![a];
+    while let Some(next) = queue.pop() {
+        if seen.contains(&next) {
+            continue;
+        }
+        seen.push(next);
+        queue.extend(notes.iter().filter_map(|note| {
+            let (x, y) = note.sides();
+            if x == next {
+                Some(y)
+            } else if y == next {
+                Some(x)
+            } else {
+                None
+            }
+        }));
+    }
+    seen.contains(&b)
+}
+
+// Ids restart in each receipt, so a kind and a finding name the newest known issue that has them,
+// less any that a fix names.
+fn newest_key<'a>(
+    entries: &'a [Logged],
+    (slice, kind, finding): (&SliceName, &str, &str),
+    fixed: &[FixedNote],
+) -> Option<&'a str> {
+    entries
+        .iter()
+        .rev()
+        .filter(|logged| logged.slice == *slice)
+        .find_map(|logged| match &logged.entry {
+            Entry::KnownIssue {
+                kind: k,
+                key,
+                finding: f,
+                ..
+            } if k == kind
+                && f == finding
+                && !fixed
+                    .iter()
+                    .any(|note| note.names() == (kind, finding, key.as_str())) =>
+            {
+                Some(key.as_str())
+            }
+            Entry::KnownIssue { .. }
+            | Entry::Receipt { .. }
+            | Entry::Note { .. }
+            | Entry::Answer { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => None,
+        })
+}
+
+pub(crate) fn newest_known_key<'a>(
+    entries: &'a [Logged],
+    slice: &SliceName,
+    kind: &str,
+    finding: &str,
+) -> Option<&'a str> {
+    newest_key(entries, (slice, kind, finding), &[])
+}
+
+pub(crate) fn newest_unfixed_key<'a>(
+    entries: &'a [Logged],
+    slice: &SliceName,
+    kind: &str,
+    finding: &str,
+) -> Option<&'a str> {
+    newest_key(
+        entries,
+        (slice, kind, finding),
+        &fixed_notes(entries, slice),
+    )
+}
+
 // The findings of one receipt (its kind and key) that a known issue or an answer closed.
 pub(crate) fn closed(entries: &[Logged], slice: &SliceName, kind: &str, key: &str) -> Vec<String> {
     entries
@@ -480,6 +707,205 @@ mod tests {
                 Err(why) => prop_assert_eq!(why, "entry too long; shorten the text"),
             }
         }
+    }
+
+    fn kind() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just("plan-review".to_owned()),
+            Just("informed-review".to_owned()),
+            Just("second-opinion".to_owned()),
+            Just("test-drive".to_owned()),
+        ]
+    }
+
+    fn finding_id() -> impl Strategy<Value = String> {
+        "F[1-9][0-9]{0,2}"
+    }
+
+    fn word() -> impl Strategy<Value = String> {
+        "[a-z0-9:]{1,8}"
+    }
+
+    fn same_note() -> impl Strategy<Value = SameNote> {
+        (
+            (kind(), finding_id(), word()),
+            (kind(), finding_id(), word()),
+            word(),
+        )
+            .prop_map(
+                |((kind, finding, key), (as_kind, as_finding, as_key), by)| SameNote {
+                    kind,
+                    finding,
+                    key,
+                    as_kind,
+                    as_finding,
+                    as_key,
+                    by,
+                },
+            )
+    }
+
+    fn fixed_note() -> impl Strategy<Value = FixedNote> {
+        (kind(), finding_id(), word(), word(), "[a-z][ -~]{0,20}").prop_map(
+            |(kind, finding, key, by, text)| FixedNote {
+                kind,
+                finding,
+                key,
+                by,
+                text,
+            },
+        )
+    }
+
+    fn note(text: &str) -> Logged {
+        Logged {
+            slice: slice("beta"),
+            entry: Entry::Note {
+                text: text.to_owned(),
+            },
+        }
+    }
+
+    fn known(of: &str, key: &str) -> Logged {
+        Logged {
+            slice: slice(of),
+            entry: Entry::KnownIssue {
+                kind: "second-opinion".to_owned(),
+                key: key.to_owned(),
+                finding: "F1".to_owned(),
+                reason: "later".to_owned(),
+                by: "opus:high".to_owned(),
+            },
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_note_form_reads_back_and_any_other_note_is_no_fix_or_join(
+            fixed in fixed_note(),
+            same in same_note(),
+        ) {
+            prop_assert_eq!(FixedNote::parse(&fixed.note()), Some(fixed.clone()));
+            prop_assert_eq!(SameNote::parse(&same.note()), Some(same.clone()));
+            prop_assert_eq!(SameNote::parse(&fixed.note()), None);
+            prop_assert_eq!(FixedNote::parse(&same.note()), None);
+            let verdict = format!("agree: {} {} at {} by {}", fixed.kind, fixed.finding, fixed.key, fixed.by);
+            prop_assert_eq!(FixedNote::parse(&verdict), None);
+            prop_assert_eq!(SameNote::parse(&verdict), None);
+            for (from, to) in [("fixed: ", "fix: "), (" at ", " on "), (" by ", " via ")] {
+                prop_assert_eq!(FixedNote::parse(&fixed.note().replacen(from, to, 1)), None);
+            }
+            for (from, to) in [("same: ", "join: "), (" at ", " in "), (" as ", " is "), (" by ", " via ")] {
+                prop_assert_eq!(SameNote::parse(&same.note().replacen(from, to, 1)), None);
+            }
+            let head = format!("fixed: {} {} at {} by {}", fixed.kind, fixed.finding, fixed.key, fixed.by);
+            prop_assert_eq!(FixedNote::parse(&format!("{head}; {}", fixed.text)), None);
+            prop_assert_eq!(FixedNote::parse(&format!("{head}: ")), None);
+            prop_assert_eq!(FixedNote::parse(&format!("{head}:  ")), None);
+        }
+
+        #[test]
+        fn a_note_names_the_newest_known_issue_that_no_fix_names_yet(
+            keys in proptest::collection::vec(0..3_u8, 0..6),
+            fixed in proptest::collection::vec(0..3_u8, 0..4),
+        ) {
+            let mut entries: Vec<Logged> = keys.iter().map(|key| known("beta", &format!("k{key}"))).collect();
+            entries.push(known("gamma", "other"));
+            for key in &fixed {
+                let note_text = FixedNote {
+                    kind: "second-opinion".to_owned(),
+                    finding: "F1".to_owned(),
+                    key: format!("k{key}"),
+                    by: "opus:high".to_owned(),
+                    text: "fixed".to_owned(),
+                }
+                .note();
+                entries.push(note(&note_text));
+            }
+            let newest = keys.last().map(|key| format!("k{key}"));
+            prop_assert_eq!(
+                newest_known_key(&entries, &slice("beta"), "second-opinion", "F1"),
+                newest.as_deref()
+            );
+            let open = keys.iter().rev().find(|key| !fixed.contains(key)).map(|key| format!("k{key}"));
+            prop_assert_eq!(
+                newest_unfixed_key(&entries, &slice("beta"), "second-opinion", "F1"),
+                open.as_deref()
+            );
+            prop_assert_eq!(newest_known_key(&entries, &slice("beta"), "informed-review", "F1"), None);
+            prop_assert_eq!(newest_known_key(&entries, &slice("delta"), "second-opinion", "F1"), None);
+        }
+
+        #[test]
+        fn two_known_issues_are_joined_by_notes_through_any_chain(
+            pairs in proptest::collection::vec((0..5_usize, 0..5_usize), 0..6),
+            from in 0..5_usize,
+            to in 0..5_usize,
+        ) {
+            let notes: Vec<SameNote> = pairs
+                .iter()
+                .map(|(a, b)| SameNote {
+                    kind: "second-opinion".to_owned(),
+                    finding: format!("F{}", a + 1),
+                    key: "k".to_owned(),
+                    as_kind: "second-opinion".to_owned(),
+                    as_finding: format!("F{}", b + 1),
+                    as_key: "k".to_owned(),
+                    by: "opus:high".to_owned(),
+                })
+                .collect();
+            let mut reached = vec![from];
+            loop {
+                let more: Vec<usize> = pairs
+                    .iter()
+                    .flat_map(|(a, b)| [(*a, *b), (*b, *a)])
+                    .filter(|(x, y)| reached.contains(x) && !reached.contains(y))
+                    .map(|(_x, y)| y)
+                    .collect();
+                if more.is_empty() {
+                    break;
+                }
+                reached.extend(more);
+            }
+            let id = |n: usize| format!("F{}", n + 1);
+            prop_assert_eq!(
+                joined(&notes, ("second-opinion", &id(from), "k"), ("second-opinion", &id(to), "k")),
+                reached.contains(&to)
+            );
+        }
+    }
+
+    #[test]
+    fn the_note_forms_of_the_logbook_read_as_written() {
+        assert_eq!(
+            FixedNote::parse("fixed: informed-review F2 at 1de9 by opus:high: fixed in slice beta"),
+            Some(FixedNote {
+                kind: "informed-review".to_owned(),
+                finding: "F2".to_owned(),
+                key: "1de9".to_owned(),
+                by: "opus:high".to_owned(),
+                text: "fixed in slice beta".to_owned(),
+            })
+        );
+        assert_eq!(
+            SameNote::parse(
+                "same: second-opinion F1 at 77ab as informed-review F4 at 1de9 by opus:high"
+            ),
+            Some(SameNote {
+                kind: "second-opinion".to_owned(),
+                finding: "F1".to_owned(),
+                key: "77ab".to_owned(),
+                as_kind: "informed-review".to_owned(),
+                as_finding: "F4".to_owned(),
+                as_key: "1de9".to_owned(),
+                by: "opus:high".to_owned(),
+            })
+        );
     }
 
     #[test]

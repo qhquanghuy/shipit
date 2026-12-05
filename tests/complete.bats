@@ -64,6 +64,40 @@ keep_nothing() {
   write_setup "$text"$'\n\n[metrics]\nkeep = false'
 }
 
+# log_note <slice> <text>: a note in the logbook of goal demo.
+log_note() {
+  jq -cn --arg slice "$1" --arg text "$2" '{slice: $slice, event: "note", text: $text, time: "2026-11-21T10:00:00Z", tool: "shipit 0.1.0"}' \
+    >>"$(store)/goals/demo/logbook.jsonl"
+}
+
+# a_texts_receipt <kind> <n> <text>...: a review receipt whose findings F1, F2, ... have these texts.
+a_texts_receipt() {
+  local kind=$1 key dir findings='' id=0 text
+  key=$(printf '%040d' "$2")
+  shift 2
+  for text in "$@"; do
+    id=$((id + 1))
+    findings+="${findings:+,}{\"id\":\"F$id\",\"label\":\"issue\",\"class\":\"must fix\",\"perspectives\":[],\"text\":\"$text\"}"
+  done
+  dir="$(store)/receipts/review/$key"
+  mkdir -p "$dir"
+  printf '{"kind":"%s","version":1,"key":"%s","findings":[%s]}\n' "$kind" "$key" "$findings" >"$dir/$kind.json"
+}
+
+# write_roadmap <file>: the formats' roadmap fixture, wrapped as a stored roadmap.
+write_roadmap() {
+  {
+    printf '## Form\n\n```toml\nkind = "roadmap"\noutcome = "ready-for-review"\ninput = "a goal"\n```\n\n'
+    cat "$SHIPIT_SRC/tests/fixtures/roadmap.md"
+    printf '\n## Goal\nThe demo goal.\n\n## Shared contracts\n- none\n\n## Owner decisions\n- none\n\n## Risks\n- none\n'
+  } >"$1"
+}
+
+# add_slice <file> <name> <path>: a slice after alpha, owning <path>, before the proof step.
+add_slice() {
+  sed -i "/^\[\[proof\]\]\$/i [[slice]]\nname = \"$2\"\nafter = [\"alpha\"]\nmeets = []\nowns = [\"$3\"]\ntest_drive = false\n" "$1"
+}
+
 fingerprint() {
   find "$(store)" | sort | xargs stat -c '%n %s %Y' | md5sum
 }
@@ -81,6 +115,32 @@ complete_goal() {
   [ "$output" = "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. Owner: confirm, then run it again with --confirm." ]
   [ "$(fingerprint)" = "$before" ]
   [ ! -e "$GH_LOG" ]
+}
+
+@test "complete: one issue per distinct finding, none for a fixed one" {
+  make_slice_repo
+  fake_gh
+  local slice key
+  for slice in alpha beta gamma proof; do
+    ship_entry "$slice"
+  done
+  key=$(printf '%040d' 1)
+  a_texts_receipt informed-review 1 "The path is not quoted" "a lock leaks" "the exit code is lost"
+  a_texts_receipt second-opinion 2 "the path  is not quoted"
+  log_issue alpha informed-review 1 F1
+  log_issue alpha second-opinion 2 F1
+  log_issue alpha informed-review 1 F2
+  log_issue alpha informed-review 1 F3
+  log_note alpha "same: informed-review F2 at $key as informed-review F1 at $key by opus:high"
+  log_note alpha "fixed: informed-review F3 at $key by opus:high: fixed in beta"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *"GitHub issues to create (1; 2 joined, 1 fixed): demo/alpha: informed-review F1: The path is not quoted. Deletes"* ]]
+  [ ! -e "$GH_LOG" ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo completed: metrics kept, 1 issues created (https://example.invalid/issues/1), goals/demo/ deleted" ]
+  [ "$(wc -l <"$GH_LOG")" -eq 1 ]
 }
 
 @test "complete: a goal with an unshipped slice exits 1 and changes nothing" {
@@ -288,5 +348,110 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   "$SHIPIT_BIN" store put goal g.md --goal demo
   plan_ready alpha
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 0 ]
+}
+
+@test "complete: a goal is not complete while a split slice has an item no part names" {
+  make_slice_repo
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  ship_entry alpha
+  logged_start beta
+  write_roadmap c.md
+  sed -i '/^name = "beta"$/a split_into = ["beta-a", "beta-b"]' c.md
+  add_slice c.md beta-a src/beta.rs
+  add_slice c.md beta-b src/beta/
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
+  [ "$status" -eq 0 ]
+  for s in beta-a beta-b gamma proof; do ship_entry "$s"; done
+  st --all
+  [[ $output == *"demo/beta: split. Next: planner: name demo:DW2 in the meets of a part or of a slice after beta in a new roadmap version"* ]]
+  [[ $output != *"goal demo is shipped"* ]]
+  run --separate-stderr "$SHIPIT_BIN" complete demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: goal demo is not complete: no part of beta and no slice after it names demo:DW2" ]
+}
+
+@test "complete: a fix logged between a failed --confirm and its rerun loses no issue" {
+  make_slice_repo
+  fake_gh
+  local slice
+  for slice in alpha beta gamma proof; do ship_entry "$slice"; done
+  a_texts_receipt informed-review 1 "first problem" "second problem" "third problem"
+  log_issue alpha informed-review 1 F1
+  log_issue alpha informed-review 1 F2
+  log_issue alpha informed-review 1 F3
+  GH_FAIL_AT=2 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  lg alpha fixed --kind informed-review --finding F1 --by opus:high --text "fixed after the release failed"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: goal demo has a half-done completion (metrics/demo.toml): rerun shipit complete demo --confirm before logging a known issue, a fix or a join" ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(grep -cF "informed-review F2: second problem" "$GH_LOG")" -eq 2 ]
+}
+
+@test "complete: a goal that gains a proof step after a failed --confirm can still be completed" {
+  make_slice_repo
+  fake_gh
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  local slice
+  for slice in alpha beta gamma proof; do ship_entry "$slice"; done
+  a_texts_receipt informed-review 1 "first problem" "second problem"
+  log_issue alpha informed-review 1 F1
+  log_issue alpha informed-review 1 F2
+  GH_FAIL_AT=2 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  write_roadmap c.md
+  sed -i '/^how = "run by the owner"$/a \\n[[proof]]\nname = "proof2"\nafter = ["gamma"]\nmeets = []\nhow = "run it again"' c.md
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
+  [ "$status" -eq 0 ]
+  lg proof2 shipped --note "seen" --goal demo
+  [ "$status" -eq 0 ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(grep -cF "informed-review F2: second problem" "$GH_LOG")" -eq 2 ]
+}
+
+@test "complete: a fix logged after a failed --confirm that made no issue is read by the rerun" {
+  make_slice_repo
+  fake_gh
+  local slice
+  for slice in alpha beta gamma proof; do ship_entry "$slice"; done
+  a_texts_receipt informed-review 1 "first problem" "second problem"
+  log_issue alpha informed-review 1 F1
+  log_issue alpha informed-review 1 F2
+  GH_FAIL_AT=1 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  lg alpha fixed --kind informed-review --finding F1 --by opus:high --text "fixed after the release failed"
+  [ "$status" -eq 0 ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(grep -cF "informed-review F1: first problem" "$GH_LOG")" -eq 1 ]
+  [ "$(grep -cF "informed-review F2: second problem" "$GH_LOG")" -eq 1 ]
+}
+
+@test "complete: an item no part names is taken over by a new slice after the split slice" {
+  make_slice_repo
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  ship_entry alpha
+  logged_start beta
+  write_roadmap c.md
+  sed -i '/^name = "beta"$/a split_into = ["beta-a", "beta-b"]' c.md
+  add_slice c.md beta-a src/beta.rs
+  add_slice c.md beta-b src/beta/
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
+  [ "$status" -eq 0 ]
+  for s in beta-a beta-b gamma proof; do ship_entry "$s"; done
+  add_slice c.md beta-c src/betac.rs
+  sed -i '/^name = "beta-c"$/,/^test_drive = false$/{s/^after = \["alpha"\]$/after = ["beta"]/;s/^meets = \[\]$/meets = ["DW2"]/}' c.md
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
+  [ "$status" -eq 0 ]
+  complete_goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: goal demo is not complete: beta-c not shipped" ]
+  ship_entry beta-c
+  st --all
+  [[ $(the_line beta) == "demo/beta: split. Next: nothing: its work moved to beta-a, beta-b. "* ]]
+  complete_goal demo
   [ "$status" -eq 0 ]
 }

@@ -3,9 +3,11 @@ use std::fmt::{self, Write as _};
 
 use serde::{Serialize, Serializer};
 
+use crate::pure::complete::not_complete_text;
 use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::logbook::{Entry, Logged, closed};
+use crate::pure::rank::rank_verdict;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{ReceiptView, Stored, Verdict, counts, latest_verdict, open_findings};
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
@@ -22,6 +24,7 @@ pub(crate) enum State {
     Checked,
     ReadyToShip,
     Shipped,
+    Split,
 }
 
 impl fmt::Display for State {
@@ -33,11 +36,90 @@ impl fmt::Display for State {
             Self::Checked => "checked",
             Self::ReadyToShip => "ready to ship",
             Self::Shipped => "shipped",
+            Self::Split => "split",
         })
     }
 }
 
 impl Serialize for State {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+// The owner is named only through these, the moments `shipit status` can see: a new line that
+// names the owner needs a new variant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OwnerAct {
+    Answer {
+        disputed: Vec<String>,
+        asked: Vec<String>,
+    },
+    Merge,
+    Release(GoalName),
+}
+
+impl fmt::Display for OwnerAct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Answer { disputed, asked } => {
+                let said: Vec<String> = [
+                    (!disputed.is_empty())
+                        .then(|| format!("answer disputed {}", comma_list(disputed))),
+                    (!asked.is_empty()).then(|| format!("answer {}", comma_list(asked))),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                f.write_str(&said.join("; "))
+            }
+            Self::Merge => f.write_str("merge the pull request"),
+            Self::Release(goal) => write!(f, "shipit complete {goal} --confirm"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Part {
+    Owner(OwnerAct),
+    Lead(String),
+    Planner(String),
+    PlanReviewer(String),
+    Maker(String),
+    Plain(String),
+}
+
+impl fmt::Display for Part {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Owner(act) => write!(f, "owner: {act}"),
+            Self::Lead(text) => write!(f, "lead: {text}"),
+            Self::Planner(text) => write!(f, "planner: {text}"),
+            Self::PlanReviewer(text) => write!(f, "build plan reviewer: {text}"),
+            Self::Maker(text) => write!(f, "maker: {text}"),
+            Self::Plain(text) => f.write_str(text),
+        }
+    }
+}
+
+// Who acts next, each part naming who; a line has at most one owner part.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Next(Vec<Part>);
+
+impl Next {
+    fn one(part: Part) -> Self {
+        Self(vec![part])
+    }
+}
+
+impl fmt::Display for Next {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let parts: Vec<String> = self.0.iter().map(ToString::to_string).collect();
+        f.write_str(&parts.join("; "))
+    }
+}
+
+impl Serialize for Next {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
@@ -134,6 +216,10 @@ pub(crate) struct Facts {
     pub(crate) entries: Vec<Logged>,
     pub(crate) changes: Vec<String>,
     pub(crate) owns: Vec<RepoPath>,
+    // The slice's `split_into`, and the items of its that no part and no slice after it names;
+    // both empty for a proof step and for a slice that is not split.
+    pub(crate) parts: Vec<SliceName>,
+    pub(crate) unnamed: Vec<QualifiedDoneWhen>,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,7 +227,9 @@ pub(crate) struct View {
     pub(crate) goal: GoalName,
     pub(crate) name: SliceName,
     pub(crate) state: State,
-    pub(crate) next: String,
+    pub(crate) next: Next,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) parts: Vec<SliceName>,
     pub(crate) open: Counts,
     pub(crate) started: bool,
     pub(crate) without_start: bool,
@@ -181,19 +269,128 @@ impl Confirmation {
     }
 }
 
-// A proof step is not tied to a version of the work, so it counts only once all it follows has shipped.
-pub(crate) fn proven(facts: &[Facts]) -> Vec<QualifiedDoneWhen> {
-    let shipped: Vec<&SliceName> = facts
+pub(crate) type Splits = [(SliceName, Vec<SliceName>)];
+
+// The shipped names plus every split slice all of whose parts are carried, repeated until nothing
+// is added: a part may itself be split, and a loop of splits is never carried.
+pub(crate) fn carried(shipped: &[SliceName], splits: &Splits) -> Vec<SliceName> {
+    let mut found = shipped.to_vec();
+    loop {
+        let more: Vec<SliceName> = splits
+            .iter()
+            .filter(|(name, parts)| {
+                !found.contains(name)
+                    && !parts.is_empty()
+                    && parts.iter().all(|part| found.contains(part))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
+    }
+}
+
+fn parts_of<'a>(name: &SliceName, splits: &'a Splits) -> &'a [SliceName] {
+    splits
         .iter()
-        .filter(|fact| is_shipped(&fact.entries))
-        .map(|fact| &fact.name)
-        .collect();
+        .find(|(split, _)| split == name)
+        .map_or(&[], |(_, parts)| parts.as_slice())
+}
+
+// Each slice once, so a hand-made loop of splits ends.
+fn below<'a>(root: &SliceName, splits: &'a Splits) -> Vec<&'a SliceName> {
+    let mut found: Vec<&SliceName> = Vec::new();
+    let mut stack: Vec<&SliceName> = parts_of(root, splits).iter().collect();
+    while let Some(next) = stack.pop() {
+        if !found.contains(&next) {
+            found.push(next);
+            stack.extend(parts_of(next, splits));
+        }
+    }
+    found
+}
+
+fn unfinished<'a>(
+    name: &'a SliceName,
+    (carried, splits): (&[SliceName], &'a Splits),
+    (seen, found): (&mut Vec<&'a SliceName>, &mut Vec<&'a SliceName>),
+) {
+    if carried.contains(name) || seen.contains(&name) {
+        return;
+    }
+    seen.push(name);
+    let parts = parts_of(name, splits);
+    if parts.is_empty() {
+        found.push(name);
+    }
+    for part in parts {
+        unfinished(part, (carried, splits), (&mut *seen, &mut *found));
+    }
+}
+
+// What a slice waits for: each name it follows that is not carried, a split one by its parts
+// that are not. A part never waits for a split slice it is a part of, directly or through nested
+// splits: that slice carries only once the part has shipped.
+pub(crate) fn waiting_on<'a>(
+    own: &SliceName,
+    after: &'a [SliceName],
+    (carried, splits): (&[SliceName], &'a Splits),
+) -> Vec<&'a SliceName> {
+    let (mut seen, mut found) = (Vec::new(), Vec::new());
+    for name in after {
+        if !below(name, splits).contains(&own) {
+            unfinished(name, (carried, splits), (&mut seen, &mut found));
+        }
+    }
+    found
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Open {
+    NotShipped(SliceName),
+    Unnamed(SliceName, Vec<QualifiedDoneWhen>),
+}
+
+// The one rule for `shipit status` and `shipit complete`: a split slice is done only when its
+// parts carry it (a loop of splits never is) and they name every item it had. A split slice not
+// carried counts as not shipped only when nothing below it is left to ship, so a loop is named and
+// a slice whose parts are still to ship is named by its parts alone. Each element is its name and
+// the items no part names.
+pub(crate) fn open_in_goal(
+    elements: &[(&SliceName, &[QualifiedDoneWhen])],
+    shipped: &[SliceName],
+    splits: &Splits,
+) -> Vec<Open> {
+    let carried = carried(shipped, splits);
+    let mut open = Vec::new();
+    for (name, unnamed) in elements {
+        let parts = parts_of(name, splits);
+        let looped = !parts.is_empty()
+            && !carried.contains(name)
+            && below(name, splits)
+                .iter()
+                .all(|slice| !parts_of(slice, splits).is_empty() || shipped.contains(slice));
+        if (parts.is_empty() && !shipped.contains(name)) || looped {
+            open.push(Open::NotShipped((*name).clone()));
+        }
+        if !parts.is_empty() && !unnamed.is_empty() {
+            open.push(Open::Unnamed((*name).clone(), unnamed.to_vec()));
+        }
+    }
+    open
+}
+
+// A proof step is not tied to a version of the work, so it counts only once all it follows has
+// shipped; a split slice has shipped once its parts have (`carried`).
+pub(crate) fn proven(facts: &[Facts], carried: &[SliceName]) -> Vec<QualifiedDoneWhen> {
     facts
         .iter()
         .filter(|fact| {
             matches!(fact.kind, Kind::Proof { .. })
-                && shipped.contains(&&fact.name)
-                && fact.after.iter().all(|name| shipped.contains(&name))
+                && carried.contains(&fact.name)
+                && fact.after.iter().all(|name| carried.contains(name))
         })
         .flat_map(|fact| fact.meets.iter().cloned())
         .collect()
@@ -347,14 +544,14 @@ struct Slot<'a> {
 }
 
 // Who acts next on an open blocking finding: the maker fixes it, the maker agrees with or
-// disputes a traced one, or the owner answers a disputed trace or an opinion. An opinion goes to
-// the owner, so it never starts a fix round on its own.
+// disputes a traced one, or the owner answers a disputed trace, a question or an opinion. A
+// question and an opinion go to the owner, so they never start a fix round on their own.
 #[derive(Debug, Clone, Copy)]
 enum Turn {
     Fix,
     Decide,
     Owner,
-    Opinion,
+    Answer,
 }
 
 #[derive(Debug)]
@@ -379,8 +576,8 @@ impl Judged {
 }
 
 fn turn_of(facts: &Facts, slot: &Slot<'_>, finding: &Stored) -> Turn {
-    if finding.proof == Some(Proof::Opinion) {
-        return Turn::Opinion;
+    if finding.class == Class::MustAnswer || finding.proof == Some(Proof::Opinion) {
+        return Turn::Answer;
     }
     if finding.class != Class::MustFix || finding.proof != Some(Proof::Traced) {
         return Turn::Fix;
@@ -429,35 +626,54 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
     judged
 }
 
-fn wait_for(facts: &Facts, shipped: &[SliceName]) -> Option<String> {
-    let waiting: Vec<&SliceName> = facts
-        .after
-        .iter()
-        .filter(|name| !shipped.contains(name))
-        .collect();
-    (!waiting.is_empty()).then(|| format!("wait for {} to ship", comma_list(waiting)))
+fn wait_for(facts: &Facts, policy: &Policy<'_>) -> Option<Next> {
+    let waiting = waiting_on(&facts.name, &facts.after, (policy.shipped, policy.splits));
+    (!waiting.is_empty()).then(|| {
+        Next::one(Part::Plain(format!(
+            "wait for {} to ship",
+            comma_list(waiting)
+        )))
+    })
 }
 
-fn plan_step(facts: &Facts, plan_open: &[Blocking]) -> String {
+fn plan_step(facts: &Facts, plan_open: &[Blocking]) -> Next {
     if facts.plan.is_none() {
-        return format!("planner: write the build plan at {}", facts.plan_path);
+        return Next::one(Part::Planner(format!(
+            "write the build plan at {}",
+            facts.plan_path
+        )));
     }
-    let open = if plan_open.is_empty() {
-        String::new()
-    } else {
-        let names: Vec<&str> = plan_open.iter().map(|open| open.name.as_str()).collect();
-        format!(" (open: {})", names.join(", "))
+    let (asked, fixable): (Vec<&Blocking>, Vec<&Blocking>) = plan_open
+        .iter()
+        .partition(|open| matches!(open.turn, Turn::Answer));
+    let names = |blocking: &[&Blocking]| -> Vec<String> {
+        blocking.iter().map(|open| open.name.clone()).collect()
     };
-    format!(
-        "build plan reviewer: review the build plan, then shipit receipt plan-review {} \
-         --goal {}{open}",
-        facts.name, facts.goal
-    )
+    let reviewer = (asked.is_empty() || !fixable.is_empty()).then(|| {
+        let open = if fixable.is_empty() {
+            String::new()
+        } else {
+            format!(" (open: {})", names(&fixable).join(", "))
+        };
+        Part::PlanReviewer(format!(
+            "review the build plan, then shipit receipt plan-review {} --goal {}{open}",
+            facts.name, facts.goal
+        ))
+    });
+    let owner = (!asked.is_empty()).then(|| {
+        Part::Owner(OwnerAct::Answer {
+            disputed: Vec::new(),
+            asked: names(&asked),
+        })
+    });
+    Next([reviewer, owner].into_iter().flatten().collect())
 }
 
 pub(crate) struct Policy<'a> {
     pub(crate) setup: &'a Setup,
+    // The `carried` names, not only the shipped ones.
     pub(crate) shipped: &'a [SliceName],
+    pub(crate) splits: &'a Splits,
     pub(crate) proven: &'a [QualifiedDoneWhen],
 }
 
@@ -562,6 +778,9 @@ fn review_of(facts: &Facts, setup: &Setup) -> Risk {
 pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
     let shipped = is_shipped(&facts.entries);
     let test_drive = matches!(facts.kind, Kind::Slice { test_drive: true });
+    if !shipped && !facts.parts.is_empty() {
+        return split_view(facts, test_drive);
+    }
     let review = (!shipped && matches!(facts.kind, Kind::Slice { .. }))
         .then(|| review_of(facts, policy.setup));
     let full = review
@@ -618,25 +837,28 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
     let next = match (&facts.kind, state) {
-        (_, State::Shipped) => "nothing".to_owned(),
-        (Kind::Proof { how }, _) => wait_for(facts, policy.shipped).unwrap_or_else(|| {
-            format!(
-                "owner: {how}, then shipit log {} shipped --note <evidence> --goal {}",
+        (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
+        (Kind::Proof { how }, _) => wait_for(facts, policy).unwrap_or_else(|| {
+            Next::one(Part::Lead(format!(
+                "{how}, then shipit log {} shipped --note <evidence> --goal {}",
                 facts.name, facts.goal
-            )
+            )))
         }),
         (Kind::Slice { .. }, State::Planned) => plan_step(facts, &plan.open_blocking),
         (Kind::Slice { .. }, State::BuildPlanReady) if work.is_some() => {
-            format!("maker: make the slice on {}", facts.branch)
+            Next::one(Part::Maker(format!("make the slice on {}", facts.branch)))
         }
-        (Kind::Slice { .. }, State::BuildPlanReady) => wait_for(facts, policy.shipped)
-            .unwrap_or_else(|| {
-                format!(
-                    "lead: start it with shipit start {} --goal {}",
+        (Kind::Slice { .. }, State::BuildPlanReady) => {
+            wait_for(facts, policy).unwrap_or_else(|| {
+                Next::one(Part::Lead(format!(
+                    "start it with shipit start {} --goal {}",
                     facts.name, facts.goal
-                )
-            }),
-        (Kind::Slice { .. }, State::Made) => format!("run shipit check on {}", facts.branch),
+                )))
+            })
+        }
+        (Kind::Slice { .. }, State::Made) => {
+            Next::one(Part::Plain(format!("run shipit check on {}", facts.branch)))
+        }
         (Kind::Slice { .. }, State::Checked) => checked_step(
             facts,
             policy.setup,
@@ -648,16 +870,21 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             (test_drive, full),
             &unconfirmed,
         ),
-        (Kind::Slice { .. }, State::ReadyToShip) => format!(
-            "owner: ship it, then shipit log {} shipped --merge <merge commit> --goal {}",
-            facts.name, facts.goal
-        ),
+        (Kind::Slice { .. }, State::Split) => split_next(facts),
+        (Kind::Slice { .. }, State::ReadyToShip) => Next(vec![
+            Part::Owner(OwnerAct::Merge),
+            Part::Lead(format!(
+                "shipit log {} shipped --merge <merge commit> --goal {}",
+                facts.name, facts.goal
+            )),
+        ]),
     };
     View {
         goal: facts.goal.clone(),
         name: facts.name.clone(),
         state,
         next,
+        parts: Vec::new(),
         open,
         started,
         without_start,
@@ -673,16 +900,55 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
     }
 }
 
+// A split slice is closed: its work and items moved to its parts, so it has no receipts to judge,
+// no review level, and does not count toward the cap.
+fn split_next(facts: &Facts) -> Next {
+    Next::one(if facts.unnamed.is_empty() {
+        Part::Plain(format!(
+            "nothing: its work moved to {}",
+            comma_list(&facts.parts)
+        ))
+    } else {
+        Part::Planner(format!(
+            "name {} in the meets of a part or of a slice after {} in a new roadmap version",
+            comma_list(&facts.unnamed),
+            facts.name
+        ))
+    })
+}
+
+fn split_view(facts: &Facts, test_drive: bool) -> View {
+    View {
+        goal: facts.goal.clone(),
+        name: facts.name.clone(),
+        state: State::Split,
+        next: split_next(facts),
+        parts: facts.parts.clone(),
+        open: Counts::default(),
+        started: false,
+        without_start: false,
+        merge_note: None,
+        claims: Vec::new(),
+        changes: facts.changes.clone(),
+        branch: facts.work.as_ref().map(|_| facts.branch.clone()),
+        test_drive,
+        meets: facts.meets.clone(),
+        items: Vec::new(),
+        unconfirmed: Vec::new(),
+        review: None,
+    }
+}
+
 fn checked_step(
     facts: &Facts,
     policy: &Setup,
     works: [(&Judged, &Slot<'_>); 3],
     (test_drive, full): (bool, bool),
     unconfirmed: &[QualifiedDoneWhen],
-) -> String {
+) -> Next {
     let limit = policy.agents.max_fix_rounds;
     let rounds = rounds_used(&facts.entries);
-    let (mut fix, mut decide, mut owner, mut opinion): (
+    let (mut fix, mut decide, mut disputed, mut asked): (
         Vec<String>,
         Vec<String>,
         Vec<String>,
@@ -699,8 +965,8 @@ fn checked_step(
                 match open.turn {
                     Turn::Fix => fix.push(open.name.clone()),
                     Turn::Decide => decide.push(open.name.clone()),
-                    Turn::Owner => owner.push(open.name.clone()),
-                    Turn::Opinion => opinion.push(open.name.clone()),
+                    Turn::Owner => disputed.push(open.name.clone()),
+                    Turn::Answer => asked.push(open.name.clone()),
                 }
             }
         } else if judged.rework {
@@ -709,19 +975,19 @@ fn checked_step(
             missing.push(slot.label.to_owned());
         }
     }
-    if fix.is_empty() && decide.is_empty() && owner.is_empty() && opinion.is_empty() {
+    if fix.is_empty() && decide.is_empty() && disputed.is_empty() && asked.is_empty() {
         let [.., (drive, _)] = &works;
         if !test_drive || drive.counts {
             missing.extend(unconfirmed.iter().map(|item| format!("proof of {item}")));
         }
-        return format!("missing: {}", comma_list(missing));
+        return Next::one(Part::Plain(format!("missing: {}", comma_list(missing))));
     }
     if rounds > limit {
-        return format!(
-            "lead: fix-round limit ({limit}) reached: decide, then record it with shipit log {} \
+        return Next::one(Part::Lead(format!(
+            "fix-round limit ({limit}) reached: decide, then record it with shipit log {} \
              note --text <decision> --goal {}",
             facts.name, facts.goal
-        );
+        )));
     }
     let maker: Vec<String> = [
         (!fix.is_empty()).then(|| format!("fix {} or log them as known issues", comma_list(fix))),
@@ -731,21 +997,15 @@ fn checked_step(
     .into_iter()
     .flatten()
     .collect();
-    let maker_line = (!maker.is_empty())
-        .then(|| format!("maker: fix round {rounds} of {limit}: {}", maker.join("; ")));
-    let owner: Vec<String> = [
-        (!owner.is_empty()).then(|| format!("answer disputed {}", comma_list(owner))),
-        (!opinion.is_empty()).then(|| format!("answer {}", comma_list(opinion))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let owner_part = (!owner.is_empty()).then(|| format!("owner: {}", owner.join("; ")));
-    [maker_line, owner_part]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<String>>()
-        .join("; ")
+    let maker_part = (!maker.is_empty()).then(|| {
+        Part::Maker(format!(
+            "fix round {rounds} of {limit}: {}",
+            maker.join("; ")
+        ))
+    });
+    let owner_part = (!disputed.is_empty() || !asked.is_empty())
+        .then_some(Part::Owner(OwnerAct::Answer { disputed, asked }));
+    Next([maker_part, owner_part].into_iter().flatten().collect())
 }
 
 pub(crate) struct StartFacts<'a> {
@@ -761,6 +1021,13 @@ pub(crate) fn start_refusal(facts: &StartFacts<'_>) -> Option<String> {
     let view = facts.view;
     if view.state == State::Shipped {
         return Some(format!("{} is shipped", view.name));
+    }
+    if view.state == State::Split {
+        return Some(format!(
+            "{} is split into {}: start one of its parts",
+            view.name,
+            comma_list(&view.parts)
+        ));
     }
     if view.state == State::Planned {
         return Some(format!(
@@ -830,12 +1097,42 @@ impl Unknown {
     }
 }
 
+// A roadmap review reads no findings: a roadmap has no slice logbook to close them, and the
+// owner's approval of the roadmap is the decision point that settles them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RoadmapReview {
+    Missing,
+    Reviewed,
+    NotApproved(Outcome),
+    Below(String),
+}
+
+pub(crate) fn roadmap_review(
+    receipt: Option<&ReceiptView>,
+    policy: &Setup,
+    key: &str,
+) -> RoadmapReview {
+    let Some(receipt) = receipt.filter(|receipt| receipt.key == key) else {
+        return RoadmapReview::Missing;
+    };
+    if let Err(failure) = rank_verdict(policy, &receipt.author, &receipt.by) {
+        return RoadmapReview::Below(failure.message);
+    }
+    match receipt.result {
+        Outcome::Approve | Outcome::ApproveAfterFixes => RoadmapReview::Reviewed,
+        Outcome::Rework | Outcome::Pass | Outcome::Findings => {
+            RoadmapReview::NotApproved(receipt.result)
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct GoalView {
     pub(crate) goal: GoalName,
-    pub(crate) reviewed: bool,
+    pub(crate) roadmap: RoadmapReview,
     pub(crate) flags: Vec<String>,
     pub(crate) views: Vec<View>,
+    pub(crate) unfinished: Vec<Open>,
 }
 
 impl GoalView {
@@ -848,12 +1145,17 @@ impl GoalView {
 
 fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     let name = &goal.goal;
-    let mut head = if goal.reviewed {
-        format!("goal {name}: roadmap reviewed")
-    } else {
-        format!(
+    let mut head = match &goal.roadmap {
+        RoadmapReview::Missing => format!(
             "goal {name}: roadmap needs a review (shipit receipt plan-review roadmap --goal {name})"
-        )
+        ),
+        RoadmapReview::Reviewed => format!("goal {name}: roadmap reviewed"),
+        RoadmapReview::NotApproved(result) => format!(
+            "goal {name}: roadmap review says {result}: store a new roadmap version, then review it"
+        ),
+        RoadmapReview::Below(why) => {
+            format!("goal {name}: roadmap review does not count: {}", plain(why))
+        }
     };
     if !goal.flags.is_empty() {
         write!(head, ". {}.", plain(&goal.flags.join("; "))).ok();
@@ -915,11 +1217,20 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     if !done.is_empty() {
         lines.push(format!("shipped ({name}): {}", comma_list(done)));
     }
-    if goal.views.iter().all(|view| view.state == State::Shipped) {
-        lines.push(format!(
-            "goal {name} is shipped. Next: owner: shipit complete {name} (a dry run), then shipit \
-             complete {name} --confirm"
-        ));
+    if goal.unfinished.is_empty() {
+        let release = Next(vec![
+            Part::Lead(format!("shipit complete {name} (a dry run)")),
+            Part::Owner(OwnerAct::Release(name.clone())),
+        ]);
+        lines.push(format!("goal {name} is shipped. Next: {release}"));
+    } else if goal
+        .views
+        .iter()
+        .all(|view| view.state == State::Shipped || view.state == State::Split)
+    {
+        // A hand-made loop of splits, or a split slice with a shipped entry of its own, names
+        // nobody in its line; the goal then says what keeps it open, as `shipit complete` does.
+        lines.push(not_complete_text(name, &goal.unfinished));
     }
 }
 
@@ -964,6 +1275,9 @@ mod tests {
     use crate::pure::rank::parse_worker;
     use crate::pure::review::{ReceiptKind, TraceVerdict};
     use crate::pure::testing::setup_with;
+
+    const MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
+    const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
     fn name(text: &str) -> SliceName {
         SliceName::parse(text).expect("a slice name")
@@ -1079,19 +1393,30 @@ mod tests {
             entries,
             changes: Vec::new(),
             owns: Vec::new(),
+            parts: Vec::new(),
+            unnamed: Vec::new(),
         }
     }
 
-    fn judged_with(facts: &Facts, shipped: &[SliceName], proven: &[QualifiedDoneWhen]) -> View {
+    fn judged_in(
+        facts: &Facts,
+        (shipped, splits): (&[SliceName], &Splits),
+        proven: &[QualifiedDoneWhen],
+    ) -> View {
         let setup = setup_with(&[]);
         view(
             facts,
             &Policy {
                 setup: &setup,
                 shipped,
+                splits,
                 proven,
             },
         )
+    }
+
+    fn judged_with(facts: &Facts, shipped: &[SliceName], proven: &[QualifiedDoneWhen]) -> View {
+        judged_in(facts, (shipped, &[]), proven)
     }
 
     fn judged(facts: &Facts, shipped: &[SliceName]) -> View {
@@ -1173,12 +1498,12 @@ mod tests {
             prop_assert_eq!(seen.items.is_empty(), given.shipped || confirmed.is_empty());
             if expected == State::Checked && ready {
                 let proofs = unconfirmed.iter().map(|item| format!("proof of {item}"));
-                prop_assert_eq!(&seen.next, &format!("missing: {}", comma_list(proofs)));
+                prop_assert_eq!(seen.next.to_string(), format!("missing: {}", comma_list(proofs)));
             }
             let waits_for_drive = given.plan_ok && given.made && given.checked && given.informed
                 && (given.second || !given.full) && given.test_drive && !given.drive && !given.shipped;
             if waits_for_drive {
-                prop_assert_eq!(seen.next.as_str(), "missing: test drive");
+                prop_assert_eq!(seen.next.to_string(), "missing: test drive");
             }
         }
 
@@ -1240,7 +1565,7 @@ mod tests {
                 _ => {}
             }
             let proven = if proof { vec![item.clone()] } else { Vec::new() };
-            let policy = Policy { setup: &setup, shipped: &[], proven: &proven };
+            let policy = Policy { setup: &setup, shipped: &[], splits: &[], proven: &proven };
             let counted = record == 1 && !other_goal;
             let expected = if counted {
                 Confirmation::Tests(tests)
@@ -1348,7 +1673,12 @@ mod tests {
                     *shipped,
                 ));
             }
-            prop_assert_eq!(proven(&all), expected);
+            let shipped: Vec<SliceName> = all
+                .iter()
+                .filter(|fact| is_shipped(&fact.entries))
+                .map(|fact| fact.name.clone())
+                .collect();
+            prop_assert_eq!(proven(&all, &shipped), expected);
         }
 
         #[test]
@@ -1421,7 +1751,8 @@ mod tests {
                         goal: goal(),
                         name: name("beta"),
                         state: State::Planned,
-                        next: String::new(),
+                        next: Next(Vec::new()),
+                        parts: Vec::new(),
                         open: Counts::default(),
                         started: *started,
                         without_start: false,
@@ -1445,7 +1776,7 @@ mod tests {
                 total,
                 started_count(&one, 0) + started_count(&b.iter().collect::<Vec<_>>(), unknown)
             );
-            let shown = GoalView { goal: goal(), reviewed: true, flags: Vec::new(), views: a };
+            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed, flags: Vec::new(), views: a, unfinished: Vec::new() };
             let lines = render(&[&shown], &[], (total, 3), None);
             let wanted = format!("started: {total} of 3");
             prop_assert!(lines.first().is_some_and(|line| line.contains(&wanted)));
@@ -1453,7 +1784,7 @@ mod tests {
 
         #[test]
         fn a_start_is_refused_in_the_order_of_the_rules(
-            state in 0..6_usize,
+            state in 0..7_usize,
             waiting in any::<bool>(),
             started in any::<bool>(),
             count in 0..6_usize,
@@ -1466,13 +1797,20 @@ mod tests {
                 State::Checked,
                 State::ReadyToShip,
                 State::Shipped,
+                State::Split,
             ];
             let state = all.get(state).copied().expect("a state");
+            let parts = if state == State::Split {
+                vec![name("alpha-a"), name("alpha-b")]
+            } else {
+                Vec::new()
+            };
             let view = View {
                 goal: goal(),
                 name: name("beta"),
                 state,
-                next: String::new(),
+                next: Next(Vec::new()),
+                parts,
                 open: Counts::default(),
                 started,
                 without_start: false,
@@ -1497,6 +1835,8 @@ mod tests {
             });
             let wanted = if state == State::Shipped {
                 Some("beta is shipped".to_owned())
+            } else if state == State::Split {
+                Some("beta is split into alpha-a, alpha-b: start one of its parts".to_owned())
             } else if state == State::Planned {
                 Some("beta is planned: its build plan needs a counting review first".to_owned())
             } else if waiting {
@@ -1519,7 +1859,7 @@ mod tests {
                     informed: false, second: false, drive: false, test_drive: false, shipped: false, full: false,
                 }), &[]))
                 .collect();
-            let shown = GoalView { goal: goal(), reviewed: false, flags: Vec::new(), views };
+            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Missing, flags: Vec::new(), views, unfinished: Vec::new() };
             let full = render(&[&shown], &[], (0, 3), None);
             let cut = render(&[&shown], &[], (0, 3), Some(limit));
             let wanted = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -1553,7 +1893,7 @@ mod tests {
             &[],
         );
         assert_eq!(
-            (seen.state, seen.next.as_str(), seen.started),
+            (seen.state, seen.next.to_string().as_str(), seen.started),
             (State::Shipped, "nothing", false)
         );
     }
@@ -1572,7 +1912,8 @@ mod tests {
             shipped: false,
             full: false,
         };
-        let next = |given: &Given, shipped: &[SliceName]| judged(&facts(given), shipped).next;
+        let next =
+            |given: &Given, shipped: &[SliceName]| judged(&facts(given), shipped).next.to_string();
         assert_eq!(
             next(&none, &[]),
             "planner: write the build plan at /store/goals/demo/slices/beta/build-plan.md"
@@ -1595,9 +1936,12 @@ mod tests {
         );
         let mut waiting = facts(&ready);
         waiting.after = vec![name("alpha")];
-        assert_eq!(judged(&waiting, &[]).next, "wait for alpha to ship");
         assert_eq!(
-            judged(&waiting, &[name("alpha")]).next,
+            judged(&waiting, &[]).next.to_string(),
+            "wait for alpha to ship"
+        );
+        assert_eq!(
+            judged(&waiting, &[name("alpha")]).next.to_string(),
             "lead: start it with shipit start beta --goal demo"
         );
         let made = Given {
@@ -1633,7 +1977,16 @@ mod tests {
         };
         assert_eq!(
             next(&done, &[]),
-            "owner: ship it, then shipit log beta shipped --merge <merge commit> --goal demo"
+            "owner: merge the pull request; lead: shipit log beta shipped --merge <merge commit> --goal demo"
+        );
+        let mut step = facts(&none);
+        step.kind = Kind::Proof {
+            how: "run it by hand".to_owned(),
+        };
+        step.after = vec![name("alpha")];
+        assert_eq!(
+            judged(&step, &[name("alpha")]).next.to_string(),
+            "lead: run it by hand, then shipit log beta shipped --note <evidence> --goal demo"
         );
     }
 
@@ -1752,9 +2105,7 @@ mod tests {
                 prop_assert_eq!(seen.state, State::ReadyToShip);
             } else {
                 let expected = match (proof, last) {
-                    (Some(Proof::Traced), _) if question => {
-                        "maker: fix round 1 of 2: fix informed-review F1 or log them as known issues"
-                    }
+                    _ if question => "owner: answer informed-review F1",
                     (Some(Proof::Traced), None) => {
                         "maker: fix round 1 of 2: agree with or dispute traced informed-review F1"
                     }
@@ -1764,7 +2115,7 @@ mod tests {
                     }
                 };
                 prop_assert_eq!(seen.state, State::Checked);
-                prop_assert_eq!(seen.next, expected);
+                prop_assert_eq!(seen.next.to_string(), expected);
             }
         }
 
@@ -1793,7 +2144,7 @@ mod tests {
                     .map(|(index, _)| format!("informed-review F{}", index + 1))
                     .collect()
             };
-            let (fix, ask) = (named(&[0, 1]), named(&[2]));
+            let (fix, ask) = (named(&[0]), named(&[1, 2]));
             let fixes = picks.contains(&0);
             let (result, word) = if fixes {
                 (Outcome::ApproveAfterFixes, "approve-after-fixes")
@@ -1821,7 +2172,190 @@ mod tests {
                 prop_assert_eq!(seen.state, State::ReadyToShip);
             } else {
                 prop_assert_eq!(seen.state, State::Checked);
-                prop_assert_eq!(seen.next, parts.join("; "));
+                prop_assert_eq!(seen.next.to_string(), parts.join("; "));
+            }
+        }
+    }
+
+    fn stored(id: &str, class: Class, proof: Option<Proof>) -> Stored {
+        Stored {
+            proof,
+            ..finding(id, class)
+        }
+    }
+
+    const CLASSES: [Class; 3] = [Class::MustFix, Class::MustAnswer, Class::NiceToFix];
+    const PROOFS: [Option<Proof>; 4] = [
+        None,
+        Some(Proof::Shown),
+        Some(Proof::Traced),
+        Some(Proof::Opinion),
+    ];
+
+    fn owner_acts(next: &Next) -> Vec<&OwnerAct> {
+        next.0
+            .iter()
+            .filter_map(|part| match part {
+                Part::Owner(act) => Some(act),
+                Part::Lead(_)
+                | Part::Planner(_)
+                | Part::PlanReviewer(_)
+                | Part::Maker(_)
+                | Part::Plain(_) => None,
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_owner_is_named_only_to_answer_confirm_or_merge(
+            given in given(),
+            is_proof in any::<bool>(),
+            found in proptest::collection::vec((0..3_usize, 0..4_usize), 0..4),
+            verdicts in proptest::collection::vec(0..3_usize, 4),
+            answered in proptest::collection::vec(any::<bool>(), 4),
+        ) {
+            let fresh = || -> Vec<Stored> {
+                found
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (class, proof))| {
+                        stored(
+                            &format!("F{}", index + 1),
+                            CLASSES.get(*class).copied().expect("a class"),
+                            PROOFS.get(*proof).copied().expect("a proof"),
+                        )
+                    })
+                    .collect()
+            };
+            let mut facts = facts(&given);
+            if is_proof {
+                facts.kind = Kind::Proof { how: "by hand".to_owned() };
+            }
+            if let Some(review) = facts.plan.as_mut().and_then(|plan| plan.review.as_mut()) {
+                review.findings = fresh();
+            }
+            if let Some(work) = facts.work.as_mut() {
+                for review in [work.informed.as_mut(), work.second.as_mut(), work.drive.as_mut()]
+                    .into_iter()
+                    .flatten()
+                {
+                    review.findings = fresh();
+                }
+            }
+            for index in 0..found.len() {
+                let id = format!("F{}", index + 1);
+                let verdict = verdicts.get(index).copied().unwrap_or(0);
+                let slots = [
+                    (ReceiptKind::PlanReview, "plan"),
+                    (ReceiptKind::InformedReview, "patch"),
+                ];
+                for (kind, key) in slots {
+                    if verdict > 0 {
+                        facts.entries.push(verdict_note("beta", (kind, &id, key), verdict == 1));
+                    }
+                    if answered.get(index).copied().unwrap_or(false) {
+                        facts.entries.push(Logged {
+                            slice: name("beta"),
+                            entry: Entry::Answer {
+                                kind: kind.name().to_owned(),
+                                key: key.to_owned(),
+                                finding: id.clone(),
+                                text: "owner: settled".to_owned(),
+                                by: "fable:high".to_owned(),
+                            },
+                        });
+                    }
+                }
+            }
+            let seen = judged(&facts, &[]);
+            let owners = owner_acts(&seen.next);
+            prop_assert!(owners.len() <= 1);
+            prop_assert_eq!(seen.next.to_string().matches("owner: ").count(), owners.len());
+            let allowed = match (is_proof, seen.state) {
+                (
+                    true,
+                    _,
+                )
+                | (
+                    false,
+                    State::BuildPlanReady | State::Made | State::Shipped | State::Split,
+                ) => {
+                    owners.is_empty()
+                }
+                (false, State::ReadyToShip) => owners == [&OwnerAct::Merge],
+                (false, State::Planned | State::Checked) => owners.iter().all(|act| match act {
+                    OwnerAct::Answer { disputed, asked } => {
+                        !disputed.is_empty() || !asked.is_empty()
+                    }
+                    OwnerAct::Merge | OwnerAct::Release(_) => false,
+                }),
+            };
+            prop_assert!(allowed, "{:?}: {}", seen.state, seen.next);
+        }
+
+        #[test]
+        fn a_question_goes_to_the_owner_and_never_to_the_maker(
+            on_plan in any::<bool>(),
+            items in proptest::collection::vec((any::<bool>(), 0..4_usize), 1..4),
+        ) {
+            let slot = if on_plan { "plan-review" } else { "informed-review" };
+            let fresh = || -> Vec<Stored> {
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (question, proof))| {
+                        let class = if *question { Class::MustAnswer } else { Class::MustFix };
+                        stored(
+                            &format!("F{}", index + 1),
+                            class,
+                            PROOFS.get(*proof).copied().expect("a proof"),
+                        )
+                    })
+                    .collect()
+            };
+            let scenario = if on_plan {
+                let mut planned = facts(&Given {
+                    plan_file: true, plan_ok: true, made: false, checked: false,
+                    informed: false, second: false, drive: false, test_drive: false,
+                    shipped: false, full: false,
+                });
+                if let Some(plan) = planned.plan.as_mut() {
+                    plan.review = Some(rework("plan", fresh()));
+                }
+                planned
+            } else {
+                traced_scenario(fresh(), None)
+            };
+            let seen = judged(&scenario, &[]);
+            prop_assert_eq!(seen.state, if on_plan { State::Planned } else { State::Checked });
+            let asked: Vec<String> = owner_acts(&seen.next)
+                .into_iter()
+                .flat_map(|act| match act {
+                    OwnerAct::Answer { asked, .. } => asked.clone(),
+                    OwnerAct::Merge | OwnerAct::Release(_) => Vec::new(),
+                })
+                .collect();
+            let maker: Vec<&str> = seen
+                .next
+                .0
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Maker(text) | Part::PlanReviewer(text) => Some(text.as_str()),
+                    Part::Owner(_) | Part::Lead(_) | Part::Planner(_) | Part::Plain(_) => None,
+                })
+                .collect();
+            let maker = maker.join(" ");
+            for (index, (question, proof)) in items.iter().enumerate() {
+                let name = format!("{slot} F{}", index + 1);
+                let to_owner = *question || PROOFS.get(*proof).copied() == Some(Some(Proof::Opinion));
+                prop_assert_eq!(asked.contains(&name), to_owner, "{}", seen.next);
+                prop_assert_eq!(maker.contains(&name), !to_owner, "{}", seen.next);
             }
         }
     }
@@ -1843,7 +2377,7 @@ mod tests {
             false,
         ));
         assert_eq!(
-            judged(&scenario, &[]).next,
+            judged(&scenario, &[]).next.to_string(),
             "maker: fix round 1 of 2: fix informed-review F2 or log them as known issues; agree with or dispute traced second-opinion F1; owner: answer disputed informed-review F1"
         );
         let mut alone = traced_scenario(vec![traced("F1")], Some(Vec::new()));
@@ -1853,7 +2387,7 @@ mod tests {
             false,
         ));
         assert_eq!(
-            judged(&alone, &[]).next,
+            judged(&alone, &[]).next.to_string(),
             "owner: answer disputed informed-review F1"
         );
     }
@@ -1897,17 +2431,17 @@ mod tests {
         };
         blocked.entries.push(receipt("t1"));
         assert_eq!(
-            judged(&blocked, &[]).next,
-            "maker: fix round 1 of 2: fix informed-review F1, informed-review F2 or log them as known issues"
+            judged(&blocked, &[]).next.to_string(),
+            "maker: fix round 1 of 2: fix informed-review F1 or log them as known issues; owner: answer informed-review F2"
         );
         blocked.entries.push(receipt("t2"));
         assert_eq!(
-            judged(&blocked, &[]).next,
-            "maker: fix round 2 of 2: fix informed-review F1, informed-review F2 or log them as known issues"
+            judged(&blocked, &[]).next.to_string(),
+            "maker: fix round 2 of 2: fix informed-review F1 or log them as known issues; owner: answer informed-review F2"
         );
         blocked.entries.push(receipt("t3"));
         assert_eq!(
-            judged(&blocked, &[]).next,
+            judged(&blocked, &[]).next.to_string(),
             "lead: fix-round limit (2) reached: decide, then record it with shipit log beta note --text <decision> --goal demo"
         );
     }
@@ -1938,9 +2472,10 @@ mod tests {
         );
         let shown = GoalView {
             goal: goal(),
-            reviewed: true,
+            roadmap: RoadmapReview::Reviewed,
             flags: Vec::new(),
             views: vec![seen],
+            unfinished: vec![Open::NotShipped(name("beta"))],
         };
         let lines = render(&[&shown], &[], (1, 3), None);
         assert!(
@@ -2008,9 +2543,13 @@ mod tests {
         let gamma_line = "demo/gamma: checked. Next: missing: informed review, second opinion. Review: full (lock file Cargo.lock).";
         let mut shown = GoalView {
             goal: goal(),
-            reviewed: false,
+            roadmap: RoadmapReview::Missing,
             flags: vec!["goal v3: stored by hand, not recorded".to_owned()],
             views: vec![view, gamma],
+            unfinished: vec![
+                Open::NotShipped(name("beta")),
+                Open::NotShipped(name("gamma")),
+            ],
         };
         let head = [
             "open findings: must fix 1, must answer 0, nice to fix 2 · started: 1 of 3",
@@ -2042,11 +2581,138 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_goal_with_nothing_left_to_work_on_says_why_it_is_not_complete() {
+        let stuck = GoalView {
+            goal: goal(),
+            roadmap: RoadmapReview::Reviewed,
+            flags: Vec::new(),
+            views: vec![judged(
+                &facts(&Given {
+                    plan_file: false,
+                    plan_ok: false,
+                    made: false,
+                    checked: false,
+                    informed: false,
+                    second: false,
+                    drive: false,
+                    test_drive: false,
+                    shipped: true,
+                    full: false,
+                }),
+                &[],
+            )],
+            unfinished: vec![Open::NotShipped(name("x")), Open::NotShipped(name("y"))],
+        };
+        assert_eq!(
+            render(&[&stuck], &[], (0, 3), None)
+                .last()
+                .map(String::as_str),
+            Some("goal demo is not complete: x, y not shipped")
+        );
+    }
+
+    #[test]
+    fn a_shipped_goal_names_the_lead_then_the_owner() {
+        let done = GoalView {
+            goal: goal(),
+            roadmap: RoadmapReview::Reviewed,
+            flags: Vec::new(),
+            views: vec![judged(
+                &facts(&Given {
+                    plan_file: false,
+                    plan_ok: false,
+                    made: false,
+                    checked: false,
+                    informed: false,
+                    second: false,
+                    drive: false,
+                    test_drive: false,
+                    shipped: true,
+                    full: false,
+                }),
+                &[],
+            )],
+            unfinished: Vec::new(),
+        };
+        assert_eq!(
+            render(&[&done], &[], (0, 3), None)
+                .last()
+                .map(String::as_str),
+            Some(
+                "goal demo is shipped. Next: lead: shipit complete demo (a dry run); owner: shipit complete demo --confirm"
+            )
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn the_roadmap_head_says_why_a_review_does_not_count(
+            has_receipt in any::<bool>(),
+            same_key in any::<bool>(),
+            result in proptest::sample::select(vec![
+                Outcome::Approve,
+                Outcome::ApproveAfterFixes,
+                Outcome::Rework,
+            ]),
+            author in (0..MODELS.len(), 0..EFFORTS.len()),
+            by in (0..MODELS.len(), 0..EFFORTS.len()),
+        ) {
+            let worker = |(model, effort): (usize, usize)| {
+                parse_worker(&format!(
+                    "{}:{}",
+                    MODELS.get(model).copied().unwrap_or("haiku"),
+                    EFFORTS.get(effort).copied().unwrap_or("low")
+                ))
+                .expect("a worker")
+            };
+            let (author_worker, by_worker) = (worker(author), worker(by));
+            let receipt = ReceiptView {
+                result,
+                author: author_worker.clone(),
+                by: by_worker.clone(),
+                ..counting(if same_key { "now" } else { "before" })
+            };
+            let policy = setup_with(&[]);
+            let found = roadmap_review(has_receipt.then_some(&receipt), &policy, "now");
+            let (expected, head) = if !has_receipt || !same_key {
+                (
+                    RoadmapReview::Missing,
+                    "goal demo: roadmap needs a review (shipit receipt plan-review roadmap --goal demo)".to_owned(),
+                )
+            } else if by.0 < author.0 {
+                let why = format!(
+                    "{by_worker} ranks below its author {author_worker} in the setup's order: use {} or a model above it",
+                    author_worker.model
+                );
+                (
+                    RoadmapReview::Below(why.clone()),
+                    format!("goal demo: roadmap review does not count: {why}"),
+                )
+            } else if result == Outcome::Rework {
+                (
+                    RoadmapReview::NotApproved(Outcome::Rework),
+                    "goal demo: roadmap review says rework: store a new roadmap version, then review it".to_owned(),
+                )
+            } else {
+                (RoadmapReview::Reviewed, "goal demo: roadmap reviewed".to_owned())
+            };
+            prop_assert_eq!(&found, &expected);
+            let shown = GoalView {
+                goal: goal(),
+                roadmap: found,
+                flags: Vec::new(),
+                views: Vec::new(),
+                unfinished: Vec::new(),
+            };
+            let lines = render(&[&shown], &[], (0, 3), None);
+            prop_assert_eq!(lines.get(1), Some(&head));
+        }
 
         #[test]
         fn a_second_opinion_done_at_light_still_blocks(
@@ -2079,7 +2745,8 @@ mod tests {
             } else {
                 prop_assert_eq!(seen.state, State::Checked);
                 let named = if class == Class::NiceToFix { "second-opinion" } else { "second-opinion F1" };
-                prop_assert!(seen.next.contains(named), "{}", seen.next);
+                let line = seen.next.to_string();
+                prop_assert!(line.contains(named), "{line}");
             }
         }
 
@@ -2141,5 +2808,213 @@ mod tests {
             prop_assert_eq!(reasons, wanted);
             prop_assert_eq!(&shown["level"], if raises.is_empty() { "light" } else { "full" });
         }
+    }
+    // Two tops, each split into up to three children, each of those into up to two: the pairs are
+    // (name, parts) of every split slice, and `all` holds every name.
+    fn split_tree(
+        shape: &[(usize, Vec<usize>)],
+    ) -> (Vec<(SliceName, Vec<SliceName>)>, Vec<SliceName>) {
+        let mut splits = Vec::new();
+        let mut all = Vec::new();
+        for (top, (children, grand)) in shape.iter().enumerate() {
+            let top_name = format!("t{top}");
+            all.push(name(&top_name));
+            let kids: Vec<String> = (0..*children)
+                .map(|kid| format!("{top_name}c{kid}"))
+                .collect();
+            for (index, kid) in kids.iter().enumerate() {
+                all.push(name(kid));
+                let count = grand.get(index).copied().unwrap_or(0);
+                let leaves: Vec<String> = (0..count).map(|leaf| format!("{kid}g{leaf}")).collect();
+                all.extend(leaves.iter().map(|leaf| name(leaf)));
+                if !leaves.is_empty() {
+                    splits.push((name(kid), leaves.iter().map(|leaf| name(leaf)).collect()));
+                }
+            }
+            if !kids.is_empty() {
+                splits.push((name(&top_name), kids.iter().map(|kid| name(kid)).collect()));
+            }
+        }
+        (splits, all)
+    }
+
+    fn carried_by_the_book(
+        of: &SliceName,
+        shipped: &[SliceName],
+        splits: &[(SliceName, Vec<SliceName>)],
+    ) -> bool {
+        shipped.contains(of)
+            || splits.iter().any(|(split, parts)| {
+                split == of
+                    && parts
+                        .iter()
+                        .all(|part| carried_by_the_book(part, shipped, splits))
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_split_slice_counts_as_shipped_once_all_its_parts_have(
+            shape in proptest::collection::vec(
+                (0..4_usize, proptest::collection::vec(0..3_usize, 3)),
+                2,
+            ),
+            mask in proptest::collection::vec(any::<bool>(), 24),
+        ) {
+            let (splits, all) = split_tree(&shape);
+            let shipped: Vec<SliceName> = all
+                .iter()
+                .zip(&mask)
+                .filter(|(_, shipped)| **shipped)
+                .map(|(each, _)| each.clone())
+                .collect();
+            let found = carried(&shipped, &splits);
+            for each in &all {
+                prop_assert_eq!(
+                    found.contains(each),
+                    carried_by_the_book(each, &shipped, &splits),
+                    "{}", each
+                );
+            }
+        }
+
+        #[test]
+        fn a_split_slice_is_closed_and_names_its_parts(
+            given in given(),
+            parts in 1..4_usize,
+            unnamed in proptest::collection::btree_set(1..4_u64, 0..3),
+        ) {
+            let mut fact = facts(&given);
+            fact.parts = (0..parts).map(|part| name(&format!("beta-{part}"))).collect();
+            fact.unnamed = unnamed.iter().map(|n| id(&format!("demo:DW{n}"))).collect();
+            let seen = judged(&fact, &[]);
+            if given.shipped {
+                prop_assert_eq!(seen.state, State::Shipped);
+            } else {
+                prop_assert_eq!(seen.state, State::Split);
+                prop_assert!(!seen.started && !seen.without_start);
+                prop_assert!(seen.items.is_empty() && seen.unconfirmed.is_empty());
+                prop_assert!(seen.open.is_empty() && seen.review.is_none());
+                prop_assert_eq!(&seen.parts, &fact.parts);
+                let wanted = if unnamed.is_empty() {
+                    format!("nothing: its work moved to {}", comma_list(&fact.parts))
+                } else {
+                    format!(
+                        "planner: name {} in the meets of a part or of a slice after {} in a new \
+                         roadmap version",
+                        comma_list(&fact.unnamed),
+                        fact.name
+                    )
+                };
+                prop_assert_eq!(seen.next.to_string(), wanted);
+            }
+        }
+
+        #[test]
+        fn a_goal_is_done_iff_every_slice_below_has_shipped_and_its_parts_name_every_item(
+            shape in proptest::collection::vec(
+                (0..4_usize, proptest::collection::vec(0..3_usize, 3)),
+                2,
+            ),
+            mask in proptest::collection::vec(any::<bool>(), 24),
+            looped in any::<bool>(),
+            unnamed in proptest::collection::vec(any::<bool>(), 24),
+        ) {
+            let (mut splits, mut all) = split_tree(&shape);
+            if looped {
+                splits.push((name("x"), vec![name("y")]));
+                splits.push((name("y"), vec![name("x")]));
+                all.extend([name("x"), name("y")]);
+            }
+            let is_split = |each: &SliceName| splits.iter().any(|(split, _)| split == each);
+            let shipped: Vec<SliceName> = all
+                .iter()
+                .zip(&mask)
+                .filter(|(each, shipped)| **shipped && !is_split(each))
+                .map(|(each, _)| each.clone())
+                .collect();
+            let items = [id("demo:DW1")];
+            let elements: Vec<(&SliceName, &[QualifiedDoneWhen])> = all
+                .iter()
+                .zip(unnamed.iter().chain(std::iter::repeat(&false)))
+                .map(|(each, gap)| {
+                    let own: &[QualifiedDoneWhen] = if *gap { &items } else { &[] };
+                    (each, own)
+                })
+                .collect();
+            let open = open_in_goal(&elements, &shipped, &splits);
+            let mut wanted: Vec<SliceName> = all
+                .iter()
+                .filter(|each| !is_split(each) && !shipped.contains(each))
+                .cloned()
+                .collect();
+            if looped {
+                wanted.extend([name("x"), name("y")]);
+            }
+            let not_shipped: Vec<SliceName> = open
+                .iter()
+                .filter_map(|why| match why {
+                    Open::NotShipped(each) => Some(each.clone()),
+                    Open::Unnamed(..) => None,
+                })
+                .collect();
+            prop_assert_eq!(&not_shipped, &wanted);
+            let gaps: Vec<&SliceName> = elements
+                .iter()
+                .filter(|(each, own)| is_split(each) && !own.is_empty())
+                .map(|(each, _)| *each)
+                .collect();
+            let named: Vec<&SliceName> = open
+                .iter()
+                .filter_map(|why| match why {
+                    Open::Unnamed(each, _) => Some(each),
+                    Open::NotShipped(_) => None,
+                })
+                .collect();
+            prop_assert_eq!(&named, &gaps);
+        }
+    }
+
+    #[test]
+    fn a_part_never_waits_for_its_own_split_slice() {
+        let splits = [
+            (name("alpha"), vec![name("alpha-a"), name("alpha-b")]),
+            (name("alpha-b"), vec![name("alpha-b1")]),
+        ];
+        let ready = Given {
+            plan_file: true,
+            plan_ok: true,
+            made: false,
+            checked: false,
+            informed: false,
+            second: false,
+            drive: false,
+            test_drive: false,
+            shipped: false,
+            full: false,
+        };
+        let next = |text: &str, after: &[&str]| {
+            let mut fact = facts(&ready);
+            fact.name = name(text);
+            fact.after = after.iter().map(|each| name(each)).collect();
+            let shipped = carried(&[], &splits);
+            judged_in(&fact, (&shipped, &splits), &[]).next.to_string()
+        };
+        let start = |text: &str| format!("lead: start it with shipit start {text} --goal demo");
+        assert_eq!(next("alpha-a", &["alpha"]), start("alpha-a"));
+        assert_eq!(
+            next("alpha-b", &["alpha", "alpha-a"]),
+            "wait for alpha-a to ship"
+        );
+        assert_eq!(next("alpha-b1", &["alpha"]), start("alpha-b1"));
+        assert_eq!(
+            next("beta", &["alpha"]),
+            "wait for alpha-a, alpha-b1 to ship"
+        );
     }
 }
