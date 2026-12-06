@@ -33,7 +33,7 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   An isolated `shipit:work-reviewer` with no line reviews no slice (a pull request, a branch, a plain
   change) and is not judged by a receipt; `shipit receipt` still refuses a slice review without one. After
   its receipt is judged, a `shipit:work-reviewer` starts only with `isolation: "worktree"`, else:
-  `ShipIt: start shipit:work-reviewer with isolation "worktree": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, Scratch guard).`
+  `ShipIt: start shipit:work-reviewer with isolation "worktree": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, The gates).`
   A reviewer's worktree starts with no build output, so a reviewer that builds or tests pays for a full
   build: twice at the full level, and again in each fix round.
   `shipit:plan-reviewer` and `shipit:reader` are not gated by the review gate; the role start checks them too.

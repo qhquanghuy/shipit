@@ -225,7 +225,7 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
 }
 
 // Without isolation a maker works in the session's folder, which must be a working copy on a
-// slice branch and not the main working copy, where the scratch guard would refuse its every call;
+// slice branch and not the main working copy;
 // the call's own `cwd` is not read: this Claude Code ignores it. With isolation it works in a
 // worktree of its own, and its prompt names the slice branch it switches to: that branch is the
 // Ok of an admitted isolated maker.

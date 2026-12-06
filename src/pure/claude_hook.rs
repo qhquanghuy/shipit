@@ -182,10 +182,10 @@ fn started_as(input: &HookInput, role: &str) -> bool {
             == Some(role)
 }
 
-pub(crate) const REVIEWER_ISOLATION: &str = "ShipIt: start shipit:work-reviewer with isolation \"worktree\": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, Scratch guard).";
+pub(crate) const REVIEWER_ISOLATION: &str = "ShipIt: start shipit:work-reviewer with isolation \"worktree\": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, The gates).";
 
 // Every work reviewer reviews in a worktree of its own: in the session's folder its runs and
-// writes would land in the owner's working copy, which the scratch guard refuses call by call.
+// writes would land in the owner's working copy.
 pub(crate) fn reviewer_not_isolated(input: &HookInput) -> bool {
     started_as(input, WORK_REVIEWER) && !isolated(input)
 }

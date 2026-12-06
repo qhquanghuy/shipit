@@ -37,7 +37,7 @@ agent() {
 
 # reviewer_isolation: the refusal of a work reviewer started without isolation.
 reviewer_isolation() {
-  printf '%s\n' 'ShipIt: start shipit:work-reviewer with isolation "worktree": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, Scratch guard).'
+  printf '%s\n' 'ShipIt: start shipit:work-reviewer with isolation "worktree": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, The gates).'
 }
 
 receipt() {
