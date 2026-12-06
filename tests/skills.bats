@@ -156,6 +156,29 @@ check_if_missing() {
   return "$bad"
 }
 
+check_step_numbers() {
+  local root=$1 name file n want bad=0
+  five_skills "$root" || return 1
+  for name in "${SKILL_NAMES[@]}"; do
+    file=$(skill_file "$root" "$name")
+    want=1
+    while IFS= read -r n; do
+      if [[ $n -gt $want ]]; then
+        echo "$name: steps skip $want"
+        bad=1
+        break
+      elif [[ $n -lt $want ]]; then
+        echo "$name: step $n comes again after $((want - 1))"
+        bad=1
+        break
+      fi
+      want=$((want + 1))
+    done < <(section "$file" Steps | grep -oE '^[0-9]+\. ' | tr -d '. ' || true)
+    [[ $want -gt 1 ]] || { echo "$name: no numbered step"; bad=1; }
+  done
+  return "$bad"
+}
+
 check_advice_and_machine() {
   local root=$1 name bad=0
   five_skills "$root" || return 1
@@ -387,6 +410,17 @@ check_short() {
   run check_if_missing "$BATS_TEST_TMPDIR/copy"
   [ "$status" -eq 1 ]
   [[ $output == *"shipit-review: a tool step without If missing:"* ]]
+}
+
+@test "skills: the steps of each skill are numbered 1 to N with no gap" {
+  run check_step_numbers "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  sed -i 's/^2\. Pick/X. Pick/' "$BATS_TEST_TMPDIR/copy/skills/shipit-review/SKILL.md"
+  run check_step_numbers "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-review: steps skip 2"* ]]
 }
 
 @test "skills: model advice and machine facts have their steps" {
