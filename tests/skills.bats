@@ -998,6 +998,7 @@ check_owner_moments() {
     while IFS=: read -r n line; do
       [[ $line == *session* || $line == *'--confirm'* ]] && continue
       if [[ ${line,,} =~ (^|[^a-z])(the\ owner|you)[[:space:]]+$verbs([^a-z]|$) ]]; then
+        [[ $line == *'.claude/settings.json'* && ${BASH_REMATCH[3]} == create* ]] && continue
         echo "$rel:$n: the owner ${BASH_REMATCH[3]}: only decide, verify, review or merge"
         bad=1
       fi
@@ -1036,6 +1037,16 @@ check_owner_moments() {
   run check_owner_moments "$BATS_TEST_TMPDIR/copy4"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy5"
+  printf '\nYou create the setup file.\n' >>"$BATS_TEST_TMPDIR/copy5/docs/guide.md"
+  run check_owner_moments "$BATS_TEST_TMPDIR/copy5"
+  [ "$status" -eq 1 ]
+  [[ $output == *"docs/guide.md:"*": the owner create: only decide"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy6"
+  printf '\nYou run `shipit init` and create `.claude/settings.json`.\n' >>"$BATS_TEST_TMPDIR/copy6/docs/guide.md"
+  run check_owner_moments "$BATS_TEST_TMPDIR/copy6"
+  [ "$status" -eq 1 ]
+  [[ $output == *"docs/guide.md:"*": the owner run: only decide"* ]]
 }
 
 @test "skills: a reviewer tries a test, a script, then a search before a trace" {

@@ -250,6 +250,8 @@ check_headless_list() {
   [[ $step == *'after pull request 1 merges'* ]]
   [[ $step == *'from the updated base'* ]]
   [[ $part == *'Adoption is one command and three small pull requests'* ]]
+  step=$(grep -m1 '\.claude/settings\.json' "$SHIPIT_SRC/docs/guide.md")
+  [[ $step == *'merge'* ]]
 }
 
 # user_settings_mentions <root>: the lines of the docs, skills and roles that name the user's own

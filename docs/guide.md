@@ -1,6 +1,6 @@
 # ShipIt guide for the owner
 
-You are the owner. You set the goal. After that ShipIt asks you only at your moments: a decision point, verifying (the Inferred list of a pull request), an optional code review, and the merge or the release. An agent does the rest.
+You are the owner. You set the goal. After that ShipIt asks you only at your moments: a decision point, verifying (the Inferred list of a pull request), an optional code review, and the merge or the release. An agent does the rest. At adoption, the first merge is the permission list: an agent cannot write `.claude/settings.json`, so the lead prints it, you create the file with it, and you merge it (README.md, Adopt ShipIt in a project).
 Words are in [vocab.md](vocab.md). How to install and adopt is in [README.md](../README.md). How it runs in Claude Code is in [claude-code.md](claude-code.md). The setup file is in [setup.md](setup.md).
 
 ## Write a goal
