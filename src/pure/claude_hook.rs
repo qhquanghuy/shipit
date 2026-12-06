@@ -113,6 +113,8 @@ pub(crate) const BRANCH_LINE: &str = "shipit-branch:";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     NotGated,
+    // An isolated reviewer with no line: gated only when the session's folder is on a slice branch.
+    LineOnSlice(String),
     Gated {
         role: String,
         branch: Option<String>,
@@ -144,7 +146,7 @@ pub(crate) fn review_target(input: &HookInput) -> Target {
         Err(why) => return Target::Bad(why.to_owned()),
     };
     if branch.is_none() && role == WORK_REVIEWER && isolated(input) {
-        return Target::NotGated;
+        return Target::LineOnSlice(role.to_owned());
     }
     Target::Gated {
         role: role.to_owned(),
@@ -610,7 +612,7 @@ mod tests {
         }
 
         #[test]
-        fn an_isolated_work_reviewer_without_a_branch_line_is_not_gated(
+        fn an_isolated_work_reviewer_without_a_branch_line_needs_a_line_on_a_slice_branch(
             tool in prop_oneof![Just("Agent"), Just("Task")],
             kind in prop_oneof![Just(WORK_REVIEWER), Just(TESTER)],
             isolation in prop_oneof![
@@ -632,7 +634,7 @@ mod tests {
             }
             let isolated = isolation == Some(json!("worktree"));
             let wanted = match prompt {
-                0 if kind == WORK_REVIEWER && isolated => Target::NotGated,
+                0 if kind == WORK_REVIEWER && isolated => Target::LineOnSlice(kind.to_owned()),
                 0 => Target::Gated { role: kind.to_owned(), branch: None },
                 1 => Target::Gated { role: kind.to_owned(), branch: Some(branch) },
                 2 => Target::Bad("the prompt names two branches".to_owned()),

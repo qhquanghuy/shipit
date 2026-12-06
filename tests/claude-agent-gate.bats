@@ -96,20 +96,19 @@ start_as() {
   [ -z "$output" ]
 }
 
-@test "no branch line: without isolation the working copy's receipt is judged, then the isolation; an isolated reviewer starts" {
+@test "no branch line: without isolation the working copy's receipt is judged, then the isolation; an isolated reviewer is asked to name the slice" {
   local plain='{"model":"opus"}'
   receipt
   run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "Review it." "$plain")"
   [ "$(decision)" = deny ]
   [ "$(reason)" = "$(reviewer_isolation)" ]
   agent shipit:work-reviewer "Review it."
-  admitted
+  [ "$(decision)" = deny ]
+  [[ $(reason) == "ShipIt: name the slice: "* ]]
   printf 'more\n' >>work.txt
   run_hook claude-agent-gate "$(agent_input "$REPO" shipit:work-reviewer "Review it." "$plain")"
   [ "$(decision)" = deny ]
   [[ $(reason) == *'Run "shipit check" on this working copy, then start it again.' ]]
-  agent shipit:work-reviewer "Review it."
-  admitted
 }
 
 @test "agent gate: a work reviewer starts only with isolation, after its receipt is judged" {
@@ -128,6 +127,9 @@ start_as() {
 }
 
 @test "agent gate: an isolated work reviewer with no shipit-branch line starts with no receipt" {
+  start_as t0 "$REPO" shipit:work-reviewer "Review it." '{"model":"opus","isolation":"worktree"}'
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = 'ShipIt: name the slice: add a line "shipit-branch: <branch>" to the prompt of shipit:work-reviewer.' ]
   git checkout -q main
   start_as t1 "$REPO" shipit:work-reviewer "Review it." '{"model":"opus","isolation":"worktree"}'
   admitted

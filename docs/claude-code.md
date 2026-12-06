@@ -30,8 +30,9 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   starts only when `shipit verify` passes. Put a line `shipit-branch: <local slice branch>` in the
   prompt: the receipt is then judged for that branch, whatever the folder holds. Without the line,
   the working copy is judged, and a base branch is refused. A denial says to run `shipit check`.
-  An isolated `shipit:work-reviewer` with no line reviews no slice (a pull request, a branch, a plain
-  change) and is not judged by a receipt; `shipit receipt` still refuses a slice review without one. After
+  An isolated `shipit:work-reviewer` with no line, started from a folder that is not on a slice
+  branch, reviews no slice (a pull request, a branch, a plain change) and is not judged by a receipt;
+  from a folder on a slice branch it is refused until the prompt names the slice. After
   its receipt is judged, a `shipit:work-reviewer` starts only with `isolation: "worktree"`, else:
   `ShipIt: start shipit:work-reviewer with isolation "worktree": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, The gates).`
   A reviewer's worktree starts with no build output, so a reviewer that builds or tests pays for a full

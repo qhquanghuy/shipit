@@ -92,6 +92,12 @@ fn receipt_answer(
 fn review_gate(git: &Git, input: &HookInput) -> Option<Answer> {
     let (role, branch) = match review_target(input) {
         Target::NotGated => return None,
+        Target::LineOnSlice(role) => {
+            return git
+                .current_branch()
+                .is_some_and(|current| is_slice_branch(&current))
+                .then(|| deny(name_the_slice(&role)));
+        }
         Target::Bad(why) => {
             return Some(deny(cannot_start(why)));
         }
