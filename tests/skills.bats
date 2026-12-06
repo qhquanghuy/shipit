@@ -1023,19 +1023,24 @@ check_plain_pr() {
 # check_owner_moments <root>: in the five skills and the guide, the owner (or "you", in the guide) only
 # decides, verifies, reviews or merges. (1) A line where the owner runs, copies, creates, writes, stores,
 # logs or opens something fails, unless it names a session or is the release, shipit complete --confirm.
+# On a line that names .claude/settings.json only create passes (owner Q19); every other verb on it is judged.
 # (2) A line that asks the owner, and does not say never, holds decision point.
 check_owner_moments() {
-  local root=$1 file rel n line bad=0 verbs='(run|runs|copy|copies|create|creates|write|writes|store|stores|log|logs|open|opens)'
+  local root=$1 file rel n line rest verb bad=0 verbs='(run|runs|copy|copies|create|creates|write|writes|store|stores|log|logs|open|opens)'
   five_skills "$root" || return 1
   for file in "$root"/skills/*/SKILL.md "$root/docs/guide.md"; do
     rel=${file#"$root"/}
     while IFS=: read -r n line; do
       [[ $line == *session* || $line == *'--confirm'* ]] && continue
-      if [[ ${line,,} =~ (^|[^a-z])(the\ owner|you)[[:space:]]+$verbs([^a-z]|$) ]]; then
-        [[ $line == *'.claude/settings.json'* && ${BASH_REMATCH[3]} == create* ]] && continue
-        echo "$rel:$n: the owner ${BASH_REMATCH[3]}: only decide, verify, review or merge"
+      rest=${line,,}
+      while [[ $rest =~ (^|[^a-z])(the\ owner|you)[[:space:]]+$verbs([^a-z]|$) ]]; do
+        verb=${BASH_REMATCH[3]}
+        rest=${rest#*"${BASH_REMATCH[0]}"}
+        [[ $line == *'.claude/settings.json'* && $verb == create* ]] && continue
+        echo "$rel:$n: the owner $verb: only decide, verify, review or merge"
         bad=1
-      fi
+        break
+      done
     done < <(grep -n '' "$file")
     while IFS=: read -r n line; do
       if [[ ${line,,} =~ (^|[^a-z])(asks?|asking)[[:space:]]+the[[:space:]]+owner ]] && [[ ! ${line,,} =~ (^|[^a-z])never([^a-z]|$) ]] && [[ ! ${line,,} =~ decision[\ -]point ]]; then
