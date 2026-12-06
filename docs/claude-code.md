@@ -232,6 +232,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 
 **Known gaps.**
 - The plain pull request of the `shipit` skill starts one plain agent given the text of `agents/maker.md`, isolated, which makes `plain/<name>`, because the agent gate admits `shipit:maker` only on a slice branch. The agent gate does not see an agent started as a plain agent: that maker is not role-checked against `agents.roles.maker.models`, not recorded, and not held to its branch by the commit hook. The gate change is left to a later slice.
+- Nothing checks what a maker or a work reviewer runs or writes after it has started. The agent gate decides only where it starts: a reviewer in a worktree of its own, a maker never from the main working copy. So a started agent can still write outside its worktree, the main working copy included. The lead (the owner's session, with no agent type) is not judged. The permission list is the only check on a call. Real enforcement, an OS sandbox, is left to ShipIt 0.3.0.
 - Outside a ShipIt session (no plugin loaded) the lead's own agents show as general ones.
 
 **Sessions and messages.** Name a session with `claude -n "$(shipit session-name <goal> <slice>)"` as under Sessions; a slice session ends with one message to the lead, which confirms with `shipit status`.
