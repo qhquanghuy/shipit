@@ -91,7 +91,7 @@ fn passed_name(line: &str) -> Option<&str> {
     (!skipped(name)).then_some(name)
 }
 
-// libtest `test <name> ... ok`, nextest `PASS [<time>] <name>` and TAP `ok <n> <name>`.
+// The forms are the contract of docs/formats.md, Test lines; a bats test holds its examples to this reader.
 pub(crate) fn passed_tests(output: &str) -> BTreeSet<String> {
     output
         .lines()
@@ -422,15 +422,31 @@ mod tests {
         }
 
         #[test]
-        fn failed_skipped_and_ignored_tests_never_count(
+        fn a_line_in_no_documented_form_never_counts(
             name in "[a-z][a-z0-9_:]{0,10}",
+            head in "(Test|TEST|tests|pass|Pass|PASSED|FAIL|Ok|OK|oks|[A-Za-z]{1,6})"
+                .prop_filter("a documented head", |word| !matches!(word.as_str(), "test" | "PASS" | "ok")),
+            status in prop_oneof![Just("FAILED"), Just("ignored"), Just("bench")],
+            number in "[0-9]{0,2}[a-z.-][0-9a-z]{0,2}",
             directive in prop_oneof![Just("# skip"), Just("# SKIP why"), Just("# todo"), Just("# Todo later")],
+            prefix in proptest::option::of("[a-z-]{1,8}"),
+            spaced in "[a-n]{1,4} [a-n]{1,4}",
         ) {
-            let output = format!(
-                "test {name} ... FAILED\ntest {name} ... ignored\nnot ok 1 {name}\nok 2 {name} {directive}\n\
-                 FAIL [ 0.1s] crate {name}\ntest result: ok. 3 passed\nok\n"
-            );
-            prop_assert!(passed_tests(&output).is_empty());
+            let lead = prefix.map(|word| format!("{word}> ")).unwrap_or_default();
+            let lines = [
+                format!("{lead}{head} {name} ... ok"),
+                format!("{lead}{head} [ 0.1s] crate {name}"),
+                format!("{lead}test {name} ... {status}"),
+                format!("{lead}not ok 1 {name}"),
+                format!("{lead}ok {number} {name}"),
+                format!("{lead}ok 2 {name} {directive}"),
+                format!("{lead}ok 3 - {name} {directive}"),
+                format!("{spaced}> test {name} ... ok"),
+                format!("{spaced}> ok 4 {name}"),
+                "test result: ok. 3 passed".to_owned(),
+                "ok".to_owned(),
+            ];
+            prop_assert!(passed_tests(&lines.join("\n")).is_empty());
         }
 
         #[test]

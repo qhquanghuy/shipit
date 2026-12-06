@@ -17,6 +17,52 @@ run_check() {
   run --separate-stderr "$SHIPIT_BIN" check "$@"
 }
 
+# doc_test_lines <yes|no>: "<line><tab><name>" for each row of the table under "## Test lines" in
+# docs/formats.md whose Counts cell is <yes|no>.
+doc_test_lines() {
+  awk -v want="$1" '
+    /^#/ { on = ($0 == "## Test lines"); next }
+    on && /^\| `/ {
+      split($0, cell, "|")
+      split(cell[2], line, "`")
+      split(cell[3], name, "`")
+      counts = cell[4]
+      gsub(/^ +| +$/, "", counts)
+      if (counts == want) print line[2] "\t" name[2]
+    }
+  ' "$SHIPIT_SRC/docs/formats.md"
+}
+
+@test "coverage: every example line of docs/formats.md Test lines counts or not as its table says" {
+  local counted refused name part form bt='`'
+  counted=$(doc_test_lines yes)
+  refused=$(doc_test_lines no)
+  [ "$(grep -c . <<<"$counted")" -ge 5 ]
+  [ "$(grep -c . <<<"$refused")" -ge 1 ]
+  bare_repo 'cat lines.txt'
+  git checkout -q -b slice/v1/x
+  { cut -f1 <<<"$counted"; cut -f1 <<<"$refused"; } >lines.txt
+  git add lines.txt
+  git commit -q -m "example lines"
+  commit_map v1 x "DW1 = [$(cut -f2 <<<"$counted" | jq -R . | paste -sd, -)]"
+  run_check
+  [ "$status" -eq 0 ]
+  [[ $output == *"coverage v1/x: v1:DW1 ✓ ($(grep -c . <<<"$counted") tests)"* ]]
+  commit_map v1 x "DW1 = [$(cut -f2 <<<"$refused" | jq -R . | paste -sd, -)]"
+  run_check
+  [ "$status" -eq 1 ]
+  while IFS= read -r name; do
+    [[ $stderr == *"v1:DW1: test not found: $name ("* ]] || { echo "counted: $name"; return 1; }
+  done < <(cut -f2 <<<"$refused")
+  run_shipit help coverage
+  [[ $output == *"docs/formats.md, Test lines"* ]]
+  part=$(awk '/^#/ { on = ($0 == "## Test lines"); next } on' "$SHIPIT_SRC/docs/formats.md")
+  for form in 'test <name> ... ok' 'PASS [<time>] <name>' 'ok <n> <name>'; do
+    [[ $part == *"$bt$form$bt"* ]] || { echo "doc: $form"; return 1; }
+    [[ $output == *"$form"* ]] || { echo "help: $form"; return 1; }
+  done
+}
+
 @test "coverage: every named test ran: writes the record and passes" {
   suite_repo
   git checkout -q -b slice/demo/beta
