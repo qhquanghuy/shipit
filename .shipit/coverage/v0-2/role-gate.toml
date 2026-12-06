@@ -1,9 +1,0 @@
-[DW7]
-text = "The setup holds the order of models and, for each role, its allowed models in order of preference, a default and one effort (table below); every agent start is checked against its role; a receipt records the rank and refuses only a review that ranks below its author: a same-rank review is allowed as blind and the pull request says so. The owner may name a model for one run; it is recorded and shown, and only a review below its author is still refused."
-tests = [
-  "agent gate: a role starts only on a model of its list or its risky choice",
-  "agent gate: the owner's model for one run admits one start, logged first as a note",
-  "agent gate: each admitted start is recorded with its role, model, effort and label",
-  "a_start_is_listed_risky_or_off_the_list",
-  "the_owners_notes_admit_as_many_starts_as_were_logged",
-]
