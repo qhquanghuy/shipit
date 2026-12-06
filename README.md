@@ -79,7 +79,7 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 
 These commands are not in the list; they ask:
 
-- Asks: the review's link hash, once per link: its `printf`, piped to the hash.
+- Asks: the review's link hash, once per link: its `printf`, piped to the hash, or to `shasum` where the hash program is missing.
 
 ## Run it
 

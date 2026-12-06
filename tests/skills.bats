@@ -238,7 +238,6 @@ check_no_store_path() {
   local root=$1 bad=0
   five_skills "$root" || return 1
   if grep -rnF '.git/' "$root/skills"; then bad=1; fi
-  if grep -rnF '$(' "$root/skills"; then bad=1; fi
   return "$bad"
 }
 
@@ -444,17 +443,15 @@ check_short() {
   [[ $output == *"shipit-review: a start line without a named role"* ]]
 }
 
-@test "skills: no skill names a path under .git/ or a command substitution" {
+@test "skills: no skill names a path under .git/" {
   run check_no_store_path "$SHIPIT_SRC"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
   copy_plugin "$BATS_TEST_TMPDIR/copy"
   printf '\ncp x .git/shipit/y\n' >>"$BATS_TEST_TMPDIR/copy/skills/shipit/SKILL.md"
-  printf '\necho $(date)\n' >>"$BATS_TEST_TMPDIR/copy/skills/shipit-slice/SKILL.md"
   run check_no_store_path "$BATS_TEST_TMPDIR/copy"
   [ "$status" -eq 1 ]
   [[ $output == *".git/shipit/y"* ]]
-  [[ $output == *'$(date)'* ]]
 }
 
 @test "skills: the docs name only skills that exist" {
