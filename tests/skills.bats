@@ -314,7 +314,8 @@ check_bug_fix() {
   n=$(grep -n 'bug fix' "$file" | grep -F 'failing' | grep -F 'before any fix' | head -1 | cut -d: -f1 || true)
   [[ -n $n ]] || { echo "shipit-slice: no line names bug fix, failing and before any fix"; return 1; }
   next=$(sed -n "$((n + 1))p" "$file")
-  [[ $next == *'git worktree add'* ]] || { echo "shipit-slice: the line after the bug fix line does not name git worktree add"; bad=1; }
+  [[ $next == *'git switch --detach'* ]] || { echo "shipit-slice: the line after the bug fix line does not name git switch --detach"; bad=1; }
+  names_all 'shipit-review: step 4a' "$(step_line "$(skill_file "$root" shipit-review)" 4a)" 'must fail' 'must pass' || bad=1
   return "$bad"
 }
 
@@ -519,6 +520,85 @@ check_short() {
   [[ $output == *"shipit-review: argument-hint does not name focus"* ]]
 }
 
+# The exact texts of the command forms; the tests hold the files to them word for word.
+ROLE_FORM='Run each command alone in its own Bash call, from the folder you started in, in the form this text names. No `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc: a headless run refuses any part the permission list does not hold, and the Bash tool shows a failing command'\''s exit code itself. Read files and search them with the Read, Grep and Glob tools, also outside the project, never with `cat`, `grep` or `ls`.'
+WRITE_FORM='Write and edit files with the Write and Edit tools, never with a command or `sed`.'
+NO_WRITE='You have no tool to write a file, and you write none with a command, not even `cp` or `mv`: your test is the project'\''s test command, and your small script is one command in the form above, such as the project'\''s program with an input of your own. Give the failing test as text in the finding, for the maker to write and commit first. A bug that only a new test can show is `traced`: give the steps and the test as text; that you cannot write the test is why no test of yours shows it.'
+PROGRAM='Run the project'\''s program as `./<program> <args>`, as the permission list names it, never by an absolute path.'
+WAIT='A background agent'\''s result comes back by itself: wait for it, never with `sleep`, `tail` or the Monitor tool.'
+
+# check_role_forms <root>: every role or skill that runs commands names the one form; a role that
+# writes names the file tools; the roles that run the project's program name it.
+check_role_forms() {
+  local root=$1 file tools name bad=0
+  for file in "$root"/agents/*.md; do
+    name=agents/${file##*/}
+    tools=$(grep '^tools:' "$file" || true)
+    if [[ -z $tools || $tools == *Bash* ]]; then
+      grep -qF -- "$ROLE_FORM" "$file" || { echo "$name: does not name the one command form"; bad=1; }
+    fi
+    if [[ -z $tools || $tools == *Write* ]]; then
+      grep -qF -- "$WRITE_FORM" "$file" || { echo "$name: does not name the file tools for writing"; bad=1; }
+    fi
+  done
+  for name in plan-reviewer work-reviewer slice maker; do
+    grep -qF -- "$PROGRAM" "$root/agents/$name.md" || { echo "agents/$name.md: does not name the project's program"; bad=1; }
+  done
+  grep -qF -- "$NO_WRITE" "$root/agents/work-reviewer.md" || { echo "agents/work-reviewer.md: does not say it has no file tool"; bad=1; }
+  for name in "${SKILL_NAMES[@]}"; do
+    grep -qF -- "$ROLE_FORM" "$(skill_file "$root" "$name")" || { echo "skills/$name/SKILL.md: does not name the one command form"; bad=1; }
+  done
+  return "$bad"
+}
+
+# drop_text <file> <text>: the file without the text.
+drop_text() {
+  local content
+  content=$(cat "$1")
+  printf '%s\n' "${content//"$2"/}" >"$1"
+}
+
+@test "skills: every role and skill that runs commands names the one form, and the file tools for reading and writing" {
+  local copy=$BATS_TEST_TMPDIR/copy
+  run check_role_forms "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$copy"
+  drop_text "$copy/agents/scout.md" "$ROLE_FORM"
+  drop_text "$copy/agents/slice.md" "$WRITE_FORM"
+  drop_text "$copy/agents/work-reviewer.md" "$NO_WRITE"
+  run check_role_forms "$copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"agents/scout.md: does not name the one command form"* ]]
+  [[ $output == *"agents/slice.md: does not name the file tools for writing"* ]]
+  [[ $output == *"agents/work-reviewer.md: does not say it has no file tool"* ]]
+}
+
+# check_waits <root>: whoever starts an agent says how to wait for its result.
+check_waits() {
+  local root=$1 file name bad=0
+  for name in shipit shipit-roadmap shipit-slice shipit-review; do
+    grep -qF -- "$WAIT" "$(skill_file "$root" "$name")" || { echo "skills/$name/SKILL.md: does not say how to wait for an agent"; bad=1; }
+  done
+  for file in "$root"/agents/*.md; do
+    grep -q '^tools:' "$file" && continue
+    grep -qF -- "$WAIT" "$file" || { echo "agents/${file##*/}: does not say how to wait for an agent"; bad=1; }
+  done
+  return "$bad"
+}
+
+@test "skills: whoever starts an agent waits for its result, never with sleep, tail or the Monitor tool" {
+  local copy=$BATS_TEST_TMPDIR/copy
+  run check_waits "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$copy"
+  drop_text "$copy/skills/shipit-roadmap/SKILL.md" "$WAIT"
+  run check_waits "$copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"skills/shipit-roadmap/SKILL.md: does not say how to wait for an agent"* ]]
+}
+
 @test "skills: a bug fix starts with a failing test committed before the fix" {
   run check_bug_fix "$SHIPIT_SRC"
   [ "$output" = "" ]
@@ -528,6 +608,11 @@ check_short() {
   run check_bug_fix "$BATS_TEST_TMPDIR/copy"
   [ "$status" -eq 1 ]
   [[ $output == *"shipit-slice: no line names bug fix, failing and before any fix"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy2"
+  sed -i '/^4a\. /s/must fail/should fail/' "$BATS_TEST_TMPDIR/copy2/skills/shipit-review/SKILL.md"
+  run check_bug_fix "$BATS_TEST_TMPDIR/copy2"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-review: step 4a: does not name: must fail"* ]]
 }
 
 @test "skills: each skill stays short" {
@@ -967,7 +1052,7 @@ check_owner_moments() {
 }
 
 @test "skills: every work reviewer starts in its own worktree and takes the change with one form" {
-  local review=$SHIPIT_SRC/skills/shipit-review/SKILL.md slice=$SHIPIT_SRC/skills/shipit-slice/SKILL.md line cases n phrase
+  local review=$SHIPIT_SRC/skills/shipit-review/SKILL.md line cases phrase
   line=$(step_line "$review" 4)
   [[ $line == *'isolation: "worktree"'* ]]
   [[ $line == *'`shipit:work-reviewer`'* ]]
@@ -977,8 +1062,6 @@ check_owner_moments() {
     grep -qF -- "$phrase" <<<"$cases"
   done
   grep -qF -- 'git worktree remove .claude/worktrees/agent-<id> --force' "$review"
-  n=$(grep -n 'bug fix' "$slice" | grep -F 'failing' | grep -F 'before any fix' | head -1 | cut -d: -f1)
-  [[ $(sed -n "$((n + 1))p" "$slice") == *'.claude/worktrees/check-<slice>'* ]]
 }
 
 @test "skills: the maker commits a shown finding's test first and runs tests in the foreground with a timeout" {
@@ -990,7 +1073,7 @@ check_owner_moments() {
   done
   grep -qF 'in the foreground with a timeout and never polls a background run' "$slice"
   step=$(step_line "$slice" 6)
-  for phrase in traced agree dispute owner 'makes the bug impossible'; do
+  for phrase in traced agree dispute owner 'makes the bug impossible' 'gives a test as text'; do
     grep -qF -- "$phrase" <<<"$step"
   done
 }
@@ -1067,9 +1150,9 @@ check_plan_detail() {
   five_skills "$root" || return 1
   names_all 'shipit-slice: the build plan step' "$(step_line "$(skill_file "$root" shipit-slice)" 1)" \
     'interface' 'tests by name with an example input and result' 'edge cases' 'files and code to reuse' \
-    'what must not change' 'the command that shows the step is done' || bad=1
+    'what must not change' 'the command that shows the step is done' 'Test lines' 'shipit help coverage' || bad=1
   names_all shipit-slice "$(cat "$(skill_file "$root" shipit-slice)")" 'Maker: <model:effort>. Reason:' || bad=1
-  names_all plan-reviewer "$(cat "$root/agents/plan-reviewer.md")" 'Maker: <model:effort>. Reason:' || bad=1
+  names_all plan-reviewer "$(cat "$root/agents/plan-reviewer.md")" 'Maker: <model:effort>. Reason:' 'Test lines' 'shipit help coverage' || bad=1
   return "$bad"
 }
 
@@ -1082,6 +1165,11 @@ check_plan_detail() {
   run check_plan_detail "$BATS_TEST_TMPDIR/copy"
   [ "$status" -eq 1 ]
   [[ $output == *"shipit-slice: the build plan step: does not name: edge cases"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy2"
+  sed -i 's/Test lines/test counts/' "$BATS_TEST_TMPDIR/copy2/agents/plan-reviewer.md"
+  run check_plan_detail "$BATS_TEST_TMPDIR/copy2"
+  [ "$status" -eq 1 ]
+  [[ $output == *"plan-reviewer: does not name: Test lines"* ]]
 }
 
 # check_scout_question: a scout question is narrow or wide, asked once more narrower, then on the
