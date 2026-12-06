@@ -38,14 +38,21 @@ pub(crate) fn project_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-// The top of the main working copy: the parent of the git common dir named `.git`. A bare
-// repository or a separate git dir has none.
-pub(crate) fn main_top(git: &Git) -> Option<PathBuf> {
-    let common = git.common_dir().ok()?;
-    if common.file_name() != Some(OsStr::new(".git")) {
-        return None;
-    }
-    common.parent().map(Path::to_path_buf)
+// A folder is the main working copy when its own git dir is the common dir; a linked worktree has
+// its own git dir under the common one. Where git cannot say, the folder counts as main, so the
+// gate refuses.
+pub(crate) fn is_main_working_copy(git: &Git) -> bool {
+    let args = [
+        OsStr::new("rev-parse"),
+        OsStr::new("--path-format=absolute"),
+        OsStr::new("--absolute-git-dir"),
+        OsStr::new("--git-common-dir"),
+    ];
+    git.output(&args).map_or(true, |bytes| {
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.lines();
+        lines.next() == lines.next()
+    })
 }
 
 // The store folder of a project, made when a session starts in it.

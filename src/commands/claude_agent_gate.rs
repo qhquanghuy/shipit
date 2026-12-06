@@ -9,7 +9,8 @@ use crate::edge::agent_store::{Ledger, lock_record};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::hook_process::{
-    base_names, exists, gate_folder, main_top, on_slice_branch, record_text, run_gate, slice_notes,
+    base_names, exists, gate_folder, is_main_working_copy, on_slice_branch, record_text, run_gate,
+    slice_notes,
 };
 use crate::edge::records::append_line;
 use crate::edge::slice_git::load_policy;
@@ -238,7 +239,7 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
     }
     if !isolated(input) {
         return on_slice_branch(&input.cwd)
-            .filter(|folder| main_top(folder).is_none_or(|main| folder.top() != main))
+            .filter(|folder| !is_main_working_copy(folder))
             .map(|_git| None)
             .ok_or_else(|| deny(NO_SLICE_FOLDER.to_owned()));
     }
