@@ -1081,6 +1081,11 @@ check_owner_moments() {
   run check_owner_moments "$BATS_TEST_TMPDIR/copy6"
   [ "$status" -eq 1 ]
   [[ $output == *"docs/guide.md:"*": the owner run: only decide"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy7"
+  printf '\nYou create `.claude/settings.json` and you run `shipit log`.\n' >>"$BATS_TEST_TMPDIR/copy7/docs/guide.md"
+  run check_owner_moments "$BATS_TEST_TMPDIR/copy7"
+  [ "$status" -eq 1 ]
+  [[ $output == *"docs/guide.md:"*": the owner run: only decide"* ]]
 }
 
 @test "skills: a reviewer tries a test, a script, then a search before a trace" {
