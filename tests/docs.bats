@@ -20,7 +20,7 @@ load helpers
 # prefix, receipt fields, store paths and default values.
 
 # Flags of git, gh, nix, cargo and claude (--allowed reads the start of --allowedTools; --add-dir) that the docs mention; any other flag must be one of shipit's.
-EXTERNAL_FLAGS=(--all-targets --branch --check --command --ignore-submodules --print-build-logs --release --pager --pre --short --template --numstat --separate-git-dir --stat --target-directory --body-file --allowed --add-dir --shortstat --title --git-common-dir --name-status --comments --detach --format --git-dir --work-tree --settings --permission-mode --admin --no-index --head --force --ff-only)
+EXTERNAL_FLAGS=(--all-targets --branch --check --command --ignore-submodules --print-build-logs --release --pager --pre --short --template --numstat --separate-git-dir --stat --target-directory --body-file --allowed --add-dir --shortstat --title --git-common-dir --name-status --comments --detach --format --git-dir --work-tree --settings --permission-mode --admin --no-index --head --force --ff-only --override-input)
 
 # files_in <root>: README.md, every file in docs/ and every skill under <root>.
 files_in() {
@@ -398,4 +398,10 @@ check_decisions() {
   run check_decisions "$file"
   [ "$status" -eq 1 ]
   [ "$output" = "decisions.md: missing" ]
+}
+
+@test "the version docs/upgrade.md says --version prints is the binary's" {
+  run_shipit --version
+  [ "$status" -eq 0 ]
+  grep -qF "\`shipit --version\` prints \`$output\`" "$SHIPIT_SRC/docs/upgrade.md"
 }

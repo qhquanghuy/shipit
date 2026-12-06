@@ -10,13 +10,22 @@ The rank rule changes with the binary, not with the file. Once you rebuild, ever
 
 ### Steps
 
-1. Rebuild ShipIt, or update the plugin whose `bin/shipit` you use.
+1. Rebuild ShipIt, or update the plugin whose `bin/shipit` you use. Then `shipit --version` prints `shipit 0.2.0`; if it still prints `shipit 0.1.0`, you run the old binary.
 2. Run `shipit setup >/dev/null`. It is a hidden command (`shipit help setup` describes it). For a 0.1.0 setup it prints, on stderr, this line and then the replacement lines built from your values: `shipit: <label> has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):`
-3. In `.config/shipit.toml`, delete every table whose name starts with `[agents` (also each `[[agents.tiers]]` entry) and paste the printed lines in their place.
-4. Read the derived roles and set the models and defaults you want, for example the ones of the starting setup. Add a `risky` choice to a reviewer role, and `agents.other_vendors`, if you use them.
+3. In `.config/shipit.toml`, delete every table whose name starts with `[agents` (also each `[[agents.tiers]]` entry) and paste the printed lines in their place. Delete the comments that describe the removed tables, above or inside them. Keep your own comments that still hold.
+4. Read the derived roles and set the models and defaults you want, for example the ones of the starting setup. The printed lines keep your 0.1.0 choices; the starting setup is the default for a new project. It is the file `data/packs/model/claude/starting-setup.toml` in the ShipIt repo. No command prints it alone. To read it, run `shipit init --no-hook` in a scratch git repository with one commit: it writes `.config/shipit.toml`, and the `[agents]` part of that file is the starting setup. Add a `risky` choice to a reviewer role, and `agents.other_vendors`, if you use them.
    A role's `models` is written lowest first, like `agents.order`, and a `risky` choice names one of the role's models. Two messages say what to change: `.agents.roles.<role>.models[<i>]: must come later in agents.order than the model before it` (reorder the list) and `.agents.roles.<role>.risky: must name a model in agents.roles.<role>.models` (add the risky model to the list, as the starting setup now does).
 5. Optional: set the `[review]` keys (`docs/setup.md`).
-6. Run `shipit setup` again: it prints the setup and no notice, and exits 0. Commit the file alone on its own branch. `shipit check` marks it a setup change, and the owner approves it by merging.
+6. Read step 7 first: its pins may need a pull request before this one. Commit the file alone on a branch of its own, made from the base. `shipit check` judges the whole branch against the base, not one commit: a branch that changes any file other than `.config/shipit.toml` and the files the base's `gate.setup_files` lists is refused, even when the setup file has its own commit. On that branch `shipit check` marks the change a setup change, and the owner approves it by merging.
+   Then run `shipit setup` again: it prints the setup and no notice, and exits 0. Run it after the commit: `shipit setup` reads the setup at HEAD, so before the commit it still prints the notice.
+7. Move the ShipIt pin to release 0.2.0. Release 0.2.0 is the commit tagged `v0.2.0`. Pin that tag, or a commit whose `shipit --version` prints `shipit 0.2.0`; a commit before it prints `shipit 0.1.0`, so a pin on one is still the old binary. A 0.1.0 binary refuses the new setup (exit 2; the first problem it lists is `.agents.order: unknown key`), and GitHub runs the workflow file of the pull request itself, so the CI of the pull request that holds the setup change must already use 0.2.0. A project pins ShipIt in up to two places, and both stay on the same commit:
+   - the CI workflow: `uses: qhquanghuy/shipit@<commit>`, set to that commit hash or to `v0.2.0`;
+   - `flake.lock`, if your flake has an input for ShipIt: `nix flake lock --override-input <input> github:qhquanghuy/shipit/<commit>`, with the name of that input. You may use the tag `v0.2.0` instead of the commit.
+
+   Before you commit the pins, read `gate.setup_files` on the base branch. `shipit check` takes a pin file together with the setup file only when that list names it. If one pin file is not named, it refuses the whole branch: `shipit: this slice changes the checks (<fields>); the owner merges setup changes on <base> first (or merge/rebase <base> if it moved on)`. `<fields>` names listed files only, so the cause is the file that is missing there. For each pin file the list does not name (the workflow file, `flake.lock`), choose one:
+   - list it in `gate.setup_files` in an earlier pull request (the setup file alone; 0.1.0 passes it);
+   - or move that pin in a pull request of its own before the setup change (0.2.0 reads the 0.1.0 setup, so its CI passes).
+   Then commit the pins as a second commit of the setup pull request.
 
 ### If `shipit setup` exits 2
 
