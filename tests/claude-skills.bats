@@ -25,14 +25,17 @@ fill() {
 
 
 # forbidden_text <skills dir>: one line for each thing a skill must never say, in a code span or out
-# of one, with any whitespace between the words: a merge, a skipped hook, or a push that is not
+# of one, with any whitespace between the words: a merge that is not exactly the fast-forward of the local base, a skipped hook, or a push that is not
 # exactly the slice push or the plain push (the form, then the end of the span, a comma, a stop or the end of the line; no option between git and push).
 forbidden_text() {
-  local dir=$1 pattern pushes slice_pushes plain_pushes file
-  for pattern in 'git[[:space:]]+merge' '--no-verify' 'gh[[:space:]]+pr[[:space:]]+merge'; do
+  local dir=$1 pattern pushes slice_pushes plain_pushes merges fast_forwards file
+  for pattern in '--no-verify' 'gh[[:space:]]+pr[[:space:]]+merge'; do
     grep -rnE -- "$pattern" "$dir" | sed "s/^/forbidden: /" || true
   done
   for file in "$dir"/*/SKILL.md; do
+    merges=$(grep -oE 'git[[:space:]]+([^[:space:]`]+[[:space:]]+)*merge([^[:alnum:]]|$)' "$file" | wc -l)
+    fast_forwards=$(grep -oE 'git merge --ff-only origin/<base>([`,;)]|\.?$|\.[[:space:]`)])' "$file" | wc -l)
+    [[ $merges -eq $fast_forwards ]] || echo "a merge other than the fast-forward of the local base in $file"
     pushes=$(grep -oE 'git[[:space:]]+([^[:space:]`]+[[:space:]]+)*push([^[:alnum:]]|$)' "$file" | wc -l)
     slice_pushes=$(grep -oE 'git push -u origin slice/<goal>/<slice>([`,;)]|\.?$|\.[[:space:]`)])' "$file" | wc -l)
     plain_pushes=$(grep -oE 'git push -u origin plain/<name>([`,;)]|\.?$|\.[[:space:]`)])' "$file" | wc -l)
@@ -40,11 +43,12 @@ forbidden_text() {
   done
 }
 
-@test "claude skills: no skill merges, skips a hook, or pushes anything but the slice branch or a plain branch" {
+@test "claude skills: no skill merges a branch, skips a hook, or pushes anything but the slice branch or a plain branch; the local base moves only by fast-forward" {
   run forbidden_text "$SKILLS"
   [ "$output" = "" ]
   local text broken n=0
-  for text in 'git merge main' 'git   merge main' 'a --no-verify push' 'gh pr merge 1' 'gh  pr  merge 1' \
+  for text in 'git merge main' 'git   merge main' 'git merge --ff-only origin/<base> main' 'git merge origin/<base>' \
+    'git merge --ff-only <branch>' 'git -C . merge --ff-only origin/<base>' 'a --no-verify push' 'gh pr merge 1' 'gh  pr  merge 1' \
     'git push origin main' 'git push -u origin main' 'git push -u origin slice/<goal>/<slice> --force' \
     'git push -u origin slice/<goal>/<slice> main' 'git  push -u origin slice/<goal>/<slice>' \
     'git push -u origin slice/<goal>/<slice>: now' 'then git push' 'git push -u origin slice/<goal>/<slice>.main' 'git -C . push origin main' 'git -C . push -u origin slice/<goal>/<slice>' \
@@ -61,6 +65,12 @@ forbidden_text() {
   mkdir -p "$broken"
   cp -r "$SKILLS"/* "$broken"/
   printf '\nPush it: `git push -u origin plain/<name>`.\n' >>"$broken/shipit-review/SKILL.md"
+  run forbidden_text "$broken"
+  [ "$output" = "" ]
+  broken=$BATS_TEST_TMPDIR/fast-forward
+  mkdir -p "$broken"
+  cp -r "$SKILLS"/* "$broken"/
+  printf '\nBring it up: `git merge --ff-only origin/<base>`.\n' >>"$broken/shipit-review/SKILL.md"
   run forbidden_text "$broken"
   [ "$output" = "" ]
 }
@@ -239,4 +249,10 @@ uncovered_commands() {
   sed 's/"Bash(sha256sum \*)",//' "$doc" >"$broken"
   run uncovered_commands "$SHIPIT_SRC" "$broken"
   [[ $output == *"no allow rule for: sha256sum"* ]]
+  grep -vF '"Bash(git switch main)"' "$doc" >"$broken"
+  run uncovered_commands "$SHIPIT_SRC" "$broken"
+  [[ $output == *"no allow rule for: git switch main"* ]]
+  grep -vF '"Bash(./greet.sh *)"' "$doc" >"$broken"
+  run uncovered_commands "$SHIPIT_SRC" "$broken"
+  [[ $output == *"no allow rule for: ./greet.sh x"* ]]
 }
