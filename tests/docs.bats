@@ -20,7 +20,7 @@ load helpers
 # prefix, receipt fields, store paths and default values.
 
 # Flags of git, gh, nix, cargo and claude (--allowed reads the start of --allowedTools; --add-dir) that the docs mention; any other flag must be one of shipit's.
-EXTERNAL_FLAGS=(--all-targets --branch --check --command --ignore-submodules --print-build-logs --release --pager --pre --short --template --numstat --separate-git-dir --stat --target-directory --body-file --allowed --add-dir --shortstat --title --git-common-dir --name-status --comments --detach --format --git-dir --work-tree --settings --permission-mode --admin --no-index --head --force)
+EXTERNAL_FLAGS=(--all-targets --branch --check --command --ignore-submodules --print-build-logs --release --pager --pre --short --template --numstat --separate-git-dir --stat --target-directory --body-file --allowed --add-dir --shortstat --title --git-common-dir --name-status --comments --detach --format --git-dir --work-tree --settings --permission-mode --admin --no-index --head --force --ff-only)
 
 # files_in <root>: README.md, every file in docs/ and every skill under <root>.
 files_in() {
@@ -250,6 +250,8 @@ check_headless_list() {
   [[ $step == *'after pull request 1 merges'* ]]
   [[ $step == *'from the updated base'* ]]
   [[ $part == *'Adoption is one command and three small pull requests'* ]]
+  step=$(grep -m1 '\.claude/settings\.json' "$SHIPIT_SRC/docs/guide.md")
+  [[ $step == *'merge'* ]]
 }
 
 # user_settings_mentions <root>: the lines of the docs, skills and roles that name the user's own
@@ -279,10 +281,10 @@ user_settings_mentions() {
 check_newcomer_list() {
   local part need bad=0
   part=$(permission_part "$1")
-  for need in 'acceptEdits' '"Bash(git switch -c *)"' '"Bash(git checkout -b *)"' '"Bash(mkdir -p .shipit/td/*)"' '"Bash(mkdir -p .shipit/drive/*)"' '"Bash(.shipit/drive/*)"' '.shipit/td/' '.shipit/drive/'; do
+  for need in 'acceptEdits' '"Bash(git switch -c *)"' '"Bash(git checkout -b *)"' '"Bash(mkdir -p .shipit/td/*)"' '"Bash(mkdir -p .shipit/drive/*)"' '"Bash(.shipit/drive/*)"' '.shipit/td/' '.shipit/drive/' '"Bash(git switch main)"' '"Bash(git merge --ff-only origin/main)"' '"Bash(./greet.sh *)"' '"Bash(git switch --detach *)"' 'and `main` with your base branch'; do
     [[ $part == *"$need"* ]] || { echo "${1##*/}: the permission part lacks $need"; bad=1; }
   done
-  for need in '"Edit(//tmp' '"Bash(*)"' '"Edit(*)"' 'mktemp'; do
+  for need in '"Edit(//tmp' '"Bash(*)"' '"Edit(*)"' 'mktemp' '"Bash(git merge *)"' '"Bash(git switch *)"' '"Bash(git restore' '"Bash(git checkout *)"' '"Bash(./*)"'; do
     [[ $part != *"$need"* ]] || { echo "${1##*/}: the permission part holds $need"; bad=1; }
   done
   return "$bad"
@@ -309,6 +311,16 @@ check_newcomer_list() {
   run check_newcomer_list "$BATS_TEST_TMPDIR/docs2/README.md"
   [ "$status" -eq 1 ]
   [[ $output == *'lacks "Bash(.shipit/drive/*)"'* ]]
+  copy_docs "$BATS_TEST_TMPDIR/docs3"
+  sed -i 's|"Bash(git merge --ff-only origin/main)",||' "$BATS_TEST_TMPDIR/docs3/README.md"
+  run check_newcomer_list "$BATS_TEST_TMPDIR/docs3/README.md"
+  [ "$status" -eq 1 ]
+  [[ $output == *'lacks "Bash(git merge --ff-only origin/main)"'* ]]
+  copy_docs "$BATS_TEST_TMPDIR/docs4"
+  sed -i 's|"Bash(shipit \*)",|"Bash(shipit *)", "Bash(git merge *)",|' "$BATS_TEST_TMPDIR/docs4/docs/claude-code.md"
+  run check_newcomer_list "$BATS_TEST_TMPDIR/docs4/docs/claude-code.md"
+  [ "$status" -eq 1 ]
+  [[ $output == *'holds "Bash(git merge *)"'* ]]
 }
 
 @test "docs: the owner pushes the adoption branches" {

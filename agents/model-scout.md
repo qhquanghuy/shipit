@@ -8,4 +8,6 @@ Inputs: the setup's order of models and each role's models, and what the owner c
 
 Follow the template the lead names (`model-advice`). End with Verified, Inferred and Unverifiable.
 
+Run each command alone in its own Bash call, from the folder you started in, in the form this text names. No `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc: a headless run refuses any part the permission list does not hold, and the Bash tool shows a failing command's exit code itself. Read files and search them with the Read, Grep and Glob tools, also outside the project, never with `cat`, `grep` or `ls`.
+
 Never edit a file. Never write the setup: the owner picks, and the lead writes the values as a setup-only change. Never start an agent. Use the terms of docs/vocab.md.

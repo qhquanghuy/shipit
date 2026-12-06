@@ -24,7 +24,7 @@ The owner's guide is `docs/guide.md`: the owner's moments, the skills, the roles
 
 ### Permissions the skills need
 
-The skills run commands and write files. In a headless run (`claude -p`) every question becomes a refusal, so give the permissions first. Put this in `.claude/settings.json` at the root of the project and commit it alone as the first adoption pull request (Adopt ShipIt in a project); or give the same rules with `--allowedTools`. An agent cannot write that file (Claude Code protects it, also with `--permission-mode acceptEdits`): the agent prints this content, the owner creates `.claude/settings.json` with it, and then the agent commits it. Replace `./test.sh` with your project's own test command. The skills read and search with the Read and Grep tools, so the list has no `cat`, `grep` or `ls` rule. An installed plugin is read from its cache folder, as the last rule shows; a plugin loaded from a folder of your own needs `Read(//<plugin folder>/**)` instead (`//` starts an absolute path).
+The skills run commands and write files. In a headless run (`claude -p`) every question becomes a refusal, so give the permissions first. Put this in `.claude/settings.json` at the root of the project and commit it alone as the first adoption pull request (Adopt ShipIt in a project); or give the same rules with `--allowedTools`. An agent cannot write that file (Claude Code protects it, also with `--permission-mode acceptEdits`): the agent prints this content, the owner creates `.claude/settings.json` with it, and then the agent commits it. Replace `./test.sh` with your project's own test command, `./greet.sh` with its program, and `main` with your base branch. The skills read and search with the Read and Grep tools, so the list has no `cat`, `grep` or `ls` rule. An installed plugin is read from its cache folder, as the last rule shows; a plugin loaded from a folder of your own needs `Read(//<plugin folder>/**)` instead (`//` starts an absolute path).
 
 ```json
 {
@@ -47,6 +47,8 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
       "Bash(git switch slice/*)",
       "Bash(git checkout slice/*)",
       "Bash(git switch --detach *)",
+      "Bash(git switch main)",
+      "Bash(git merge --ff-only origin/main)",
       "Bash(git add *)",
       "Bash(git commit *)",
       "Bash(git push -u origin slice/*)",
@@ -59,6 +61,7 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
       "Bash(.shipit/drive/*)",
       "Bash(sha256sum *)",
       "Bash(./test.sh *)",
+      "Bash(./greet.sh *)",
       "Read(~/.claude/plugins/cache/shipit/**)"
     ]
   }
@@ -67,7 +70,7 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
 
 A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>` is the slice, or the goal for the roadmap), with `mkdir -p .shipit/td/<name>`, and writes the one line `*` to the `.gitignore` in it, so that git ignores the folder. The test drive has its own folder, `.shipit/drive/<slice>`, made the same way with `mkdir -p .shipit/drive/<slice>`, so that the tester sees only the built result, its docs and sample data, not the drafts. A folder inside the project is one the session may read, write and run commands in, so it needs no `--add-dir`.
 
-**Editing files and branches.** The list has no `Edit` rule. Add `--permission-mode acceptEdits` to each headless run (`claude -p --permission-mode acceptEdits ...`), which lets the session edit the files of the project, its worktree and `.shipit/td/`, and nothing outside them; in an interactive session the owner accepts the edits. The list holds `git switch -c` and `git checkout -b`, so that an agent can make an adoption branch (`adopt/setup`, `adopt/ci`, `adopt/settings`); `shipit start` makes the slice branches itself. `git switch slice/*` and `git checkout slice/*` are for an isolated maker: it switches its new worktree to its slice branch, and carries the files of a slice that was over the cap onto a new part. `git switch --detach` is for a work reviewer: it takes the change into its own worktree. `git worktree list`, `git worktree remove .claude/worktrees/*` and `git branch -d worktree-agent-*` let the lead find and free the worktree of a finished maker, and of a finished reviewer the same way, with `--force` after the path (`git worktree remove .claude/worktrees/agent-<id> --force`): a reviewer may leave files.
+**Editing files and branches.** The list has no `Edit` rule. Add `--permission-mode acceptEdits` to each headless run (`claude -p --permission-mode acceptEdits ...`), which lets the session edit the files of the project, its worktree and `.shipit/td/`, and nothing outside them; in an interactive session the owner accepts the edits. The list holds `git switch -c` and `git checkout -b`, so that an agent can make an adoption branch (`adopt/setup`, `adopt/ci`, `adopt/settings`); `shipit start` makes the slice branches itself. `git switch slice/*` and `git checkout slice/*` are for an isolated maker: it switches its new worktree to its slice branch, carries the files of a slice that was over the cap onto a new part, and puts back a file it changed. `git switch --detach` is for a work reviewer: it takes the change into its own worktree. `git worktree list`, `git worktree remove .claude/worktrees/*` and `git branch -d worktree-agent-*` let the lead find and free the worktree of a finished maker, and of a finished reviewer the same way, with `--force` after the path (`git worktree remove .claude/worktrees/agent-<id> --force`): a reviewer may leave files. `git switch main` and `git merge --ff-only origin/main` let the lead bring the local base up to the owner's merge, which `shipit complete` reads; the merge only moves the local base forward to what the owner merged. `./greet.sh *` lets the planner, the reviewer and the maker run the project's program from their folder.
 
 **Running the result.** The tester runs the built program from its own folder as `.shipit/drive/<slice>/<program>`, which the rule `Bash(.shipit/drive/*)` allows for any agent of the session, so the folder holds only the built result that the lead put there; a maker runs the project's own check with a rule like the one for `./test.sh`, for example `Bash(./greet.sh *)` for a program `greet.sh`. A maker runs from the worktree, inside the project.
 
@@ -79,7 +82,7 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 
 These commands are not in the list; they ask:
 
-- Asks: the review's link hash, once per link: its `printf`, piped to the hash.
+- Asks: the review's link hash, once per link: its `printf`, piped to the hash, or to `shasum` where the hash program is missing.
 
 ## Run it
 
