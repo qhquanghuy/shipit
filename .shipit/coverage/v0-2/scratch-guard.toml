@@ -1,17 +1,8 @@
 [DW16]
-text = "A maker or work reviewer never runs or writes in the owner's main working copy, and never makes a worktree of its own; a hook enforces it."
+text = "A work reviewer always starts in a worktree of its own, never in the owner's main working copy, and a maker without one never starts from the main working copy; the agent gate enforces it."
 tests = [
-  "scratch guard: a work reviewer whose call runs in the main working copy is refused (the README.md incident)",
-  "scratch guard: from its own worktree a maker cannot write into the main working copy, with a file tool or with a cd",
-  "scratch guard: from its own worktree a write to /tmp is allowed",
-  "scratch guard: a guarded agent whose cwd left the project is still judged against the session's project",
-  "scratch guard: a guarded agent that runs git worktree add is refused, and an unreadable one is warned",
-  "scratch guard: a path through a symbolic link is judged by its real path",
-  "scratch guard: the lead, other agents and other projects are never judged",
-  "a_write_is_refused_iff_its_region_is_inside_the_project_and_outside_its_own_worktree",
-  "a_run_is_refused_iff_its_folder_or_a_cd_is_inside_the_project_and_outside_its_own_worktree",
-  "a_readable_git_worktree_add_is_refused_and_an_unreadable_one_warns",
   "agent gate: a work reviewer starts only with isolation, after its receipt is judged",
   "agent gate: a maker without isolation never starts in the main working copy, even on a slice branch",
-  "the hook table holds only the agent gate and the install gate before a tool runs, and no hook on an event that can refuse",
+  "agent gate: an isolated work reviewer with no shipit-branch line starts with no receipt",
+  "only_a_work_reviewer_started_without_isolation_is_refused_for_it",
 ]

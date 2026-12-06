@@ -139,6 +139,10 @@ start_as() {
   run_hook claude-agent-gate "$(agent_input "$REPO" shipit:maker "Make it." '{"model":"sonnet","effort":"high"}')"
   [ "$(decision)" = deny ]
   [ "$(reason)" = 'ShipIt: start shipit:maker with isolation "worktree" and a line "shipit-branch: <slice branch>" in its prompt, or from a session opened in the slice'"'"'s worktree (docs/claude-code.md, Parallel makers).' ]
+  ln -s "$REPO" "$BATS_TEST_TMPDIR/link"
+  run_hook claude-agent-gate "$(agent_input "$BATS_TEST_TMPDIR/link" shipit:maker "Make it." '{"model":"sonnet","effort":"high"}')"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = 'ShipIt: start shipit:maker with isolation "worktree" and a line "shipit-branch: <slice branch>" in its prompt, or from a session opened in the slice'"'"'s worktree (docs/claude-code.md, Parallel makers).' ]
 }
 
 @test "no branch line on main is denied naming shipit-branch" {

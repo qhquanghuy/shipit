@@ -1,11 +1,11 @@
 #![expect(
     clippy::disallowed_methods,
-    reason = "this is the only module that tests for a file, reads CLAUDE_PROJECT_DIR, makes the store folder and asks whether the input is a terminal for the hooks, and resolves a hook's paths to real ones"
+    reason = "this is the only module that tests for a file, reads CLAUDE_PROJECT_DIR, makes the store folder and asks whether the input is a terminal for the hooks"
 )]
 
 use std::ffi::{OsStr, OsString};
 use std::io::{IsTerminal as _, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::commands::check::settle_base;
 use crate::commands::setup::load_setup_table;
@@ -20,7 +20,6 @@ use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::logbook::Entry;
 use crate::pure::roadmap::SliceName;
-use crate::pure::scratch_guard::normalize;
 use crate::pure::setup::{HEAD, SETUP_PATH};
 
 // Larger than any command a person types, and as much as the hook is asked to hold.
@@ -46,50 +45,7 @@ pub(crate) fn main_top(git: &Git) -> Option<PathBuf> {
     if common.file_name() != Some(OsStr::new(".git")) {
         return None;
     }
-    common.parent().map(real_path)
-}
-
-// The linked worktree of the same repository that holds the folder; none in the main working
-// copy or outside the repository.
-pub(crate) fn own_worktree(cwd: &Path, git: &Git, main: &Path) -> Option<PathBuf> {
-    let here = Git::at(cwd).ok()?;
-    let same = here.common_dir().ok()? == git.common_dir().ok()?;
-    (same && here.top() != main).then(|| here.top().to_path_buf())
-}
-
-// As many links as Linux follows in one path.
-const LINK_HOPS: u8 = 40;
-
-// git prints real paths; Claude Code's may go through a link, and would then read as outside the
-// project. The part that does not exist yet is kept as text, but a link whose target does not
-// exist yet is followed: a write through it makes the target.
-pub(crate) fn real_path(path: &Path) -> PathBuf {
-    let mut hops = LINK_HOPS;
-    follow_links(path, &mut hops)
-}
-
-// One budget for the whole path, so a loop of links ends.
-fn follow_links(path: &Path, hops: &mut u8) -> PathBuf {
-    path.ancestors()
-        .find_map(|ancestor| {
-            let real = std::fs::canonicalize(ancestor).ok().or_else(|| {
-                let target = std::fs::read_link(ancestor).ok()?;
-                *hops = hops.checked_sub(1)?;
-                let folder = follow_links(ancestor.parent()?, hops);
-                Some(follow_links(&folder.join(target), hops))
-            })?;
-            let rest = path.strip_prefix(ancestor).ok()?;
-            Some(if rest.as_os_str().is_empty() {
-                real
-            } else if rest.components().any(|part| part == Component::ParentDir) {
-                // A part that does not exist yet is no link, so its `..` folds as text, and the
-                // path it then names is followed again.
-                follow_links(&normalize(&real.join(rest)), hops)
-            } else {
-                real.join(rest)
-            })
-        })
-        .unwrap_or_else(|| path.to_path_buf())
+    common.parent().map(Path::to_path_buf)
 }
 
 // The store folder of a project, made when a session starts in it.

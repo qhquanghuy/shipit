@@ -48,25 +48,6 @@
             "args": ["claude-install-gate"],
             "timeout": 10,
             "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/shipit",
-            "args": ["claude-scratch-guard"],
-            "timeout": 10,
-            "onFailure": "block"
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/shipit",
-            "args": ["claude-scratch-guard"],
-            "timeout": 10,
-            "onFailure": "block"
           }
         ]
       }

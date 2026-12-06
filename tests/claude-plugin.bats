@@ -71,7 +71,7 @@ STUB
     [ -z "$output" ]
     [[ $stderr != *"unknown command"* ]]
   done < <(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u)
-  [ "$(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u | wc -l)" -eq 4 ]
+  [ "$(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u | wc -l)" -eq 3 ]
 }
 
 @test "one call through the launcher denies a global install" {
@@ -99,13 +99,13 @@ STUB
     [ -z "$output" ]
     [[ $stderr == "ShipIt: the shipit tool is not built for this plugin yet ($COPY/target/plugin/shipit/bin/shipit). Start a new session, or run: nix build '$COPY#default' --out-link '$COPY/target/plugin/shipit'" ]]
   done
-  for hook in claude-agent-gate claude-agent-count claude-scratch-guard; do
+  for hook in claude-agent-gate claude-agent-count; do
     run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" "$4" <<<"{}"' \
       _ "$BATS_TEST_TMPDIR" "$repo" "$COPY/bin/shipit" "$hook"
     [ "$status" -eq 0 ]
     [ -z "$output$stderr" ]
   done
-  for hook in claude-install-gate claude-agent-gate claude-agent-count claude-scratch-guard; do
+  for hook in claude-install-gate claude-agent-gate claude-agent-count; do
     run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" "$4" <<<"{}"' \
       _ "$BATS_TEST_TMPDIR" "$plain" "$COPY/bin/shipit" "$hook"
     [ "$status" -eq 0 ]
@@ -276,7 +276,7 @@ post_tool_use_ok() {
 
 @test "the hook table holds only the agent gate and the install gate before a tool runs, and no hook on an event that can refuse" {
   local hooks=$PLUGIN/hooks/hooks.json broken=$BATS_TEST_TMPDIR/hooks.json
-  [ "$(hook_table)" = '[["Agent|Task",["claude-agent-gate"]],["Bash|Monitor",["claude-install-gate","claude-scratch-guard"]],["Write|Edit",["claude-scratch-guard"]]]' ]
+  [ "$(hook_table)" = '[["Agent|Task",["claude-agent-gate"]],["Bash|Monitor",["claude-install-gate"]]]' ]
   # No other event: PermissionRequest and UserPromptSubmit can refuse or block, and have no hook; PostToolUse
   # runs only the agent count, on Agent|Task, and never blocks.
   [ "$(jq -c '.hooks | keys' "$hooks")" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
@@ -291,7 +291,7 @@ post_tool_use_ok() {
   jq -e '[.hooks.Stop[], .hooks.SubagentStop[], .hooks.SessionEnd[] | .hooks[] | .args[0] == "claude-agent-count" and .onFailure == "continue"] | all' "$hooks"
   # A gate added with no matcher runs on every tool: the table shows it.
   jq '.hooks.PreToolUse += [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
-  [ "$(hook_table "$broken")" != '[["Agent|Task",["claude-agent-gate"]],["Bash|Monitor",["claude-install-gate","claude-scratch-guard"]],["Write|Edit",["claude-scratch-guard"]]]' ]
+  [ "$(hook_table "$broken")" != '[["Agent|Task",["claude-agent-gate"]],["Bash|Monitor",["claude-install-gate"]]]' ]
   jq '.hooks.PermissionRequest = [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
   [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
 }
