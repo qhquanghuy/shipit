@@ -113,6 +113,8 @@ pub(crate) const BRANCH_LINE: &str = "shipit-branch:";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     NotGated,
+    // An isolated reviewer with no line: gated only when the session's folder is on a slice branch.
+    LineOnSlice(String),
     Gated {
         role: String,
         branch: Option<String>,
@@ -122,7 +124,9 @@ pub(crate) enum Target {
 
 // A reviewer of the work or a tester is started with the Agent tool; the branch it is to judge
 // is the one named by a line of the prompt. Two different names, or an empty one, cannot be
-// judged and are refused.
+// judged and are refused. A work reviewer in a worktree of its own with no line reviews no slice
+// (a pull request, a branch, a plain change): no receipt is asked, and `shipit receipt` still
+// refuses a slice review without one.
 pub(crate) fn review_target(input: &HookInput) -> Target {
     let tool_input = input.tool_input.as_ref();
     let text = |key: &str| {
@@ -141,6 +145,9 @@ pub(crate) fn review_target(input: &HookInput) -> Target {
         Ok(branch) => branch.map(str::to_owned),
         Err(why) => return Target::Bad(why.to_owned()),
     };
+    if branch.is_none() && role == WORK_REVIEWER && isolated(input) {
+        return Target::LineOnSlice(role.to_owned());
+    }
     Target::Gated {
         role: role.to_owned(),
         branch,
@@ -156,6 +163,33 @@ pub(crate) fn safe_field<'a>(value: Option<&'a str>, name: &str) -> Result<&'a s
 
 pub(crate) fn agent_call(input: &HookInput) -> bool {
     matches!(input.tool_name.as_deref(), Some("Agent" | "Task"))
+}
+
+pub(crate) fn isolated(input: &HookInput) -> bool {
+    input
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("isolation"))
+        .and_then(Value::as_str)
+        == Some("worktree")
+}
+
+fn started_as(input: &HookInput, role: &str) -> bool {
+    agent_call(input)
+        && input
+            .tool_input
+            .as_ref()
+            .and_then(|value| value.get("subagent_type"))
+            .and_then(Value::as_str)
+            == Some(role)
+}
+
+pub(crate) const REVIEWER_ISOLATION: &str = "ShipIt: start shipit:work-reviewer with isolation \"worktree\": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, The gates).";
+
+// Every work reviewer reviews in a worktree of its own: in the session's folder its runs and
+// writes would land in the owner's working copy.
+pub(crate) fn reviewer_not_isolated(input: &HookInput) -> bool {
+    started_as(input, WORK_REVIEWER) && !isolated(input)
 }
 
 pub(crate) const MAKER: &str = "shipit:maker";
@@ -575,6 +609,61 @@ mod tests {
             let target = review_target(&bare(tool, json!({"subagent_type": kind, "prompt": "p"})));
             let gated = matches!(tool, "Agent" | "Task") && (kind == WORK_REVIEWER || kind == TESTER);
             prop_assert_eq!(target != Target::NotGated, gated);
+        }
+
+        #[test]
+        fn an_isolated_work_reviewer_without_a_branch_line_needs_a_line_on_a_slice_branch(
+            tool in prop_oneof![Just("Agent"), Just("Task")],
+            kind in prop_oneof![Just(WORK_REVIEWER), Just(TESTER)],
+            isolation in prop_oneof![
+                Just(Some(json!("worktree"))), Just(None), Just(Some(json!("folder"))),
+                Just(Some(json!(1))),
+            ],
+            branch in "[a-z][a-z/0-9-]{0,10}",
+            prompt in 0_usize..4,
+        ) {
+            let lines = match prompt {
+                0 => "Review it.".to_owned(),
+                1 => format!("shipit-branch: {branch}\nReview it."),
+                2 => format!("shipit-branch: {branch}\nshipit-branch: {branch}-2"),
+                _ => "shipit-branch:  ".to_owned(),
+            };
+            let mut call = json!({"subagent_type": kind, "prompt": lines});
+            if let (Some(object), Some(isolation)) = (call.as_object_mut(), isolation.clone()) {
+                object.insert("isolation".to_owned(), isolation);
+            }
+            let isolated = isolation == Some(json!("worktree"));
+            let wanted = match prompt {
+                0 if kind == WORK_REVIEWER && isolated => Target::LineOnSlice(kind.to_owned()),
+                0 => Target::Gated { role: kind.to_owned(), branch: None },
+                1 => Target::Gated { role: kind.to_owned(), branch: Some(branch) },
+                2 => Target::Bad("the prompt names two branches".to_owned()),
+                _ => Target::Bad("the shipit-branch line names no branch".to_owned()),
+            };
+            prop_assert_eq!(review_target(&bare(tool, call)), wanted);
+        }
+
+        #[test]
+        fn only_a_work_reviewer_started_without_isolation_is_refused_for_it(
+            tool in prop_oneof![Just("Agent"), Just("Task"), Just("Bash"), Just("Read")],
+            kind in prop_oneof![
+                Just(WORK_REVIEWER.to_owned()), Just(TESTER.to_owned()),
+                Just("shipit:plan-reviewer".to_owned()), Just("general-purpose".to_owned()),
+                "[a-z:-]{0,16}",
+            ],
+            isolation in prop_oneof![
+                Just(Some(json!("worktree"))), Just(None), Just(Some(json!("folder"))),
+                Just(Some(json!(1))),
+            ],
+        ) {
+            let mut call = json!({"subagent_type": kind, "prompt": "p"});
+            if let (Some(object), Some(isolation)) = (call.as_object_mut(), isolation.clone()) {
+                object.insert("isolation".to_owned(), isolation);
+            }
+            let refused = matches!(tool, "Agent" | "Task")
+                && kind == WORK_REVIEWER
+                && isolation != Some(json!("worktree"));
+            prop_assert_eq!(reviewer_not_isolated(&bare(tool, call)), refused);
         }
 
         #[test]

@@ -38,6 +38,23 @@ pub(crate) fn project_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+// A folder is the main working copy when its own git dir is the common dir; a linked worktree has
+// its own git dir under the common one. Where git cannot say, the folder counts as main, so the
+// gate refuses.
+pub(crate) fn is_main_working_copy(git: &Git) -> bool {
+    let args = [
+        OsStr::new("rev-parse"),
+        OsStr::new("--path-format=absolute"),
+        OsStr::new("--absolute-git-dir"),
+        OsStr::new("--git-common-dir"),
+    ];
+    git.output(&args).map_or(true, |bytes| {
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.lines();
+        lines.next() == lines.next()
+    })
+}
+
 // The store folder of a project, made when a session starts in it.
 pub(crate) fn make_folder(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|why| format!("cannot make {}: {why}", path.display()))

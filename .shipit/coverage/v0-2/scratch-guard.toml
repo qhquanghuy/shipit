@@ -1,0 +1,8 @@
+[DW16]
+text = "A work reviewer always starts in a worktree of its own, never in the owner's main working copy, and a maker without one never starts from the main working copy; the agent gate enforces it."
+tests = [
+  "agent gate: a work reviewer starts only with isolation, after its receipt is judged",
+  "agent gate: a maker without isolation never starts in the main working copy, even on a slice branch",
+  "agent gate: an isolated work reviewer with no shipit-branch line starts with no receipt",
+  "only_a_work_reviewer_started_without_isolation_is_refused_for_it",
+]
