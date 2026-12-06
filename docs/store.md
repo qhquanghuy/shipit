@@ -154,7 +154,7 @@ design (`shipit check --base <own branch>` compares the slice with itself, and a
 {"kind": "check", "version": 1, "key": "<tree hash>", "commit": "<commit hash>",
  "base_ref": "refs/heads/main", "base_commit": "<commit hash of the base>", "base_given": false,
  "size": {"files": 24, "cap": 60}, "commands": ["…"],
- "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.1.0"}
+ "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.2.0"}
 ```
 
 `base_ref` is the full ref the slice was compared with (`refs/heads/<base>` or `refs/remotes/origin/<base>`) and
@@ -171,7 +171,7 @@ placed after `commands`; `shipit verify` says so. Receipts without a setup chang
 ```json
 {"kind": "coverage", "version": 1, "key": "<tree hash>", "check": "<the check command>",
  "maps": {"demo/beta": {"DW2": ["a test name", "another test name"]}},
- "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.1.0"}
+ "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.2.0"}
 ```
 
 `maps` holds every map and folded file committed under `.shipit/coverage/`, keyed `<goal>/<slice>` or `<goal>`, read from
@@ -184,7 +184,7 @@ git at the checked commit, with the tests of each done-when item; every one of t
 ```json
 {"kind": "metric", "version": 1, "key": "<tree hash>", "goal": "demo", "slice": "beta",
  "name": "clone-ratio", "value": 2.1,
- "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.1.0"}
+ "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.2.0"}
 ```
 
 `goal` and `slice` come from the current branch `slice/<goal>/<slice>` and are `null` on any other
