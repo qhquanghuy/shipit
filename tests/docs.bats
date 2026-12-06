@@ -399,3 +399,9 @@ check_decisions() {
   [ "$status" -eq 1 ]
   [ "$output" = "decisions.md: missing" ]
 }
+
+@test "the version docs/upgrade.md says --version prints is the binary's" {
+  run_shipit --version
+  [ "$status" -eq 0 ]
+  grep -qF "\`shipit --version\` prints \`$output\`" "$SHIPIT_SRC/docs/upgrade.md"
+}
