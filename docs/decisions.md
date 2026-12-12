@@ -168,8 +168,11 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   Anyone may store a version, so the owner sees before merging what changed under a slice. A removed or reworded done-when item is called out.
   - Ruled out: refusing an agent's store. Nothing tells an agent's call from the owner's.
 - **A build plan names, for each step, the interface, the tests by name with an example, the edge cases, the files to reuse, what must not change and the command that shows the step is done.**
-  A maker on medium effort does worse with a thin build plan. The build plan reviewer checks this detail; its advice on the maker is under Models.
+  A maker on medium effort does worse with a thin build plan. At the full level the build plan reviewer checks this detail; its advice on the maker is under Models.
   - Ruled out: a build plan that holds the code itself.
+- **A build plan is reviewed only at the full level, read from the slice's owns before the work exists; a goal with one slice has no roadmap.** (owner's call)
+  The plan review helps only before the make, and a full diff already gets the full work review. The one slice of a goal with no roadmap is light before the work exists; the lead raises it when its build plan names a risky path or more files than `review.light_max_files`.
+  - Ruled out: a plan review owed again when the diff is judged full; a roadmap for a goal of one slice.
 - **Only the maker edits and commits slice work; a lead agent never does, so a receipt names who made it. This binds agents, not the owner's own session.**
   The rule is part of the process. No tool checks it.
   - Ruled out: the lead taking over a maker's work.
