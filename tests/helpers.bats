@@ -31,12 +31,12 @@ load helpers
 }
 
 @test "fixture_with replaces a top-level key and a key in a table, and nothing else" {
-  run fixture_with 'gate.max_files=100' 'gate.environment.prefix=["env"]' 'agents.roles.reader.tier=2'
+  run fixture_with 'gate.max_files=100' 'gate.environment.prefix=["env"]' 'agents.roles.reader.default="haiku:high"'
   [ "$status" -eq 0 ]
   diff <(printf '%s\n' "$output") <(sed \
     -e 's/^max_files = 60$/max_files = 100/' \
     -e 's/^prefix = \[\]$/prefix = ["env"]/' \
-    -e '/^\[agents.roles.reader\]$/{n;s/.*/tier = 2/;}' "$FIXTURE")
+    -e '/^\[agents.roles.reader\]$/,/^$/s/^default = .*/default = "haiku:high"/' "$FIXTURE")
 }
 
 @test "fixture_with fails on a path the fixture has no line for" {

@@ -9,6 +9,60 @@ PRINTED='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake c
 # What it prints for the model-order fixture.
 PRINTED_RANGES='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:medium"},"slice_lead":{"models":["sonnet"],"default":"sonnet:medium"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["opus","fable"],"default":"fable:medium","risky":"fable:high"},"maker":{"models":["sonnet","opus"],"default":"sonnet:medium"},"informed_review":{"models":["opus","fable"],"default":"opus:high","risky":"fable:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku","sonnet"],"default":"haiku:high","risky":"sonnet:medium"},"tester":{"models":["opus"],"default":"opus:high"},"scout":{"models":["haiku","sonnet"],"default":"haiku:high","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["sonnet"],"default":"sonnet:high"}},"parallel":{"slices":3,"agents":4}},"packs":{"skill":"superpowers","domain":"coding","model":"claude","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true}}'
 
+# The 0.1.0 [agents] tables the notice upgrades; the fixture has the 0.2.0 ones.
+TIER_AGENTS='[agents]
+max_fix_rounds = 2
+effort_cap = "high"
+
+[[agents.tiers]]
+tier = 1
+model = "haiku"
+
+[[agents.tiers]]
+tier = 2
+model = "sonnet"
+
+[[agents.tiers]]
+tier = 3
+model = "opus"
+
+[[agents.tiers]]
+tier = 4
+model = "fable"
+stand_in = { model = "opus", effort = "high" }
+
+[agents.roles.scout]
+tier = 1
+retries = 1
+escalate_to = { tier = 2 }
+
+[agents.roles.planner]
+tier = 3
+effort = "high"
+
+[agents.roles.maker]
+tier = 2
+effort = "high"
+
+[agents.roles.tester]
+tier = 3
+effort = "medium"
+
+[agents.roles.reader]
+tier = 1
+'
+
+# without_agents: the fixture with its [agents] tables cut out.
+without_agents() {
+  awk '/^\[agents\]$/ {skip = 1} /^\[packs\]$/ {skip = 0} !skip' "$FIXTURE"
+}
+
+# tier_setup: the fixture with the 0.1.0 [agents] tables in place of its own.
+tier_setup() {
+  without_agents
+  printf '%s\n' "$TIER_AGENTS"
+}
+
 # stub_run <args>: run `shipit setup <args>` in the current directory.
 stub_run() {
   run --separate-stderr "$SHIPIT_BIN" setup "$@"
@@ -23,8 +77,8 @@ in_repo() {
   write_setup "$1"
 }
 
-@test "the fixture is accepted and printed as compact JSON" {
-  in_repo "$(cat "$FIXTURE")"
+@test "setup: a 0.1.0 setup is printed as compact JSON below the notice" {
+  in_repo "$(tier_setup)"
   stub_run
   [ "$status" -eq 0 ]
   [ "${stderr%%$'\n'*}" = "shipit: .config/shipit.toml has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):" ]
@@ -71,12 +125,12 @@ in_repo() {
 }
 
 @test "several broken rules give several lines, each with its path" {
-  in_repo "$(fixture_with 'gate.max_files=0' 'gate.base=""' 'agents.roles.maker.effort="max"' 'packs.model=3')"
+  in_repo "$(fixture_with 'gate.max_files=0' 'gate.base=""' 'agents.roles.maker.default="opus:high"' 'packs.model=3')"
   stub_run
   [ "$status" -eq 2 ]
   [[ $stderr == *$'\n'".gate.max_files: "* ]]
   [[ $stderr == *$'\n'".gate.base: "* ]]
-  [[ $stderr == *$'\n'".agents.roles.maker.effort: "* ]]
+  [[ $stderr == *$'\n'".agents.roles.maker.default: "* ]]
   [[ $stderr == *$'\n'".packs.model: "* ]]
   [ "$(printf '%s\n' "$stderr" | wc -l)" -eq 5 ]
 }
@@ -158,12 +212,12 @@ in_repo() {
 }
 
 @test "setup: the printed lines replace the 0.1.0 tables and the notice goes" {
-  in_repo "$(cat "$FIXTURE")"
+  in_repo "$(tier_setup)"
   stub_run
   [ "$status" -eq 0 ]
   lines=${stderr#*$'\n'}
   {
-    awk '/^\[agents\]$/ {skip = 1} /^\[packs\]$/ {skip = 0} !skip' "$FIXTURE"
+    without_agents
     printf '%s\n' "$lines"
   } >"$BATS_TEST_TMPDIR/upgraded.toml"
   write_setup "$(cat "$BATS_TEST_TMPDIR/upgraded.toml")"

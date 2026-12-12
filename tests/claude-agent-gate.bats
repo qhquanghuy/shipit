@@ -267,8 +267,8 @@ start_as() {
     run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." "{$extra}")"
     admitted
   done
-  # the maker at the top tier: its list is fable alone, with no stand-in
-  write_setup "$(fixture_with 'gate.check=[]' 'agents.roles.maker.tier=4')"
+  # a maker list of fable alone
+  write_setup "$(fixture_with 'gate.check=[]' 'agents.roles.maker.models=["fable"]' 'agents.roles.maker.default="fable:high"')"
   run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." '{"model": "opus", "effort": "high"}')"
   [ "$(decision)" = deny ]
   run_hook claude-agent-gate "$(agent_input "$wt" shipit:maker "Make it." '{"model": "fable", "effort": "high"}')"

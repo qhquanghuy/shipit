@@ -425,7 +425,7 @@ changed_msg() {
   run_check
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: no setup file on old; nothing to compare
-$(changed_msg 'version, gate.base, gate.max_files, gate.check, gate.environment, agents.max_fix_rounds, agents.roles, agents.effort_cap, agents.tiers, packs.skill, packs.domain, packs.model, owner.max_lines, owner.status_update_max_lines' old)" ]
+$(changed_msg 'version, gate.base, gate.max_files, gate.check, gate.environment, agents.max_fix_rounds, agents.order, agents.roles, packs.skill, packs.domain, packs.model, owner.max_lines, owner.status_update_max_lines' old)" ]
   [ ! -e "$LOG" ]
   no_receipt
 }
@@ -733,25 +733,6 @@ rename_files() {
   [ "$status" -eq 0 ]
 }
 
-@test "check: a slice that changes tiers together with code is refused" {
-  start_repo
-  write_setup "$(fixture_with 'gate.check=[]' | sed 's/^model = "haiku"/model = "other"/')"
-  commit_files 1
-  run_check
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "$(changed_msg agents.tiers)" ]
-  no_receipt
-}
-
-@test "check: a setup-only change of effort_cap is allowed and marked in the receipt" {
-  start_repo
-  write_setup "$(fixture_with 'gate.check=[]' 'agents.effort_cap="xhigh"')"
-  run_check
-  [ "$status" -eq 0 ]
-  [ "$stderr" = "shipit: this slice changes the checks (agents.effort_cap); setup change: the owner approves it by merging" ]
-  jq -e '.setup_change == true and .setup_fields == ["agents.effort_cap"]' "$(store)"/receipts/check/*.json
-}
-
 @test "check: a base tip that changed max_fix_rounds since the fork asks to merge or rebase" {
   start_repo
   commit_files 1
@@ -927,7 +908,7 @@ rename_files() {
 
 @test "a base that moved on is not mistaken for the slice's change: refused, not marked" {
   start_repo "gate.check=$(checks 'true')"
-  write_setup "$(fixture_with 'gate.check=["true"]' 'agents.roles.reader.tier=2')"
+  write_setup "$(fixture_with 'gate.check=["true"]' 'agents.roles.reader.default="haiku:high"')"
   git checkout -q main
   write_setup "$(fixture_with 'gate.check=["true", "test -f a"]')"
   git checkout -q feature
