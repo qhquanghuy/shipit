@@ -1,0 +1,3 @@
+[DW33]
+text = "docs/decisions.md holds the three owed records, docs/vocab.md defines \"scratch worktree\", and no doc says an OS sandbox comes. Proof: tests/docs.bats. [23, 24]"
+tests = []
