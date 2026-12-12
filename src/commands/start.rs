@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::commands::setup::load_setup_table;
-use crate::commands::status::{judge_goals, newest_goal_items, unknown_branches};
+use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::records::{
@@ -31,7 +31,7 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, refused at the parallel cap, which counts all goals; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it names and the worktrees of isolated agents stay out of git.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, refused at the parallel cap, which counts all goals but the branches of completed goals; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it names and the worktrees of isolated agents stay out of git.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
     "refused: a split slice, build plan not ready, an earlier slice not shipped, the branch exists, or the cap is reached",
@@ -132,7 +132,7 @@ pub(crate) fn run(
     };
 
     let goals = judge_goals(&git, &common, (&policy, &base_ref), &loaded)?;
-    let unknown = unknown_branches(&git, &loaded)?;
+    let (unknown, _leftovers) = stray_branches(&git, &store, &loaded)?;
     let views: Vec<_> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
     let this = views
         .iter()

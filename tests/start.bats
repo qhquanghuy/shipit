@@ -80,6 +80,28 @@ sh_start() {
   [ "$(jq -c 'select(.event == "started") | .slice' "$(store)/goals/demo/logbook.jsonl")" = '"alpha"' ]
 }
 
+@test "start: the branches of a completed goal do not count against the cap and give one status line" {
+  make_slice_repo
+  cap_setup 1
+  plan_ready alpha
+  mkdir -p "$(store)/metrics" "$(store)/used"
+  printf '[complete]\nissues = []\n' >"$(store)/metrics/gone.toml"
+  : >"$(store)/used/old"
+  git branch slice/gone/one main
+  git update-ref refs/remotes/origin/slice/gone/one main
+  git update-ref refs/remotes/origin/slice/gone/two main
+  git branch slice/old/three main
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  st
+  [ "$status" -eq 0 ]
+  [ "$(head -n1 <<<"$output")" = "open findings: must fix 0, must answer 0, nice to fix 0 · started: 1 of 1" ]
+  [ "$(tail -n1 <<<"$output")" = "old slice branches of completed goals (gone, old): 3, not counted against the cap. Next: git fetch --prune, then delete the local branches slice/gone/one, slice/old/three" ]
+  st --goal demo
+  [ "$status" -eq 0 ]
+  [[ $output != *"old slice branches"* ]]
+}
+
 @test "start: the cap counts across goals" {
   make_slice_repo
   cap_setup 1

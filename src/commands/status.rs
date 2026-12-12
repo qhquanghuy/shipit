@@ -9,8 +9,9 @@ use serde_json::Value;
 use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
 use crate::edge::records::{
-    build_plan_path, coverage_record_path, goal_dir, kept_metrics, load_goals, metric_records,
-    newest_roadmap, read_store_text, receipt_doc, receipt_path, store_dir,
+    build_plan_path, coverage_record_path, exists, goal_dir, kept_metrics, load_goals,
+    metric_records, metrics_path, newest_roadmap, read_store_text, receipt_doc, receipt_path,
+    store_dir, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -36,8 +37,9 @@ use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::state::{
-    Check, Counts, Facts, GoalView, Kind, Plan, Policy, RoadmapReview, Unknown, View, Work,
-    carried, is_shipped, open_in_goal, proven, render, roadmap_review, started_count, view,
+    Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, Unknown, View,
+    Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
+    started_count, view,
 };
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
@@ -50,7 +52,7 @@ use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -430,9 +432,7 @@ pub(crate) fn collect(
         let plan_file = build_plan_path(&store, goal, &name);
         let (kind, after, meets, plan, work, owns) = match element {
             Element::Proof(proof) => (
-                Kind::Proof {
-                    how: proof.how.clone(),
-                },
+                Kind::Proof,
                 proof.after.clone(),
                 proof.meets.clone(),
                 None,
@@ -547,32 +547,28 @@ pub(crate) fn judge_goals(
     Ok(goals)
 }
 
-pub(crate) fn unknown_branches(
+pub(crate) fn stray_branches(
     git: &Git,
+    store: &Path,
     known: &[(GoalName, Roadmap)],
-) -> Result<Vec<Unknown>, Failure> {
-    let mut unknown = Vec::new();
-    for branch in slice_branches(git)? {
-        let Some((goal, slice)) = parse_slice_branch(&branch) else {
-            continue;
-        };
-        match known.iter().find(|(name, _)| *name == goal) {
-            None => unknown.push(Unknown {
-                goal,
-                branch,
-                slice: None,
-            }),
-            Some((_, roadmap)) if element_named(roadmap, &slice).is_none() => {
-                unknown.push(Unknown {
-                    goal,
-                    branch,
-                    slice: Some(slice),
-                });
-            }
-            Some(_) => {}
-        }
-    }
-    Ok(unknown)
+) -> Result<(Vec<Unknown>, Leftovers), Failure> {
+    let listed = slice_branches(git)?;
+    let names: Vec<(GoalName, Vec<SliceName>)> = known
+        .iter()
+        .map(|(goal, roadmap)| {
+            let slices = roadmap.elements.iter().map(element_name).cloned().collect();
+            (goal.clone(), slices)
+        })
+        .collect();
+    let mut completed: Vec<GoalName> = listed
+        .iter()
+        .filter_map(|item| parse_slice_branch(&item.branch))
+        .map(|(goal, _)| goal)
+        .filter(|goal| exists(&metrics_path(store, goal)) || exists(&used_path(store, goal)))
+        .collect();
+    completed.sort();
+    completed.dedup();
+    Ok(sort_branches(&listed, &names, &completed))
 }
 
 // Everything the pull-request summary is made from, read and not judged.
@@ -963,7 +959,7 @@ pub(crate) fn run(
         );
     }
     let goals = judge_goals(&git, &common, (&policy, &base_ref), &loaded)?;
-    let unknown = unknown_branches(&git, &loaded)?;
+    let (unknown, leftovers) = stray_branches(&git, &store_dir(&common), &loaded)?;
     let all_views: Vec<_> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
     let started = started_count(&all_views, unknown.len());
     let cap = u64::from(&policy.agents.parallel.slices);
@@ -971,9 +967,11 @@ pub(crate) fn run(
         .iter()
         .filter(|goal| args.goal.as_ref().is_none_or(|wanted| *wanted == goal.goal))
         .collect();
-    let shown_unknown: Vec<&Unknown> = unknown
+    let others: Vec<String> = unknown
         .iter()
         .filter(|item| args.goal.as_ref().is_none_or(|wanted| *wanted == item.goal))
+        .map(Unknown::line)
+        .chain(args.goal.is_none().then(|| leftovers.line()).flatten())
         .collect();
     if args.json {
         let open = shown
@@ -1006,7 +1004,7 @@ pub(crate) fn run(
         return Ok(());
     }
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
-    for line in render(&shown, &shown_unknown, (started, cap), limit) {
+    for line in render(&shown, &others, (started, cap), limit) {
         writeln!(out, "{line}").ok();
     }
     Ok(())

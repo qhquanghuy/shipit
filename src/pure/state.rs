@@ -3,6 +3,7 @@ use std::fmt::{self, Write as _};
 
 use serde::{Serialize, Serializer};
 
+use crate::pure::branch::parse_slice_branch;
 use crate::pure::complete::not_complete_text;
 use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
@@ -172,7 +173,7 @@ impl Counts {
 #[derive(Debug)]
 pub(crate) enum Kind {
     Slice { test_drive: bool },
-    Proof { how: String },
+    Proof,
 }
 
 #[derive(Debug)]
@@ -388,7 +389,7 @@ pub(crate) fn proven(facts: &[Facts], carried: &[SliceName]) -> Vec<QualifiedDon
     facts
         .iter()
         .filter(|fact| {
-            matches!(fact.kind, Kind::Proof { .. })
+            matches!(fact.kind, Kind::Proof)
                 && carried.contains(&fact.name)
                 && fact.after.iter().all(|name| carried.contains(name))
         })
@@ -685,7 +686,7 @@ fn chain(facts: &Facts, shipped: bool, plan_ok: bool, work_ok: bool) -> State {
         .is_some_and(|work| work.checked.is_some());
     if shipped {
         State::Shipped
-    } else if !plan_ok || matches!(facts.kind, Kind::Proof { .. }) {
+    } else if !plan_ok || matches!(facts.kind, Kind::Proof) {
         State::Planned
     } else if !made {
         State::BuildPlanReady
@@ -737,7 +738,7 @@ fn confirmed_items(
                 )
             })
             .collect(),
-        Kind::Slice { .. } | Kind::Proof { .. } => Vec::new(),
+        Kind::Slice { .. } | Kind::Proof => Vec::new(),
     };
     let unconfirmed = items
         .iter()
@@ -838,9 +839,9 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
-        (Kind::Proof { how }, _) => wait_for(facts, policy).unwrap_or_else(|| {
+        (Kind::Proof, _) => wait_for(facts, policy).unwrap_or_else(|| {
             Next::one(Part::Lead(format!(
-                "{how}, then shipit log {} shipped --note <evidence> --goal {}",
+                "show it as the roadmap says, then shipit log {} shipped --note <evidence> --goal {}",
                 facts.name, facts.goal
             )))
         }),
@@ -1082,7 +1083,7 @@ pub(crate) struct Unknown {
 }
 
 impl Unknown {
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         match &self.slice {
             None => format!(
                 "unknown goal {}: {}. Next: put its roadmap in the store, or delete the branch",
@@ -1095,6 +1096,93 @@ impl Unknown {
             ),
         }
     }
+}
+
+// One slice branch as git lists it: local when `refs/heads/<branch>` exists, else only on origin.
+#[derive(Debug, Clone)]
+pub(crate) struct Listed {
+    pub(crate) branch: String,
+    pub(crate) local: bool,
+}
+
+// The branches of goals that `shipit complete` finished: they never count against the cap.
+#[derive(Debug)]
+pub(crate) struct Leftovers {
+    goals: Vec<GoalName>,
+    branches: Vec<Listed>,
+}
+
+impl Leftovers {
+    // An origin-only branch is never named for deletion: the prune removes its ref.
+    pub(crate) fn line(&self) -> Option<String> {
+        if self.branches.is_empty() {
+            return None;
+        }
+        let mut local: Vec<&str> = self
+            .branches
+            .iter()
+            .filter(|item| item.local)
+            .map(|item| item.branch.as_str())
+            .collect();
+        local.sort_unstable();
+        let mut goals = self.goals.clone();
+        goals.sort();
+        goals.dedup();
+        let line = format!(
+            "old slice branches of completed goals ({}): {}, not counted against the cap. Next: \
+             git fetch --prune",
+            comma_list(&goals),
+            self.branches.len()
+        );
+        Some(if local.is_empty() {
+            line
+        } else {
+            format!(
+                "{line}, then delete the local branches {}",
+                comma_list(local)
+            )
+        })
+    }
+}
+
+// A known goal is matched before the completed list, so a goal stored again after its
+// completion still counts its branches.
+pub(crate) fn sort_branches(
+    listed: &[Listed],
+    known: &[(GoalName, Vec<SliceName>)],
+    completed: &[GoalName],
+) -> (Vec<Unknown>, Leftovers) {
+    let mut unknown = Vec::new();
+    let mut leftovers = Leftovers {
+        goals: Vec::new(),
+        branches: Vec::new(),
+    };
+    for item in listed {
+        let Some((goal, slice)) = parse_slice_branch(&item.branch) else {
+            continue;
+        };
+        match known.iter().find(|(name, _)| *name == goal) {
+            Some((_, slices)) => {
+                if !slices.contains(&slice) {
+                    unknown.push(Unknown {
+                        goal,
+                        branch: item.branch.clone(),
+                        slice: Some(slice),
+                    });
+                }
+            }
+            None if completed.contains(&goal) => {
+                leftovers.goals.push(goal);
+                leftovers.branches.push(item.clone());
+            }
+            None => unknown.push(Unknown {
+                goal,
+                branch: item.branch.clone(),
+                slice: None,
+            }),
+        }
+    }
+    (unknown, leftovers)
 }
 
 // A roadmap review reads no findings: a roadmap has no slice logbook to close them, and the
@@ -1237,7 +1325,7 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
 // The lines of `shipit status`; `limit` is `owner.status_update_max_lines`, None for `--all`.
 pub(crate) fn render(
     shown: &[&GoalView],
-    unknown: &[&Unknown],
+    others: &[String],
     (started, cap): (u64, u64),
     limit: Option<u64>,
 ) -> Vec<String> {
@@ -1248,7 +1336,7 @@ pub(crate) fn render(
     for goal in shown {
         goal_lines(goal, &mut lines);
     }
-    lines.extend(unknown.iter().map(|item| item.line()));
+    lines.extend(others.iter().cloned());
     let Some(limit) = limit else {
         return lines;
     };
@@ -1456,6 +1544,117 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn a_proof_step_line_names_the_next_step_in_a_few_words(
+            step_name in "[a-z][a-z0-9-]{0,8}",
+            alpha_shipped in any::<bool>(),
+            step_shipped in any::<bool>(),
+        ) {
+            prop_assume!(step_name != "roadmap" && step_name != "alpha");
+            let given = Given {
+                plan_file: false,
+                plan_ok: false,
+                made: false,
+                checked: false,
+                informed: false,
+                second: false,
+                drive: false,
+                test_drive: false,
+                shipped: step_shipped,
+                full: false,
+            };
+            let mut step = facts(&given);
+            step.name = name(&step_name);
+            step.kind = Kind::Proof;
+            step.after = vec![name("alpha")];
+            let shipped = if alpha_shipped { vec![name("alpha")] } else { Vec::new() };
+            let expected = if step_shipped {
+                "nothing".to_owned()
+            } else if alpha_shipped {
+                format!(
+                    "lead: show it as the roadmap says, then shipit log {step_name} shipped --note <evidence> --goal demo"
+                )
+            } else {
+                "wait for alpha to ship".to_owned()
+            };
+            prop_assert_eq!(judged(&step, &shipped).next.to_string(), expected);
+        }
+
+        #[test]
+        fn a_completed_goals_branches_never_count_and_give_one_line(
+            refs in proptest::collection::vec((0..4_usize, 0..3_usize, any::<bool>()), 0..10),
+            demo_marked in any::<bool>(),
+        ) {
+            const GOALS: [&str; 4] = ["demo", "gone", "old", "ghost"];
+            const SLICES: [&str; 3] = ["alpha", "beta", "nowhere"];
+            let mut drawn: BTreeMap<String, bool> = BTreeMap::new();
+            for (g, s, local) in &refs {
+                let branch = format!("slice/{}/{}", GOALS[*g], SLICES[*s]);
+                *drawn.entry(branch).or_insert(false) |= *local;
+            }
+            let listed: Vec<Listed> = drawn
+                .iter()
+                .map(|(branch, local)| Listed { branch: branch.clone(), local: *local })
+                .collect();
+            let known = vec![(goal(), vec![name("alpha"), name("beta")])];
+            let mut completed = vec![
+                GoalName::parse("gone").expect("a goal name"),
+                GoalName::parse("old").expect("a goal name"),
+            ];
+            if demo_marked {
+                completed.push(goal());
+            }
+            let (unknown, leftovers) = sort_branches(&listed, &known, &completed);
+
+            let expected_unknown: Vec<String> = drawn
+                .keys()
+                .filter_map(|branch| {
+                    if branch.starts_with("slice/ghost/") {
+                        Some(format!(
+                            "unknown goal ghost: {branch}. Next: put its roadmap in the store, or delete the branch"
+                        ))
+                    } else if branch == "slice/demo/nowhere" {
+                        Some(format!(
+                            "unknown slice nowhere in goal demo: {branch}. Next: add it to the roadmap, or delete the branch"
+                        ))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let lines: Vec<String> = unknown.iter().map(Unknown::line).collect();
+            prop_assert_eq!(lines, expected_unknown);
+
+            let old: Vec<(&String, &bool)> = drawn
+                .iter()
+                .filter(|(branch, _)| branch.starts_with("slice/gone/") || branch.starts_with("slice/old/"))
+                .collect();
+            let line = leftovers.line();
+            if old.is_empty() {
+                prop_assert_eq!(line, None);
+            } else {
+                let goals: Vec<&str> = ["gone", "old"]
+                    .into_iter()
+                    .filter(|g| old.iter().any(|(branch, _)| branch.starts_with(&format!("slice/{g}/"))))
+                    .collect();
+                let local: Vec<&str> = old
+                    .iter()
+                    .filter(|(_, local)| **local)
+                    .map(|(branch, _)| branch.as_str())
+                    .collect();
+                let mut expected = format!(
+                    "old slice branches of completed goals ({}): {}, not counted against the cap. Next: git fetch --prune",
+                    goals.join(", "),
+                    old.len()
+                );
+                if !local.is_empty() {
+                    expected = format!("{expected}, then delete the local branches {}", local.join(", "));
+                }
+                prop_assert!(!expected.contains('\n'));
+                prop_assert_eq!(line, Some(expected));
+            }
+        }
 
         #[test]
         fn the_state_is_the_longest_chain_that_holds(
@@ -1667,7 +1866,7 @@ mod tests {
                 }
                 all.push(element(
                     &format!("step{index}"),
-                    Kind::Proof { how: "by hand".to_owned() },
+                    Kind::Proof,
                     after,
                     meets,
                     *shipped,
@@ -1979,15 +2178,6 @@ mod tests {
             next(&done, &[]),
             "owner: merge the pull request; lead: shipit log beta shipped --merge <merge commit> --goal demo"
         );
-        let mut step = facts(&none);
-        step.kind = Kind::Proof {
-            how: "run it by hand".to_owned(),
-        };
-        step.after = vec![name("alpha")];
-        assert_eq!(
-            judged(&step, &[name("alpha")]).next.to_string(),
-            "lead: run it by hand, then shipit log beta shipped --note <evidence> --goal demo"
-        );
     }
 
     fn verdict_note(
@@ -2235,7 +2425,7 @@ mod tests {
             };
             let mut facts = facts(&given);
             if is_proof {
-                facts.kind = Kind::Proof { how: "by hand".to_owned() };
+                facts.kind = Kind::Proof;
             }
             if let Some(review) = facts.plan.as_mut().and_then(|plan| plan.review.as_mut()) {
                 review.findings = fresh();
