@@ -1494,6 +1494,81 @@ mod tests {
         }
 
         #[test]
+        fn a_completed_goals_branches_never_count_and_give_one_line(
+            refs in proptest::collection::vec((0..4_usize, 0..3_usize, any::<bool>()), 0..10),
+            demo_marked in any::<bool>(),
+        ) {
+            const GOALS: [&str; 4] = ["demo", "gone", "old", "ghost"];
+            const SLICES: [&str; 3] = ["alpha", "beta", "nowhere"];
+            let mut drawn: BTreeMap<String, bool> = BTreeMap::new();
+            for (g, s, local) in &refs {
+                let branch = format!("slice/{}/{}", GOALS[*g], SLICES[*s]);
+                *drawn.entry(branch).or_insert(false) |= *local;
+            }
+            let listed: Vec<Listed> = drawn
+                .iter()
+                .map(|(branch, local)| Listed { branch: branch.clone(), local: *local })
+                .collect();
+            let known = vec![(goal(), vec![name("alpha"), name("beta")])];
+            let mut completed = vec![
+                GoalName::parse("gone").expect("a goal name"),
+                GoalName::parse("old").expect("a goal name"),
+            ];
+            if demo_marked {
+                completed.push(goal());
+            }
+            let (unknown, leftovers) = sort_branches(&listed, &known, &completed);
+
+            let expected_unknown: Vec<String> = drawn
+                .keys()
+                .filter_map(|branch| {
+                    if branch.starts_with("slice/ghost/") {
+                        Some(format!(
+                            "unknown goal ghost: {branch}. Next: put its roadmap in the store, or delete the branch"
+                        ))
+                    } else if branch == "slice/demo/nowhere" {
+                        Some(format!(
+                            "unknown slice nowhere in goal demo: {branch}. Next: add it to the roadmap, or delete the branch"
+                        ))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let lines: Vec<String> = unknown.iter().map(Unknown::line).collect();
+            prop_assert_eq!(lines, expected_unknown);
+
+            let old: Vec<(&String, &bool)> = drawn
+                .iter()
+                .filter(|(branch, _)| branch.starts_with("slice/gone/") || branch.starts_with("slice/old/"))
+                .collect();
+            let line = leftovers.line();
+            if old.is_empty() {
+                prop_assert_eq!(line, None);
+            } else {
+                let goals: Vec<&str> = ["gone", "old"]
+                    .into_iter()
+                    .filter(|g| old.iter().any(|(branch, _)| branch.starts_with(&format!("slice/{g}/"))))
+                    .collect();
+                let local: Vec<&str> = old
+                    .iter()
+                    .filter(|(_, local)| **local)
+                    .map(|(branch, _)| branch.as_str())
+                    .collect();
+                let mut expected = format!(
+                    "old slice branches of completed goals ({}): {}, not counted against the cap. Next: git fetch --prune",
+                    goals.join(", "),
+                    old.len()
+                );
+                if !local.is_empty() {
+                    expected.push_str(&format!(", then delete the local branches {}", local.join(", ")));
+                }
+                prop_assert!(!expected.contains('\n'));
+                prop_assert_eq!(line, Some(expected));
+            }
+        }
+
+        #[test]
         fn the_state_is_the_longest_chain_that_holds(
             given in given(),
             confirmed in proptest::collection::vec(any::<bool>(), 0..4),
