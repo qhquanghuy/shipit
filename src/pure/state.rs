@@ -1458,6 +1458,42 @@ mod tests {
         })]
 
         #[test]
+        fn a_proof_step_line_names_the_next_step_in_a_few_words(
+            step_name in "[a-z][a-z0-9-]{0,8}",
+            alpha_shipped in any::<bool>(),
+            step_shipped in any::<bool>(),
+        ) {
+            prop_assume!(step_name != "roadmap" && step_name != "alpha");
+            let given = Given {
+                plan_file: false,
+                plan_ok: false,
+                made: false,
+                checked: false,
+                informed: false,
+                second: false,
+                drive: false,
+                test_drive: false,
+                shipped: step_shipped,
+                full: false,
+            };
+            let mut step = facts(&given);
+            step.name = name(&step_name);
+            step.kind = Kind::Proof { how: "by hand".to_owned() };
+            step.after = vec![name("alpha")];
+            let shipped = if alpha_shipped { vec![name("alpha")] } else { Vec::new() };
+            let expected = if step_shipped {
+                "nothing".to_owned()
+            } else if alpha_shipped {
+                format!(
+                    "lead: show it as the roadmap says, then shipit log {step_name} shipped --note <evidence> --goal demo"
+                )
+            } else {
+                "wait for alpha to ship".to_owned()
+            };
+            prop_assert_eq!(judged(&step, &shipped).next.to_string(), expected);
+        }
+
+        #[test]
         fn the_state_is_the_longest_chain_that_holds(
             given in given(),
             confirmed in proptest::collection::vec(any::<bool>(), 0..4),
@@ -1978,15 +2014,6 @@ mod tests {
         assert_eq!(
             next(&done, &[]),
             "owner: merge the pull request; lead: shipit log beta shipped --merge <merge commit> --goal demo"
-        );
-        let mut step = facts(&none);
-        step.kind = Kind::Proof {
-            how: "run it by hand".to_owned(),
-        };
-        step.after = vec![name("alpha")];
-        assert_eq!(
-            judged(&step, &[name("alpha")]).next.to_string(),
-            "lead: run it by hand, then shipit log beta shipped --note <evidence> --goal demo"
         );
     }
 
