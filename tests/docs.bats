@@ -408,6 +408,9 @@ check_records() {
   { grep -qF 'agent gate' <<<"$bold" && grep -qF 'worktree' <<<"$bold"; } || out+=$'decisions.md: no entry on where the agent gate starts an agent\n'
   grep -qF '.shipit/drive/' <<<"$bold" || out+=$'decisions.md: no entry on the test-drive folder\n'
   grep -qF 'one form' <<<"$bold" || out+=$'decisions.md: no entry on one form per command\n'
+  if grep -q '^- Asks:' "$root/docs/claude-code.md"; then
+    grep -F 'one form' <<<"$bold" | grep -qF 'link hash' || out+=$'decisions.md: the one-form entry does not name the command that still asks\n'
+  fi
   grep -q '^| scratch worktree |' "$root/docs/vocab.md" || out+=$'vocab.md: no row for scratch worktree\n'
   [[ -z $out ]] || { printf '%s' "$out"; return 1; }
 }
@@ -438,6 +441,11 @@ check_records() {
   run check_records "$BATS_TEST_TMPDIR/r4"
   [ "$status" -eq 1 ]
   [ "$output" = "decisions.md: no entry on one form per command" ]
+  copy_docs "$BATS_TEST_TMPDIR/r6"
+  sed -i '/^- \*\*/s/link hash/hash/g' "$BATS_TEST_TMPDIR/r6/docs/decisions.md"
+  run check_records "$BATS_TEST_TMPDIR/r6"
+  [ "$status" -eq 1 ]
+  [ "$output" = "decisions.md: the one-form entry does not name the command that still asks" ]
 }
 
 # sandbox_promises <root>: a doc line that names a sandbox with a version or a promise word, and the write gap if unnamed.
