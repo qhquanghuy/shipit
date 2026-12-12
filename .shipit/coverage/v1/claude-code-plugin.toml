@@ -1,7 +1,0 @@
-DW3 = ["an invalid setup file denies the agent start"]
-DW7 = [
-  "work-reviewer without a receipt is denied and names shipit check",
-  "work-reviewer with a receipt passes",
-  "gated_iff_work_reviewer_or_tester",
-  "the review gate answers in under one second",
-]
