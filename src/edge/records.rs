@@ -722,6 +722,8 @@ mod tests {
 
     use super::*;
     use crate::edge::testing::scratch;
+    use crate::pure::goal::{QualifiedDoneWhen, parse_done_when};
+    use crate::pure::roadmap::{Element, Slice};
 
     #[test]
     fn write_new_never_replaces_a_file() {
@@ -843,6 +845,61 @@ mod tests {
             );
             prop_assert_eq!(fs::read_to_string(&target).expect("reads"), "kept");
             fs::remove_dir_all(&store).ok();
+        }
+
+        #[test]
+        fn a_goal_with_no_roadmap_is_one_slice_named_after_it(
+            items in proptest::collection::btree_set(1_u64..50, 1..6),
+        ) {
+            let common = scratch("one-slice");
+            let store = store_dir(&common);
+            let goal = GoalName::parse("solo").expect("a goal name");
+            let dir = goal_dir(&store, &goal);
+            fs::create_dir_all(&dir).expect("makes the goal");
+            let goal_file = |numbers: &[u64]| {
+                numbers
+                    .iter()
+                    .fold("## Done-when\n\n".to_owned(), |text, n| format!("{text}{n}. item {n}\n"))
+            };
+            let one = |numbers: &[u64]| Roadmap {
+                goal: goal.clone(),
+                elements: vec![Element::Slice(Slice {
+                    name: SliceName::parse("solo").expect("a slice name"),
+                    after: vec![],
+                    meets: numbers
+                        .iter()
+                        .map(|n| QualifiedDoneWhen::of(&goal, parse_done_when(&format!("DW{n}")).expect("an id")))
+                        .collect(),
+                    owns: vec![],
+                    test_drive: false,
+                    split_into: vec![],
+                })],
+            };
+            fs::write(dir.join("goal.v1.md"), goal_file(&[])).expect("writes");
+            prop_assert_eq!(
+                load_goal(&common, &goal),
+                Err(Failure::usage(format!("no roadmap in {}", dir.display())))
+            );
+            let first: Vec<u64> = items.into_iter().collect();
+            fs::write(dir.join("goal.v1.md"), goal_file(&first)).expect("writes");
+            prop_assert_eq!(load_goal(&common, &goal), Ok(one(&first)));
+            let second: Vec<u64> = first.iter().copied().chain([50]).collect();
+            fs::write(dir.join("goal.v2.md"), goal_file(&second)).expect("writes");
+            prop_assert_eq!(load_goal(&common, &goal), Ok(one(&second)));
+            let roadmap = include_str!("../../tests/fixtures/roadmap.md")
+                .replace("goal = \"demo\"", "goal = \"solo\"");
+            fs::write(dir.join("roadmap.v1.md"), roadmap).expect("writes");
+            let slices: Vec<String> = load_goal(&common, &goal)
+                .expect("reads the roadmap")
+                .elements
+                .iter()
+                .filter_map(|element| match element {
+                    Element::Slice(slice) => Some(slice.name.to_string()),
+                    Element::Proof(_) => None,
+                })
+                .collect();
+            prop_assert_eq!(slices, ["alpha", "beta", "gamma"]);
+            fs::remove_dir_all(&common).ok();
         }
     }
 

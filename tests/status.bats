@@ -457,3 +457,16 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   st --json
   [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | [.state, .parts]' <<<"$output")" = '["split",["alpha-a"]]' ]
 }
+
+@test "status: a goal with no roadmap shows its one slice and hides no other goal" {
+  make_slice_repo
+  mkdir -p "$(store)/goals/solo"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/solo/goal.v1.md"
+  st
+  [ "$status" -eq 0 ]
+  grep -q '^goal solo: one slice, no roadmap' <<<"$output"
+  [[ $(the_line solo solo) == "solo/solo: planned."* ]]
+  [ -n "$(the_line alpha)" ]
+  st --goal demo
+  [ "$status" -eq 0 ]
+}

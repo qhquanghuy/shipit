@@ -4,4 +4,4 @@ tests = ["a_build_plan_review_is_owed_only_at_the_full_estimate", "start: a ligh
 
 [DW12]
 text = "A goal with one slice runs with no roadmap, and the owner gets no question on how the slices run. Proof: bats, and a text test on the roadmap skill. [15]"
-tests = []
+tests = ["a_goal_with_no_roadmap_is_one_slice_named_after_it", "start: a goal with no roadmap starts its one slice, named after the goal", "status: a goal with no roadmap shows its one slice and hides no other goal"]

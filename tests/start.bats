@@ -351,3 +351,19 @@ WRAP
   [ "$stderr" = "shipit: gamma is planned: its build plan needs a counting review first" ]
   [ -z "$(git branch --list slice/demo/gamma)" ]
 }
+
+@test "start: a goal with no roadmap starts its one slice, named after the goal" {
+  make_slice_repo
+  mkdir -p "$(store)/goals/solo"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/solo/goal.v1.md"
+  write_build_plan solo "the plan" solo
+  sh_start solo --goal solo
+  [ "$status" -eq 0 ]
+  [[ $output == "started solo on slice/solo/solo;"* ]]
+  local map
+  map="$(git show slice/solo/solo:.shipit/coverage/solo/solo.toml)"
+  [[ $map == *"[DW1]"* ]]
+  [[ $map == *'text = "The first item."'* ]]
+  st
+  [[ $(the_line solo solo) == "solo/solo: build plan ready."* ]]
+}
