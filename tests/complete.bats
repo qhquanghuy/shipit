@@ -252,7 +252,7 @@ issues = []" ]
   a_finished_goal
   local transcript="$BATS_TEST_TMPDIR/t/s3.jsonl"
   mkdir -p "$BATS_TEST_TMPDIR/t"
-  printf '%s\n' '{"kind":"run","version":1,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0,"dollars":0.05902}},"tokens":34010,"turns":2,"minutes":1,"dollars":0.05902,"unpriced":[],"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.1.0"}' \
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0}},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
     >"$(store)/goals/demo/runs.jsonl"
   # A session that has not ended: the sessions file names its transcript and its branch.
   jq -cn '{type: "assistant", timestamp: "2026-11-29T10:05:00.000Z", gitBranch: "slice/demo/beta",
@@ -266,21 +266,20 @@ issues = []" ]
   [ -f "$(store)/sessions.jsonl" ]
   [ "$(cat "$(store)/metrics/demo.toml")" = '[slices.alpha]
 clone-ratio = 3
+run-claude-sonnet-5-5-cache-read = 20000
+run-claude-sonnet-5-5-cache-write-5m = 10000
+run-claude-sonnet-5-5-input = 1010
+run-claude-sonnet-5-5-output = 3000
 run-count = 1
-run-dollars = 0.05902
 run-minutes = 1
-run-tokens = 34010
 run-turns = 2
-run-unpriced = 0
 
 [slices.beta]
 clone-ratio = 5
+run-claude-sonnet-5-5-input = 1000
 run-count = 1
-run-dollars = 0.002
 run-minutes = 0
-run-tokens = 1000
 run-turns = 1
-run-unpriced = 0
 
 [models.alpha]
 maker = "claude-sonnet-5-5"
