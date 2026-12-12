@@ -1,0 +1,7 @@
+[DW11]
+text = "`shipit start` accepts a light slice whose build plan has no plan-review receipt. A full slice is still refused with today's line. Proof: a property test, and one bats test. [15]"
+tests = []
+
+[DW12]
+text = "A goal with one slice runs with no roadmap, and the owner gets no question on how the slices run. Proof: bats, and a text test on the roadmap skill. [15]"
+tests = []
