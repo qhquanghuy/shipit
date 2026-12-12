@@ -25,7 +25,7 @@ tests = ["pre-commit: an isolated maker commits only on its slice branch", "a_ma
 
 [DW6]
 text = "At the start of a goal the lead offers how slices run (same session, subagents, one session per slice, Claude Code workflow) with a recommendation, and the owner picks."
-tests = ["skills: the lead offers four ways to run slices, recommends exactly one, and the owner picks"]
+tests = ["skills: the lead offers three ways to run slices, recommends exactly one, and the owner picks"]
 
 [DW7]
 text = "The setup holds the order of models and, for each role, its allowed models lowest first (the setup check refuses another order), a default and, for a reviewer role, at most one risky choice, one of those models (table below); every agent start is checked against its role; a receipt records the rank and refuses only a review that ranks below its author: a same-rank review is allowed as blind and the pull request says so. The owner may name a model for one run; it is recorded and shown, and only a review below its author is still refused."
