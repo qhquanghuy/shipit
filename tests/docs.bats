@@ -447,6 +447,11 @@ check_records() {
   run check_records "$BATS_TEST_TMPDIR/r6"
   [ "$status" -eq 1 ]
   [ "$output" = "decisions.md: the one-form entry does not name the command that still asks" ]
+  copy_docs "$BATS_TEST_TMPDIR/r5"
+  sed -i '/^- \*\*The agent gate decides/s/worktree/folder/g' "$BATS_TEST_TMPDIR/r5/docs/decisions.md"
+  run check_records "$BATS_TEST_TMPDIR/r5"
+  [ "$status" -eq 1 ]
+  [ "$output" = "decisions.md: no entry on where the agent gate starts an agent" ]
 }
 
 # sandbox_promises <root>: a doc line that names a sandbox with a version or a promise word, and the write gap if unnamed.
