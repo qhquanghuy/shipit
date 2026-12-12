@@ -236,6 +236,25 @@ fn issue_drafts(
     (drafts, into_others, fixed)
 }
 
+// The rerun of a half-done completion skips the first `made` drafts, so an event may be logged only
+// when it keeps those drafts, in their place.
+pub(crate) fn keeps_made_issues(
+    goal: &GoalName,
+    (before, after): (&[Logged], &[Logged]),
+    findings: &Findings,
+    made: usize,
+) -> bool {
+    let titles = |entries: &[Logged]| -> Vec<String> {
+        issue_drafts(goal, entries, findings)
+            .0
+            .into_iter()
+            .take(made)
+            .map(|draft| draft.title)
+            .collect()
+    };
+    titles(before) == titles(after)
+}
+
 // The newest record of each metric of each slice of the goal: numbers, one per slice and name.
 fn kept_numbers(goal: &GoalName, records: &[MetricRecord]) -> SliceMetrics {
     let mut newest: BTreeMap<(&SliceName, &MetricName), &MetricRecord> = BTreeMap::new();
@@ -1556,6 +1575,50 @@ mod tests {
                 })
                 .collect();
             prop_assert_eq!(owner_decisions(&entries), wanted);
+        }
+
+        #[test]
+        fn a_known_issue_of_a_slice_with_none_keeps_the_made_issues(
+            picks in proptest::collection::vec((0..2_usize, 0..3_usize), 1..8),
+            joins in proptest::collection::vec((0..8_usize, 0..8_usize), 0..2),
+            fixes in proptest::collection::vec(0..8_usize, 0..2),
+            made_at in 0..9_usize,
+            new_text in 0..3_usize,
+        ) {
+            let slices = ["alpha", "beta"];
+            let issues: Vec<(&str, String)> = picks
+                .iter()
+                .map(|&(at, text)| (slices[at], PHRASES[text].to_owned()))
+                .collect();
+            let (mut before, mut findings) = known_goal(&issues);
+            before.extend(joins.iter().map(|&(a, b)| same("alpha", (a % picks.len(), b % picks.len()))));
+            before.extend(fixes.iter().map(|&at| {
+                let at = at % picks.len();
+                fixed(slices[picks[at].0], "k", &format!("F{}", at + 1))
+            }));
+            let new_id = format!("F{}", picks.len() + 1);
+            findings
+                .entry(("second-opinion".to_owned(), "k".to_owned()))
+                .or_default()
+                .push(stored(&new_id, Class::MustFix, PHRASES[new_text]));
+            let mut after = before.clone();
+            after.push(issue("gamma", "second-opinion", "k", &new_id));
+            let made = made_at.min(issue_drafts(&goal(), &before, &findings).0.len());
+            prop_assert!(keeps_made_issues(&goal(), (&before, &after), &findings, made));
+        }
+
+        #[test]
+        fn a_fix_of_a_made_issue_does_not_keep_the_made_issues(
+            n in 1..5_usize,
+            fix_at in 0..5_usize,
+            made_extra in 0..4_usize,
+        ) {
+            let fix_at = fix_at % n;
+            let (before, findings, _) = joined_goal(n, &[]);
+            let mut after = before.clone();
+            after.push(fixed("alpha", "k", &format!("F{}", fix_at + 1)));
+            let made = (fix_at + 1 + made_extra).min(n);
+            prop_assert!(!keeps_made_issues(&goal(), (&before, &after), &findings, made));
         }
 
         #[test]
