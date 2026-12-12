@@ -458,7 +458,7 @@ check_records() {
 # A line is a whole paragraph: a true sentence on a sandbox must not hold a version or a promise word.
 sandbox_promises() {
   local root=$1 f n out=""
-  local words='(^|[^[:alnum:]_])(left to ShipIt|will come|comes|coming|planned for)([^[:alnum:]_]|$)'
+  local words='(^|[^[:alnum:]_])(left to ShipIt|will come|comes|coming|planned|later|future|will be|next release)([^[:alnum:]_]|$)'
   for f in "$root"/README.md "$root"/docs/*.md "$root"/skills/*/SKILL.md "$root"/agents/*.md; do
     [[ -f $f ]] || continue
     while IFS=: read -r n _; do
