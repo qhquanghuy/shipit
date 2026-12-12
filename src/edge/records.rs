@@ -15,24 +15,26 @@ use serde_json::Value;
 
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
+use crate::edge::store::versions;
 use crate::pure::agent_ledger::{MAKERS_LOG, goal_sessions, recorded_agents, session_goals};
 use crate::pure::block::toml_block;
 use crate::pure::complete::Findings;
 use crate::pure::failure::Failure;
-use crate::pure::goal::GoalName;
+use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, goal_item_texts};
 use crate::pure::goal_pick::roadmap_version;
 use crate::pure::logbook::{self, Entry, Event, Logged, read_entries};
 use crate::pure::messages::{FILE_PROBLEM, NO_BLOCK, NOT_TOML, say};
 use crate::pure::metric::{KeptMetrics, MetricName, parse_kept};
 use crate::pure::receipt::{Oid, json_values};
 use crate::pure::review::{ReceiptKind, stored_findings, tool};
-use crate::pure::roadmap::{Roadmap, SliceName, parse_roadmap};
+use crate::pure::roadmap::{Element, Roadmap, Slice, SliceName, parse_roadmap};
 use crate::pure::rules::invalid;
 use crate::pure::run_record::{
     Fold, RunLine, Scope, Span, Who, open_spans, read_runs, read_sessions, run_line,
     session_goals_of, session_role, split, to_fold,
 };
 use crate::pure::setup::toml_table;
+use crate::pure::store_path::OwnerFile;
 
 const SLICES: &str = "## Slices";
 
@@ -189,8 +191,14 @@ pub(crate) fn newest_roadmap(store: &Path, goal: &GoalName) -> Result<PathBuf, F
 }
 
 // The newest `roadmap.vN.md` of the goal, which must name the goal it is filed under.
+// A goal that one slice meets stores no roadmap, so with none the goal is that one slice; a goal
+// with no readable done-when items keeps the missing roadmap's error.
 pub(crate) fn load_goal(common: &Path, goal: &GoalName) -> Result<Roadmap, Failure> {
-    let path = newest_roadmap(&store_dir(common), goal)?;
+    let store = store_dir(common);
+    let path = match newest_roadmap(&store, goal) {
+        Ok(path) => path,
+        Err(failure) => return one_slice(&store, goal).ok_or(failure),
+    };
     let label = path.display().to_string();
     let text = read_text(&path)?;
     let block = match toml_block(&text, SLICES) {
@@ -219,6 +227,52 @@ pub(crate) fn load_goal(common: &Path, goal: &GoalName) -> Result<Roadmap, Failu
         )));
     }
     Ok(roadmap)
+}
+
+fn one_slice(store: &Path, goal: &GoalName) -> Option<Roadmap> {
+    let (_version, items) = newest_goal_items(store, goal).ok()??;
+    let name = SliceName::parse(&goal.to_string())?;
+    let meets = items
+        .into_iter()
+        .map(|(id, _text)| QualifiedDoneWhen::of(goal, id))
+        .collect();
+    Some(Roadmap {
+        goal: goal.clone(),
+        elements: vec![Element::Slice(Slice {
+            name,
+            after: Vec::new(),
+            meets,
+            owns: Vec::new(),
+            test_drive: false,
+            split_into: Vec::new(),
+        })],
+    })
+}
+
+pub(crate) fn goal_text_of(store: &Path, goal: &GoalName, version: u64) -> Result<String, String> {
+    let parts = [
+        "goals".to_owned(),
+        goal.to_string(),
+        OwnerFile::Goal.name(version),
+    ];
+    read_store_text(store, &parts).map_err(|_why| format!("goal v{version} cannot be read"))
+}
+
+pub(crate) type GoalItems = (u64, Vec<(DoneWhen, String)>);
+
+// The newest goal version of the store and the line of each of its done-when items; none when the
+// store holds no goal version. A version that cannot be read is an error, never a skipped item.
+pub(crate) fn newest_goal_items(
+    store: &Path,
+    goal: &GoalName,
+) -> Result<Option<GoalItems>, String> {
+    let Some(version) = versions(store, goal, OwnerFile::Goal).last().copied() else {
+        return Ok(None);
+    };
+    let text = goal_text_of(store, goal, version)?;
+    let items =
+        goal_item_texts(&text).map_err(|why| format!("goal v{version} cannot be read: {why}"))?;
+    Ok(Some((version, items)))
 }
 
 // Every goal of the store with its newest roadmap, by goal name.
@@ -722,8 +776,7 @@ mod tests {
 
     use super::*;
     use crate::edge::testing::scratch;
-    use crate::pure::goal::{QualifiedDoneWhen, parse_done_when};
-    use crate::pure::roadmap::{Element, Slice};
+    use crate::pure::goal::parse_done_when;
 
     #[test]
     fn write_new_never_replaces_a_file() {

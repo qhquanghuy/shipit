@@ -1221,6 +1221,7 @@ pub(crate) enum RoadmapReview {
     Reviewed,
     NotApproved(Outcome),
     Below(String),
+    NoRoadmap,
 }
 
 pub(crate) fn roadmap_review(
@@ -1272,6 +1273,7 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         RoadmapReview::Below(why) => {
             format!("goal {name}: roadmap review does not count: {}", plain(why))
         }
+        RoadmapReview::NoRoadmap => format!("goal {name}: one slice, no roadmap"),
     };
     if !goal.flags.is_empty() {
         write!(head, ". {}.", plain(&goal.flags.join("; "))).ok();
