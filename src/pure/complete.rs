@@ -11,7 +11,7 @@ use crate::pure::logbook::{
 };
 use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMetrics};
 use crate::pure::repo_path::RepoPath;
-use crate::pure::review::Stored;
+use crate::pure::review::{Stored, TraceVerdict, Verdict};
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::{RunLine, count_to_f64, newest, slice_sums};
 use crate::pure::state::{Open, open_in_goal, rounds_used};
@@ -234,6 +234,25 @@ fn issue_drafts(
         }
     }
     (drafts, into_others, fixed)
+}
+
+// The rerun of a half-done completion skips the first `made` drafts, so an event may be logged only
+// when it keeps those drafts, in their place.
+pub(crate) fn keeps_made_issues(
+    goal: &GoalName,
+    (before, after): (&[Logged], &[Logged]),
+    findings: &Findings,
+    made: usize,
+) -> bool {
+    let titles = |entries: &[Logged]| -> Vec<String> {
+        issue_drafts(goal, entries, findings)
+            .0
+            .into_iter()
+            .take(made)
+            .map(|draft| draft.title)
+            .collect()
+    };
+    titles(before) == titles(after)
 }
 
 // The newest record of each metric of each slice of the goal: numbers, one per slice and name.
@@ -486,26 +505,50 @@ pub(crate) fn recorded_issues(table: &Table) -> Option<Vec<String>> {
 }
 
 // One line for each owner answer of the logbook, for the owner to check against the project's
-// decisions file; the text is somebody's, so it is shown plain.
+// decisions file; the text is somebody's, so it is shown plain. An agree after a dispute of the same
+// finding is the owner's ruling for the reviewer: no answer entry is logged beside it, because an
+// answer would close a must-fix that must still be fixed.
 pub(crate) fn owner_decisions(entries: &[Logged]) -> Vec<String> {
-    entries
-        .iter()
-        .filter_map(|logged| match &logged.entry {
+    let mut disputed: Vec<(&SliceName, String, String, String)> = Vec::new();
+    let mut lines = Vec::new();
+    for logged in entries {
+        match &logged.entry {
             Entry::Answer {
                 kind,
                 finding,
                 text,
                 ..
-            } => Some(plain(&format!("{} {kind} {finding}: {text}", logged.slice))),
+            } => lines.push(plain(&format!("{} {kind} {finding}: {text}", logged.slice))),
+            Entry::Note { text } => {
+                if let Some(verdict) = TraceVerdict::parse(text) {
+                    let id = (
+                        &logged.slice,
+                        verdict.kind.name().to_owned(),
+                        verdict.key.clone(),
+                        verdict.finding.clone(),
+                    );
+                    match &verdict.verdict {
+                        Verdict::Dispute { .. } => disputed.push(id),
+                        Verdict::Agree if disputed.contains(&id) => lines.push(plain(&format!(
+                            "{} {} {}: the owner ruled for the reviewer (agree by {})",
+                            logged.slice,
+                            verdict.kind.name(),
+                            verdict.finding,
+                            verdict.by
+                        ))),
+                        Verdict::Agree => {}
+                    }
+                }
+            }
             Entry::Receipt { .. }
-            | Entry::Note { .. }
             | Entry::KnownIssue { .. }
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
-        })
-        .collect()
+            | Entry::Raise { .. } => {}
+        }
+    }
+    lines
 }
 
 // What the setup adds to the end of a goal: whether the metrics file stays, and the project's
@@ -659,6 +702,7 @@ mod tests {
     use crate::pure::logbook::{FixedNote, SameNote};
     use crate::pure::metric::MetricValue;
     use crate::pure::repo_path::RepoPath;
+    use crate::pure::review::{ReceiptKind, TraceVerdict, Verdict};
     use crate::pure::roadmap::{Element, Slice};
 
     fn goal() -> GoalName {
@@ -1528,6 +1572,109 @@ mod tests {
                 .filter(|(kind, ..)| *kind == 0)
                 .map(|(_kind, at, finding, text)| {
                     format!("{} second-opinion {finding}: {text}", slices[*at])
+                })
+                .collect();
+            prop_assert_eq!(owner_decisions(&entries), wanted);
+        }
+
+        #[test]
+        fn a_known_issue_of_a_slice_with_none_keeps_the_made_issues(
+            picks in proptest::collection::vec((0..2_usize, 0..3_usize), 1..8),
+            joins in proptest::collection::vec((0..8_usize, 0..8_usize), 0..2),
+            fixes in proptest::collection::vec(0..8_usize, 0..2),
+            made_at in 0..9_usize,
+            new_text in 0..3_usize,
+        ) {
+            let slices = ["alpha", "beta"];
+            let issues: Vec<(&str, String)> = picks
+                .iter()
+                .map(|&(at, text)| (slices[at], PHRASES[text].to_owned()))
+                .collect();
+            let (mut before, mut findings) = known_goal(&issues);
+            before.extend(joins.iter().map(|&(a, b)| same("alpha", (a % picks.len(), b % picks.len()))));
+            before.extend(fixes.iter().map(|&at| {
+                let at = at % picks.len();
+                fixed(slices[picks[at].0], "k", &format!("F{}", at + 1))
+            }));
+            let new_id = format!("F{}", picks.len() + 1);
+            findings
+                .entry(("second-opinion".to_owned(), "k".to_owned()))
+                .or_default()
+                .push(stored(&new_id, Class::MustFix, PHRASES[new_text]));
+            let mut after = before.clone();
+            after.push(issue("gamma", "second-opinion", "k", &new_id));
+            let made = made_at.min(issue_drafts(&goal(), &before, &findings).0.len());
+            prop_assert!(keeps_made_issues(&goal(), (&before, &after), &findings, made));
+        }
+
+        #[test]
+        fn a_fix_of_a_made_issue_does_not_keep_the_made_issues(
+            n in 1..5_usize,
+            fix_at in 0..5_usize,
+            made_extra in 0..4_usize,
+        ) {
+            let fix_at = fix_at % n;
+            let (before, findings, _) = joined_goal(n, &[]);
+            let mut after = before.clone();
+            after.push(fixed("alpha", "k", &format!("F{}", fix_at + 1)));
+            let made = (fix_at + 1 + made_extra).min(n);
+            prop_assert!(!keeps_made_issues(&goal(), (&before, &after), &findings, made));
+        }
+
+        #[test]
+        fn an_owner_ruling_logged_as_agree_after_a_dispute_is_an_owner_decision(
+            picks in proptest::collection::vec(
+                (0..2_usize, 0..2_usize, 0..2_usize, 0..4_usize),
+                0..8,
+            ),
+        ) {
+            let slices = ["alpha", "beta"];
+            let keys = ["k1", "k2"];
+            let findings = ["F1", "F2"];
+            let entries: Vec<Logged> = picks
+                .iter()
+                .map(|&(at, key, finding, act)| {
+                    let verdict = |verdict: Verdict| Logged {
+                        slice: slice(slices[at]),
+                        entry: Entry::Note {
+                            text: TraceVerdict {
+                                kind: ReceiptKind::SecondOpinion,
+                                finding: findings[finding].to_owned(),
+                                key: keys[key].to_owned(),
+                                by: "opus:high".to_owned(),
+                                verdict,
+                            }
+                            .note(),
+                        },
+                    };
+                    match act {
+                        0 => answer(slices[at], findings[finding], "t"),
+                        1 => verdict(Verdict::Dispute { reason: "no".to_owned() }),
+                        2 => verdict(Verdict::Agree),
+                        _ => Logged {
+                            slice: slice(slices[at]),
+                            entry: Entry::Note { text: "plain".to_owned() },
+                        },
+                    }
+                })
+                .collect();
+            let wanted: Vec<String> = picks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &(at, key, finding, act))| {
+                    let disputed = picks
+                        .iter()
+                        .take(i)
+                        .any(|&earlier| earlier == (at, key, finding, 1));
+                    let name = slices[at];
+                    let id = findings[finding];
+                    match act {
+                        0 => Some(format!("{name} second-opinion {id}: t")),
+                        2 if disputed => Some(format!(
+                            "{name} second-opinion {id}: the owner ruled for the reviewer (agree by opus:high)"
+                        )),
+                        _ => None,
+                    }
                 })
                 .collect();
             prop_assert_eq!(owner_decisions(&entries), wanted);

@@ -392,7 +392,21 @@ is a plain `note`, and a note typed by hand in the same form reads the same, wit
 | `fixed needs a --text that says where it was fixed; <usage>` | `fixed` with no `--text`, or a blank one |
 | `--as takes <kind>:<Fn>, for example informed-review:F2; <usage>` | `same` with an `--as` that is not `<kind>:<Fn>` |
 | `"<slice>" is a proof step: it has no known issues` | `same` or `fixed` on a proof step |
-| `goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join` | once a failed `shipit complete --confirm` has made an issue (the kept file records one), `shipit log` of a known issue, a `same`, a `fixed` or a note in either form |
+| `goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join` | once a failed `shipit complete --confirm` has made an issue (the kept file records one), a known issue, a `same`, a `fixed` or a note in either form that changes an issue already made (its title or its place) |
+
+**No-wait.** Past the fix-round limit, the reviewer who raised an open must-fix finding says whether it may wait. Its yes is a known issue (`shipit log <slice> known-issue`, with the reviewer's `--by` and its reason). Its no is
+`shipit log <slice> no-wait --kind <kind> --finding <Fn> --by <w> --reason <why>`, which appends a `note` with a fixed text:
+
+```text
+no-wait: <kind> <Fn> at <key> by <w>: <why>
+```
+
+Status then names the finding for the owner (`owner: decide <kind> <Fn>`), at any round, until a known issue closes it or a new version is reviewed. A note typed by hand in this exact form reads the same, without the checks of `no-wait`. The refusals of a known issue hold too: no receipt for the current version, no such finding, already closed, a question.
+
+| Refusal | When |
+|---|---|
+| `no-wait needs a --reason that is not blank; <usage>` | `--reason` is empty or only spaces |
+| `a plan-review finding takes no no-wait: fix the plan, or log it as a known issue` | `--kind plan-review` |
 
 Ids are `F1…Fn` in the order given. Every refusal is `finding "<finding>": <why>` (a control character in the finding is
 shown escaped, so a refusal is one line); the `<why>` is one of:

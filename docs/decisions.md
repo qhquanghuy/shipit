@@ -98,12 +98,13 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A finding carries a proof level: shown and traced block, an opinion never starts a fix round alone; a disputed trace goes to the owner.**
   Shown is a failing test or command. Traced is steps with file and line, and the maker checks the steps. An opinion is neither.
   - Ruled out: every finding blocking by its label alone.
-- **Fix rounds are limited (two by default); past the limit the lead rules and writes known issues.**
-  Nothing is hidden: each open must-fix becomes a known issue with a reason. The limit is `agents.max_fix_rounds`.
+- **Fix rounds are limited (two by default); past the limit the reviewer who raised each open must-fix says whether it may wait as a known issue, with a reason; a no goes to the owner.**
+  Nothing is hidden: each open must-fix becomes a known issue with a reason, or a decision point. The reviewer knows its finding, and the lead runs on a cheaper model. The limit is `agents.max_fix_rounds`.
   - Ruled out: review rounds without end.
-- **A fix made after the last allowed round gets one short confirm review of only that diff, inside the limit.**
-  A review receipt is keyed by the change, so a fix after the last round is a new version. The limit counts full rounds.
-  - Ruled out: a receipt on a version no reviewer saw.
+  - Replaced: a ruling by the lead past the limit.
+- **From round 2 each reviewer gets only its own earlier report and the fix diff; the second opinion stays blind.**
+  A review receipt is keyed by the change, so a fix is a new version and each reviewer owes a receipt for it; a short review of the fix costs less, and `shipit check` still runs every test.
+  - Ruled out: a full review every round; a reviewer judging the other's finding; a receipt on a version no reviewer saw.
 
 ## Models
 
@@ -132,9 +133,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
   With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
   - Ruled out: rebasing or force-pushing a reviewed branch.
-- **The owner decisions that `shipit complete` lists are the goal's answer entries; owner model notes and known issues are not owner decisions.**
-  An answer entry is where the owner's word is logged.
-  - Ruled out: counting owner model notes and known issues as owner decisions.
+- **The owner decisions that `shipit complete` lists are the goal's answer entries and each `agree` logged after a `dispute` of the same finding (the owner's ruling for the reviewer); owner model notes and other known issues are not owner decisions.**
+  An answer entry is where the owner's word is logged; a ruling for the reviewer is the `agree` note, which the lead logs.
+  - Ruled out: counting owner model notes and known issues as owner decisions; an answer entry beside the `agree`, which would close a must-fix that must still be fixed.
 - **The tool only asks whether each owner decision is in the decisions file; it checks no form and refuses nothing.**
   The file is advice, not proof. Without the key `owner.decisions` ShipIt never mentions decisions.
   - Ruled out: a check by the tool of the file's form.

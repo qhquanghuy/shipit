@@ -10,7 +10,9 @@ use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::logbook::{Entry, Logged, closed};
 use crate::pure::rank::rank_verdict;
 use crate::pure::repo_path::RepoPath;
-use crate::pure::review::{ReceiptView, Stored, Verdict, counts, latest_verdict, open_findings};
+use crate::pure::review::{
+    ReceiptKind, ReceiptView, Stored, TraceVerdict, Verdict, counts, latest_verdict, open_findings,
+};
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::Setup;
@@ -55,6 +57,7 @@ pub(crate) enum OwnerAct {
     Answer {
         disputed: Vec<String>,
         asked: Vec<String>,
+        held: Vec<String>,
     },
     Merge,
     Release(GoalName),
@@ -63,11 +66,16 @@ pub(crate) enum OwnerAct {
 impl fmt::Display for OwnerAct {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Answer { disputed, asked } => {
+            Self::Answer {
+                disputed,
+                asked,
+                held,
+            } => {
                 let said: Vec<String> = [
                     (!disputed.is_empty())
                         .then(|| format!("answer disputed {}", comma_list(disputed))),
                     (!asked.is_empty()).then(|| format!("answer {}", comma_list(asked))),
+                    (!held.is_empty()).then(|| format!("decide {}", comma_list(held))),
                 ]
                 .into_iter()
                 .flatten()
@@ -87,6 +95,7 @@ pub(crate) enum Part {
     Planner(String),
     PlanReviewer(String),
     Maker(String),
+    Reviewer(String),
     Plain(String),
 }
 
@@ -98,6 +107,7 @@ impl fmt::Display for Part {
             Self::Planner(text) => write!(f, "planner: {text}"),
             Self::PlanReviewer(text) => write!(f, "build plan reviewer: {text}"),
             Self::Maker(text) => write!(f, "maker: {text}"),
+            Self::Reviewer(text) => write!(f, "reviewer: {text}"),
             Self::Plain(text) => f.write_str(text),
         }
     }
@@ -545,20 +555,92 @@ struct Slot<'a> {
 }
 
 // Who acts next on an open blocking finding: the maker fixes it, the maker agrees with or
-// disputes a traced one, or the owner answers a disputed trace, a question or an opinion. A
-// question and an opinion go to the owner, so they never start a fix round on their own.
+// disputes a traced one, or the owner answers a disputed trace, a question or an opinion, or
+// decides a finding the reviewer said may not wait. A question and an opinion go to the owner,
+// so they never start a fix round on their own.
 #[derive(Debug, Clone, Copy)]
 enum Turn {
     Fix,
     Decide,
     Owner,
     Answer,
+    Held,
 }
 
 #[derive(Debug)]
 struct Blocking {
     name: String,
     turn: Turn,
+    by: String,
+}
+
+// A reviewer's "no, it may not wait" is a plain note, read as a dispute note with the verdict
+// word changed, so the id, key, worker and reason rules stay the verdicts'.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoWait {
+    pub(crate) kind: ReceiptKind,
+    pub(crate) finding: String,
+    pub(crate) key: String,
+    pub(crate) by: String,
+    pub(crate) reason: String,
+}
+
+impl NoWait {
+    pub(crate) fn note(&self) -> String {
+        format!(
+            "no-wait: {} {} at {} by {}: {}",
+            self.kind.name(),
+            self.finding,
+            self.key,
+            self.by,
+            self.reason
+        )
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let rest = text.strip_prefix("no-wait: ")?;
+        let TraceVerdict {
+            kind,
+            finding,
+            key,
+            by,
+            verdict: Verdict::Dispute { reason },
+        } = TraceVerdict::parse(&format!("dispute: {rest}"))?
+        else {
+            return None;
+        };
+        Some(Self {
+            kind,
+            finding,
+            key,
+            by,
+            reason,
+        })
+    }
+}
+
+pub(crate) fn said_no_wait(
+    entries: &[Logged],
+    slice: &SliceName,
+    kind: &str,
+    key: &str,
+    finding: &str,
+) -> bool {
+    entries
+        .iter()
+        .filter(|logged| logged.slice == *slice)
+        .any(|logged| match &logged.entry {
+            Entry::Note { text } => NoWait::parse(text).is_some_and(|said| {
+                said.kind.name() == kind && said.key == key && said.finding == finding
+            }),
+            Entry::Receipt { .. }
+            | Entry::KnownIssue { .. }
+            | Entry::Answer { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => false,
+        })
 }
 
 struct Judged {
@@ -579,6 +661,15 @@ impl Judged {
 fn turn_of(facts: &Facts, slot: &Slot<'_>, finding: &Stored) -> Turn {
     if finding.class == Class::MustAnswer || finding.proof == Some(Proof::Opinion) {
         return Turn::Answer;
+    }
+    if said_no_wait(
+        &facts.entries,
+        &facts.name,
+        slot.kind,
+        slot.key,
+        &finding.id,
+    ) {
+        return Turn::Held;
     }
     if finding.class != Class::MustFix || finding.proof != Some(Proof::Traced) {
         return Turn::Fix;
@@ -614,6 +705,7 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
             judged.open_blocking.push(Blocking {
                 name: format!("{} {}", slot.kind, finding.id),
                 turn: turn_of(facts, slot, finding),
+                by: receipt.by.to_string(),
             });
         }
     }
@@ -665,6 +757,7 @@ fn plan_step(facts: &Facts, plan_open: &[Blocking]) -> Next {
         Part::Owner(OwnerAct::Answer {
             disputed: Vec::new(),
             asked: names(&asked),
+            held: Vec::new(),
         })
     });
     Next([reviewer, owner].into_iter().flatten().collect())
@@ -968,6 +1061,46 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
     }
 }
 
+// What each part of a checked line must act on; the reviewer's items only exist past the limit.
+#[derive(Default)]
+struct Asks {
+    fix: Vec<String>,
+    decide: Vec<String>,
+    disputed: Vec<String>,
+    asked: Vec<String>,
+    held: Vec<String>,
+    reviewer: Vec<String>,
+    missing: Vec<String>,
+}
+
+impl Asks {
+    fn is_empty(&self) -> bool {
+        self.fix.is_empty()
+            && self.decide.is_empty()
+            && self.disputed.is_empty()
+            && self.asked.is_empty()
+            && self.held.is_empty()
+            && self.reviewer.is_empty()
+    }
+
+    // A rework receipt past the limit has no finding the reviewer could say may wait.
+    fn sort(&mut self, open: &Blocking, (past, rework): (bool, bool)) {
+        let name = open.name.clone();
+        match open.turn {
+            Turn::Fix | Turn::Decide if past => {
+                if !rework {
+                    self.reviewer.push(format!("{name} ({})", open.by));
+                }
+            }
+            Turn::Fix => self.fix.push(name),
+            Turn::Decide => self.decide.push(name),
+            Turn::Owner => self.disputed.push(name),
+            Turn::Answer => self.asked.push(name),
+            Turn::Held => self.held.push(name),
+        }
+    }
+}
+
 fn checked_step(
     facts: &Facts,
     policy: &Setup,
@@ -977,51 +1110,49 @@ fn checked_step(
 ) -> Next {
     let limit = policy.agents.max_fix_rounds;
     let rounds = rounds_used(&facts.entries);
-    let (mut fix, mut decide, mut disputed, mut asked): (
-        Vec<String>,
-        Vec<String>,
-        Vec<String>,
-        Vec<String>,
-    ) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut missing: Vec<String> = Vec::new();
+    let past = rounds > limit;
+    let mut asks = Asks::default();
     for (index, (judged, slot)) in works.iter().enumerate() {
         let unasked = index == 1 && !full && judged.passes_unasked();
         if judged.counts || (index == 2 && !test_drive) || unasked {
             continue;
         }
+        if past && judged.rework {
+            asks.held.push(format!("{} rework", slot.kind));
+        }
         if !judged.open_blocking.is_empty() {
             for open in &judged.open_blocking {
-                match open.turn {
-                    Turn::Fix => fix.push(open.name.clone()),
-                    Turn::Decide => decide.push(open.name.clone()),
-                    Turn::Owner => disputed.push(open.name.clone()),
-                    Turn::Answer => asked.push(open.name.clone()),
-                }
+                asks.sort(open, (past, judged.rework));
             }
         } else if judged.rework {
-            fix.push(slot.kind.to_owned());
+            if !past {
+                asks.fix.push(slot.kind.to_owned());
+            }
         } else {
-            missing.push(slot.label.to_owned());
+            asks.missing.push(slot.label.to_owned());
         }
     }
-    if fix.is_empty() && decide.is_empty() && disputed.is_empty() && asked.is_empty() {
+    if asks.is_empty() {
         let [.., (drive, _)] = &works;
+        let mut missing = asks.missing;
         if !test_drive || drive.counts {
             missing.extend(unconfirmed.iter().map(|item| format!("proof of {item}")));
         }
         return Next::one(Part::Plain(format!("missing: {}", comma_list(missing))));
     }
-    if rounds > limit {
-        return Next::one(Part::Lead(format!(
-            "fix-round limit ({limit}) reached: decide, then record it with shipit log {} \
-             note --text <decision> --goal {}",
-            facts.name, facts.goal
-        )));
-    }
+    // The reviewer who raised a finding says past the limit whether it may wait; the owner
+    // decides a no, so no maker and no lead part is left.
+    let reviewer_part = (!asks.reviewer.is_empty()).then(|| {
+        Part::Reviewer(format!(
+            "fix-round limit ({limit}) reached: say whether {} may wait as known issues",
+            comma_list(asks.reviewer)
+        ))
+    });
     let maker: Vec<String> = [
-        (!fix.is_empty()).then(|| format!("fix {} or log them as known issues", comma_list(fix))),
-        (!decide.is_empty())
-            .then(|| format!("agree with or dispute traced {}", comma_list(decide))),
+        (!asks.fix.is_empty())
+            .then(|| format!("fix {} or log them as known issues", comma_list(asks.fix))),
+        (!asks.decide.is_empty())
+            .then(|| format!("agree with or dispute traced {}", comma_list(asks.decide))),
     ]
     .into_iter()
     .flatten()
@@ -1032,9 +1163,18 @@ fn checked_step(
             maker.join("; ")
         ))
     });
-    let owner_part = (!disputed.is_empty() || !asked.is_empty())
-        .then_some(Part::Owner(OwnerAct::Answer { disputed, asked }));
-    Next([maker_part, owner_part].into_iter().flatten().collect())
+    let owner_part = (!asks.disputed.is_empty() || !asks.asked.is_empty() || !asks.held.is_empty())
+        .then_some(Part::Owner(OwnerAct::Answer {
+            disputed: asks.disputed,
+            asked: asks.asked,
+            held: asks.held,
+        }));
+    Next(
+        [reviewer_part, maker_part, owner_part]
+            .into_iter()
+            .flatten()
+            .collect(),
+    )
 }
 
 pub(crate) struct StartFacts<'a> {
@@ -1757,13 +1897,16 @@ mod tests {
             raise in 0..3_u8,
             receipt in 0..3_u8,
             plan_file in any::<bool>(),
+            checked in any::<bool>(),
+            full_diff in any::<bool>(),
         ) {
             let started = started && made;
             // 0: none, 1: before the start, 2: after it; with no Started entry, after is none.
             let raise = if raise == 2 && !started { 0 } else { raise };
             let mut facts = facts(&Given {
-                plan_file, plan_ok: false, made, checked: false,
-                informed: false, second: false, drive: false, test_drive: false, shipped: false, full: false,
+                plan_file, plan_ok: false, made, checked: checked && made,
+                informed: false, second: false, drive: false, test_drive: false, shipped: false,
+                full: full_diff,
             });
             facts.owns = src_files(count);
             if risky {
@@ -2481,6 +2624,7 @@ mod tests {
                 | Part::Planner(_)
                 | Part::PlanReviewer(_)
                 | Part::Maker(_)
+                | Part::Reviewer(_)
                 | Part::Plain(_) => None,
             })
             .collect()
@@ -2570,9 +2714,11 @@ mod tests {
                 }
                 (false, State::ReadyToShip) => owners == [&OwnerAct::Merge],
                 (false, State::Planned | State::Checked) => owners.iter().all(|act| match act {
-                    OwnerAct::Answer { disputed, asked } => {
-                        !disputed.is_empty() || !asked.is_empty()
-                    }
+                    OwnerAct::Answer {
+                        disputed,
+                        asked,
+                        held,
+                    } => !disputed.is_empty() || !asked.is_empty() || !held.is_empty(),
                     OwnerAct::Merge | OwnerAct::Release(_) => false,
                 }),
             };
@@ -2627,7 +2773,11 @@ mod tests {
                 .iter()
                 .filter_map(|part| match part {
                     Part::Maker(text) | Part::PlanReviewer(text) => Some(text.as_str()),
-                    Part::Owner(_) | Part::Lead(_) | Part::Planner(_) | Part::Plain(_) => None,
+                    Part::Owner(_)
+                    | Part::Lead(_)
+                    | Part::Planner(_)
+                    | Part::Reviewer(_)
+                    | Part::Plain(_) => None,
                 })
                 .collect();
             let maker = maker.join(" ");
@@ -2687,13 +2837,16 @@ mod tests {
             full: false,
         });
         if let Some(work) = blocked.work.as_mut() {
-            work.informed = Some(rework(
-                "patch",
-                vec![
-                    finding("F1", Class::MustFix),
-                    finding("F2", Class::MustAnswer),
-                ],
-            ));
+            work.informed = Some(ReceiptView {
+                result: Outcome::ApproveAfterFixes,
+                ..rework(
+                    "patch",
+                    vec![
+                        finding("F1", Class::MustFix),
+                        finding("F2", Class::MustAnswer),
+                    ],
+                )
+            });
         }
         let receipt = |tree: &str| Logged {
             slice: name("beta"),
@@ -2722,8 +2875,199 @@ mod tests {
         blocked.entries.push(receipt("t3"));
         assert_eq!(
             judged(&blocked, &[]).next.to_string(),
-            "lead: fix-round limit (2) reached: decide, then record it with shipit log beta note --text <decision> --goal demo"
+            "reviewer: fix-round limit (2) reached: say whether informed-review F1 (fable:high) may wait as known issues; owner: answer informed-review F2"
         );
+    }
+
+    const KIND_LIST: [ReceiptKind; 4] = [
+        ReceiptKind::PlanReview,
+        ReceiptKind::InformedReview,
+        ReceiptKind::SecondOpinion,
+        ReceiptKind::TestDrive,
+    ];
+
+    fn no_wait_note(kind: ReceiptKind, finding: &str) -> Logged {
+        Logged {
+            slice: name("beta"),
+            entry: Entry::Note {
+                text: NoWait {
+                    kind,
+                    finding: finding.to_owned(),
+                    key: "patch".to_owned(),
+                    by: "opus:high".to_owned(),
+                    reason: "breaks the build".to_owned(),
+                }
+                .note(),
+            },
+        }
+    }
+
+    // One reviewer's receipt for the checked version, with the notes its findings draw.
+    fn drawn_review(
+        (kind, by, rework): (ReceiptKind, &str, bool),
+        drawn: &[(usize, usize, usize, bool)],
+    ) -> (ReceiptView, Vec<Logged>) {
+        let mut notes = Vec::new();
+        let mut findings = Vec::new();
+        for (index, (class, proof, verdict, no_wait)) in drawn.iter().enumerate() {
+            let id = format!("F{}", index + 1);
+            findings.push(stored(
+                &id,
+                CLASSES.get(*class).copied().expect("a class"),
+                PROOFS.get(*proof).copied().expect("a proof"),
+            ));
+            if *verdict > 0 {
+                notes.push(verdict_note("beta", (kind, &id, "patch"), *verdict == 1));
+            }
+            if *no_wait {
+                notes.push(no_wait_note(kind, &id));
+            }
+        }
+        let view = ReceiptView {
+            result: if rework {
+                Outcome::Rework
+            } else {
+                Outcome::ApproveAfterFixes
+            },
+            by: parse_worker(by).expect("a worker"),
+            findings,
+            ..counting("patch")
+        };
+        (view, notes)
+    }
+
+    // The oracle of one receipt: what the reviewer, the maker and the owner are asked, in order.
+    #[derive(Default)]
+    struct Expected {
+        reviewer: Vec<String>,
+        maker: Vec<String>,
+        held: Vec<String>,
+    }
+
+    fn expect_review(
+        (kind, by, rework): (ReceiptKind, &str, bool),
+        drawn: &[(usize, usize, usize, bool)],
+        past: bool,
+        out: &mut Expected,
+    ) {
+        if past && rework {
+            out.held.push(format!("{} rework", kind.name()));
+        }
+        for (index, (class, proof, verdict, no_wait)) in drawn.iter().enumerate() {
+            let label = format!("{} F{}", kind.name(), index + 1);
+            let (class, proof) = (
+                CLASSES.get(*class).copied().expect("a class"),
+                PROOFS.get(*proof).copied().expect("a proof"),
+            );
+            let asked = class == Class::MustAnswer || proof == Some(Proof::Opinion);
+            let disputed = proof == Some(Proof::Traced) && *verdict == 2;
+            if class != Class::MustFix || asked {
+                continue;
+            }
+            if *no_wait {
+                out.held.push(label);
+            } else if !disputed && !past {
+                out.maker.push(label);
+            } else if !disputed && !rework {
+                out.reviewer.push(format!("{label} ({by})"));
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn past_the_fix_round_limit_each_open_must_fix_names_its_reviewer(
+            rounds in 0..5_u8,
+            informed_rework in any::<bool>(),
+            second_rework in any::<bool>(),
+            informed in proptest::collection::vec((0..3_usize, 0..4_usize, 0..3_usize, any::<bool>()), 1..3),
+            second in proptest::collection::vec((0..3_usize, 0..4_usize, 0..3_usize, any::<bool>()), 1..3),
+        ) {
+            let mut scenario = facts(&Given {
+                plan_file: true, plan_ok: true, made: true, checked: true,
+                informed: false, second: false, drive: false, test_drive: false,
+                shipped: false, full: true,
+            });
+            let reviews = [
+                ((ReceiptKind::InformedReview, "opus:high", informed_rework), &informed),
+                ((ReceiptKind::SecondOpinion, "fable:high", second_rework), &second),
+            ];
+            let [(first, first_notes), (other, other_notes)] =
+                reviews.map(|(who, drawn)| drawn_review(who, drawn));
+            if let Some(work) = scenario.work.as_mut() {
+                work.informed = Some(first);
+                work.second = Some(other);
+            }
+            scenario.entries.extend(first_notes.into_iter().chain(other_notes));
+            for round in 1..=rounds {
+                scenario.entries.push(Logged {
+                    slice: name("beta"),
+                    entry: Entry::Receipt {
+                        kind: "informed-review".to_owned(),
+                        key: "patch".to_owned(),
+                        tree: Some(format!("t{round}")),
+                        commit: None,
+                        result: "rework".to_owned(),
+                        findings: 2,
+                        author: "sonnet:high".to_owned(),
+                        by: "opus:high".to_owned(),
+                        rank: "tier".to_owned(),
+                    },
+                });
+            }
+            let past = rounds > 2;
+            let mut expected = Expected::default();
+            for (who, drawn) in reviews {
+                expect_review(who, drawn, past, &mut expected);
+            }
+            let seen = judged(&scenario, &[]);
+            let owed = reviews
+                .iter()
+                .any(|((_, _, rework), drawn)| *rework || drawn.iter().any(|(class, ..)| *class != 2));
+            prop_assert_eq!(seen.state == State::Checked, owed);
+            let line = seen.next.to_string();
+            prop_assume!(owed);
+            prop_assert!(!line.contains("lead:"), "{line}");
+            if past {
+                prop_assert!(!line.contains("maker:"), "{line}");
+            }
+            let said = format!(
+                "reviewer: fix-round limit (2) reached: say whether {} may wait as known issues",
+                expected.reviewer.join(", ")
+            );
+            prop_assert_eq!(line.contains(&said), !expected.reviewer.is_empty(), "{}", line);
+            prop_assert_eq!(line.contains("reviewer:"), !expected.reviewer.is_empty(), "{}", line);
+            if !expected.held.is_empty() {
+                let held = format!("decide {}", expected.held.join(", "));
+                prop_assert!(line.contains(&held), "{held} in {line}");
+            }
+        }
+
+        #[test]
+        fn a_no_wait_note_reads_back_as_written(
+            kind in proptest::sample::select(KIND_LIST.to_vec()),
+            number in 1..1000_u32,
+            key in "[0-9a-f]{40}",
+            by in proptest::sample::select(vec!["opus:high", "fable:medium", "sonnet:low"]),
+            reason in "[a-z]{1,8}( [a-z]{1,8}){0,2}",
+            blank in "[ ]{0,3}",
+        ) {
+            let said = NoWait {
+                kind,
+                finding: format!("F{number}"),
+                key,
+                by: by.to_owned(),
+                reason,
+            };
+            prop_assert_eq!(NoWait::parse(&said.note()), Some(said.clone()));
+            let unsaid = NoWait { reason: blank, ..said };
+            prop_assert_eq!(NoWait::parse(&unsaid.note()), None);
+        }
     }
 
     #[test]

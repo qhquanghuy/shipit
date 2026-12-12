@@ -267,7 +267,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   plan_ready alpha
   make_work slice/demo/alpha 1
   check_here
-  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result rework \
+  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve-after-fixes \
     --finding "issue (blocking): first"
   st
   [[ $(the_line alpha) == "demo/alpha: checked. Next: maker: fix round 1 of 2: fix informed-review F1 or log them as known issues"* ]]
@@ -275,7 +275,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   printf 'fixed\n' >>alpha-1
   git commit -q -am "a fix"
   check_here
-  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result rework \
+  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve-after-fixes \
     --finding "issue (blocking): second"
   st
   [[ $(the_line alpha) == "demo/alpha: checked. Next: maker: fix round 2 of 2: fix informed-review F1 or log them as known issues"* ]]
@@ -283,7 +283,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   write_setup "$(fixture_with 'gate.check=[]' 'agents.max_fix_rounds=1')"
   git checkout -q slice/demo/alpha
   st
-  [[ $(the_line alpha) == "demo/alpha: checked. Next: lead: fix-round limit (1) reached: decide, then record it with shipit log alpha note --text <decision> --goal demo"* ]]
+  [[ $(the_line alpha) == "demo/alpha: checked. Next: reviewer: fix-round limit (1) reached: say whether informed-review F1 (opus:high) may wait as known issues"* ]]
 }
 
 @test "status: stays within the line limit" {

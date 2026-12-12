@@ -508,3 +508,43 @@ sandbox_promises() {
   [ "$status" -eq 0 ]
   grep -qF "\`shipit --version\` prints \`$output\`" "$SHIPIT_SRC/docs/upgrade.md"
 }
+
+@test "docs: the router sends a goal of one slice with no build plan to shipit-roadmap first" {
+  local line
+  line=$(grep -E '^4\. ' "$SHIPIT_SRC/skills/shipit/SKILL.md")
+  [[ $line == *'one slice, no roadmap'* && $line == *'shipit-roadmap'* ]]
+}
+
+# check_no_lead_ruling <root>: one line for each place that says the lead rules past the fix-round
+# limit, and one when the fix rounds used up outcome of shipit-slice does not name no-wait.
+check_no_lead_ruling() {
+  local root=$1 file n bad=0
+  for file in $(files_in "$root"); do
+    while IFS=: read -r n _; do
+      echo "${file#"$root"/}:$n: says the lead rules"
+      bad=1
+    done < <(grep -niE 'the lead (rules|decides)' "$file")
+  done
+  grep -F -- '- **fix rounds used up**:' "$root/skills/shipit-slice/SKILL.md" | grep -qF 'no-wait' || {
+    echo 'shipit-slice: fix rounds used up does not name no-wait'
+    bad=1
+  }
+  return "$bad"
+}
+
+@test "docs: no skill or doc says the lead rules" {
+  run check_no_lead_ruling "$SHIPIT_SRC"
+  echo "$output"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_docs "$BATS_TEST_TMPDIR/l1"
+  printf 'Past the limit The Lead Decides.\n' >>"$BATS_TEST_TMPDIR/l1/docs/guide.md"
+  run check_no_lead_ruling "$BATS_TEST_TMPDIR/l1"
+  [ "$status" -eq 1 ]
+  [[ $output == "docs/guide.md:"*"says the lead rules" ]]
+  copy_docs "$BATS_TEST_TMPDIR/l2"
+  sed -i '/^- \*\*fix rounds used up\*\*:/s/no-wait/note/g' "$BATS_TEST_TMPDIR/l2/skills/shipit-slice/SKILL.md"
+  run check_no_lead_ruling "$BATS_TEST_TMPDIR/l2"
+  [ "$status" -eq 1 ]
+  [ "$output" = "shipit-slice: fix rounds used up does not name no-wait" ]
+}

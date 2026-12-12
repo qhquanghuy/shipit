@@ -820,6 +820,35 @@ shared_file() {
   done
 }
 
+@test "log: a reviewer's no-wait sends its finding to the owner" {
+  make_slice_repo
+  plan_ready beta
+  make_work slice/demo/beta 1
+  check_here
+  local pid book
+  pid=$(patch_id_of slice/demo/beta)
+  book="$(store)/goals/demo/logbook.jsonl"
+  rec informed-review beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking): F1 text" --finding "issue (blocking): F2 text"
+  [ "$status" -eq 0 ]
+  lg beta no-wait --kind informed-review --finding F1 --by opus:high --reason "  "
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: no-wait needs a --reason that is not blank; usage: shipit log"* ]]
+  lg beta no-wait --kind informed-review --finding F1 --by opus:high --reason "breaks the build"
+  [ "$status" -eq 0 ]
+  [ "$output" = "logged no-wait for beta" ]
+  [ "$(tail -n 1 "$book" | jq -c '[.slice, .event, .text]')" = "[\"beta\",\"note\",\"no-wait: informed-review F1 at $pid by opus:high: breaks the build\"]" ]
+  st
+  [[ $(the_line beta) == *"owner: decide informed-review F1"* ]]
+  lg beta known-issue --kind informed-review --finding F1 --by opus:medium --reason "owner: may wait"
+  [ "$status" -eq 0 ]
+  st
+  [[ $(the_line beta) != *"informed-review F1"* ]]
+  lg beta no-wait --kind plan-review --finding F1 --by opus:high --reason x
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: a plan-review finding takes no no-wait: fix the plan, or log it as a known issue" ]
+}
+
 @test "log: a plan-review finding takes no agree or dispute" {
   make_slice_repo
   write_build_plan beta "the plan"
