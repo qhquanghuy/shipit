@@ -1,6 +1,6 @@
 [DW19]
 text = "The slice branches of a completed goal, local or on origin, do not count against the cap. They give one status line that names `git fetch --prune` and the local branches to delete. Proof: a property test, and bats where `shipit start` passes. [18]"
-tests = []
+tests = ["a_completed_goals_branches_never_count_and_give_one_line", "start: the branches of a completed goal do not count against the cap and give one status line"]
 
 [DW20]
 text = "A status line names the next step in a few words and never repeats a proof step's \"how\" text. Proof: a property test. [18]"

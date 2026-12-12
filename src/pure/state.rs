@@ -3,6 +3,7 @@ use std::fmt::{self, Write as _};
 
 use serde::{Serialize, Serializer};
 
+use crate::pure::branch::parse_slice_branch;
 use crate::pure::complete::not_complete_text;
 use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
@@ -1082,7 +1083,7 @@ pub(crate) struct Unknown {
 }
 
 impl Unknown {
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         match &self.slice {
             None => format!(
                 "unknown goal {}: {}. Next: put its roadmap in the store, or delete the branch",
@@ -1095,6 +1096,93 @@ impl Unknown {
             ),
         }
     }
+}
+
+// One slice branch as git lists it: local when `refs/heads/<branch>` exists, else only on origin.
+#[derive(Debug, Clone)]
+pub(crate) struct Listed {
+    pub(crate) branch: String,
+    pub(crate) local: bool,
+}
+
+// The branches of goals that `shipit complete` finished: they never count against the cap.
+#[derive(Debug)]
+pub(crate) struct Leftovers {
+    goals: Vec<GoalName>,
+    branches: Vec<Listed>,
+}
+
+impl Leftovers {
+    // An origin-only branch is never named for deletion: the prune removes its ref.
+    pub(crate) fn line(&self) -> Option<String> {
+        if self.branches.is_empty() {
+            return None;
+        }
+        let mut local: Vec<&str> = self
+            .branches
+            .iter()
+            .filter(|item| item.local)
+            .map(|item| item.branch.as_str())
+            .collect();
+        local.sort_unstable();
+        let mut goals = self.goals.clone();
+        goals.sort();
+        goals.dedup();
+        let line = format!(
+            "old slice branches of completed goals ({}): {}, not counted against the cap. Next: \
+             git fetch --prune",
+            comma_list(&goals),
+            self.branches.len()
+        );
+        Some(if local.is_empty() {
+            line
+        } else {
+            format!(
+                "{line}, then delete the local branches {}",
+                comma_list(local)
+            )
+        })
+    }
+}
+
+// A known goal is matched before the completed list, so a goal stored again after its
+// completion still counts its branches.
+pub(crate) fn sort_branches(
+    listed: &[Listed],
+    known: &[(GoalName, Vec<SliceName>)],
+    completed: &[GoalName],
+) -> (Vec<Unknown>, Leftovers) {
+    let mut unknown = Vec::new();
+    let mut leftovers = Leftovers {
+        goals: Vec::new(),
+        branches: Vec::new(),
+    };
+    for item in listed {
+        let Some((goal, slice)) = parse_slice_branch(&item.branch) else {
+            continue;
+        };
+        match known.iter().find(|(name, _)| *name == goal) {
+            Some((_, slices)) => {
+                if !slices.contains(&slice) {
+                    unknown.push(Unknown {
+                        goal,
+                        branch: item.branch.clone(),
+                        slice: Some(slice),
+                    });
+                }
+            }
+            None if completed.contains(&goal) => {
+                leftovers.goals.push(goal);
+                leftovers.branches.push(item.clone());
+            }
+            None => unknown.push(Unknown {
+                goal,
+                branch: item.branch.clone(),
+                slice: None,
+            }),
+        }
+    }
+    (unknown, leftovers)
 }
 
 // A roadmap review reads no findings: a roadmap has no slice logbook to close them, and the
@@ -1237,7 +1325,7 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
 // The lines of `shipit status`; `limit` is `owner.status_update_max_lines`, None for `--all`.
 pub(crate) fn render(
     shown: &[&GoalView],
-    unknown: &[&Unknown],
+    others: &[String],
     (started, cap): (u64, u64),
     limit: Option<u64>,
 ) -> Vec<String> {
@@ -1248,7 +1336,7 @@ pub(crate) fn render(
     for goal in shown {
         goal_lines(goal, &mut lines);
     }
-    lines.extend(unknown.iter().map(|item| item.line()));
+    lines.extend(others.iter().cloned());
     let Some(limit) = limit else {
         return lines;
     };
@@ -1561,7 +1649,7 @@ mod tests {
                     old.len()
                 );
                 if !local.is_empty() {
-                    expected.push_str(&format!(", then delete the local branches {}", local.join(", ")));
+                    expected = format!("{expected}, then delete the local branches {}", local.join(", "));
                 }
                 prop_assert!(!expected.contains('\n'));
                 prop_assert_eq!(line, Some(expected));

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
@@ -16,6 +17,7 @@ use crate::pure::review::{ReceiptKind, check_base};
 use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{Setup, parse_setup, setup_label};
+use crate::pure::state::Listed;
 use crate::pure::tree_listing::{kind_of, tree_oid, with_entry};
 use crate::pure::work::{UNCOMMITTED, hidden_paths, hidden_refusal};
 
@@ -232,8 +234,8 @@ pub(crate) fn commits_beyond(git: &Git, tip: &Oid, base: &BaseRef) -> Result<u64
         .map_err(|_why| cannot())
 }
 
-// The branch names under `slice/`, local or on origin (no network), each once.
-pub(crate) fn slice_branches(git: &Git) -> Result<Vec<String>, Failure> {
+// The branches under `slice/`, local or on origin (no network), each once, sorted by name.
+pub(crate) fn slice_branches(git: &Git) -> Result<Vec<Listed>, Failure> {
     let bytes = git
         .output(&[
             OsStr::new("for-each-ref"),
@@ -242,17 +244,18 @@ pub(crate) fn slice_branches(git: &Git) -> Result<Vec<String>, Failure> {
             OsStr::new("refs/remotes/origin/slice"),
         ])
         .map_err(|_why| Failure::usage("cannot list the slice branches"))?;
-    let mut names: Vec<String> = String::from_utf8_lossy(&bytes)
-        .lines()
-        .filter_map(|name| {
-            name.strip_prefix("refs/heads/")
-                .or_else(|| name.strip_prefix("refs/remotes/origin/"))
-        })
-        .map(str::to_owned)
-        .collect();
-    names.sort();
-    names.dedup();
-    Ok(names)
+    let mut found: BTreeMap<String, bool> = BTreeMap::new();
+    for name in String::from_utf8_lossy(&bytes).lines() {
+        if let Some(branch) = name.strip_prefix("refs/heads/") {
+            found.insert(branch.to_owned(), true);
+        } else if let Some(branch) = name.strip_prefix("refs/remotes/origin/") {
+            found.entry(branch.to_owned()).or_insert(false);
+        }
+    }
+    Ok(found
+        .into_iter()
+        .map(|(branch, local)| Listed { branch, local })
+        .collect())
 }
 
 fn written(git: &Git, args: &[&str], input: &[u8]) -> Option<Oid> {
