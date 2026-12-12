@@ -1,0 +1,7 @@
+[DW6]
+text = "No price table and no dollars: no record, metric or message holds a dollar value, and a message in fast mode counts its tokens like any other. Proof: a property test, and bats on `shipit metric --runs`. [14a]"
+tests = []
+
+[DW7]
+text = "Run records and `shipit metric --runs` show tokens per model and per kind, never one sum. Proof: a property test, and bats. [14a]"
+tests = []
