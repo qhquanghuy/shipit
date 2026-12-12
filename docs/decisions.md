@@ -25,10 +25,18 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **The install gate refuses only an installer that really runs; an unreadable command that names one only warns, and only the permission check can stop an install.**
   ShipIt refuses no command only for its form. The warning reaches the agent after the command ran, and the docs say so in plain words.
   - Replaced: refusing on the raw words of a command.
+- **Every command a role file or a skill names is in the one form the permission list accepts: one command per call, with no chain, pipe, variable, `cd`, redirect, heredoc or loop; a test scans the texts for any other form.** (lead's call)
+  A headless run refuses any part of a command the permission list does not hold, and an interactive one asks the owner. An agent writes a command in the form its text shows, so the form is fixed in the text and held by a test.
+  - Ruled out: a hook that refuses a command for its form; ShipIt refuses no command only for its form.
+  - Ruled out: a broader permission list, such as `Bash(*)`, that accepts any form.
 - **Security against an agent that forges receipts on purpose is not a goal; the logbook and the coverage record are guardrails, and the CI recheck is the gate.**
   A receipt is an honest note, not proof, which is why the recheck and the owner come after it.
   - Ruled out: telling the owner's session from an agent's. A `!` command has the same file descriptors and
     environment as an agent's Bash call, so nothing tells them apart.
+- **The agent gate decides only where an agent starts: a work reviewer in a worktree of its own, a maker never from the main working copy; ShipIt does not check where a started agent writes.**
+  Where an agent starts is one fact the gate sees at the start. Reading every word of a started agent's commands grew with each review round (redirects, `git -C`, links, `CDPATH`) and was never complete. A started agent can still write outside its worktree; the permission list is the only check on where a call writes, and docs/claude-code.md names the gap.
+  - Replaced: a command guard hook that read every word of a started agent's commands, and a scratch worktree that a reviewer or the lead made by hand.
+  - Ruled out: an OS sandbox in ShipIt. ShipIt guards the proof, not the working copy; confining an agent is the harness's job.
 
 ## Checks
 
@@ -57,6 +65,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A bug fix starts with a test that reproduces the bug, committed failing before the fix.**
   The test fails before the fix and passes after it, so the fix is what cured the bug.
   - Ruled out: a fix with its test added after.
+- **A test drive has its own folder inside the project, `.shipit/drive/<slice>`, apart from the drafts folder, and the tester runs the result there as `.shipit/drive/<slice>/<program>`.** (lead's call)
+  A folder inside the project is one the session may read, write and run commands in with no `--add-dir`, and one rule of the permission list allows the run. Apart from the drafts, the tester sees only the built result, its docs and sample data, never the build plan.
+  - Replaced: a folder under /tmp, outside the project, which needs `--add-dir` and rules of its own.
+  - Ruled out: a test drive inside the drafts folder, where the tester would see the build plan.
 
 ## Reviews
 
