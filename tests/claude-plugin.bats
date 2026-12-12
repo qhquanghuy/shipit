@@ -86,20 +86,20 @@ STUB
   [ "$(decision)" = deny ]
 }
 
-@test "launcher without a build: the install gate of a ShipIt project blocks, the rest allow" {
+@test "launcher without a build: the agent gate and the install gate of a ShipIt project block, the rest allow" {
   plugin_copy
   local repo plain hook
   repo=$(shipit_repo)
   plain="$BATS_TEST_TMPDIR/plain"
   git init -q "$plain"
-  for hook in claude-install-gate; do
+  for hook in claude-install-gate claude-agent-gate; do
     run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" "$4" <<<"{}"' \
       _ "$BATS_TEST_TMPDIR" "$repo" "$COPY/bin/shipit" "$hook"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
     [[ $stderr == "ShipIt: the shipit tool is not built for this plugin yet ($COPY/target/plugin/shipit/bin/shipit). Start a new session, or run: nix build '$COPY#default' --out-link '$COPY/target/plugin/shipit'" ]]
   done
-  for hook in claude-agent-gate claude-agent-count; do
+  for hook in claude-agent-count; do
     run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" "$4" <<<"{}"' \
       _ "$BATS_TEST_TMPDIR" "$repo" "$COPY/bin/shipit" "$hook"
     [ "$status" -eq 0 ]
