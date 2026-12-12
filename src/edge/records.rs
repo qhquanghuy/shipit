@@ -21,7 +21,7 @@ use crate::pure::complete::Findings;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::roadmap_version;
-use crate::pure::logbook::{Entry, Logged, read_entries};
+use crate::pure::logbook::{self, Entry, Event, Logged, read_entries};
 use crate::pure::messages::{FILE_PROBLEM, NO_BLOCK, NOT_TOML, say};
 use crate::pure::metric::{KeptMetrics, MetricName, parse_kept};
 use crate::pure::receipt::{Oid, json_values};
@@ -463,19 +463,35 @@ pub(crate) fn mark_used(store: &Path, goal: &GoalName) -> Result<(), Failure> {
     write_text_atomic(&path, "")
 }
 
-// A goal without a logbook yet has no entries; a damaged line stops the reader, naming it.
-pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>, Failure> {
+// A goal without a logbook yet has an empty one.
+fn logbook_text(store: &Path, goal: &GoalName) -> Result<String, Failure> {
     let path = logbook_path(store, goal);
     let shown = path.display();
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(String::new()),
         Err(_why) => return Err(Failure::usage(format!("cannot read {shown}"))),
     };
-    let text = String::from_utf8(bytes)
-        .map_err(|_why| Failure::usage(format!("logbook {shown} is not UTF-8 text")))?;
-    read_entries(&text)
-        .map_err(|why| Failure::usage(format!("logbook {shown} {why}; fix that line by hand")))
+    String::from_utf8(bytes)
+        .map_err(|_why| Failure::usage(format!("logbook {shown} is not UTF-8 text")))
+}
+
+// A damaged line stops the reader, naming it.
+fn unreadable_line(path: &Path, why: &str) -> Failure {
+    Failure::usage(format!(
+        "logbook {} {why}; fix that line by hand",
+        path.display()
+    ))
+}
+
+pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>, Failure> {
+    read_entries(&logbook_text(store, goal)?)
+        .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
+}
+
+pub(crate) fn read_history(store: &Path, goal: &GoalName) -> Result<Vec<Event>, Failure> {
+    logbook::read_history(&logbook_text(store, goal)?)
+        .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
 }
 
 pub(crate) fn runs_path(store: &Path, goal: &GoalName) -> PathBuf {

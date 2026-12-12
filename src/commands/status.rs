@@ -10,14 +10,14 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
 use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, goal_dir, kept_metrics, load_goals,
-    metric_records, metrics_path, newest_roadmap, read_store_text, receipt_doc, receipt_path,
-    store_dir, used_path,
+    metric_records, metrics_path, newest_roadmap, read_history, read_store_text, receipt_doc,
+    receipt_path, store_dir, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
     map_paths_at, merge_base, slice_branches, tip_of,
 };
-use crate::edge::store::{check_receipt_path, read_history, read_json, versions};
+use crate::edge::store::{check_receipt_path, read_json, versions};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::coverage_map::parse_map_file;
