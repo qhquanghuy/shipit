@@ -172,7 +172,7 @@ impl Counts {
 #[derive(Debug)]
 pub(crate) enum Kind {
     Slice { test_drive: bool },
-    Proof { how: String },
+    Proof,
 }
 
 #[derive(Debug)]
@@ -388,7 +388,7 @@ pub(crate) fn proven(facts: &[Facts], carried: &[SliceName]) -> Vec<QualifiedDon
     facts
         .iter()
         .filter(|fact| {
-            matches!(fact.kind, Kind::Proof { .. })
+            matches!(fact.kind, Kind::Proof)
                 && carried.contains(&fact.name)
                 && fact.after.iter().all(|name| carried.contains(name))
         })
@@ -685,7 +685,7 @@ fn chain(facts: &Facts, shipped: bool, plan_ok: bool, work_ok: bool) -> State {
         .is_some_and(|work| work.checked.is_some());
     if shipped {
         State::Shipped
-    } else if !plan_ok || matches!(facts.kind, Kind::Proof { .. }) {
+    } else if !plan_ok || matches!(facts.kind, Kind::Proof) {
         State::Planned
     } else if !made {
         State::BuildPlanReady
@@ -737,7 +737,7 @@ fn confirmed_items(
                 )
             })
             .collect(),
-        Kind::Slice { .. } | Kind::Proof { .. } => Vec::new(),
+        Kind::Slice { .. } | Kind::Proof => Vec::new(),
     };
     let unconfirmed = items
         .iter()
@@ -838,9 +838,9 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
-        (Kind::Proof { how }, _) => wait_for(facts, policy).unwrap_or_else(|| {
+        (Kind::Proof, _) => wait_for(facts, policy).unwrap_or_else(|| {
             Next::one(Part::Lead(format!(
-                "{how}, then shipit log {} shipped --note <evidence> --goal {}",
+                "show it as the roadmap says, then shipit log {} shipped --note <evidence> --goal {}",
                 facts.name, facts.goal
             )))
         }),
@@ -1478,7 +1478,7 @@ mod tests {
             };
             let mut step = facts(&given);
             step.name = name(&step_name);
-            step.kind = Kind::Proof { how: "by hand".to_owned() };
+            step.kind = Kind::Proof;
             step.after = vec![name("alpha")];
             let shipped = if alpha_shipped { vec![name("alpha")] } else { Vec::new() };
             let expected = if step_shipped {
@@ -1703,7 +1703,7 @@ mod tests {
                 }
                 all.push(element(
                     &format!("step{index}"),
-                    Kind::Proof { how: "by hand".to_owned() },
+                    Kind::Proof,
                     after,
                     meets,
                     *shipped,
@@ -2262,7 +2262,7 @@ mod tests {
             };
             let mut facts = facts(&given);
             if is_proof {
-                facts.kind = Kind::Proof { how: "by hand".to_owned() };
+                facts.kind = Kind::Proof;
             }
             if let Some(review) = facts.plan.as_mut().and_then(|plan| plan.review.as_mut()) {
                 review.findings = fresh();

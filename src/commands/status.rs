@@ -430,9 +430,7 @@ pub(crate) fn collect(
         let plan_file = build_plan_path(&store, goal, &name);
         let (kind, after, meets, plan, work, owns) = match element {
             Element::Proof(proof) => (
-                Kind::Proof {
-                    how: proof.how.clone(),
-                },
+                Kind::Proof,
                 proof.after.clone(),
                 proof.meets.clone(),
                 None,
