@@ -508,3 +508,9 @@ sandbox_promises() {
   [ "$status" -eq 0 ]
   grep -qF "\`shipit --version\` prints \`$output\`" "$SHIPIT_SRC/docs/upgrade.md"
 }
+
+@test "docs: the router sends a goal of one slice with no build plan to shipit-roadmap first" {
+  local line
+  line=$(grep -E '^4\. ' "$SHIPIT_SRC/skills/shipit/SKILL.md")
+  [[ $line == *'one slice, no roadmap'* && $line == *'shipit-roadmap'* ]]
+}
