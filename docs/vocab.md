@@ -33,6 +33,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | the owner's moments | the only times ShipIt asks the owner: a decision point, verifying (the Inferred list of a pull request), an optional code review, and the merge or the release | |
 | small change | a change that meets no done-when item of any goal (a few lines, a setup value) | a setup value |
 | plain pull request | the path of a small change: no goal, roadmap or build plan, on the branch `plain/<name>`; a reviewer reads it only when it touches a risky path or a setup file | `plain/fix-typo` |
+| scratch worktree | a worktree made by hand only to run something at one commit, then removed; ShipIt makes none: a work reviewer runs a test in the worktree its start gave it, and the lead makes no scratch worktree | `git worktree add --detach <dir> <commit>` |
 | rule | holds in every domain; no pack or setup can switch it off | the four rules |
 | setup | the project's one config file: cap, fix-round limit, model order and each role's models, packs | repo config file |
 | model order | `agents.order`: the models, lowest first; a model's rank is its place in it; effort is not part of rank | haiku, sonnet, opus, fable |

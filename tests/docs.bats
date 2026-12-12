@@ -400,6 +400,109 @@ check_decisions() {
   [ "$output" = "decisions.md: missing" ]
 }
 
+# check_records <root>: one line for each owed record missing from decisions.md and vocab.md.
+check_records() {
+  local root=$1 decisions=$1/docs/decisions.md out=""
+  local bold
+  bold=$(grep '^- \*\*' "$decisions")
+  { grep -F 'agent gate' <<<"$bold" | grep -qF 'worktree'; } || out+=$'decisions.md: no entry on where the agent gate starts an agent\n'
+  grep -qF '.shipit/drive/' <<<"$bold" || out+=$'decisions.md: no entry on the test-drive folder\n'
+  if ! grep -qF 'one form' <<<"$bold"; then
+    out+=$'decisions.md: no entry on one form per command\n'
+  elif grep -q '^- Asks:' "$root/docs/claude-code.md"; then
+    grep -F 'one form' <<<"$bold" | grep -qF 'link hash' || out+=$'decisions.md: the one-form entry does not name the command that still asks\n'
+  fi
+  grep -q '^| scratch worktree |' "$root/docs/vocab.md" || out+=$'vocab.md: no row for scratch worktree\n'
+  [[ -z $out ]] || { printf '%s' "$out"; return 1; }
+}
+
+@test "docs: the owed records are in the decisions file and the vocabulary" {
+  run check_records "$SHIPIT_SRC"
+  echo "$output"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_docs "$BATS_TEST_TMPDIR/r1"
+  sed -i '/^| scratch worktree |/d' "$BATS_TEST_TMPDIR/r1/docs/vocab.md"
+  run check_records "$BATS_TEST_TMPDIR/r1"
+  [ "$status" -eq 1 ]
+  [ "$output" = "vocab.md: no row for scratch worktree" ]
+  copy_docs "$BATS_TEST_TMPDIR/r2"
+  sed -i 's|\.shipit/drive/|.shipit/x/|g' "$BATS_TEST_TMPDIR/r2/docs/decisions.md"
+  run check_records "$BATS_TEST_TMPDIR/r2"
+  [ "$status" -eq 1 ]
+  [ "$output" = "decisions.md: no entry on the test-drive folder" ]
+  copy_docs "$BATS_TEST_TMPDIR/r3"
+  sed -i 's/agent gate/hook/g' "$BATS_TEST_TMPDIR/r3/docs/decisions.md"
+  run check_records "$BATS_TEST_TMPDIR/r3"
+  [ "$status" -eq 1 ]
+  [ "$output" = "decisions.md: no entry on where the agent gate starts an agent" ]
+  copy_docs "$BATS_TEST_TMPDIR/r4"
+  sed -i '/^- \*\*/s/one form/a form/' "$BATS_TEST_TMPDIR/r4/docs/decisions.md"
+  printf '  The one form is kept.\n' >>"$BATS_TEST_TMPDIR/r4/docs/decisions.md"
+  run check_records "$BATS_TEST_TMPDIR/r4"
+  [ "$status" -eq 1 ]
+  [ "$output" = "decisions.md: no entry on one form per command" ]
+  copy_docs "$BATS_TEST_TMPDIR/r6"
+  sed -i '/^- \*\*/s/link hash/hash/g' "$BATS_TEST_TMPDIR/r6/docs/decisions.md"
+  run check_records "$BATS_TEST_TMPDIR/r6"
+  [ "$status" -eq 1 ]
+  [ "$output" = "decisions.md: the one-form entry does not name the command that still asks" ]
+  copy_docs "$BATS_TEST_TMPDIR/r5"
+  sed -i '/^- \*\*The agent gate decides/s/worktree/folder/g' "$BATS_TEST_TMPDIR/r5/docs/decisions.md"
+  run check_records "$BATS_TEST_TMPDIR/r5"
+  [ "$status" -eq 1 ]
+  [ "$output" = "decisions.md: no entry on where the agent gate starts an agent" ]
+}
+
+# sandbox_promises <root>: a doc line that names a sandbox with a version or a promise word, and the write gap if unnamed.
+# A line is a whole paragraph: a true sentence on a sandbox must not hold a version or a promise word.
+sandbox_promises() {
+  local root=$1 f n out=""
+  local words='(^|[^[:alnum:]_])(left to ShipIt|will come|comes|coming|planned|later|future|will be|next release)([^[:alnum:]_]|$)'
+  for f in "$root"/README.md "$root"/docs/*.md "$root"/skills/*/SKILL.md "$root"/agents/*.md; do
+    [[ -f $f ]] || continue
+    while IFS=: read -r n _; do
+      out+="${f#"$root"/}:$n: a sandbox with a version or a promise word"$'\n'
+    done < <(grep -niE sandbox "$f" | grep -E -i "[0-9]+\.[0-9]+\.[0-9]+|$words")
+  done
+  grep -qF 'a started agent can still write outside its worktree' "$root/docs/claude-code.md" ||
+    out+=$'claude-code.md: the gap "a started agent can still write outside its worktree" is not named\n'
+  [[ -z $out ]] || { printf '%s' "$out"; return 1; }
+}
+
+@test "docs: no doc says a sandbox comes, and the write gap stays named" {
+  run sandbox_promises "$SHIPIT_SRC"
+  echo "$output"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_docs "$BATS_TEST_TMPDIR/s1"
+  printf 'The OS Sandbox: ShipIt 0.4.0.\n' >>"$BATS_TEST_TMPDIR/s1/docs/guide.md"
+  run sandbox_promises "$BATS_TEST_TMPDIR/s1"
+  [ "$status" -eq 1 ]
+  [[ $output == *"docs/guide.md:"* ]]
+  [[ $output == *"a sandbox with a version or a promise word"* ]]
+  copy_docs "$BATS_TEST_TMPDIR/s2"
+  printf 'An OS sandbox Comes.\n' >>"$BATS_TEST_TMPDIR/s2/docs/guide.md"
+  run sandbox_promises "$BATS_TEST_TMPDIR/s2"
+  [ "$status" -eq 1 ]
+  [[ $output == *"docs/guide.md:"* ]]
+  [[ $output == *"a sandbox with a version or a promise word"* ]]
+  local word
+  for word in planned later future 'will be' 'next release'; do
+    copy_docs "$BATS_TEST_TMPDIR/w"
+    printf 'An OS sandbox is %s.\n' "$word" >>"$BATS_TEST_TMPDIR/w/docs/guide.md"
+    run sandbox_promises "$BATS_TEST_TMPDIR/w"
+    [ "$status" -eq 1 ]
+    [[ $output == *"docs/guide.md:"* ]]
+    rm -rf "$BATS_TEST_TMPDIR/w"
+  done
+  copy_docs "$BATS_TEST_TMPDIR/s3"
+  sed -i 's/a started agent can still write outside its worktree/a started agent is held/' "$BATS_TEST_TMPDIR/s3/docs/claude-code.md"
+  run sandbox_promises "$BATS_TEST_TMPDIR/s3"
+  [ "$status" -eq 1 ]
+  [ "$output" = 'claude-code.md: the gap "a started agent can still write outside its worktree" is not named' ]
+}
+
 @test "the version docs/upgrade.md says --version prints is the binary's" {
   run_shipit --version
   [ "$status" -eq 0 ]
