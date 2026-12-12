@@ -407,8 +407,9 @@ check_records() {
   bold=$(grep '^- \*\*' "$decisions")
   { grep -qF 'agent gate' <<<"$bold" && grep -qF 'worktree' <<<"$bold"; } || out+=$'decisions.md: no entry on where the agent gate starts an agent\n'
   grep -qF '.shipit/drive/' <<<"$bold" || out+=$'decisions.md: no entry on the test-drive folder\n'
-  grep -qF 'one form' <<<"$bold" || out+=$'decisions.md: no entry on one form per command\n'
-  if grep -q '^- Asks:' "$root/docs/claude-code.md"; then
+  if ! grep -qF 'one form' <<<"$bold"; then
+    out+=$'decisions.md: no entry on one form per command\n'
+  elif grep -q '^- Asks:' "$root/docs/claude-code.md"; then
     grep -F 'one form' <<<"$bold" | grep -qF 'link hash' || out+=$'decisions.md: the one-form entry does not name the command that still asks\n'
   fi
   grep -q '^| scratch worktree |' "$root/docs/vocab.md" || out+=$'vocab.md: no row for scratch worktree\n'
