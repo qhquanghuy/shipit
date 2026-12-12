@@ -27,7 +27,7 @@ use crate::pure::metric::{
 };
 use crate::pure::review::tool;
 use crate::pure::roadmap::SliceName;
-use crate::pure::run_record::{newest, slice_sums};
+use crate::pure::run_record::{Tokens, newest, slice_sums};
 use crate::pure::setup::{HEAD, toml_table};
 
 pub(crate) const HIDDEN: bool = false;
@@ -122,18 +122,24 @@ fn open_goal(
         .into_iter()
         .filter(|(name, _value)| name.to_string() != "run-count")
         .collect();
-    if sums.goal.tokens > 0 || sums.goal.turns > 0.0 || sums.goal.unpriced > 0 {
+    let tokens_left = sums
+        .goal
+        .tokens
+        .values()
+        .any(|left| *left != Tokens::default());
+    if tokens_left || sums.goal.turns > 0.0 {
         writeln!(out, "  no slice: {}", numbers_text(&rest)).ok();
     }
-    if lines.iter().any(|run| run.dollars.is_none()) {
-        let mut why: Vec<String> = sums.unpriced.iter().cloned().collect();
-        if sums.unread > 0 {
-            why.push(format!("{} lines not read", sums.unread));
-        }
-        if why.is_empty() {
-            why.push("runs with no turn".to_owned());
-        }
-        writeln!(out, "  not priced: {}", why.join("; ")).ok();
+    if sums.unread > 0 {
+        writeln!(out, "  lines not read: {}", sums.unread).ok();
+    }
+    if sums.old_shared > 0 {
+        writeln!(
+            out,
+            "  shared runs of version 1, counted without tokens: {}",
+            sums.old_shared
+        )
+        .ok();
     }
     let record = read_text(&common.join(MAKERS_LOG)).unwrap_or_default();
     let own: BTreeSet<String> = lines.iter().filter_map(|run| run.agent.clone()).collect();

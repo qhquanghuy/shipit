@@ -91,11 +91,11 @@ other_slices() {
 }
 
 # runs_text: the run lines of the tests of --runs: A is a role agent's run on slice alpha, B a
-# session whose models have no price, shared with alpha.
+# session shared with alpha, with two lines not read.
 runs_text() {
   cat <<'RUNS'
-{"kind":"run","version":1,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0,"dollars":0.05902}},"tokens":34010,"turns":2,"minutes":1,"dollars":0.05902,"unpriced":[],"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.1.0"}
-{"kind":"run","version":1,"session":"s2","agent":null,"role":"lead","label":null,"goal":"demo","slice":null,"models":{"claude-zz-9":{"input":1000,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"searches":0,"dollars":null}},"tokens":1000,"turns":4,"minutes":3,"dollars":null,"unpriced":["claude-zz-9"],"unread":0,"take":{"tokens":1000,"turns":4,"minutes":3,"dollars":null},"shares":{"alpha":{"tokens":500,"turns":2,"minutes":1.5,"dollars":null}},"time":"2026-11-29T11:00:00Z","tool":"shipit 0.1.0"}
+{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0}},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}
+{"kind":"run","version":2,"session":"s2","agent":null,"role":"lead","label":null,"goal":"demo","slice":null,"models":{"claude-zz-9":{"input":1000,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"searches":0}},"turns":4,"minutes":3,"unread":2,"take":{"models":{"claude-zz-9":{"input":1000,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"searches":0}},"turns":4,"minutes":3},"shares":{"alpha":{"models":{"claude-zz-9":{"input":500,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"searches":0}},"turns":2,"minutes":1.5}},"time":"2026-11-29T11:00:00Z","tool":"shipit 0.3.0"}
 RUNS
 }
 
@@ -108,7 +108,7 @@ admitted_agent() {
   printf '{"event":"run","session":"s1","call":"%s","agent":"%s"}\n' "$1" "$2" >>"$log"
 }
 
-@test "metric: --runs prints each slice's sums, models, findings per proof level and what has no price" {
+@test "metric: --runs prints each slice's tokens per model and kind, models and findings per proof level" {
   make_slice_repo
   local key tree
   key=$(printf '%040d' 1)
@@ -126,15 +126,21 @@ admitted_agent() {
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   [ "$output" = "goal demo (open):
-  alpha: findings-opinion 0, findings-shown 1, findings-traced 0, findings-unlevelled 1, fix-rounds 1, run-count 1, run-dollars 0.05902, run-minutes 2.5, run-tokens 34510, run-turns 4, run-unpriced 1; models: lead claude-zz-9, maker claude-sonnet-5-5
-  no slice: run-dollars 0, run-minutes 1.5, run-tokens 500, run-turns 2, run-unpriced 1
-  not priced: claude-zz-9
+  alpha: findings-opinion 0, findings-shown 1, findings-traced 0, findings-unlevelled 1, fix-rounds 1, run-claude-sonnet-5-5-cache-read 20000, run-claude-sonnet-5-5-cache-write-5m 10000, run-claude-sonnet-5-5-input 1010, run-claude-sonnet-5-5-output 3000, run-claude-zz-9-input 500, run-count 1, run-minutes 2.5, run-turns 4; models: lead claude-zz-9, maker claude-sonnet-5-5
+  no slice: run-claude-zz-9-input 500, run-minutes 1.5, run-turns 2
+  lines not read: 2
   admitted agents with no run record yet: 1" ]
   # a broken line is skipped, and a line of another kind is not a run
   printf 'not json\n{"kind":"sum"}\n' >>"$(store)/goals/demo/runs.jsonl"
   metric --runs --goal demo
   [ "$status" -eq 0 ]
-  [[ $output == *"run-count 1, run-dollars 0.05902"* ]]
+  [[ $output == *"run-claude-sonnet-5-5-input 1010"* ]]
+  # a shared run of version 1 counts no tokens, and the output says how many there are
+  printf '%s\n' '{"kind":"run","version":1,"session":"s3","agent":null,"role":"lead","label":null,"goal":"demo","slice":null,"models":{},"tokens":200,"turns":1,"minutes":0,"dollars":null,"unpriced":[],"unread":0,"take":{"tokens":200,"turns":1,"minutes":0,"dollars":null},"shares":{},"time":"2026-11-29T12:00:00Z","tool":"shipit 0.2.0"}' \
+    >>"$(store)/goals/demo/runs.jsonl"
+  metric --runs --goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *$'\n  shared runs of version 1, counted without tokens: 1\n'* ]]
 }
 
 @test "metric: --runs skips a goal with no roadmap and counts a receipt it cannot read as unlevelled findings" {
@@ -157,16 +163,16 @@ shipit: receipt informed-review $key cannot be read; its 2 findings count as fin
 @test "metric: --runs reads a completed goal from its kept file" {
   make_slice_repo
   mkdir -p "$(store)/metrics"
-  printf '[slices.s1]\nrun-dollars = 1.5\n[models.s1]\nmaker = "claude-sonnet-5-5"\n' >"$(store)/metrics/old.toml"
+  printf '[slices.s1]\nrun-count = 1\nrun-dollars = 1.5\nrun-tokens = 9\nrun-unpriced = 0\n[models.s1]\nmaker = "claude-sonnet-5-5"\n' >"$(store)/metrics/old.toml"
   metric --runs --goal old
   [ "$status" -eq 0 ]
   [ "$output" = "goal old (completed):
-  s1: run-dollars 1.5; models: maker claude-sonnet-5-5" ]
+  s1: run-count 1; models: maker claude-sonnet-5-5" ]
   metric --runs
   [ "$status" -eq 0 ]
   [ "$output" = "goal demo (open):
 goal old (completed):
-  s1: run-dollars 1.5; models: maker claude-sonnet-5-5" ]
+  s1: run-count 1; models: maker claude-sonnet-5-5" ]
   metric --runs --goal nope
   [ "$status" -eq 2 ]
   [ "$stderr" = 'shipit: no goal named "nope" in the store' ]
@@ -184,9 +190,9 @@ goal old (completed):
 
 @test "metric: a name kept by the run records is refused" {
   make_slice_repo
-  metric run-dollars 3
+  metric run-turns 3
   [ "$status" -eq 2 ]
-  [[ $stderr == "shipit: 'run-dollars' is kept by the run records (names that start with run- or findings-, and fix-rounds); usage: "* ]]
+  [[ $stderr == "shipit: 'run-turns' is kept by the run records (names that start with run- or findings-, and fix-rounds); usage: "* ]]
   metric fix-rounds 1
   [ "$status" -eq 2 ]
   [ ! -e "$(store)/receipts/metric" ]

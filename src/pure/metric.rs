@@ -152,6 +152,10 @@ pub(crate) fn kept_models(table: &Table) -> Models {
         .collect()
 }
 
+// The run names a kept file of 0.2.0 holds; they are not read, and a slice left with no number
+// is left out.
+const RETIRED: [&str; 3] = ["run-tokens", "run-dollars", "run-unpriced"];
+
 // The numbers are under `[slices.<name>]`, so that no slice name can meet `[complete]`, which
 // holds the issues made on the way out (text, not numbers), nor `[models.<name>]`. Any other key
 // is not a metrics file.
@@ -162,11 +166,17 @@ pub(crate) fn parse_kept(goal: GoalName, table: &Table) -> Option<KeptMetrics> {
             "complete" | "models" => {}
             "slices" => {
                 for (slice, kept) in value.as_table()? {
+                    let slice = SliceName::parse(slice)?;
                     let mut numbers = BTreeMap::new();
                     for (name, found) in kept.as_table()? {
-                        numbers.insert(MetricName::parse(name)?, number(found)?);
+                        let (name, found) = (MetricName::parse(name)?, number(found)?);
+                        if !RETIRED.contains(&name.0.as_str()) {
+                            numbers.insert(name, found);
+                        }
                     }
-                    slices.insert(SliceName::parse(slice)?, numbers);
+                    if !numbers.is_empty() {
+                        slices.insert(slice, numbers);
+                    }
                 }
             }
             _ => return None,
@@ -365,6 +375,39 @@ mod tests {
                 !other.starts_with("run-") && !other.starts_with("findings-") && other != "fix-rounds"
             );
             prop_assert!(!reserved(&other));
+        }
+
+        #[test]
+        fn a_kept_file_drops_the_retired_run_names(
+            alpha in proptest::collection::btree_map(0_usize..6, 0_u32..100_000, 0..6),
+            beta in proptest::collection::btree_map(0_usize..6, 0_u32..100_000, 0..6),
+        ) {
+            let names = ["run-tokens", "run-dollars", "run-unpriced", "run-count", "clone-ratio", "maker-tokens"];
+            let table_of = |drawn: &BTreeMap<usize, u32>| {
+                let lines: Vec<String> = drawn
+                    .iter()
+                    .map(|(at, value)| format!("{} = {value}", names[*at]))
+                    .collect();
+                lines.join("\n")
+            };
+            let text = format!("[slices.alpha]\n{}\n[slices.beta]\n{}\n", table_of(&alpha), table_of(&beta));
+            let table: Table = toml::from_str(&text).expect("toml");
+            let kept = parse_kept(GoalName::parse("v1").expect("a goal"), &table);
+            prop_assert!(kept.is_some());
+            let slices = kept.map(|found| found.slices).unwrap_or_default();
+            for (name, drawn) in [("alpha", &alpha), ("beta", &beta)] {
+                let wanted: Vec<&str> = drawn.keys().filter(|at| **at >= 3).map(|at| names[*at]).collect();
+                let got: Option<Vec<String>> = slices
+                    .get(&SliceName::parse(name).expect("a slice name"))
+                    .map(|numbers| numbers.keys().map(ToString::to_string).collect());
+                if wanted.is_empty() {
+                    prop_assert_eq!(got, None);
+                } else {
+                    let mut wanted: Vec<String> = wanted.into_iter().map(str::to_owned).collect();
+                    wanted.sort();
+                    prop_assert_eq!(got, Some(wanted));
+                }
+            }
         }
     }
 }

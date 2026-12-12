@@ -194,26 +194,26 @@ record of each other slice that has one, and, for a goal that has completed, the
 
 ## Run records
 
-`goals/<goal>/runs.jsonl` holds one JSON object per line for each agent run and each session of the goal. The agent count (the hook `shipit claude-agent-count`) writes it from the transcript Claude Code keeps of the run, and nobody types a line. It records the full model id that ran (`claude-sonnet-5-5`) beside the agent's label, and the tokens, turns, minutes and dollars. The records stay in the store: local only, never pushed. A role agent on a slice:
+`goals/<goal>/runs.jsonl` holds one JSON object per line for each agent run and each session of the goal. The agent count (the hook `shipit claude-agent-count`) writes it from the transcript Claude Code keeps of the run, and nobody types a line. It records the full model id that ran (`claude-sonnet-5-5`) beside the agent's label, and the tokens per model and kind, the turns and the minutes. The records stay in the store: local only, never pushed. A role agent on a slice:
 
 ```json
-{"kind":"run","version":1,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0,"dollars":0.05902}},"tokens":34010,"turns":2,"minutes":1,"dollars":0.05902,"unpriced":[],"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.1.0"}
+{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0}},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}
 ```
 
-A lead session shared among slices has `agent` and `label` `null`, `role` `lead`, `slice` `null`, and the part each slice takes: `"take":{"tokens":1051,"turns":5,"minutes":12.5,"dollars":0.002102},"shares":{"alpha":{"tokens":350,"turns":1.5,"minutes":4,"dollars":0.0007}}`.
+A lead session shared among slices has `agent` and `label` `null`, `role` `lead`, `slice` `null`, and the part each slice takes: `"take":{"models":{"claude-sonnet-5-5":{"input":1051,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"searches":0}},"turns":5,"minutes":12.5},"shares":{"alpha":{"models":{"claude-sonnet-5-5":{"input":350,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"searches":0}},"turns":1.5,"minutes":4}}`.
 
-- `models` keeps the tokens of each model id, because a session can change model. `tokens` is the five kinds (input, output, the two cache writes, cache reads) over all models; `turns` counts each message once, however many lines of the transcript it was written in (when copies differ, the last wins); `minutes` is the sum of the gaps between the run's timestamped lines, with a gap of more than 30 minutes counted as idle.
-- A message whose cache-write total (`cache_creation_input_tokens`) is larger than its 5-minute and 1-hour parts counts the total: the rest is kept and priced as 5-minute writes, the lower price.
-- `dollars` is each message's counts times the prices of its model, per million tokens, plus web searches at the search price. `null` when a message has no price or a line was not read. A message is priced only at the standard speed, tier and region; a long prompt takes the model's `above` price when the prices file has one.
-- `unpriced` lists, sorted, the models with no price (`claude-zz-9`) and the prices of another speed, tier or region (`claude-sonnet-5-5 (fast)`). `unread` counts the lines that were not read: not UTF-8 (one line, not the file), not JSON, or an assistant line with no message id, no model id (1 to 64 letters, digits, `.`, `-`, `_`, and `:`, `@`, `/` of a provider's form such as `us.anthropic.claude-sonnet-5-5-v1:0`), no `input_tokens`, `output_tokens`, `cache_creation_input_tokens` or `cache_read_input_tokens`, counts only under `usage.iterations`, or a speed, tier or region that is not a short word (1 to 64 letters, digits, `.`, `-`, `_`); an agent file of a session that cannot be read counts as one more. No text of a transcript but the model id and the branch name reaches a run line, the kept file or the output. An unknown model or transcript form records its tokens without dollars and says so.
-- The prices are in `data/packs/model/claude/prices.toml` (dollars per million tokens for each full model id, and per thousand searches). A model that is not there is recorded with its tokens and no dollars: add it when it appears. Web searches are priced and other server tools are not.
+- `models` keeps the tokens of each model id by kind (input, output, the two cache writes, cache reads), because a session can change model; there is no sum over kinds or models. `turns` counts each message once, however many lines of the transcript it was written in (when copies differ, the last wins); `minutes` is the sum of the gaps between the run's timestamped lines, with a gap of more than 30 minutes counted as idle.
+- A message whose cache-write total (`cache_creation_input_tokens`) is larger than its 5-minute and 1-hour parts counts the total: the rest is kept as 5-minute writes.
+- A message at any speed, tier or region counts its tokens like any other.
+- `unread` counts the lines that were not read: not UTF-8 (one line, not the file), not JSON, or an assistant line with no message id, no model id (1 to 64 letters, digits, `.`, `-`, `_`, and `:`, `@`, `/` of a provider's form such as `us.anthropic.claude-sonnet-5-5-v1:0`), no `input_tokens`, `output_tokens`, `cache_creation_input_tokens` or `cache_read_input_tokens`, or counts only under `usage.iterations`; an agent file of a session that cannot be read counts as one more. No text of a transcript but the model id and the branch name reaches a run line, the kept file or the output.
+- A line of version 1 (written by 0.2.0, with `tokens`, `dollars` and `unpriced`) still reads: its models' kinds count, and its `tokens`, `dollars`, `unpriced` and per-model `dollars` are not read. Its `take` and `shares` count turns and minutes but no tokens, since a sum cannot be split back into models and kinds; `shipit metric --runs` says how many such runs it counts. The store is never rewritten: a session's newer line replaces it when the session ends or is folded.
 - `role` is the role of the agent's admitted line (docs/claude-code.md, The record). For a session it is `slice_lead` when every turn ran on one slice branch of the goal (the line is then a run on that slice), else `lead`.
 
-**When a run is recorded.** A role agent (one the agent gate admitted with a goal) is recorded at its stop and at the return of its call, whichever finds its run line first; a resumed agent writes a newer line. A session is recorded at its end (the hook `SessionEnd`, with a timeout of 60 seconds), once for each goal it names: the goals of its own admitted lines, and the goals of the slice branches its turns ran on, when the goal is in the store. A session that names no goal is not recorded, so a lead session that starts no role agent from `main` does not count. The session's usage is its own transcript and the transcripts of its agents that have no record of their own: helper agents of no role, whose cost is the lead's work. A role agent whose transcript has no turn is recorded with `turns` 0 and `dollars` `null` at its stop, and not at its launch.
+**When a run is recorded.** A role agent (one the agent gate admitted with a goal) is recorded at its stop and at the return of its call, whichever finds its run line first; a resumed agent writes a newer line. A session is recorded at its end (the hook `SessionEnd`, with a timeout of 60 seconds), once for each goal it names: the goals of its own admitted lines, and the goals of the slice branches its turns ran on, when the goal is in the store. A session that names no goal is not recorded, so a lead session that starts no role agent from `main` does not count. The session's usage is its own transcript and the transcripts of its agents that have no record of their own: helper agents of no role, whose cost is the lead's work. A role agent whose transcript has no turn is recorded with `turns` 0 and an empty `models` at its stop, and not at its launch.
 
 **The newest line of a run.** A run is keyed by its goal and, for an agent, its agent id (an agent can outlive its session); for a session, its session id. The newest line of a key wins, so a resumed agent or session, recorded again, replaces its earlier line.
 
-**The split.** A turn on a branch `slice/<goal>/<slice>` of one of the run's goals goes wholly to that slice. Every other turn is shared equally among the run's goals that have a slice open at its time (among all of them only when none has), and a goal's piece equally among its slices open then; a slice is open from its `started` entry to its `shipped` entry. What no open slice takes stays on the goal. Each turn's own tokens and dollars are shared, in whole tokens that never get lost: an integer split gives its remainder to the goals in name order, then to the goal's rest. A run with no slice of its own (a lead session, a roadmap-level role agent) has `take`, what its goal takes, and `shares`, what each slice takes of it, rounded down so that the shares never add up to more than `take`.
+**The split.** A turn on a branch `slice/<goal>/<slice>` of one of the run's goals goes wholly to that slice. Every other turn is shared equally among the run's goals that have a slice open at its time (among all of them only when none has), and a goal's piece equally among its slices open then; a slice is open from its `started` entry to its `shipped` entry. What no open slice takes stays on the goal. Each turn's own tokens are shared per model and kind, in whole tokens that never get lost: an integer split gives its remainder to the goals in name order, then to the goal's rest. A run with no slice of its own (a lead session, a roadmap-level role agent) has `take`, what its goal takes, and `shares`, what each slice takes of it, rounded down so that the shares never add up to more than `take`.
 
 **A continued session.** A session continued under a new id starts with copies of the old session's lines; only the assistant copies carry `requestSessionId`, and those lines are skipped. Every line of the file up to the last such copy is a copy too: its time counts no minutes. An agent that ran across the continuation is linked into both sessions' folders and counts in each session only for the lines that carry its own id.
 
@@ -243,12 +243,13 @@ stay, and so does `sessions.jsonl`, which is the store's and not a goal's.
 ```toml
 [slices.alpha]
 clone-ratio = 3
+run-claude-sonnet-5-5-cache-read = 20000
+run-claude-sonnet-5-5-cache-write-5m = 10000
+run-claude-sonnet-5-5-input = 1010
+run-claude-sonnet-5-5-output = 3000
 run-count = 1
-run-dollars = 0.05902
 run-minutes = 1
-run-tokens = 34010
 run-turns = 2
-run-unpriced = 0
 
 [models.alpha]
 maker = "claude-sonnet-5-5"
@@ -259,7 +260,8 @@ issues = ["https://example.invalid/issues/1"]
 
 Each `[slices.<slice>]` table holds numbers only: the newest record of each metric of that slice, and the numbers the tool computes, which win over a record of the same name. These names are reserved, and `shipit metric <name> <value>` refuses them:
 
-- from the run records (the newest line of each run, and the sessions folded now): `run-count` (runs on the slice), `run-tokens`, `run-turns`, `run-minutes`, `run-dollars` (the priced runs only) and `run-unpriced` (runs without dollars that count on the slice). A run on the slice counts whole; a shared run counts its share. Tokens are summed as whole numbers and are exact up to 2^53.
+- from the run records (the newest line of each run, and the sessions folded now): `run-count` (runs on the slice), `run-turns`, `run-minutes`, and `run-<model>-<kind>` for the tokens of each model and kind (`run-claude-opus-5-5-cache-read = 1020355`). `<model>` is the model id lowercased, with each character that is not a letter, a digit or `-` made `-`; two ids that give the same word add up. `<kind>` is `input`, `output`, `cache-write-5m`, `cache-write-1h`, `cache-read` or `searches`; a count of 0 is left out. `searches` is the count of web searches, not tokens, kept per model as `run-<model>-searches`. A run on the slice counts whole; a shared run counts its share. Tokens are summed as whole numbers and are exact up to 2^53. A shared run of version 1 counts its turns and minutes but no tokens.
+- A kept file written by 0.2.0 keeps `run-tokens`, `run-dollars` and `run-unpriced`; they are not read, and the file is not rewritten.
 - from the logbook and the review receipts: `fix-rounds` (the rounds of `shipit status`) and `findings-shown`, `findings-traced`, `findings-opinion`, `findings-unlevelled`: the findings of each distinct review, second opinion and test drive the slice's logbook names, by their proof level.
 
 `[models.<slice>]` holds, for each role, the sorted distinct model ids of the runs that count on the slice, joined by `, `: the one other text in the file besides the issues. What no slice takes of a goal's runs stays on the goal and is not kept: the file is per slice. `[complete]`
@@ -286,13 +288,13 @@ After the done line the fold is only staged, in the index of the main working co
 
 ```
 goal demo (open):
-  alpha: findings-opinion 0, findings-shown 1, …, run-count 1, run-dollars 0.05902, …, run-unpriced 1; models: lead claude-zz-9, maker claude-sonnet-5-5
-  no slice: run-dollars 0, run-minutes 1.5, run-tokens 500, run-turns 2, run-unpriced 1
-  not priced: claude-zz-9
+  alpha: findings-opinion 0, findings-shown 1, findings-traced 0, findings-unlevelled 1, fix-rounds 1, run-claude-sonnet-5-5-cache-read 20000, run-claude-sonnet-5-5-cache-write-5m 10000, run-claude-sonnet-5-5-input 1010, run-claude-sonnet-5-5-output 3000, run-claude-zz-9-input 500, run-count 1, run-minutes 2.5, run-turns 4; models: lead claude-zz-9, maker claude-sonnet-5-5
+  no slice: run-claude-zz-9-input 500, run-minutes 1.5, run-turns 2
+  lines not read: 2
   admitted agents with no run record yet: 1
 ```
 
-`no slice` is what the goal's shared runs took that no slice took; `not priced` names the models with no price and the prices of another speed, tier or region, then `<n> lines not read` when lines were not read, joined by `; ` (an entry can hold `, `): `not priced: claude-sonnet-5-5 (fast, us); claude-zz-9; 2 lines not read`; when every run without dollars has no turn and no line was left unread, it is `not priced: runs with no turn`. The last line counts the role agents the agent gate admitted for the goal that have no line of their own yet. With no goal in the store it prints `no run records and no kept metrics`.
+`no slice` is what the goal's shared runs took that no slice took, printed when it holds a token or a turn. `lines not read: <n>` counts the transcript lines that were not read, whose tokens are missing, when there are any. `shared runs of version 1, counted without tokens: <n>` counts the shared runs of version 1 among the newest lines, whose take and shares count no tokens; the kept file of `shipit complete` counts them the same way. The last line counts the role agents the agent gate admitted for the goal that have no line of their own yet. With no goal in the store it prints `no run records and no kept metrics`.
 
 `run-minutes` are agent minutes, not wall-clock time: a lead that waits for an agent counts its wait under 30 minutes, and the agent counts its own minutes too, so a slice's minutes can be more than the time it was open.
 

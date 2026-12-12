@@ -1059,17 +1059,22 @@ mod tests {
     #[test]
     fn computed_numbers_win_over_a_record_of_the_same_name() {
         let run = crate::pure::run_record::read_run(
-            r#"{"kind":"run","version":1,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0,"dollars":0.05902}},"tokens":34010,"turns":2,"minutes":1,"dollars":0.05902,"unpriced":[],"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.1.0"}"#,
+            r#"{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0}},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.1.0"}"#,
         )
         .expect("a run line");
         let records = [
-            record("alpha", "run-tokens", 7, "2026-11-21T10:00:00Z"),
+            record(
+                "alpha",
+                "run-claude-sonnet-5-5-input",
+                7,
+                "2026-11-21T10:00:00Z",
+            ),
             record("alpha", "clone-ratio", 3, "2026-11-21T10:00:00Z"),
         ];
         let got = kept(&goal(), &records, &[run], &[], &Findings::new());
         assert_eq!(
-            count(&got.numbers, "alpha", "run-tokens").as_deref(),
-            Some("34010")
+            count(&got.numbers, "alpha", "run-claude-sonnet-5-5-input").as_deref(),
+            Some("1010")
         );
         assert_eq!(
             count(&got.numbers, "alpha", "clone-ratio").as_deref(),
@@ -1145,7 +1150,7 @@ mod tests {
             issues in proptest::collection::vec("[a-z/:.0-9]{1,12}", 0..3),
         ) {
             let slices = ["alpha", "complete", "models"];
-            let names = ["clone-ratio", "run-tokens", "findings-shown"];
+            let names = ["clone-ratio", "run-count", "findings-shown"];
             let roles = ["maker", "lead", "slice_lead", "informed_review"];
             let ids = ["claude-sonnet-5-5", "claude-opus-5-5, claude-zz-9", "claude-fable-5-2"];
             let mut kept = Kept { numbers: SliceMetrics::new(), models: Models::new() };

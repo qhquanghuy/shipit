@@ -23,15 +23,14 @@ use crate::pure::goal::GoalName;
 use crate::pure::review::tool;
 use crate::pure::roadmap::SliceName;
 use crate::pure::run_record::{
-    Scope, SessionLine, Who, agent_transcript, embedded_prices, run_line, run_text, session_text,
-    split, usage,
+    Scope, SessionLine, Who, agent_transcript, run_line, run_text, session_text, split, usage,
 };
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str =
     "usage: shipit claude-agent-count (the hook input is read from stdin)";
-pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin, keeps the count of the agents a session runs, and appends each agent run and each session's tokens, turns, minutes and dollars to the goal's run records; it prints nothing but a warning to a resumed isolated maker (SubagentStart additionalContext), and it never stops the work.";
+pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin, keeps the count of the agents a session runs, and appends each agent run and each session's tokens per model and kind, turns and minutes to the goal's run records; it prints nothing but a warning to a resumed isolated maker (SubagentStart additionalContext), and it never stops the work.";
 pub(crate) const EXITS: [&str; 4] = [
     "done, or nothing to count (a failure is told on stderr)",
     "",
@@ -192,7 +191,7 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
     }
 }
 
-// The run line of a role agent, read from its transcript: tokens, turns, minutes and dollars. A
+// The run line of a role agent, read from its transcript: tokens per model and kind, turns and minutes. A
 // background agent is told at its stop. A foreground one stops before its call returns, when no
 // run line pairs it with its call yet, so its call's return tells it; the return of a background
 // agent's call comes at its launch, when there is nothing to read yet.
@@ -237,7 +236,7 @@ fn record_run(input: &HookInput) -> Result<(), String> {
             path.display()
         ));
     };
-    let used = usage(session, Scope::Agent, &bytes, &embedded_prices()?);
+    let used = usage(session, Scope::Agent, &bytes);
     if used.turns.is_empty() && (launch || used.lines == 0) {
         return Ok(());
     }
@@ -314,7 +313,7 @@ fn record_session(input: &HookInput) -> Result<(), String> {
     };
     let common = git.common_dir().map_err(|failure| failure.message)?;
     let store = store_dir(&common);
-    let lines = match session_runs(&store, session, transcript, &record, &now_utc())? {
+    let lines = match session_runs(&store, session, transcript, &record, &now_utc()) {
         SessionRuns::Unreadable => {
             return lost(format!(
                 "no transcript at {}; the run of session {session} is not recorded",

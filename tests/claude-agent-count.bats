@@ -366,30 +366,32 @@ agent_return() {
   tail -n 1 "$runs" | jq -e '.session == "s1" and .agent == "a1" and .role == "maker"
     and .label == "demo·alpha·maker·sonnet:medium" and .slice == "alpha"
     and .models == {"claude-sonnet-5-5": {input: 1010, output: 3000, cache_write_5m: 10000,
-      cache_write_1h: 0, cache_read: 20000, searches: 0, dollars: 0.05902}}
-    and .tokens == 34010 and .turns == 2 and .minutes == 1 and .dollars == 0.05902
-    and .unpriced == [] and .unread == 0 and .take == null and .shares == {}
-    and (keys_unsorted | join(",")) == "kind,version,session,agent,role,label,goal,slice,models,tokens,turns,minutes,dollars,unpriced,unread,take,shares,time,tool"'
+      cache_write_1h: 0, cache_read: 20000, searches: 0}}
+    and .version == 2 and .turns == 2 and .minutes == 1
+    and .unread == 0 and .take == null and .shares == {}
+    and (keys_unsorted | join(",")) == "kind,version,session,agent,role,label,goal,slice,models,turns,minutes,unread,take,shares,time,tool"'
   # 2. a role call's return writes its run line, then the run
   admit s1 c2 informed_review demo beta
   assistant "$agent/agent-a2.jsonl" m3 2026-11-29T10:05:00.000Z 100 10 0 0
   agent_return shipit:work-reviewer c2 a2
   [ -z "$output" ]
   [ "$(tail -n 1 "$(record_file)" | jq -r '[.event, .call, .agent] | join(" ")')" = "run c2 a2" ]
-  tail -n 1 "$runs" | jq -e '.agent == "a2" and .slice == "beta" and .tokens == 110 and .turns == 1'
+  tail -n 1 "$runs" | jq -e '.agent == "a2" and .slice == "beta" and .models["claude-sonnet-5-5"].input == 100
+    and .models["claude-sonnet-5-5"].output == 10 and .turns == 1'
   # 3. a roadmap-level agent has no slice: its turn is shared among the slices open then
   logged alpha started 2026-11-29T09:00:00Z
   logged beta started 2026-11-29T10:00:00Z
   admit s1 c4 planner demo roadmap a4
   assistant "$agent/agent-a4.jsonl" m4 2026-11-29T10:15:00.000Z 100 0 0 0
   event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a4"}')"
-  tail -n 1 "$runs" | jq -e '.agent == "a4" and .slice == null and .take.tokens == 100 and .take.turns == 1
-    and .shares.alpha.tokens == 50 and .shares.beta.tokens == 50'
+  tail -n 1 "$runs" | jq -e '.agent == "a4" and .slice == null and .take.models["claude-sonnet-5-5"].input == 100
+    and .take.turns == 1 and .shares.alpha.models["claude-sonnet-5-5"].input == 50
+    and .shares.beta.models["claude-sonnet-5-5"].input == 50'
   # 4. a transcript with lines and no turn
   admit s1 c5 maker demo alpha a5
   user_line "$agent/agent-a5.jsonl" 2026-11-29T10:20:00.000Z
   event SubagentStop "$(with_transcript '{"session_id":"s1","agent_id":"a5"}')"
-  tail -n 1 "$runs" | jq -e '.agent == "a5" and .turns == 0 and .tokens == 0 and .dollars == null'
+  tail -n 1 "$runs" | jq -e '.agent == "a5" and .turns == 0 and .models == {}'
   # a background agent's launch with no turn yet writes nothing
   admit s1 c8 maker demo alpha a8
   user_line "$agent/agent-a8.jsonl" 2026-11-29T10:21:00.000Z
@@ -461,15 +463,15 @@ session_end() {
   [ -z "$stderr" ]
   [ "$(grep -c '"session":"s9"' "$runs")" -eq 1 ]
   tail -n 1 "$runs" | jq -e '.session == "s9" and .agent == null and .role == "lead" and .label == null
-    and .slice == null and .turns == 5 and .take.tokens == 1051 and .take.turns == 5
+    and .slice == null and .turns == 5 and .take.models["claude-sonnet-5-5"].input == 1051 and .take.turns == 5
     and (.shares | keys) == ["alpha", "beta", "gamma"]'
   # 3. a session whose every turn is on one slice branch is that slice's lead
   assistant "$T/s10.jsonl" m1 2026-11-29T11:30:00.000Z 50 0 0 0 slice/demo/gamma
   assistant "$T/s10.jsonl" m2 2026-11-29T11:31:00.000Z 60 0 0 0 slice/demo/gamma
   session_end s10
   tail -n 1 "$runs" | jq -e '.session == "s10" and .role == "slice_lead" and .slice == "gamma"
-    and .take == null and .shares == {} and .tokens == 110'
-  # 4. no goal: no line; a transcript with no turn: a line with no dollars
+    and .take == null and .shares == {} and .models["claude-sonnet-5-5"].input == 110'
+  # 4. no goal: no line; a transcript with no turn: a line with no tokens
   before=$(wc -l <"$runs")
   assistant "$T/s20.jsonl" m1 2026-11-29T11:30:00.000Z 50 0 0 0
   session_end s20
@@ -477,7 +479,7 @@ session_end() {
   admit s14 c1 maker demo alpha a14
   user_line "$T/s14.jsonl" 2026-11-29T11:30:00.000Z
   session_end s14
-  tail -n 1 "$runs" | jq -e '.session == "s14" and .turns == 0 and .dollars == null and .role == "lead"'
+  tail -n 1 "$runs" | jq -e '.session == "s14" and .turns == 0 and .models == {} and .role == "lead"'
   # 5. a transcript that is not there
   admit s11 c1 maker demo alpha a11
   session_end s11
@@ -503,8 +505,8 @@ session_end() {
   chmod 000 "$T/s15/subagents/agent-x2.jsonl"
   session_end s15
   [ -z "$stderr" ]
-  tail -n 1 "$runs" | jq -e '.session == "s15" and .tokens == 110 and .turns == 2 and .unread == 2
-    and .dollars == null'
+  tail -n 1 "$runs" | jq -e '.session == "s15" and .models["claude-sonnet-5-5"].input == 110 and .turns == 2
+    and .unread == 2'
 }
 
 @test "agent count: a start in a project with no store folder notes no session and makes no folder" {

@@ -1,0 +1,7 @@
+[DW6]
+text = "No price table and no dollars: no record, metric or message holds a dollar value, and a message in fast mode counts its tokens like any other. Proof: a property test, and bats on `shipit metric --runs`. [14a]"
+tests = ["a_message_at_another_speed_tier_or_region_counts_its_tokens_like_any_other", "a_run_line_keeps_tokens_per_model_and_kind_and_no_dollars", "the_run_metrics_name_each_model_and_kind_and_never_one_sum", "a_kept_file_drops_the_retired_run_names", "metric: --runs reads a completed goal from its kept file", "metric: --runs prints each slice's tokens per model and kind, models and findings per proof level"]
+
+[DW7]
+text = "Run records and `shipit metric --runs` show tokens per model and per kind, never one sum. Proof: a property test, and bats. [14a]"
+tests = ["a_run_line_keeps_tokens_per_model_and_kind_and_no_dollars", "the_run_metrics_name_each_model_and_kind_and_never_one_sum", "each_turn_goes_to_its_slice_branch_or_is_shared_among_the_slices_open_then", "metric: --runs prints each slice's tokens per model and kind, models and findings per proof level", "agent count: a role agent's run is recorded from its transcript in runs.jsonl"]
