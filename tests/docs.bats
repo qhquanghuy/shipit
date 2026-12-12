@@ -405,7 +405,7 @@ check_records() {
   local root=$1 decisions=$1/docs/decisions.md out=""
   local bold
   bold=$(grep '^- \*\*' "$decisions")
-  { grep -qF 'agent gate' <<<"$bold" && grep -qF 'worktree' <<<"$bold"; } || out+=$'decisions.md: no entry on where the agent gate starts an agent\n'
+  { grep -F 'agent gate' <<<"$bold" | grep -qF 'worktree'; } || out+=$'decisions.md: no entry on where the agent gate starts an agent\n'
   grep -qF '.shipit/drive/' <<<"$bold" || out+=$'decisions.md: no entry on the test-drive folder\n'
   if ! grep -qF 'one form' <<<"$bold"; then
     out+=$'decisions.md: no entry on one form per command\n'
