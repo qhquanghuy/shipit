@@ -9,22 +9,22 @@ use serde_json::Value;
 use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
 use crate::edge::records::{
-    build_plan_path, coverage_record_path, exists, goal_dir, kept_metrics, load_goals,
-    metric_records, metrics_path, newest_roadmap, read_store_text, receipt_doc, receipt_path,
-    store_dir, used_path,
+    build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, kept_metrics,
+    load_goals, metric_records, metrics_path, newest_roadmap, read_history, receipt_doc,
+    receipt_path, store_dir, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
     map_paths_at, merge_base, slice_branches, tip_of,
 };
-use crate::edge::store::{check_receipt_path, read_history, read_json, versions};
+use crate::edge::store::{check_receipt_path, read_json, versions};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::coverage_map::parse_map_file;
 use crate::pure::failure::Failure;
 use crate::pure::finding::Class;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
-use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, goal_item_texts};
+use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Event, Logged, closed};
 use crate::pure::metric::{history, outlier, read_record};
@@ -48,6 +48,8 @@ use crate::pure::summary::{
     summary_md,
 };
 use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
+
+pub(crate) use crate::edge::records::newest_goal_items;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
@@ -322,32 +324,6 @@ fn work_of(
 
 const OWNER_FILES: [OwnerFile; 2] = [OwnerFile::Goal, OwnerFile::Roadmap];
 
-fn goal_text_of(store: &Path, goal: &GoalName, version: u64) -> Result<String, String> {
-    let parts = [
-        "goals".to_owned(),
-        goal.to_string(),
-        OwnerFile::Goal.name(version),
-    ];
-    read_store_text(store, &parts).map_err(|_why| format!("goal v{version} cannot be read"))
-}
-
-pub(crate) type GoalItems = (u64, Vec<(DoneWhen, String)>);
-
-// The newest goal version of the store and the line of each of its done-when items; none when the
-// store holds no goal version. A version that cannot be read is an error, never a skipped item.
-pub(crate) fn newest_goal_items(
-    store: &Path,
-    goal: &GoalName,
-) -> Result<Option<GoalItems>, String> {
-    let Some(version) = versions(store, goal, OwnerFile::Goal).last().copied() else {
-        return Ok(None);
-    };
-    let text = goal_text_of(store, goal, version)?;
-    let items =
-        goal_item_texts(&text).map_err(|why| format!("goal v{version} cannot be read: {why}"))?;
-    Ok(Some((version, items)))
-}
-
 // What the goal's and roadmap's versions in the store say against the logbook: the lines of
 // each version that is not recorded or was changed by hand.
 fn flags_of(
@@ -493,7 +469,7 @@ pub(crate) fn collect(
 fn roadmap_review_of(git: &Git, common: &Path, policy: &Setup, goal: &GoalName) -> RoadmapReview {
     let store = store_dir(common);
     let Ok(file) = newest_roadmap(&store, goal) else {
-        return RoadmapReview::Missing;
+        return RoadmapReview::NoRoadmap;
     };
     let Ok(key) = file_hash(git, &file) else {
         return RoadmapReview::Missing;

@@ -336,3 +336,34 @@ WRAP
   [ "$stderr" = "shipit: alpha is split into alpha-a: start one of its parts" ]
   [ -z "$(git branch --list slice/demo/alpha)" ]
 }
+
+@test "start: a light slice starts without a plan review, and a full one is refused" {
+  make_slice_repo
+  an_open_gamma
+  write_build_plan alpha "the plan"
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [[ $output == "started alpha on slice/demo/alpha;"* ]]
+  write_build_plan gamma "the plan"
+  lg gamma raise --reason "a risky change"
+  sh_start gamma
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: gamma is planned: its build plan needs a counting review first" ]
+  [ -z "$(git branch --list slice/demo/gamma)" ]
+}
+
+@test "start: a goal with no roadmap starts its one slice, named after the goal" {
+  make_slice_repo
+  mkdir -p "$(store)/goals/solo"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/solo/goal.v1.md"
+  write_build_plan solo "the plan" solo
+  sh_start solo --goal solo
+  [ "$status" -eq 0 ]
+  [[ $output == "started solo on slice/solo/solo;"* ]]
+  local map
+  map="$(git show slice/solo/solo:.shipit/coverage/solo/solo.toml)"
+  [[ $map == *"[DW1]"* ]]
+  [[ $map == *'text = "The first item."'* ]]
+  st
+  [[ $(the_line solo solo) == "solo/solo: build plan ready."* ]]
+}

@@ -15,24 +15,26 @@ use serde_json::Value;
 
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
+use crate::edge::store::versions;
 use crate::pure::agent_ledger::{MAKERS_LOG, goal_sessions, recorded_agents, session_goals};
 use crate::pure::block::toml_block;
 use crate::pure::complete::Findings;
 use crate::pure::failure::Failure;
-use crate::pure::goal::GoalName;
+use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, goal_item_texts};
 use crate::pure::goal_pick::roadmap_version;
-use crate::pure::logbook::{Entry, Logged, read_entries};
+use crate::pure::logbook::{self, Entry, Event, Logged, read_entries};
 use crate::pure::messages::{FILE_PROBLEM, NO_BLOCK, NOT_TOML, say};
 use crate::pure::metric::{KeptMetrics, MetricName, parse_kept};
 use crate::pure::receipt::{Oid, json_values};
 use crate::pure::review::{ReceiptKind, stored_findings, tool};
-use crate::pure::roadmap::{Roadmap, SliceName, parse_roadmap};
+use crate::pure::roadmap::{Element, Roadmap, Slice, SliceName, parse_roadmap};
 use crate::pure::rules::invalid;
 use crate::pure::run_record::{
     Fold, RunLine, Scope, Span, Who, open_spans, read_runs, read_sessions, run_line,
     session_goals_of, session_role, split, to_fold,
 };
 use crate::pure::setup::toml_table;
+use crate::pure::store_path::OwnerFile;
 
 const SLICES: &str = "## Slices";
 
@@ -189,8 +191,14 @@ pub(crate) fn newest_roadmap(store: &Path, goal: &GoalName) -> Result<PathBuf, F
 }
 
 // The newest `roadmap.vN.md` of the goal, which must name the goal it is filed under.
+// A goal that one slice meets stores no roadmap, so with none the goal is that one slice; a goal
+// with no readable done-when items keeps the missing roadmap's error.
 pub(crate) fn load_goal(common: &Path, goal: &GoalName) -> Result<Roadmap, Failure> {
-    let path = newest_roadmap(&store_dir(common), goal)?;
+    let store = store_dir(common);
+    let path = match newest_roadmap(&store, goal) {
+        Ok(path) => path,
+        Err(failure) => return one_slice(&store, goal).ok_or(failure),
+    };
     let label = path.display().to_string();
     let text = read_text(&path)?;
     let block = match toml_block(&text, SLICES) {
@@ -219,6 +227,52 @@ pub(crate) fn load_goal(common: &Path, goal: &GoalName) -> Result<Roadmap, Failu
         )));
     }
     Ok(roadmap)
+}
+
+fn one_slice(store: &Path, goal: &GoalName) -> Option<Roadmap> {
+    let (_version, items) = newest_goal_items(store, goal).ok()??;
+    let name = SliceName::parse(&goal.to_string())?;
+    let meets = items
+        .into_iter()
+        .map(|(id, _text)| QualifiedDoneWhen::of(goal, id))
+        .collect();
+    Some(Roadmap {
+        goal: goal.clone(),
+        elements: vec![Element::Slice(Slice {
+            name,
+            after: Vec::new(),
+            meets,
+            owns: Vec::new(),
+            test_drive: false,
+            split_into: Vec::new(),
+        })],
+    })
+}
+
+pub(crate) fn goal_text_of(store: &Path, goal: &GoalName, version: u64) -> Result<String, String> {
+    let parts = [
+        "goals".to_owned(),
+        goal.to_string(),
+        OwnerFile::Goal.name(version),
+    ];
+    read_store_text(store, &parts).map_err(|_why| format!("goal v{version} cannot be read"))
+}
+
+pub(crate) type GoalItems = (u64, Vec<(DoneWhen, String)>);
+
+// The newest goal version of the store and the line of each of its done-when items; none when the
+// store holds no goal version. A version that cannot be read is an error, never a skipped item.
+pub(crate) fn newest_goal_items(
+    store: &Path,
+    goal: &GoalName,
+) -> Result<Option<GoalItems>, String> {
+    let Some(version) = versions(store, goal, OwnerFile::Goal).last().copied() else {
+        return Ok(None);
+    };
+    let text = goal_text_of(store, goal, version)?;
+    let items =
+        goal_item_texts(&text).map_err(|why| format!("goal v{version} cannot be read: {why}"))?;
+    Ok(Some((version, items)))
 }
 
 // Every goal of the store with its newest roadmap, by goal name.
@@ -463,19 +517,35 @@ pub(crate) fn mark_used(store: &Path, goal: &GoalName) -> Result<(), Failure> {
     write_text_atomic(&path, "")
 }
 
-// A goal without a logbook yet has no entries; a damaged line stops the reader, naming it.
-pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>, Failure> {
+// A goal without a logbook yet has an empty one.
+fn logbook_text(store: &Path, goal: &GoalName) -> Result<String, Failure> {
     let path = logbook_path(store, goal);
     let shown = path.display();
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(String::new()),
         Err(_why) => return Err(Failure::usage(format!("cannot read {shown}"))),
     };
-    let text = String::from_utf8(bytes)
-        .map_err(|_why| Failure::usage(format!("logbook {shown} is not UTF-8 text")))?;
-    read_entries(&text)
-        .map_err(|why| Failure::usage(format!("logbook {shown} {why}; fix that line by hand")))
+    String::from_utf8(bytes)
+        .map_err(|_why| Failure::usage(format!("logbook {shown} is not UTF-8 text")))
+}
+
+// A damaged line stops the reader, naming it.
+fn unreadable_line(path: &Path, why: &str) -> Failure {
+    Failure::usage(format!(
+        "logbook {} {why}; fix that line by hand",
+        path.display()
+    ))
+}
+
+pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>, Failure> {
+    read_entries(&logbook_text(store, goal)?)
+        .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
+}
+
+pub(crate) fn read_history(store: &Path, goal: &GoalName) -> Result<Vec<Event>, Failure> {
+    logbook::read_history(&logbook_text(store, goal)?)
+        .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
 }
 
 pub(crate) fn runs_path(store: &Path, goal: &GoalName) -> PathBuf {
@@ -706,6 +776,7 @@ mod tests {
 
     use super::*;
     use crate::edge::testing::scratch;
+    use crate::pure::goal::parse_done_when;
 
     #[test]
     fn write_new_never_replaces_a_file() {
@@ -827,6 +898,61 @@ mod tests {
             );
             prop_assert_eq!(fs::read_to_string(&target).expect("reads"), "kept");
             fs::remove_dir_all(&store).ok();
+        }
+
+        #[test]
+        fn a_goal_with_no_roadmap_is_one_slice_named_after_it(
+            items in proptest::collection::btree_set(1_u64..50, 1..6),
+        ) {
+            let common = scratch("one-slice");
+            let store = store_dir(&common);
+            let goal = GoalName::parse("solo").expect("a goal name");
+            let dir = goal_dir(&store, &goal);
+            fs::create_dir_all(&dir).expect("makes the goal");
+            let goal_file = |numbers: &[u64]| {
+                numbers
+                    .iter()
+                    .fold("## Done-when\n\n".to_owned(), |text, n| format!("{text}{n}. item {n}\n"))
+            };
+            let one = |numbers: &[u64]| Roadmap {
+                goal: goal.clone(),
+                elements: vec![Element::Slice(Slice {
+                    name: SliceName::parse("solo").expect("a slice name"),
+                    after: vec![],
+                    meets: numbers
+                        .iter()
+                        .map(|n| QualifiedDoneWhen::of(&goal, parse_done_when(&format!("DW{n}")).expect("an id")))
+                        .collect(),
+                    owns: vec![],
+                    test_drive: false,
+                    split_into: vec![],
+                })],
+            };
+            fs::write(dir.join("goal.v1.md"), goal_file(&[])).expect("writes");
+            prop_assert_eq!(
+                load_goal(&common, &goal),
+                Err(Failure::usage(format!("no roadmap in {}", dir.display())))
+            );
+            let first: Vec<u64> = items.into_iter().collect();
+            fs::write(dir.join("goal.v1.md"), goal_file(&first)).expect("writes");
+            prop_assert_eq!(load_goal(&common, &goal), Ok(one(&first)));
+            let second: Vec<u64> = first.iter().copied().chain([50]).collect();
+            fs::write(dir.join("goal.v2.md"), goal_file(&second)).expect("writes");
+            prop_assert_eq!(load_goal(&common, &goal), Ok(one(&second)));
+            let roadmap = include_str!("../../tests/fixtures/roadmap.md")
+                .replace("goal = \"demo\"", "goal = \"solo\"");
+            fs::write(dir.join("roadmap.v1.md"), roadmap).expect("writes");
+            let slices: Vec<String> = load_goal(&common, &goal)
+                .expect("reads the roadmap")
+                .elements
+                .iter()
+                .filter_map(|element| match element {
+                    Element::Slice(slice) => Some(slice.name.to_string()),
+                    Element::Proof(_) => None,
+                })
+                .collect();
+            prop_assert_eq!(slices, ["alpha", "beta", "gamma"]);
+            fs::remove_dir_all(&common).ok();
         }
     }
 

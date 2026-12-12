@@ -748,11 +748,8 @@ fn confirmed_items(
     (items, unconfirmed)
 }
 
-// The diff decides once the version is checked; before, the owns give an estimate. The slice's
-// raises come last, in logbook order.
-fn review_of(facts: &Facts, setup: &Setup) -> Risk {
-    let raised: Vec<String> = facts
-        .entries
+fn raised(entries: &[Logged]) -> Vec<String> {
+    entries
         .iter()
         .filter_map(|logged| match &logged.entry {
             Entry::Raise { reason } => Some(reason.clone()),
@@ -764,7 +761,33 @@ fn review_of(facts: &Facts, setup: &Setup) -> Risk {
             | Entry::ShippedProof { .. }
             | Entry::Started { .. } => None,
         })
-        .collect();
+        .collect()
+}
+
+// A raise after the start comes from the work review and must not send made work back to
+// planned; work made without `shipit start` has no start to count from, so no raise counts.
+fn raised_before_start(facts: &Facts) -> Vec<String> {
+    let start = facts
+        .entries
+        .iter()
+        .position(|logged| matches!(logged.entry, Entry::Started { .. }));
+    let before = match start {
+        Some(at) => facts.entries.get(..at).unwrap_or_default(),
+        None if facts.work.is_some() => &[],
+        None => &facts.entries,
+    };
+    raised(before)
+}
+
+// The plan review only helps before the make, so the owns and early raises decide, never the diff.
+fn plan_owed(facts: &Facts, setup: &Setup) -> bool {
+    estimate(setup, &facts.owns, &raised_before_start(facts)).level() == Level::Full
+}
+
+// The diff decides once the version is checked; before, the owns give an estimate. The slice's
+// raises come last, in logbook order.
+fn review_of(facts: &Facts, setup: &Setup) -> Risk {
+    let raised = raised(&facts.entries);
     match facts.work.as_ref().and_then(|work| work.checked.as_ref()) {
         Some(Check::Judged(diff)) => judged(setup, diff, &raised),
         Some(Check::Unjudged) | None => estimate(setup, &facts.owns, &raised),
@@ -830,7 +853,12 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
     };
     let work_ok =
         informed.counts && second_ok && (!test_drive || drive.counts) && unconfirmed.is_empty();
-    let state = chain(facts, shipped, plan.counts, work_ok);
+    // A review on record counts at both levels, so a light plan sent back for rework stays planned.
+    let plan_ok = facts.plan.as_ref().is_some_and(|filed| match filed.review {
+        Some(_) => plan.counts,
+        None => !plan_owed(facts, policy.setup),
+    });
+    let state = chain(facts, shipped, plan_ok, work_ok);
     let started = !shipped && matches!(facts.kind, Kind::Slice { .. }) && work.is_some();
     let without_start = started
         && !facts
@@ -1193,6 +1221,7 @@ pub(crate) enum RoadmapReview {
     Reviewed,
     NotApproved(Outcome),
     Below(String),
+    NoRoadmap,
 }
 
 pub(crate) fn roadmap_review(
@@ -1244,6 +1273,7 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         RoadmapReview::Below(why) => {
             format!("goal {name}: roadmap review does not count: {}", plain(why))
         }
+        RoadmapReview::NoRoadmap => format!("goal {name}: one slice, no roadmap"),
     };
     if !goal.flags.is_empty() {
         write!(head, ". {}.", plain(&goal.flags.join("; "))).ok();
@@ -1511,6 +1541,17 @@ mod tests {
         judged_with(facts, shipped, &[])
     }
 
+    fn src_files(count: usize) -> Vec<RepoPath> {
+        (0..count)
+            .filter_map(|n| RepoPath::parse(&format!("src/f{n}.rs")))
+            .collect()
+    }
+
+    // One file over the default `light_max_files` of 10, so the estimate is full.
+    fn full_owns() -> Vec<RepoPath> {
+        src_files(11)
+    }
+
     fn given() -> impl Strategy<Value = Given> {
         (any::<[bool; 9]>(), any::<bool>()).prop_map(|(flags, shipped)| {
             let [
@@ -1663,6 +1704,7 @@ mod tests {
         ) {
             let item = |n: usize| id(&format!("demo:DW{}", n + 1));
             let mut facts = facts(&given);
+            facts.owns = full_owns();
             facts.meets = (0..confirmed.len()).map(item).collect();
             let proven: Vec<QualifiedDoneWhen> = confirmed
                 .iter()
@@ -1704,6 +1746,52 @@ mod tests {
             if waits_for_drive {
                 prop_assert_eq!(seen.next.to_string(), "missing: test drive");
             }
+        }
+
+        #[test]
+        fn a_build_plan_review_is_owed_only_at_the_full_estimate(
+            count in 1..=15_usize,
+            risky in any::<bool>(),
+            made in any::<bool>(),
+            started in any::<bool>(),
+            raise in 0..3_u8,
+            receipt in 0..3_u8,
+            plan_file in any::<bool>(),
+        ) {
+            let started = started && made;
+            // 0: none, 1: before the start, 2: after it; with no Started entry, after is none.
+            let raise = if raise == 2 && !started { 0 } else { raise };
+            let mut facts = facts(&Given {
+                plan_file, plan_ok: false, made, checked: false,
+                informed: false, second: false, drive: false, test_drive: false, shipped: false, full: false,
+            });
+            facts.owns = src_files(count);
+            if risky {
+                facts.owns.extend(RepoPath::parse(".config/shipit.toml"));
+            }
+            if let Some(plan) = facts.plan.as_mut() {
+                plan.review = match receipt {
+                    1 => Some(counting("plan")),
+                    2 => Some(rework("plan", Vec::new())),
+                    _ => None,
+                };
+            }
+            let raised = Logged { slice: name("beta"), entry: Entry::Raise { reason: "why".to_owned() } };
+            let start = Logged { slice: name("beta"), entry: Entry::Started { branch: "slice/demo/beta".to_owned() } };
+            facts.entries = match (started, raise) {
+                (true, 1) => vec![raised, start],
+                (true, 2) => vec![start, raised],
+                (true, _) => vec![start],
+                (false, 1) => vec![raised],
+                (false, _) => Vec::new(),
+            };
+            let full = count > 10 || risky || (raise == 1 && (!made || started));
+            let ready = plan_file && match receipt {
+                1 => true,
+                2 => false,
+                _ => !full,
+            };
+            prop_assert_eq!(judged(&facts, &[]).state == State::Planned, !ready);
         }
 
         #[test]
@@ -2121,8 +2209,10 @@ mod tests {
             plan_file: true,
             ..none
         };
+        let mut filed_full = facts(&filed);
+        filed_full.owns = full_owns();
         assert_eq!(
-            next(&filed, &[]),
+            judged(&filed_full, &[]).next.to_string(),
             "build plan reviewer: review the build plan, then shipit receipt plan-review beta --goal demo"
         );
         let ready = Given {
