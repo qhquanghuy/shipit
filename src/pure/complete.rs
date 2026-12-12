@@ -11,7 +11,7 @@ use crate::pure::logbook::{
 };
 use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMetrics};
 use crate::pure::repo_path::RepoPath;
-use crate::pure::review::Stored;
+use crate::pure::review::{Stored, TraceVerdict, Verdict};
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::{RunLine, count_to_f64, newest, slice_sums};
 use crate::pure::state::{Open, open_in_goal, rounds_used};
@@ -486,26 +486,50 @@ pub(crate) fn recorded_issues(table: &Table) -> Option<Vec<String>> {
 }
 
 // One line for each owner answer of the logbook, for the owner to check against the project's
-// decisions file; the text is somebody's, so it is shown plain.
+// decisions file; the text is somebody's, so it is shown plain. An agree after a dispute of the same
+// finding is the owner's ruling for the reviewer: no answer entry is logged beside it, because an
+// answer would close a must-fix that must still be fixed.
 pub(crate) fn owner_decisions(entries: &[Logged]) -> Vec<String> {
-    entries
-        .iter()
-        .filter_map(|logged| match &logged.entry {
+    let mut disputed: Vec<(&SliceName, String, String, String)> = Vec::new();
+    let mut lines = Vec::new();
+    for logged in entries {
+        match &logged.entry {
             Entry::Answer {
                 kind,
                 finding,
                 text,
                 ..
-            } => Some(plain(&format!("{} {kind} {finding}: {text}", logged.slice))),
+            } => lines.push(plain(&format!("{} {kind} {finding}: {text}", logged.slice))),
+            Entry::Note { text } => {
+                if let Some(verdict) = TraceVerdict::parse(text) {
+                    let id = (
+                        &logged.slice,
+                        verdict.kind.name().to_owned(),
+                        verdict.key.clone(),
+                        verdict.finding.clone(),
+                    );
+                    match &verdict.verdict {
+                        Verdict::Dispute { .. } => disputed.push(id),
+                        Verdict::Agree if disputed.contains(&id) => lines.push(plain(&format!(
+                            "{} {} {}: the owner ruled for the reviewer (agree by {})",
+                            logged.slice,
+                            verdict.kind.name(),
+                            verdict.finding,
+                            verdict.by
+                        ))),
+                        Verdict::Agree => {}
+                    }
+                }
+            }
             Entry::Receipt { .. }
-            | Entry::Note { .. }
             | Entry::KnownIssue { .. }
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
-        })
-        .collect()
+            | Entry::Raise { .. } => {}
+        }
+    }
+    lines
 }
 
 // What the setup adds to the end of a goal: whether the metrics file stays, and the project's

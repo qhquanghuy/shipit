@@ -132,9 +132,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
   With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
   - Ruled out: rebasing or force-pushing a reviewed branch.
-- **The owner decisions that `shipit complete` lists are the goal's answer entries; owner model notes and known issues are not owner decisions.**
-  An answer entry is where the owner's word is logged.
-  - Ruled out: counting owner model notes and known issues as owner decisions.
+- **The owner decisions that `shipit complete` lists are the goal's answer entries and each `agree` logged after a `dispute` of the same finding (the owner's ruling for the reviewer); owner model notes and other known issues are not owner decisions.**
+  An answer entry is where the owner's word is logged; a ruling for the reviewer is the `agree` note, which the lead logs.
+  - Ruled out: counting owner model notes and known issues as owner decisions; an answer entry beside the `agree`, which would close a must-fix that must still be fixed.
 - **The tool only asks whether each owner decision is in the decisions file; it checks no form and refuses nothing.**
   The file is advice, not proof. Without the key `owner.decisions` ShipIt never mentions decisions.
   - Ruled out: a check by the tool of the file's form.
