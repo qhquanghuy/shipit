@@ -33,16 +33,16 @@ use crate::pure::review::{
 };
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
 use crate::pure::setup::{HEAD, Setup, toml_table};
-use crate::pure::state::{carried, waiting_on};
+use crate::pure::state::{NoWait, carried, waiting_on};
 use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answer|agree|dispute|same|fixed|shipped|raise> [--text <t>] [--kind <k>] [--finding <Fn>] [--as <kind>:<Fn>] [--reason <t>] [--by <w>] [--merge <commit>] [--note <evidence>] [--unmatched] [--goal <name>]";
+pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answer|agree|dispute|no-wait|same|fixed|shipped|raise> [--text <t>] [--kind <k>] [--finding <Fn>] [--as <kind>:<Fn>] [--reason <t>] [--by <w>] [--merge <commit>] [--note <evidence>] [--unmatched] [--goal <name>]";
 pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
-    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a shipped entry that does not match the merge, a split slice logged as shipped, a proof step whose slices have not all shipped, or a known issue, a fix or a join that changes an issue a half-done completion of the goal already made",
+    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict or a no-wait on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a shipped entry that does not match the merge, a split slice logged as shipped, a proof step whose slices have not all shipped, or a known issue, a fix or a join that changes an issue a half-done completion of the goal already made",
     "usage, setup, goal or logbook error",
     "",
 ];
@@ -120,6 +120,12 @@ enum Event {
         finding: String,
         by: String,
         verdict: Verdict,
+    },
+    NoWait {
+        kind: ReceiptKind,
+        finding: String,
+        by: String,
+        reason: String,
     },
     Same {
         kind: ReceiptKind,
@@ -254,9 +260,32 @@ fn verdict_event(args: Args, event: &str) -> Result<Event, Failure> {
     })
 }
 
+fn no_wait_event(args: Args, event: &str) -> Result<Event, Failure> {
+    only(
+        &args.given,
+        &["--kind", "--finding", "--reason", "--by"],
+        event,
+    )?;
+    let reason = required(args.reason, "--reason", event)?;
+    // The owner reads the reason when the reviewer says a finding may not wait, so it must say why.
+    if reason.trim().is_empty() {
+        return Err(Failure::usage(format!(
+            "no-wait needs a --reason that is not blank; {USAGE}"
+        )));
+    }
+    let by = worker_flag("--by", args.by.as_deref(), USAGE)?.to_string();
+    Ok(Event::NoWait {
+        kind: receipt_kind(args.kind, event)?,
+        finding: required(args.finding, "--finding", event)?,
+        by,
+        reason,
+    })
+}
+
 fn event(args: Args, event: &str) -> Result<Event, Failure> {
     match event {
         "agree" | "dispute" => verdict_event(args, event),
+        "no-wait" => no_wait_event(args, event),
         "same" => same_event(args, event),
         "fixed" => fixed_event(args, event),
         "note" => {
@@ -727,6 +756,33 @@ fn verdict_checks(
     Ok(Entry::Note { text })
 }
 
+fn no_wait_entry(
+    git: &Git,
+    common: &Path,
+    at: (&GoalName, &SliceName, &[Logged]),
+    (kind, finding, by, reason): (ReceiptKind, String, String, String),
+) -> Result<Entry, Failure> {
+    // As for a verdict, status never asks the reviewer about the plan: its findings are fixed there.
+    match kind {
+        ReceiptKind::PlanReview => {
+            return Err(Failure::no(
+                "a plan-review finding takes no no-wait: fix the plan, or log it as a known issue",
+            ));
+        }
+        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {}
+    }
+    let key = close_checks(git, common, at, kind, &finding, false)?;
+    let text = NoWait {
+        kind,
+        finding,
+        key,
+        by,
+        reason,
+    }
+    .note();
+    Ok(Entry::Note { text })
+}
+
 fn not_known(slice: &SliceName, kind: ReceiptKind, finding: &str) -> Failure {
     Failure::no(format!(
         "{} {finding} is not a known issue of {slice}",
@@ -991,6 +1047,20 @@ fn entry_for(
             (kind, finding, by, verdict),
         )?,
         (
+            Event::NoWait {
+                kind,
+                finding,
+                by,
+                reason,
+            },
+            Element::Slice(_),
+        ) => no_wait_entry(
+            git,
+            common,
+            (goal, slice, entries),
+            (kind, finding, by, reason),
+        )?,
+        (
             Event::Same {
                 kind,
                 finding,
@@ -1010,7 +1080,10 @@ fn entry_for(
             Element::Slice(_),
         ) => fixed_entry((entries, slice), (kind, finding), (by, text))?,
         (
-            Event::KnownIssue { .. } | Event::Answer { .. } | Event::Verdict { .. },
+            Event::KnownIssue { .. }
+            | Event::Answer { .. }
+            | Event::Verdict { .. }
+            | Event::NoWait { .. },
             Element::Proof(_),
         ) => {
             return Err(Failure::usage(format!(
