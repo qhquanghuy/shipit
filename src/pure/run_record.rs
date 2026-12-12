@@ -1339,10 +1339,6 @@ mod tests {
     use super::*;
     use crate::pure::agent_ledger::utc_text;
 
-    fn prices() -> Prices {
-        embedded_prices().expect("the embedded prices are valid")
-    }
-
     fn close(left: f64, right: f64) -> bool {
         (left - right).abs() <= 1e-9 * left.abs().max(right.abs()).max(1.0)
     }
@@ -1428,7 +1424,7 @@ mod tests {
     }
 
     fn fold(lines: &[String]) -> Usage {
-        usage("s1", Scope::Agent, &bytes_of(lines), &prices())
+        usage("s1", Scope::Agent, &bytes_of(lines))
     }
 
     fn tokens_of(usage: &Usage, model: &str) -> u64 {
@@ -1438,46 +1434,6 @@ mod tests {
             .filter(|turn| turn.model.to_string() == model)
             .map(|turn| turn.tokens.total())
             .sum()
-    }
-
-    #[test]
-    fn the_embedded_prices_name_the_current_models() {
-        let found = prices();
-        for id in [
-            "claude-fable-5-2",
-            "claude-opus-5-5",
-            "claude-sonnet-5-5",
-            "claude-haiku-5-5",
-        ] {
-            assert!(
-                found
-                    .models
-                    .contains_key(&ModelId::parse(id).expect("a model id")),
-                "{id}"
-            );
-        }
-        assert!(close(found.search, 10.0));
-        let five =
-            "input = 1\noutput = 1\ncache_write_5m = 1\ncache_write_1h = 1\ncache_read = 1\n";
-        assert!(
-            parse_prices(&format!(
-                "[server_tools]\nweb_search = 1\n[models.\"x\"]\n{five}"
-            ))
-            .is_ok()
-        );
-        let extra = parse_prices(&format!(
-            "[server_tools]\nweb_search = 1\n[models.\"x\"]\n{five}extra = 1\n"
-        ));
-        assert!(extra.expect_err("an extra key").contains("extra"));
-        let half = parse_prices(&format!(
-            "[server_tools]\nweb_search = 1\n[models.\"x\"]\n{five}above_tokens = 5\n"
-        ));
-        assert!(half.is_err());
-        let negative = parse_prices(&format!(
-            "[server_tools]\nweb_search = 1\n[models.\"x\"]\n{}",
-            five.replace("cache_read = 1", "cache_read = -1")
-        ));
-        assert!(negative.is_err());
     }
 
     fn copy() -> impl Strategy<Value = (u8, bool, (u32, u32, u32), bool)> {
@@ -1534,44 +1490,6 @@ mod tests {
         }
     }
 
-    fn rates() -> impl Strategy<Value = Price> {
-        proptest::array::uniform5(0_u32..10_000).prop_map(|k| Price {
-            input: f64::from(k[0]) / 100.0,
-            output: f64::from(k[1]) / 100.0,
-            cache_write_5m: f64::from(k[2]) / 100.0,
-            cache_write_1h: f64::from(k[3]) / 100.0,
-            cache_read: f64::from(k[4]) / 100.0,
-        })
-    }
-
-    // A message of one known id; the kind says whether it has a price.
-    fn kind_of(kind: u8, mut next: Message) -> (Message, Option<String>) {
-        match kind {
-            0 => (next, None),
-            1 => {
-                next.model = "claude-zz-9".to_owned();
-                (next, Some("claude-zz-9".to_owned()))
-            }
-            2 => {
-                next.off = Some(("speed", "fast".to_owned()));
-                (next, Some("claude-a (fast)".to_owned()))
-            }
-            3 => {
-                next.off = Some(("service_tier", "priority".to_owned()));
-                (next, Some("claude-a (priority)".to_owned()))
-            }
-            4 => {
-                next.off = Some(("inference_geo", "us".to_owned()));
-                (next, Some("claude-a (us)".to_owned()))
-            }
-            // A model id of another provider's form keeps its tokens.
-            _ => {
-                next.model = "us.anthropic.claude-a-v1:0@2026/x".to_owned();
-                (next, Some("us.anthropic.claude-a-v1:0@2026/x".to_owned()))
-            }
-        }
-    }
-
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -1579,127 +1497,40 @@ mod tests {
         })]
 
         #[test]
-        fn dollars_are_tokens_times_prices_and_an_unknown_model_has_none(
-            base in rates(),
-            above in proptest::option::of((0_u64..2_000_000, rates())),
-            search in 0_u32..5_000,
-            sent in proptest::collection::vec(
-                (proptest::array::uniform6(0_u32..1_000_000), 0_u32..5, 0_u8..6),
-                1..8,
-            ),
-        ) {
-            let search = f64::from(search) / 100.0;
-            let id = ModelId::parse("claude-a").expect("a model id");
-            let table = Prices {
-                models: BTreeMap::from([(
-                    id,
-                    ModelPrice { base, above },
-                )]),
-                search,
-            };
-            let mut lines = Vec::new();
-            let mut wanted_entries = BTreeSet::new();
-            let mut wanted_dollars = Vec::new();
-            for (at, (kinds, searches, kind)) in sent.iter().enumerate() {
-                let mut next = message(&format!("m{at}"), "claude-a", kinds[0], kinds[1]);
-                (next.cache_5m, next.cache_1h, next.read, next.searches) =
-                    (kinds[2], kinds[3], kinds[4], *searches);
-                // Cache writes in the total and in neither part take the 5-minute price.
-                next.cache_rest = kinds[5];
-                let (next, entry) = kind_of(*kind, next);
-                let prompt = u64::from(next.input)
-                    + u64::from(next.cache_5m)
-                    + u64::from(next.cache_1h)
-                    + u64::from(next.cache_rest)
-                    + u64::from(next.read);
-                let used = match above {
-                    Some((limit, higher)) if prompt > limit => higher,
-                    Some(_) | None => base,
-                };
-                let tokens = f64::from(next.input) * used.input
-                    + f64::from(next.output) * used.output
-                    + (f64::from(next.cache_5m) + f64::from(next.cache_rest)) * used.cache_write_5m
-                    + f64::from(next.cache_1h) * used.cache_write_1h
-                    + f64::from(next.read) * used.cache_read;
-                wanted_dollars.push(match &entry {
-                    None => Some(tokens / 1e6 + f64::from(next.searches) * search / 1000.0),
-                    Some(_) => None,
-                });
-                wanted_entries.extend(entry);
-                lines.push(line_of(&next));
-            }
-            let got = usage("s1", Scope::Agent, &bytes_of(&lines), &table);
-            prop_assert_eq!(got.turns.len(), sent.len());
-            prop_assert_eq!(got.unpriced(), wanted_entries);
-            for (turn, wanted) in got.turns.iter().zip(&wanted_dollars) {
-                match (&turn.cost, wanted) {
-                    (Cost::Priced(found), Some(wanted)) => prop_assert!(close(*found, *wanted)),
-                    (Cost::Unpriced(_), None) => {}
-                    (Cost::Priced(_) | Cost::Unpriced(_), _) => prop_assert!(false, "{turn:?}"),
-                }
-            }
-            let all = got.model_sums();
-            prop_assert_eq!(
-                got.dollars(&all).is_some(),
-                wanted_dollars.iter().all(Option::is_some)
-            );
-            let counted: u64 = got.turns.iter().map(|turn| turn.tokens.total()).sum();
-            let sent_total: u64 = sent
-                .iter()
-                .map(|(kinds, _searches, _kind)| kinds.iter().map(|n| u64::from(*n)).sum::<u64>())
-                .sum();
-            prop_assert_eq!(counted, sent_total);
-        }
-
-        #[test]
-        fn a_speed_tier_or_region_is_a_short_word_or_the_line_is_not_read(
+        fn a_message_at_another_speed_tier_or_region_counts_its_tokens_like_any_other(
+            model in 0_usize..3,
+            kinds in proptest::array::uniform6(0_u32..1_000_000),
             field in 0_usize..3,
             text in prop_oneof![
-                "[A-Za-z0-9._-]{1,64}",
-                "[a-z \n\u{1b}\\[;(),:]{0,70}",
+                Just("fast".to_owned()),
+                Just("priority".to_owned()),
+                Just("us".to_owned()),
                 any::<String>(),
             ],
         ) {
+            let id = ["claude-sonnet-5-5", "claude-zz-9", "us.anthropic.claude-a-v1:0@2026/x"][model];
             let key = ["speed", "service_tier", "inference_geo"][field];
-            let mut next = message("m1", "claude-sonnet-5-5", 1, 1);
-            next.off = Some((key, text.clone()));
-            let got = fold(&[line_of(&next)]);
-            let word = |found: &str| {
-                (1..=64).contains(&found.len())
-                    && found.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            let sent = |off: Option<(&'static str, String)>| {
+                let mut next = message("m1", id, kinds[0], kinds[1]);
+                (next.cache_5m, next.cache_1h, next.cache_rest, next.read) =
+                    (kinds[2], kinds[3], kinds[4], kinds[5]);
+                next.off = off;
+                fold(&[line_of(&next)])
             };
-            prop_assert_eq!(got.unread == 1, !word(&text));
-            prop_assert_eq!(got.turns.is_empty(), !word(&text));
-            // An entry is a model id, then the words that are not standard in one pair of brackets.
-            for entry in got.unpriced() {
-                let (id, rest) = entry.split_once(" (").unwrap_or((&entry, ""));
-                prop_assert!(ModelId::parse(id).is_some(), "{entry:?}");
-                let words = rest.strip_suffix(')').unwrap_or(rest);
-                prop_assert!(words.split(", ").all(word), "{entry:?}");
-            }
+            let (plain, got) = (sent(None), sent(Some((key, text))));
+            prop_assert_eq!(got.turns.len(), 1);
+            prop_assert_eq!(got.unread, 0);
+            let wanted = Tokens {
+                input: u64::from(kinds[0]),
+                output: u64::from(kinds[1]),
+                cache_write_5m: u64::from(kinds[2]) + u64::from(kinds[4]),
+                cache_write_1h: u64::from(kinds[3]),
+                cache_read: u64::from(kinds[5]),
+                searches: 0,
+            };
+            prop_assert_eq!(got.turns.first().map(|turn| turn.tokens), Some(wanted));
+            prop_assert_eq!(got.turns, plain.turns);
         }
-    }
-
-    #[test]
-    fn the_embedded_prices_give_these_dollars() {
-        let dollars = |next: &Message| {
-            let got = fold(&[line_of(next)]);
-            match got.turns.first().map(|turn| turn.cost.clone()) {
-                Some(Cost::Priced(found)) => found,
-                other => panic!("no price: {other:?}"),
-            }
-        };
-        let mut first = message("m1", "claude-sonnet-5-5", 1000, 2000);
-        first.cache_5m = 10_000;
-        assert!(close(dollars(&first), 0.047));
-        let mut second = message("m2", "claude-sonnet-5-5", 10, 1000);
-        second.read = 20_000;
-        assert!(close(dollars(&second), 0.01202));
-        let long = message("m3", "claude-haiku-5-5", 150_000, 0);
-        assert!(close(dollars(&long), 0.075));
-        let mut searched = message("m4", "claude-sonnet-5-5", 0, 0);
-        searched.searches = 2;
-        assert!(close(dollars(&searched), 0.02));
     }
 
     fn who() -> Who {
@@ -1752,7 +1583,7 @@ mod tests {
         })]
 
         #[test]
-        fn a_line_that_cannot_be_read_is_counted_and_drops_the_dollars(
+        fn a_line_that_cannot_be_read_is_counted(
             good in 1_usize..4,
             bad in proptest::collection::vec((0_u8..8, 0_usize..8), 0..5),
         ) {
@@ -1768,15 +1599,13 @@ mod tests {
                 };
                 mixed.insert(at % (mixed.len() + 1), line);
             }
-            let table = prices();
-            let fold_of = |lines: &[Vec<u8>]| usage("s1", Scope::Agent, &lines.join(&b'\n'), &table);
+            let fold_of = |lines: &[Vec<u8>]| usage("s1", Scope::Agent, &lines.join(&b'\n'));
             let (plain, got) = (fold_of(&clean), fold_of(&mixed));
             prop_assert_eq!(got.unread, u64::try_from(bad.len()).expect("a small count"));
             prop_assert_eq!(&got.turns, &plain.turns);
             let line = run_line(&got, who(), None, BTreeMap::new(), "t", "shipit");
-            prop_assert_eq!(line.dollars.is_none(), !bad.is_empty());
             prop_assert_eq!(line.unread, got.unread);
-            prop_assert_eq!(line.tokens, plain.turns.iter().map(|turn| turn.tokens.total()).sum::<u64>());
+            prop_assert_eq!(line.models, whole(&plain).models);
         }
     }
 
@@ -1901,10 +1730,7 @@ mod tests {
                     }
                 })
                 .collect();
-            let table = prices();
-            let fold_of = |lines: &[String]| {
-                usage("s1", Scope::Session, &bytes_of(lines), &table)
-            };
+            let fold_of = |lines: &[String]| usage("s1", Scope::Session, &bytes_of(lines));
             let alone = fold_of(&mine);
             prefix.extend(mine);
             prop_assert_eq!(fold_of(&prefix).turns, alone.turns);
@@ -1972,10 +1798,9 @@ mod tests {
         (
             0_usize..3,
             proptest::array::uniform6(0_u32..1_000_000),
-            proptest::option::of(0_u32..100_000_000),
             0_u32..10_000_000,
         )
-            .prop_map(|(model, kinds, cost, minutes)| Turn {
+            .prop_map(|(model, kinds, minutes)| Turn {
                 model: ModelId::parse(["claude-a", "claude-b", "claude-zz-9"][model])
                     .expect("a model id"),
                 tokens: Tokens {
@@ -1986,15 +1811,6 @@ mod tests {
                     cache_read: u64::from(kinds[4]),
                     searches: u64::from(kinds[5] % 4),
                 },
-                cost: cost.map_or_else(
-                    || {
-                        Cost::Unpriced(Unpriced {
-                            model: ModelId::parse("claude-zz-9").expect("a model id"),
-                            off: Vec::new(),
-                        })
-                    },
-                    |k| Cost::Priced(f64::from(k) / 1e6),
-                ),
                 minutes: f64::from(minutes) / 1e3,
                 at: None,
                 branch: None,
@@ -2012,7 +1828,6 @@ mod tests {
             turns in proptest::collection::vec(some_turn(), 0..6),
             unread in 0_u64..3,
             shared in any::<bool>(),
-            share_dollars in proptest::option::of(0_u32..100_000_000),
         ) {
             let used = Usage { turns, unread, lines: 1 };
             let take = shared.then(|| whole(&used));
@@ -2020,10 +1835,9 @@ mod tests {
                 BTreeMap::from([(
                     SliceName::parse("alpha").expect("a slice name"),
                     Amounts {
-                        tokens: 5,
+                        models: input_of_a(5),
                         turns: 1.5,
                         minutes: 0.25,
-                        dollars: share_dollars.map(|k| f64::from(k) / 1e6),
                     },
                 )])
             } else {
@@ -2051,9 +1865,8 @@ mod tests {
             next.session = session;
             lines.push(line_of(&next));
         }
-        let table = prices();
         let input_of = |session: &str, scope: Scope| {
-            let got = usage(session, scope, &bytes_of(&lines), &table);
+            let got = usage(session, scope, &bytes_of(&lines));
             (
                 got.turns.len(),
                 got.turns.iter().map(|turn| turn.tokens.input).sum::<u64>(),
@@ -2068,14 +1881,45 @@ mod tests {
         seconds(&format!("2026-11-29T{clock}Z")).expect("a time") * 1000
     }
 
+    fn claude_a() -> ModelId {
+        ModelId::parse("claude-a").expect("a model id")
+    }
+
+    // One model's input tokens, as a run line keeps them.
+    fn input_of_a(input: u64) -> BTreeMap<ModelId, Tokens> {
+        BTreeMap::from([(
+            claude_a(),
+            Tokens {
+                input,
+                ..Tokens::default()
+            },
+        )])
+    }
+
+    fn input_in(models: &BTreeMap<ModelId, Tokens>) -> u64 {
+        models.get(&claude_a()).map_or(0, |tokens| tokens.input)
+    }
+
+    // Each model's count of each kind.
+    fn by_kind(models: &BTreeMap<ModelId, Tokens>) -> BTreeMap<(ModelId, &'static str), u64> {
+        models
+            .iter()
+            .flat_map(|(id, tokens)| {
+                tokens
+                    .kinds()
+                    .into_iter()
+                    .map(move |(kind, n)| ((id.clone(), kind), n))
+            })
+            .collect()
+    }
+
     fn turn_on(tokens: u64, at: Option<i64>, branch: Option<&str>) -> Turn {
         Turn {
-            model: ModelId::parse("claude-a").expect("a model id"),
+            model: claude_a(),
             tokens: Tokens {
                 input: tokens,
                 ..Tokens::default()
             },
-            cost: Cost::Priced(count_to_f64(tokens) / 1e6),
             minutes: 1.0,
             at,
             branch: branch.and_then(parse_slice_branch),
@@ -2209,11 +2053,15 @@ mod tests {
         #[test]
         fn each_turn_goes_to_its_slice_branch_or_is_shared_among_the_slices_open_then(
             sent in proptest::collection::vec(
-                (0_u64..5_000, proptest::option::of(0_i64..800), 0_usize..5),
+                (
+                    proptest::array::uniform2(0_u64..5_000),
+                    proptest::option::of(0_i64..800),
+                    0_usize..5,
+                    any::<bool>(),
+                ),
                 0..12,
             ),
             both in any::<bool>(),
-            unpriced in any::<bool>(),
             spans in proptest::array::uniform4(some_span()),
         ) {
             let branches = [
@@ -2223,17 +2071,22 @@ mod tests {
                 Some("slice/w2/alpha"),
                 Some("slice/other/y"),
             ];
-            let mut turns: Vec<Turn> = sent
+            let model = |other: bool| {
+                ModelId::parse(if other { "claude-b" } else { "claude-a" }).expect("a model id")
+            };
+            let tokens_of = |kinds: &[u64; 2]| Tokens {
+                input: kinds[0],
+                cache_read: kinds[1],
+                ..Tokens::default()
+            };
+            let turns: Vec<Turn> = sent
                 .iter()
-                .map(|(tokens, at, branch)| {
-                    turn_on(*tokens, at.map(|at| at * 60_000), branches[*branch])
+                .map(|(kinds, at, branch, other)| Turn {
+                    model: model(*other),
+                    tokens: tokens_of(kinds),
+                    ..turn_on(0, at.map(|at| at * 60_000), branches[*branch])
                 })
                 .collect();
-            if unpriced {
-                for turn in turns.iter_mut().take(1) {
-                    turn.cost = Cost::Unpriced(Unpriced { model: turn.model.clone(), off: vec![Word::parse("fast").expect("a word")] });
-                }
-            }
             let run = used(turns);
             let goals: BTreeSet<GoalName> = if both {
                 BTreeSet::from([goal("demo"), goal("w2")])
@@ -2244,43 +2097,56 @@ mod tests {
                 (goal("demo"), spans_of_goal(spans[0], spans[1])),
                 (goal("w2"), spans_of_goal(spans[2], spans[3])),
             ]);
-            let sent_tokens: u64 = sent.iter().map(|(tokens, _at, _branch)| tokens).sum();
-            let mut taken = 0;
+            // What was sent of each model and kind, of all turns or of those on one branch.
+            let sent_of = |on: Option<&str>| {
+                let mut models: BTreeMap<ModelId, Tokens> = BTreeMap::new();
+                for (kinds, _at, branch, other) in &sent {
+                    if on.is_none_or(|wanted| branches[*branch] == Some(wanted)) {
+                        let held = models.entry(model(*other)).or_default();
+                        *held = held.plus(tokens_of(kinds));
+                    }
+                }
+                by_kind(&models)
+            };
+            let mut taken: BTreeMap<(ModelId, &str), u64> = BTreeMap::new();
             for name in &goals {
                 let (take, shares) = split(&run, name, &goals, &all);
-                taken += take.tokens;
-                let shared: u64 = shares.values().map(|got| got.tokens).sum();
-                prop_assert!(shared <= take.tokens, "{shared} {take:?}");
                 // Read back from the text a line is written as.
-                let line = run_line(&run, who(), Some(take.clone()), shares.clone(), "t", "shipit");
+                let line = run_line(&run, who(), Some(take), shares, "t", "shipit");
                 let text = run_text(&line).expect("serializes");
                 prop_assert!(!text.contains(":-"), "no number is written below 0: {text}");
                 let back = read_run(text.trim_end()).expect("reads");
                 let (take, shares) = (back.take.expect("a take"), back.shares);
+                let took = by_kind(&take.models);
+                for (key, n) in &took {
+                    *taken.entry(key.clone()).or_default() += n;
+                }
+                for share in shares.values() {
+                    for (key, n) in by_kind(&share.models) {
+                        prop_assert!(n <= took.get(&key).copied().unwrap_or(0), "{key:?} {n} {take:?}");
+                    }
+                }
                 for pick in [
                     (|got: &Amounts| got.turns) as fn(&Amounts) -> f64,
                     |got| got.minutes,
-                    |got| got.dollars.unwrap_or(0.0),
                 ] {
                     let added: f64 = shares.values().map(pick).sum();
                     prop_assert!(added <= pick(&take) + 1e-9, "{added} {take:?}");
                 }
-                prop_assert_eq!(take.dollars.is_some(), !unpriced && !sent.is_empty());
-                prop_assert!(shares.values().all(|got| got.dollars.is_some() == take.dollars.is_some()));
                 // A turn on a slice branch of this goal is wholly in that slice's share.
                 for branch in ["alpha", "gamma"] {
-                    let wanted: u64 = sent
-                        .iter()
-                        .filter(|(_tokens, _at, found)| {
-                            branches[*found] == Some(format!("slice/{name}/{branch}").as_str())
-                        })
-                        .map(|(tokens, _at, _found)| tokens)
-                        .sum();
-                    let share = shares.get(branch).map_or(0, |got| got.tokens);
-                    prop_assert!(share >= wanted, "{branch} {share} {wanted}");
+                    let wanted = sent_of(Some(format!("slice/{name}/{branch}").as_str()));
+                    let share = shares.get(branch).map(|got| by_kind(&got.models)).unwrap_or_default();
+                    for (key, n) in wanted {
+                        let got = share.get(&key).copied().unwrap_or(0);
+                        prop_assert!(got >= n, "{branch} {key:?} {got} {n}");
+                    }
                 }
             }
-            prop_assert_eq!(taken, sent_tokens);
+            let sent_all: BTreeMap<(ModelId, &str), u64> =
+                sent_of(None).into_iter().filter(|(_key, n)| *n > 0).collect();
+            taken.retain(|_key, n| *n > 0);
+            prop_assert_eq!(taken, sent_all);
         }
 
         #[test]
@@ -2298,7 +2164,7 @@ mod tests {
             let all = BTreeMap::from([(goal("demo"), spans_of_goal(Some((0, None)), None))]);
             let (take, shares) = split(&run, &goal("demo"), &goals, &all);
             let share = shares.get(&slice("alpha")).expect("alpha has a share");
-            prop_assert_eq!(share.tokens, take.tokens);
+            prop_assert_eq!(&share.models, &take.models);
             prop_assert!(close(share.turns, take.turns));
             prop_assert_eq!(shares.len(), 1);
         }
@@ -2341,21 +2207,24 @@ mod tests {
         let demo = goal("demo");
         let one = BTreeSet::from([demo.clone()]);
         let (take, shares) = split(&run, &demo, &one, &spans(None));
-        assert_eq!((take.tokens, take.turns), (1051, 5.0));
-        let part = |name: &str| shares.get(&slice(name)).map(|got| (got.tokens, got.turns));
+        assert_eq!((input_in(&take.models), take.turns), (1051, 5.0));
+        let part = |name: &str| {
+            shares
+                .get(&slice(name))
+                .map(|got| (input_in(&got.models), got.turns))
+        };
         assert_eq!(part("alpha"), Some((350, 1.5)));
         assert_eq!(part("beta"), Some((550, 1.5)));
         assert_eq!(part("gamma"), Some((50, 1.0)));
         assert_eq!(shares.len(), 3);
-        assert!(close(take.dollars.expect("priced"), 0.001_051));
 
         // A second goal with no slice open takes only the turn when no goal has a slice open.
         let two = BTreeSet::from([demo.clone(), goal("w2")]);
         let tokens_of = |all: &BTreeMap<GoalName, BTreeMap<SliceName, Span>>, name: &GoalName| {
             let (take, shares) = split(&run, name, &two, all);
             (
-                take.tokens,
-                shares.values().map(|got| got.tokens).sum::<u64>(),
+                input_in(&take.models),
+                shares.values().map(|got| input_in(&got.models)).sum::<u64>(),
             )
         };
         assert_eq!(tokens_of(&spans(None), &demo), (1001, 950));
@@ -2448,11 +2317,8 @@ mod tests {
             goal: goal.to_owned(),
             slice: None,
             models: BTreeMap::new(),
-            tokens: 0,
             turns: 0,
             minutes: 0.0,
-            dollars: Some(0.0),
-            unpriced: Vec::new(),
             unread: 0,
             take: None,
             shares: BTreeMap::new(),
@@ -2477,53 +2343,53 @@ mod tests {
             let goals = ["demo", "w2"];
             let lines: Vec<RunLine> = sent
                 .iter()
-                .map(|(goal, session, agent, time, tokens)| {
+                .map(|(goal, session, agent, time, mark)| {
                     let mut line = bare_run(
                         goals[*goal],
                         &format!("s{session}"),
                         agent.map(|at| format!("a{at}")).as_deref(),
                         time * 3600,
                     );
-                    line.tokens = *tokens;
+                    line.turns = *mark;
                     line
                 })
                 .collect();
             // A key is its goal and its agent, else its session; the newest time wins, on a tie
             // the later line, and a session comes before an agent.
             let mut held: BTreeMap<(usize, Option<usize>, usize), (i64, u64)> = BTreeMap::new();
-            for (goal, session, agent, time, tokens) in &sent {
+            for (goal, session, agent, time, mark) in &sent {
                 let key = (
                     *goal,
                     agent.map(|at| at + 1),
                     if agent.is_some() { 0 } else { *session },
                 );
-                if held.get(&key).is_none_or(|(older, _tokens)| older <= time) {
-                    held.insert(key, (*time, *tokens));
+                if held.get(&key).is_none_or(|(older, _mark)| older <= time) {
+                    held.insert(key, (*time, *mark));
                 }
             }
-            let got: Vec<u64> = newest(&lines).iter().map(|line| line.tokens).collect();
+            let got: Vec<u64> = newest(&lines).iter().map(|line| line.turns).collect();
             let mut wanted: Vec<((usize, u8, usize, usize), u64)> = held
                 .iter()
-                .map(|((goal, agent, session), (_time, tokens))| {
-                    ((*goal, u8::from(agent.is_some()), agent.unwrap_or(0), *session), *tokens)
+                .map(|((goal, agent, session), (_time, mark))| {
+                    ((*goal, u8::from(agent.is_some()), agent.unwrap_or(0), *session), *mark)
                 })
                 .collect();
-            wanted.sort_by_key(|(order, _tokens)| *order);
-            prop_assert_eq!(got, wanted.iter().map(|(_order, tokens)| *tokens).collect::<Vec<_>>());
+            wanted.sort_by_key(|(order, _mark)| *order);
+            prop_assert_eq!(got, wanted.iter().map(|(_order, mark)| *mark).collect::<Vec<_>>());
         }
     }
 
     #[test]
     fn a_session_line_comes_before_an_agent_line_of_the_same_session() {
         let mut older = bare_run("demo", "s1", Some("a1"), 9 * 3600);
-        older.tokens = 10;
+        older.turns = 10;
         let mut newer = bare_run("demo", "s1", Some("a1"), 10 * 3600);
-        newer.tokens = 20;
+        newer.turns = 20;
         let session = bare_run("demo", "s1", None, 9 * 3600 + 1800);
         let got = newest(&[older, newer, session]);
         assert_eq!(
             got.iter()
-                .map(|line| (line.agent.clone(), line.tokens))
+                .map(|line| (line.agent.clone(), line.turns))
                 .collect::<Vec<_>>(),
             [(None, 0), (Some("a1".to_owned()), 20)]
         );
@@ -2605,48 +2471,34 @@ mod tests {
             tokens: u64,
             turns: u32,
             quarters: u32,
-            cents: Option<u32>,
         },
         Shared {
-            shares: [(u64, u32, u32, u32); 2],
-            rest: (u64, u32, u32, u32),
-            priced: bool,
+            shares: [(u64, u32, u32); 2],
+            rest: (u64, u32, u32),
         },
     }
 
     fn sent() -> impl Strategy<Value = Sent> {
-        let part = (0_u64..1_000_000, 0_u32..40, 0_u32..40, 0_u32..40);
+        let part = (0_u64..1_000_000, 0_u32..40, 0_u32..40);
         prop_oneof![
-            (
-                0_usize..2,
-                0_u64..4_000_000_000,
-                0_u32..50,
-                0_u32..400,
-                proptest::option::of(0_u32..100_000)
-            )
-                .prop_map(|(slice, tokens, turns, quarters, cents)| Sent::Direct {
+            (0_usize..2, 0_u64..4_000_000_000, 0_u32..50, 0_u32..400).prop_map(
+                |(slice, tokens, turns, quarters)| Sent::Direct {
                     slice,
                     tokens,
                     turns,
                     quarters,
-                    cents
-                }),
-            (proptest::array::uniform2(part.clone()), part, any::<bool>()).prop_map(
-                |(shares, rest, priced)| Sent::Shared {
-                    shares,
-                    rest,
-                    priced
                 }
             ),
+            (proptest::array::uniform2(part.clone()), part)
+                .prop_map(|(shares, rest)| Sent::Shared { shares, rest }),
         ]
     }
 
-    fn amount(part: (u64, u32, u32, u32), priced: bool) -> Amounts {
+    fn amount(part: (u64, u32, u32)) -> Amounts {
         Amounts {
-            tokens: part.0,
+            models: input_of_a(part.0),
             turns: f64::from(part.1) / 4.0,
             minutes: f64::from(part.2) / 4.0,
-            dollars: priced.then(|| f64::from(part.3) / 1000.0),
         }
     }
 
@@ -2660,99 +2512,91 @@ mod tests {
         fn slice_sums_give_out_each_run_once(sent in proptest::collection::vec(sent(), 0..8)) {
             let names = ["alpha", "beta"];
             let mut lines = Vec::new();
-            let (mut tokens, mut turns, mut minutes, mut dollars, mut unpriced) = (0_u64, 0.0, 0.0, 0.0, 0);
+            let (mut tokens, mut turns, mut minutes) = (0_u64, 0.0, 0.0);
             let mut counted = [0_u64; 2];
             for (at, each) in sent.iter().enumerate() {
                 let mut line = bare_run("demo", &format!("s{at}"), Some(&format!("a{at}")), 0);
                 match each {
-                    Sent::Direct { slice, tokens: size, turns: count, quarters, cents } => {
+                    Sent::Direct { slice, tokens: size, turns: count, quarters } => {
                         line.slice = Some(names[*slice].to_owned());
-                        line.tokens = *size;
+                        line.models = input_of_a(*size);
                         line.turns = u64::from(*count);
                         line.minutes = f64::from(*quarters) / 4.0;
-                        line.dollars = cents.map(|cents| f64::from(cents) / 100.0);
                         counted[*slice] += 1;
                         tokens += size;
                         turns += f64::from(*count);
                         minutes += f64::from(*quarters) / 4.0;
-                        dollars += line.dollars.unwrap_or(0.0);
-                        unpriced += u64::from(cents.is_none());
                     }
-                    Sent::Shared { shares, rest, priced } => {
-                        let parts: Vec<(u64, u32, u32, u32)> = shares.iter().copied().chain([*rest]).collect();
-                        let total = parts.iter().fold((0, 0, 0, 0), |all, got| {
-                            (all.0 + got.0, all.1 + got.1, all.2 + got.2, all.3 + got.3)
+                    Sent::Shared { shares, rest } => {
+                        let parts: Vec<(u64, u32, u32)> = shares.iter().copied().chain([*rest]).collect();
+                        let total = parts.iter().fold((0, 0, 0), |all, got| {
+                            (all.0 + got.0, all.1 + got.1, all.2 + got.2)
                         });
-                        line.dollars = priced.then_some(0.0);
-                        line.take = Some(amount(total, *priced));
+                        line.take = Some(amount(total));
                         for (name, got) in names.iter().zip(shares) {
-                            line.shares.insert((*name).to_owned(), amount(*got, *priced));
+                            line.shares.insert((*name).to_owned(), amount(*got));
                         }
                         tokens += total.0;
                         turns += f64::from(total.1) / 4.0;
                         minutes += f64::from(total.2) / 4.0;
-                        dollars += if *priced { f64::from(total.3) / 1000.0 } else { 0.0 };
-                        // A run with no dollars counts once on each slice it has a share of and
-                        // once on the goal when something is left to it.
-                        let leftover = rest.0 > 0 || rest.1 > 0 || rest.2 > 0;
-                        if !*priced {
-                            unpriced += 2 + u64::from(leftover);
-                        }
                     }
                 }
                 lines.push(line);
             }
             let sums = slice_sums(&lines);
             let slices = sums.slices.values().chain([&sums.goal]);
-            prop_assert_eq!(slices.clone().map(|got| got.tokens).sum::<u64>(), tokens);
+            prop_assert_eq!(slices.clone().map(|got| input_in(&got.tokens)).sum::<u64>(), tokens);
             prop_assert!(close(slices.clone().map(|got| got.turns).sum(), turns));
-            prop_assert!(close(slices.clone().map(|got| got.minutes).sum(), minutes));
-            prop_assert!(close(slices.clone().map(|got| got.dollars).sum(), dollars));
-            prop_assert_eq!(slices.map(|got| got.unpriced).sum::<u64>(), unpriced);
+            prop_assert!(close(slices.map(|got| got.minutes).sum(), minutes));
             for (at, name) in names.iter().enumerate() {
                 let runs = sums.slices.get(&slice(name)).map_or(0, |got| got.runs);
                 prop_assert_eq!(runs, counted[at]);
             }
             prop_assert_eq!(sums.goal.runs, 0);
+            prop_assert_eq!(sums.old_shared, 0);
         }
     }
 
     #[test]
     fn a_run_on_a_slice_and_a_shared_one_come_to_these_sums() {
+        let sonnet = ModelId::parse("claude-sonnet-5-5").expect("a model id");
+        let other = ModelId::parse("claude-zz-9").expect("a model id");
+        let input = |id: &ModelId, n: u64| {
+            BTreeMap::from([(
+                id.clone(),
+                Tokens {
+                    input: n,
+                    ..Tokens::default()
+                },
+            )])
+        };
         let mut direct = bare_run("demo", "s1", Some("a1"), 0);
         direct.slice = Some("alpha".to_owned());
-        (direct.tokens, direct.turns, direct.minutes) = (34_010, 2, 1.0);
-        direct.dollars = Some(0.05902);
+        (direct.models, direct.turns, direct.minutes) = (input(&sonnet, 1010), 2, 1.0);
         let mut shared = bare_run("demo", "s2", None, 0);
         shared.role = "lead".to_owned();
-        shared.dollars = None;
         shared.take = Some(Amounts {
-            tokens: 1000,
+            models: input(&other, 1000),
             turns: 4.0,
             minutes: 3.0,
-            dollars: None,
         });
         shared.shares.insert(
             "alpha".to_owned(),
             Amounts {
-                tokens: 500,
+                models: input(&other, 500),
                 turns: 2.0,
                 minutes: 1.5,
-                dollars: None,
             },
         );
         let sums = slice_sums(&[direct, shared]);
         let alpha = sums.slices.get(&slice("alpha")).expect("alpha has numbers");
-        assert_eq!((alpha.runs, alpha.tokens, alpha.unpriced), (1, 34_510, 1));
+        let mut both = input(&sonnet, 1010);
+        both.extend(input(&other, 500));
+        assert_eq!((alpha.runs, &alpha.tokens), (1, &both));
         assert!(close(alpha.turns, 4.0) && close(alpha.minutes, 2.5));
         assert_eq!(
-            (
-                sums.goal.tokens,
-                sums.goal.turns,
-                sums.goal.minutes,
-                sums.goal.unpriced
-            ),
-            (500, 2.0, 1.5, 1)
+            (&sums.goal.tokens, sums.goal.turns, sums.goal.minutes),
+            (&input(&other, 500), 2.0, 1.5)
         );
         assert_eq!(
             sums.models.get(&slice("alpha")).map(BTreeMap::len),
@@ -2768,28 +2612,173 @@ mod tests {
             .map(|agent| {
                 let mut line = bare_run("demo", "s1", Some(agent), 0);
                 line.slice = Some("alpha".to_owned());
-                line.tokens = 3_000_000_000;
+                line.models = input_of_a(3_000_000_000);
                 line
             })
             .collect();
         let sums = slice_sums(&lines);
         let alpha = sums.slices.get(&slice("alpha")).expect("alpha has numbers");
-        assert_eq!(alpha.tokens, 6_000_000_000);
+        assert_eq!(input_in(&alpha.tokens), 6_000_000_000);
         let value = alpha
             .metrics()
             .into_iter()
-            .find(|(name, _value)| name.to_string() == "run-tokens")
+            .find(|(name, _value)| name.to_string() == "run-claude-a-input")
             .map(|(_name, value)| value.to_string());
         assert_eq!(value.as_deref(), Some("6000000000"));
     }
 
     #[test]
-    fn the_line_of_a_role_agent_reads_back() {
+    fn a_version_1_line_still_reads_without_its_dollars() {
         let text = r#"{"kind":"run","version":1,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0,"dollars":0.05902}},"tokens":34010,"turns":2,"minutes":1,"dollars":0.05902,"unpriced":[],"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.1.0"}"#;
         let line = read_run(text).expect("a run line");
         assert_eq!(line.agent.as_deref(), Some("a1"));
-        assert_eq!(line.tokens, 34010);
         assert_eq!(line.take, None);
-        assert_eq!(line.models.len(), 1);
+        let sonnet = ModelId::parse("claude-sonnet-5-5").expect("a model id");
+        assert_eq!(
+            line.models,
+            BTreeMap::from([(
+                sonnet,
+                Tokens {
+                    input: 1010,
+                    output: 3000,
+                    cache_write_5m: 10_000,
+                    cache_write_1h: 0,
+                    cache_read: 20_000,
+                    searches: 0,
+                }
+            )])
+        );
+        // A shared line of version 1 kept one sum, which cannot be split back into models and kinds.
+        let lead = r#"{"kind":"run","version":1,"session":"s3","agent":null,"role":"lead","label":null,"goal":"demo","slice":null,"models":{"claude-zz-9":{"input":1000,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"searches":0,"dollars":null}},"tokens":1000,"turns":4,"minutes":3,"dollars":null,"unpriced":["claude-zz-9"],"unread":0,"take":{"tokens":1000,"turns":4,"minutes":3,"dollars":null},"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.2.0"}"#;
+        let old = read_run(lead).expect("a run line");
+        let take = old.take.clone().expect("a take");
+        assert!(take.models.is_empty());
+        assert!(close(take.turns, 4.0));
+        assert_eq!(read_run(&lead.replace(r#""version":1"#, r#""version":3"#)), None);
+        assert_eq!(slice_sums(&[old]).old_shared, 1);
+        let mut now = bare_run("demo", "s4", None, 0);
+        now.take = Some(Amounts {
+            models: input_of_a(5),
+            turns: 1.0,
+            minutes: 0.0,
+        });
+        assert_eq!(slice_sums(&[now]).old_shared, 0);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_run_line_keeps_tokens_per_model_and_kind_and_no_dollars(
+            turns in proptest::collection::vec(some_turn(), 0..8),
+            shared in any::<bool>(),
+        ) {
+            let turns: Vec<Turn> = turns
+                .into_iter()
+                .map(|turn| Turn { at: Some(0), ..turn })
+                .collect();
+            let mut wanted: BTreeMap<ModelId, Tokens> = BTreeMap::new();
+            for turn in &turns {
+                let held = wanted.entry(turn.model.clone()).or_default();
+                *held = held.plus(turn.tokens);
+            }
+            let run = used(turns);
+            let (take, shares) = if shared {
+                let goals = BTreeSet::from([goal("demo")]);
+                let all = BTreeMap::from([(goal("demo"), spans_of_goal(Some((0, None)), None))]);
+                let (take, shares) = split(&run, &goal("demo"), &goals, &all);
+                (Some(take), shares)
+            } else {
+                (None, BTreeMap::new())
+            };
+            let line = run_line(&run, who(), take, shares, "t", "shipit");
+            prop_assert_eq!(&line.models, &wanted);
+            let text = run_text(&line).expect("serializes");
+            for word in ["dollars", "unpriced", "tokens"] {
+                prop_assert!(!text.contains(word), "{word} in {text}");
+            }
+        }
+
+        #[test]
+        fn the_run_metrics_name_each_model_and_kind_and_never_one_sum(
+            drawn in proptest::collection::vec(
+                ("[A-Za-z0-9._:@/-]{1,64}", proptest::array::uniform6(0_u64..1_000_000)),
+                0..5,
+            ),
+            twin in proptest::option::of(proptest::array::uniform6(0_u64..1_000_000)),
+            runs in 0_u64..5,
+            turns in 0_u32..100,
+            quarters in 0_u32..100,
+        ) {
+            let tokens_of = |k: &[u64; 6]| Tokens {
+                input: k[0],
+                output: k[1],
+                cache_write_5m: k[2],
+                cache_write_1h: k[3],
+                cache_read: k[4],
+                searches: k[5],
+            };
+            let mut pairs: Vec<(ModelId, Tokens)> = drawn
+                .iter()
+                .filter_map(|(text, k)| Some((ModelId::parse(text)?, tokens_of(k))))
+                .collect();
+            prop_assert_eq!(pairs.len(), drawn.len());
+            if let Some(k) = &twin {
+                for id in ["claude-opus-5-5", "Claude-Opus-5-5"] {
+                    pairs.push((ModelId::parse(id).expect("a model id"), tokens_of(k)));
+                }
+            }
+            let mut numbers = Numbers {
+                runs,
+                tokens: BTreeMap::new(),
+                turns: f64::from(turns),
+                minutes: f64::from(quarters) / 4.0,
+            };
+            for (id, tokens) in &pairs {
+                numbers.add(&BTreeMap::from([(id.clone(), *tokens)]), 0.0, 0.0);
+            }
+            let metrics = numbers.metrics();
+            let plain = ["run-count", "run-turns", "run-minutes"];
+            for name in plain {
+                prop_assert!(metrics.keys().any(|found| found.to_string() == name), "{name}");
+            }
+            let counts: Vec<(String, u64)> = metrics
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .filter(|(name, _value)| !plain.contains(&name.as_str()))
+                .map(|(name, value)| (name, value.parse::<u64>().unwrap_or(0)))
+                .collect();
+            for (name, value) in &counts {
+                prop_assert!(name.starts_with("run-"), "{name}");
+                prop_assert!(*value > 0, "{name} is 0");
+                prop_assert!(!["run-tokens", "run-dollars", "run-unpriced"].contains(&name.as_str()));
+            }
+            for (at, (kind, _zero)) in Tokens::default().kinds().into_iter().enumerate() {
+                let named: u64 = counts
+                    .iter()
+                    .filter(|(name, _value)| name.ends_with(&format!("-{kind}")))
+                    .map(|(_name, value)| value)
+                    .sum();
+                let sent: u64 = pairs
+                    .iter()
+                    .filter_map(|(_id, tokens)| tokens.kinds().get(at).map(|(_kind, n)| *n))
+                    .sum();
+                prop_assert_eq!(named, sent, "{}", kind);
+            }
+            // The word of a model id: lowercase, and two ids that give one word add up.
+            if let Some(k) = twin {
+                let read = metrics
+                    .iter()
+                    .find(|(name, _value)| name.to_string() == "run-claude-opus-5-5-cache-read")
+                    .map(|(_name, value)| value.to_string());
+                let alone = drawn.iter().all(|(text, _k)| !text.to_ascii_lowercase().contains("opus"));
+                if alone && k[4] > 0 {
+                    prop_assert_eq!(read, Some((2 * k[4]).to_string()));
+                }
+            }
+        }
     }
 }

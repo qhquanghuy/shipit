@@ -366,5 +366,38 @@ mod tests {
             );
             prop_assert!(!reserved(&other));
         }
+
+        #[test]
+        fn a_kept_file_drops_the_retired_run_names(
+            alpha in proptest::collection::btree_map(0_usize..6, 0_u32..100_000, 0..6),
+            beta in proptest::collection::btree_map(0_usize..6, 0_u32..100_000, 0..6),
+        ) {
+            let names = ["run-tokens", "run-dollars", "run-unpriced", "run-count", "clone-ratio", "maker-tokens"];
+            let table_of = |drawn: &BTreeMap<usize, u32>| {
+                let lines: Vec<String> = drawn
+                    .iter()
+                    .map(|(at, value)| format!("{} = {value}", names[*at]))
+                    .collect();
+                lines.join("\n")
+            };
+            let text = format!("[slices.alpha]\n{}\n[slices.beta]\n{}\n", table_of(&alpha), table_of(&beta));
+            let table: Table = toml::from_str(&text).expect("toml");
+            let kept = parse_kept(GoalName::parse("v1").expect("a goal"), &table);
+            prop_assert!(kept.is_some());
+            let slices = kept.map(|found| found.slices).unwrap_or_default();
+            for (name, drawn) in [("alpha", &alpha), ("beta", &beta)] {
+                let wanted: Vec<&str> = drawn.keys().filter(|at| **at >= 3).map(|at| names[*at]).collect();
+                let got: Option<Vec<String>> = slices
+                    .get(&SliceName::parse(name).expect("a slice name"))
+                    .map(|numbers| numbers.keys().map(ToString::to_string).collect());
+                if wanted.is_empty() {
+                    prop_assert_eq!(got, None);
+                } else {
+                    let mut wanted: Vec<String> = wanted.into_iter().map(str::to_owned).collect();
+                    wanted.sort();
+                    prop_assert_eq!(got, Some(wanted));
+                }
+            }
+        }
     }
 }
