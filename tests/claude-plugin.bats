@@ -47,6 +47,11 @@ STUB
     "$PLUGIN/.claude-plugin/marketplace.json"
 }
 
+@test "the plugin texts name no removed gate" {
+  jq -e '[.description] | map(ascii_downcase | test("install|shipping|ships") | not) | all' "$PLUGIN/.claude-plugin/plugin.json"
+  jq -e '[.description, .plugins[].description] | map(ascii_downcase | test("install|shipping|ships") | not) | all' "$PLUGIN/.claude-plugin/marketplace.json"
+}
+
 @test "every hook is in exec form and runs an executable file of the plugin" {
   local command file
   while IFS= read -r command; do

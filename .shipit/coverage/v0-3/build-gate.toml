@@ -1,3 +1,3 @@
 [DW17]
 text = "With no build, in a ShipIt project, the agent gate refuses agent starts and prints the build command. Outside a ShipIt project it allows. The plugin texts name no removed gate. Proof: bats. [17]"
-tests = ["tests/claude-plugin.bats::launcher without a build: the agent gate and the install gate of a ShipIt project block, the rest allow"]
+tests = ["tests/claude-plugin.bats::launcher without a build: the agent gate and the install gate of a ShipIt project block, the rest allow", "tests/claude-plugin.bats::the plugin texts name no removed gate"]
