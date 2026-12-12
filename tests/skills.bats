@@ -1293,3 +1293,45 @@ check_map_line() {
   [ "$status" -eq 1 ]
   [[ $output == *"shipit-slice: the map line is missing"* ]]
 }
+
+# check_one_slice: the roadmap skill stops for a goal of one slice, with no roadmap and no question on
+# how the slices run; step 1 of shipit-slice tells the lead when to raise a slice before its plan.
+check_one_slice() {
+  local root=$1 roadmap slice outcome bad=0
+  five_skills "$root" || return 1
+  roadmap=$(skill_file "$root" shipit-roadmap)
+  slice=$(skill_file "$root" shipit-slice)
+  outcome=$(section "$roadmap" Outcomes | grep -F -- '- **one slice**:' || true)
+  { [[ $outcome == *'no roadmap'* && $outcome == *'named after the goal'* && $outcome == *'no question on how the slices run'* ]]; } ||
+    { echo "shipit-roadmap: no one-slice outcome"; bad=1; }
+  step_line "$roadmap" 3 | grep -qF 'stop as **one slice**' || { echo "shipit-roadmap: step 3 does not stop for one slice"; bad=1; }
+  step_line "$slice" 1 | grep -qF 'shipit log <slice> raise --reason' || { echo "shipit-slice: step 1 does not tell the lead to raise"; bad=1; }
+  step_line "$slice" 1 | grep -qF 'review.light_max_files' || { echo "shipit-slice: step 1 does not name review.light_max_files"; bad=1; }
+  return "$bad"
+}
+
+@test "skills: a goal of one slice has no roadmap and no question on how the slices run" {
+  run check_one_slice "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  sed -i '/^- \*\*one slice\*\*:/d' "$BATS_TEST_TMPDIR/copy/skills/shipit-roadmap/SKILL.md"
+  run check_one_slice "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-roadmap: no one-slice outcome"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy2"
+  sed -i 's/stop as \*\*one slice\*\*/go on/' "$BATS_TEST_TMPDIR/copy2/skills/shipit-roadmap/SKILL.md"
+  run check_one_slice "$BATS_TEST_TMPDIR/copy2"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-roadmap: step 3 does not stop for one slice"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy3"
+  sed -i 's/raise --reason/note --text/' "$BATS_TEST_TMPDIR/copy3/skills/shipit-slice/SKILL.md"
+  run check_one_slice "$BATS_TEST_TMPDIR/copy3"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-slice: step 1 does not tell the lead to raise"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy4"
+  sed -i 's/review\.light_max_files/ten/' "$BATS_TEST_TMPDIR/copy4/skills/shipit-slice/SKILL.md"
+  run check_one_slice "$BATS_TEST_TMPDIR/copy4"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-slice: step 1 does not name review.light_max_files"* ]]
+}
