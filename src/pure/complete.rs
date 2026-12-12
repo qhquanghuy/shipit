@@ -1063,7 +1063,12 @@ mod tests {
         )
         .expect("a run line");
         let records = [
-            record("alpha", "run-claude-sonnet-5-5-input", 7, "2026-11-21T10:00:00Z"),
+            record(
+                "alpha",
+                "run-claude-sonnet-5-5-input",
+                7,
+                "2026-11-21T10:00:00Z",
+            ),
             record("alpha", "clone-ratio", 3, "2026-11-21T10:00:00Z"),
         ];
         let got = kept(&goal(), &records, &[run], &[], &Findings::new());

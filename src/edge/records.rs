@@ -29,8 +29,8 @@ use crate::pure::review::{ReceiptKind, stored_findings, tool};
 use crate::pure::roadmap::{Roadmap, SliceName, parse_roadmap};
 use crate::pure::rules::invalid;
 use crate::pure::run_record::{
-    Fold, RunLine, Scope, Span, Who, embedded_prices, open_spans, read_runs, read_sessions,
-    run_line, session_goals_of, session_role, split, to_fold,
+    Fold, RunLine, Scope, Span, Who, open_spans, read_runs, read_sessions, run_line,
+    session_goals_of, session_role, split, to_fold,
 };
 use crate::pure::setup::toml_table;
 
@@ -573,12 +573,11 @@ pub(crate) fn session_runs(
     transcript: &Path,
     record: &str,
     time: &str,
-) -> Result<SessionRuns, String> {
+) -> SessionRuns {
     let Some(bytes) = transcript_bytes(transcript) else {
-        return Ok(SessionRuns::Unreadable);
+        return SessionRuns::Unreadable;
     };
-    let prices = embedded_prices()?;
-    let mut fold = Fold::new(session, Scope::Session, &prices);
+    let mut fold = Fold::new(session, Scope::Session);
     fold.feed(&bytes);
     drop(bytes);
     let own = recorded_agents(record);
@@ -593,7 +592,7 @@ pub(crate) fn session_runs(
     }
     let used = fold.finish();
     if used.lines == 0 {
-        return Ok(SessionRuns::Empty);
+        return SessionRuns::Empty;
     }
     let named = session_goals(record, session);
     let in_store: BTreeSet<GoalName> = goal_names(store).into_iter().collect();
@@ -630,7 +629,7 @@ pub(crate) fn session_runs(
             )
         })
         .collect();
-    Ok(SessionRuns::Runs(lines))
+    SessionRuns::Runs(lines)
 }
 
 // The file's change time in whole seconds since 1970; None when it is not there.
@@ -654,8 +653,7 @@ pub(crate) fn goal_runs(common: &Path, store: &Path, goal: &GoalName) -> Vec<Run
     );
     let time = now_utc();
     for (session, transcript) in chosen {
-        if let Ok(SessionRuns::Runs(lines)) =
-            session_runs(store, &session, &transcript, &record, &time)
+        if let SessionRuns::Runs(lines) = session_runs(store, &session, &transcript, &record, &time)
         {
             runs.extend(
                 lines

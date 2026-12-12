@@ -152,6 +152,10 @@ pub(crate) fn kept_models(table: &Table) -> Models {
         .collect()
 }
 
+// The run names a kept file of 0.2.0 holds; they are not read, and a slice left with no number
+// is left out.
+const RETIRED: [&str; 3] = ["run-tokens", "run-dollars", "run-unpriced"];
+
 // The numbers are under `[slices.<name>]`, so that no slice name can meet `[complete]`, which
 // holds the issues made on the way out (text, not numbers), nor `[models.<name>]`. Any other key
 // is not a metrics file.
@@ -162,11 +166,17 @@ pub(crate) fn parse_kept(goal: GoalName, table: &Table) -> Option<KeptMetrics> {
             "complete" | "models" => {}
             "slices" => {
                 for (slice, kept) in value.as_table()? {
+                    let slice = SliceName::parse(slice)?;
                     let mut numbers = BTreeMap::new();
                     for (name, found) in kept.as_table()? {
-                        numbers.insert(MetricName::parse(name)?, number(found)?);
+                        let (name, found) = (MetricName::parse(name)?, number(found)?);
+                        if !RETIRED.contains(&name.0.as_str()) {
+                            numbers.insert(name, found);
+                        }
                     }
-                    slices.insert(SliceName::parse(slice)?, numbers);
+                    if !numbers.is_empty() {
+                        slices.insert(slice, numbers);
+                    }
                 }
             }
             _ => return None,

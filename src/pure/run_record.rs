@@ -1,6 +1,6 @@
 // What an agent run cost, read from the transcript Claude Code keeps of it: the model that ran,
-// the tokens, the turns, the minutes and the dollars. Nothing here reads a file or the clock: the
-// transcript, the prices and the time come in as text.
+// the tokens, the turns and the minutes. Nothing here reads a file or the clock: the transcript
+// and the time come in as text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -8,27 +8,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use toml::{Table, Value as Toml};
 
 use crate::pure::agent_ledger::seconds;
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
-use crate::pure::init::embedded;
 use crate::pure::metric::{MetricName, MetricValue};
 use crate::pure::roadmap::SliceName;
-use crate::pure::setup::toml_table;
-
-pub(crate) const PRICES_KEY: &str = "packs/model/claude/prices.toml";
 
 // A gap between two lines of a transcript longer than this is the owner away, not work.
 const IDLE_MILLIS: u64 = 30 * 60 * 1000;
 const MILLIS_PER_MINUTE: f64 = 60_000.0;
 const TWO_POW_32: f64 = 4_294_967_296.0;
-const PER_MILLION: f64 = 1_000_000.0;
-const PER_THOUSAND: f64 = 1_000.0;
-const STANDARD_SPEED: &str = "standard";
-const STANDARD_TIER: &str = "standard";
-const STANDARD_GEO: &str = "global";
 
 // The full model id of a transcript (`claude-sonnet-5-5`, or a provider's form with `:`, `@` or `/`);
 // anything else is no model.
@@ -47,36 +37,6 @@ fn short_word(text: &str, extra: &[char]) -> bool {
 impl ModelId {
     pub(crate) fn parse(text: &str) -> Option<Self> {
         short_word(text, &[':', '@', '/']).then(|| Self(text.to_owned()))
-    }
-}
-
-// The value of a price field of a transcript (`fast`, `priority`, `us`); anything else is no value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Word(String);
-
-impl Word {
-    fn parse(text: &str) -> Option<Self> {
-        short_word(text, &[]).then(|| Self(text.to_owned()))
-    }
-}
-
-// Why a message has no price: its id is not in the prices, or these price fields are not the
-// standard ones. Only parsed text goes in, so no other text of a transcript reaches a run line.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Unpriced {
-    pub(crate) model: ModelId,
-    pub(crate) off: Vec<Word>,
-}
-
-impl fmt::Display for Unpriced {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.model)?;
-        let words: Vec<&str> = self.off.iter().map(|word| word.0.as_str()).collect();
-        if words.is_empty() {
-            Ok(())
-        } else {
-            write!(f, " ({})", words.join(", "))
-        }
     }
 }
 
@@ -113,140 +73,6 @@ fn round_to(value: f64, scale: f64) -> f64 {
 
 fn round_minutes(value: f64) -> f64 {
     round_to(value, 10_000.0)
-}
-
-fn round_dollars(value: f64) -> f64 {
-    round_to(value, PER_MILLION)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Price {
-    input: f64,
-    output: f64,
-    cache_write_5m: f64,
-    cache_write_1h: f64,
-    cache_read: f64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ModelPrice {
-    base: Price,
-    // Above this many prompt tokens a message is priced from the second price.
-    above: Option<(u64, Price)>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Prices {
-    models: BTreeMap<ModelId, ModelPrice>,
-    // Dollars per thousand searches.
-    search: f64,
-}
-
-const PRICE_KEYS: [&str; 5] = [
-    "input",
-    "output",
-    "cache_write_5m",
-    "cache_write_1h",
-    "cache_read",
-];
-
-fn number(value: &Toml) -> Option<f64> {
-    match value {
-        Toml::Float(found) => Some(*found),
-        Toml::Integer(found) => i32::try_from(*found).ok().map(f64::from),
-        Toml::String(_)
-        | Toml::Boolean(_)
-        | Toml::Datetime(_)
-        | Toml::Array(_)
-        | Toml::Table(_) => None,
-    }
-    .filter(|found| found.is_finite() && *found >= 0.0)
-}
-
-fn table_of<'a>(value: &'a Toml, path: &str) -> Result<&'a Table, String> {
-    value
-        .as_table()
-        .ok_or_else(|| format!("{path} must be a table"))
-}
-
-fn only_keys(table: &Table, path: &str, allowed: &[&str]) -> Result<(), String> {
-    match table.keys().find(|key| !allowed.contains(&key.as_str())) {
-        Some(key) => Err(format!("{path} has an unknown key {key}")),
-        None => Ok(()),
-    }
-}
-
-fn price_of(table: &Table, path: &str, extra: &[&str]) -> Result<Price, String> {
-    let allowed: Vec<&str> = PRICE_KEYS.iter().chain(extra).copied().collect();
-    only_keys(table, path, &allowed)?;
-    let read = |key: &str| {
-        table
-            .get(key)
-            .and_then(number)
-            .ok_or_else(|| format!("{path}.{key} must be a number that is not below 0"))
-    };
-    Ok(Price {
-        input: read("input")?,
-        output: read("output")?,
-        cache_write_5m: read("cache_write_5m")?,
-        cache_write_1h: read("cache_write_1h")?,
-        cache_read: read("cache_read")?,
-    })
-}
-
-fn model_price(table: &Table, path: &str) -> Result<ModelPrice, String> {
-    let base = price_of(table, path, &["above_tokens", "above"])?;
-    let above = match (table.get("above_tokens"), table.get("above")) {
-        (None, None) => None,
-        (Some(limit), Some(above)) => {
-            let limit = limit
-                .as_integer()
-                .and_then(|found| u64::try_from(found).ok())
-                .ok_or_else(|| format!("{path}.above_tokens must be a whole number"))?;
-            let above_path = format!("{path}.above");
-            Some((
-                limit,
-                price_of(table_of(above, &above_path)?, &above_path, &[])?,
-            ))
-        }
-        (Some(_), None) | (None, Some(_)) => {
-            return Err(format!("{path} needs above_tokens and above together"));
-        }
-    };
-    Ok(ModelPrice { base, above })
-}
-
-pub(crate) fn parse_prices(text: &str) -> Result<Prices, String> {
-    let table = toml_table(text.as_bytes())?;
-    only_keys(&table, "the prices", &["server_tools", "models"])?;
-    let tools = table
-        .get("server_tools")
-        .ok_or("the prices have no server_tools table")?;
-    let tools = table_of(tools, "server_tools")?;
-    only_keys(tools, "server_tools", &["web_search"])?;
-    let search = tools
-        .get("web_search")
-        .and_then(number)
-        .ok_or("server_tools.web_search must be a number that is not below 0")?;
-    let models = table
-        .get("models")
-        .ok_or("the prices have no models table")?;
-    let mut found = BTreeMap::new();
-    for (name, value) in table_of(models, "models")? {
-        let id = ModelId::parse(name).ok_or_else(|| format!("{name:?} is not a model id"))?;
-        let path = format!("models.{name}");
-        found.insert(id, model_price(table_of(value, &path)?, &path)?);
-    }
-    Ok(Prices {
-        models: found,
-        search,
-    })
-}
-
-// The prices that ship with the tool.
-pub(crate) fn embedded_prices() -> Result<Prices, String> {
-    let text = embedded(PRICES_KEY).ok_or("the prices are not in this build")?;
-    parse_prices(text)
 }
 
 // Milliseconds since 1970 of a transcript time, `2026-11-29T10:00:30.500Z`; the fraction is
@@ -294,15 +120,15 @@ impl Tokens {
         .fold(0, u64::saturating_add)
     }
 
-    fn prompt(&self) -> u64 {
-        [
-            self.input,
-            self.cache_write_5m,
-            self.cache_write_1h,
-            self.cache_read,
-        ]
-        .into_iter()
-        .fold(0, u64::saturating_add)
+    fn map(self, f: impl Fn(u64) -> u64) -> Self {
+        Self {
+            input: f(self.input),
+            output: f(self.output),
+            cache_write_5m: f(self.cache_write_5m),
+            cache_write_1h: f(self.cache_write_1h),
+            cache_read: f(self.cache_read),
+            searches: f(self.searches),
+        }
     }
 
     fn plus(self, other: Self) -> Self {
@@ -315,19 +141,35 @@ impl Tokens {
             searches: self.searches.saturating_add(other.searches),
         }
     }
-}
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Cost {
-    Priced(f64),
-    Unpriced(Unpriced),
+    fn minus(self, other: Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(other.input),
+            output: self.output.saturating_sub(other.output),
+            cache_write_5m: self.cache_write_5m.saturating_sub(other.cache_write_5m),
+            cache_write_1h: self.cache_write_1h.saturating_sub(other.cache_write_1h),
+            cache_read: self.cache_read.saturating_sub(other.cache_read),
+            searches: self.searches.saturating_sub(other.searches),
+        }
+    }
+
+    // The kinds as the run metrics name them.
+    fn kinds(&self) -> [(&'static str, u64); 6] {
+        [
+            ("input", self.input),
+            ("output", self.output),
+            ("cache-write-5m", self.cache_write_5m),
+            ("cache-write-1h", self.cache_write_1h),
+            ("cache-read", self.cache_read),
+            ("searches", self.searches),
+        ]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Turn {
     pub(crate) model: ModelId,
     pub(crate) tokens: Tokens,
-    pub(crate) cost: Cost,
     pub(crate) minutes: f64,
     // The first time a line of the message was written.
     pub(crate) at: Option<i64>,
@@ -417,12 +259,6 @@ struct RawUsage {
     cache_creation_input_tokens: Option<u64>,
     cache_read_input_tokens: Option<u64>,
     cache_creation: Option<Creation>,
-    #[serde(default, deserialize_with = "lenient")]
-    speed: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    service_tier: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    inference_geo: Option<String>,
     server_tool_use: Option<ServerTools>,
     #[serde(default)]
     iterations: Option<Value>,
@@ -464,40 +300,7 @@ enum Read {
     Unread,
 }
 
-// What is not the standard price of a message: a speed, a tier or a region of another kind. None
-// when a value is not a short word: the line is then not read.
-fn off_standard(usage: &RawUsage) -> Option<Vec<Word>> {
-    [
-        (usage.speed.as_deref(), STANDARD_SPEED),
-        (usage.service_tier.as_deref(), STANDARD_TIER),
-        (usage.inference_geo.as_deref(), STANDARD_GEO),
-    ]
-    .into_iter()
-    .filter_map(|(value, standard)| value.filter(|found| *found != standard))
-    .map(Word::parse)
-    .collect()
-}
-
-fn dollars_of(price: &ModelPrice, tokens: &Tokens, search: f64) -> f64 {
-    let rates = match &price.above {
-        Some((limit, above)) if tokens.prompt() > *limit => above,
-        Some(_) | None => &price.base,
-    };
-    let kinds = [
-        (tokens.input, rates.input),
-        (tokens.output, rates.output),
-        (tokens.cache_write_5m, rates.cache_write_5m),
-        (tokens.cache_write_1h, rates.cache_write_1h),
-        (tokens.cache_read, rates.cache_read),
-    ];
-    let tokens_cost: f64 = kinds
-        .iter()
-        .map(|(count, per_million)| count_to_f64(*count) * per_million)
-        .sum();
-    tokens_cost / PER_MILLION + count_to_f64(tokens.searches) * search / PER_THOUSAND
-}
-
-fn read_message(line: &str, prices: &Prices) -> Read {
+fn read_message(line: &str) -> Read {
     let Ok(Assistant {
         message: Some(Message { id, model, usage }),
     }) = serde_json::from_str(line)
@@ -526,7 +329,7 @@ fn read_message(line: &str, prices: &Prices) -> Read {
     };
     let one_hour = part(|creation| creation.ephemeral_1h_input_tokens);
     let five_minutes = part(|creation| creation.ephemeral_5m_input_tokens);
-    // A total above its two parts counts whole; the rest takes the 5-minute price, the lower one.
+    // A total above its two parts counts whole; the rest goes to the 5-minute kind.
     let rest = written.saturating_sub(five_minutes.saturating_add(one_hour));
     let tokens = Tokens {
         input,
@@ -544,22 +347,11 @@ fn read_message(line: &str, prices: &Prices) -> Read {
     if tokens.total() == 0 && counted_in_iterations(usage.iterations.as_ref()) {
         return Read::Unread;
     }
-    let Some(off) = off_standard(&usage) else {
-        return Read::Unread;
-    };
-    let cost = match prices.models.get(&model) {
-        Some(price) if off.is_empty() => Cost::Priced(dollars_of(price, &tokens, prices.search)),
-        Some(_) | None => Cost::Unpriced(Unpriced {
-            model: model.clone(),
-            off,
-        }),
-    };
     Read::Counted(
         id,
         Box::new(Turn {
             model,
             tokens,
-            cost,
             minutes: 0.0,
             at: None,
             branch: None,
@@ -601,8 +393,8 @@ fn credit_minutes(mut times: Vec<(i64, Option<String>)>) -> BTreeMap<String, f64
 
 // The usage of the lines of one transcript, each message once: a message is written as one line
 // per content block, so a message id counts one turn, and when copies differ the last one wins.
-pub(crate) fn usage(session: &str, scope: Scope, transcript: &[u8], prices: &Prices) -> Usage {
-    let mut fold = Fold::new(session, scope, prices);
+pub(crate) fn usage(session: &str, scope: Scope, transcript: &[u8]) -> Usage {
+    let mut fold = Fold::new(session, scope);
     fold.feed(transcript);
     fold.finish()
 }
@@ -612,7 +404,6 @@ pub(crate) fn usage(session: &str, scope: Scope, transcript: &[u8], prices: &Pri
 pub(crate) struct Fold<'p> {
     session: &'p str,
     scope: Scope,
-    prices: &'p Prices,
     turns: BTreeMap<String, Turn>,
     times: Vec<(i64, Option<String>)>,
     unread: u64,
@@ -620,11 +411,10 @@ pub(crate) struct Fold<'p> {
 }
 
 impl<'p> Fold<'p> {
-    pub(crate) const fn new(session: &'p str, scope: Scope, prices: &'p Prices) -> Self {
+    pub(crate) const fn new(session: &'p str, scope: Scope) -> Self {
         Self {
             session,
             scope,
-            prices,
             turns: BTreeMap::new(),
             times: Vec::new(),
             unread: 0,
@@ -661,7 +451,7 @@ impl<'p> Fold<'p> {
             let at = head.timestamp.as_deref().and_then(transcript_millis);
             let mut own_id = None;
             if head.kind.as_deref() == Some("assistant") {
-                match read_message(line, self.prices) {
+                match read_message(line) {
                     Read::Counted(id, turn) => {
                         own_id = Some(id.clone());
                         self.count(id, *turn, at, head.git_branch.as_deref());
@@ -713,65 +503,25 @@ impl<'p> Fold<'p> {
     }
 }
 
-struct ModelSum {
-    tokens: Tokens,
-    // None when a message of the model has no price.
-    dollars: Option<f64>,
-}
-
 impl Usage {
-    fn model_sums(&self) -> BTreeMap<ModelId, ModelSum> {
-        let mut sums: BTreeMap<ModelId, ModelSum> = BTreeMap::new();
+    fn model_sums(&self) -> BTreeMap<ModelId, Tokens> {
+        let mut sums: BTreeMap<ModelId, Tokens> = BTreeMap::new();
         for turn in &self.turns {
-            let dollars = match &turn.cost {
-                Cost::Priced(found) => Some(*found),
-                Cost::Unpriced(_entry) => None,
-            };
-            let sum = sums.entry(turn.model.clone()).or_insert(ModelSum {
-                tokens: Tokens::default(),
-                dollars: Some(0.0),
-            });
-            sum.tokens = sum.tokens.plus(turn.tokens);
-            sum.dollars = sum.dollars.zip(dollars).map(|(left, right)| left + right);
+            let sum = sums.entry(turn.model.clone()).or_default();
+            *sum = sum.plus(turn.tokens);
         }
         sums
     }
-
-    // The sum of the models' sums; none for a run with no turn, an unread line or a message with
-    // no price.
-    fn dollars(&self, sums: &BTreeMap<ModelId, ModelSum>) -> Option<f64> {
-        if self.turns.is_empty() || self.unread > 0 {
-            return None;
-        }
-        sums.values()
-            .try_fold(0.0, |total, sum| sum.dollars.map(|found| total + found))
-    }
-
-    fn unpriced(&self) -> BTreeSet<String> {
-        self.turns
-            .iter()
-            .filter_map(|turn| match &turn.cost {
-                Cost::Unpriced(entry) => Some(entry.to_string()),
-                Cost::Priced(_dollars) => None,
-            })
-            .collect()
-    }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ModelLine {
-    #[serde(flatten)]
-    tokens: Tokens,
-    dollars: Option<f64>,
-}
-
-// What a run, or a slice's part of it, comes to.
+// What a run, or a slice's part of it, comes to. A line of version 1 holds one sum of tokens in
+// place of the models, so it reads with none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Amounts {
-    pub(crate) tokens: u64,
+    #[serde(default)]
+    pub(crate) models: BTreeMap<ModelId, Tokens>,
     pub(crate) turns: f64,
     pub(crate) minutes: f64,
-    pub(crate) dollars: Option<f64>,
 }
 
 // A float sum that starts at 0.0: `Sum` of no values is -0.0, which a run line would write.
@@ -781,15 +531,10 @@ fn plus_sum(values: impl Iterator<Item = f64>) -> f64 {
 
 // The whole usage as amounts.
 pub(crate) fn whole(usage: &Usage) -> Amounts {
-    let sums = usage.model_sums();
     Amounts {
-        tokens: usage
-            .turns
-            .iter()
-            .fold(0, |total, turn| total.saturating_add(turn.tokens.total())),
+        models: usage.model_sums(),
         turns: count_to_f64(u64::try_from(usage.turns.len()).unwrap_or(u64::MAX)),
         minutes: round_minutes(plus_sum(usage.turns.iter().map(|turn| turn.minutes))),
-        dollars: usage.dollars(&sums).map(round_dollars),
     }
 }
 
@@ -856,18 +601,17 @@ pub(crate) fn open_spans(logbook: &str) -> BTreeMap<SliceName, Span> {
 
 #[derive(Default)]
 struct Part {
-    tokens: u64,
+    models: BTreeMap<ModelId, Tokens>,
     turns: f64,
     minutes: f64,
-    dollars: f64,
 }
 
 impl Part {
-    fn add(&mut self, tokens: u64, weight: f64, turn: &Turn, dollars: f64) {
-        self.tokens = self.tokens.saturating_add(tokens);
+    fn add(&mut self, tokens: Tokens, weight: f64, turn: &Turn) {
+        let held = self.models.entry(turn.model.clone()).or_default();
+        *held = held.plus(tokens);
         self.turns += weight;
         self.minutes += turn.minutes * weight;
-        self.dollars += dollars * weight;
     }
 }
 
@@ -877,12 +621,11 @@ fn round_down(value: f64, scale: f64) -> f64 {
     (value * scale + 1e-6).floor() / scale
 }
 
-fn amounts(part: &Part, priced: bool) -> Amounts {
+fn amounts(part: &Part) -> Amounts {
     Amounts {
-        tokens: part.tokens,
+        models: part.models.clone(),
         turns: round_down(part.turns, 10_000.0),
         minutes: round_down(part.minutes, 10_000.0),
-        dollars: priced.then(|| round_down(part.dollars, PER_MILLION)),
     }
 }
 
@@ -890,15 +633,14 @@ fn amounts(part: &Part, priced: bool) -> Amounts {
 // a slice branch of one of the run's goals goes wholly to that slice. Every other turn is split
 // equally among the run's goals that have a slice open at its time (among all of them when none
 // has), and a goal's piece equally among its open slices; what no open slice takes stays on the
-// goal. Whole tokens never get lost: an integer split gives its remainder to the goals in name
-// order, then to the goal's rest.
+// goal. Whole tokens never get lost: an integer split of each model's kind gives its remainder to
+// the goals in name order, then to the goal's rest.
 pub(crate) fn split(
     usage: &Usage,
     goal: &GoalName,
     goals: &BTreeSet<GoalName>,
     spans: &BTreeMap<GoalName, BTreeMap<SliceName, Span>>,
 ) -> (Amounts, BTreeMap<SliceName, Amounts>) {
-    let priced = usage.dollars(&usage.model_sums()).is_some();
     let open = |of: &GoalName, at: Option<i64>| -> Vec<SliceName> {
         at.zip(spans.get(of))
             .map(|(at, slices)| {
@@ -913,22 +655,17 @@ pub(crate) fn split(
     let mut take = Part::default();
     let mut shares: BTreeMap<SliceName, Part> = BTreeMap::new();
     for turn in &usage.turns {
-        let tokens = turn.tokens.total();
-        let dollars = match &turn.cost {
-            Cost::Priced(found) => *found,
-            Cost::Unpriced(_entry) => 0.0,
-        };
         if let Some((on, slice)) = turn
             .branch
             .as_ref()
             .filter(|(on, _slice)| goals.contains(on))
         {
             if on == goal {
-                take.add(tokens, 1.0, turn, dollars);
+                take.add(turn.tokens, 1.0, turn);
                 shares
                     .entry(slice.clone())
                     .or_default()
-                    .add(tokens, 1.0, turn, dollars);
+                    .add(turn.tokens, 1.0, turn);
             }
             continue;
         }
@@ -945,33 +682,29 @@ pub(crate) fn split(
             continue;
         };
         let count = u64::try_from(named.len()).unwrap_or(u64::MAX);
-        let first = u64::try_from(rank).unwrap_or(u64::MAX) < tokens % count;
-        let piece = tokens / count + u64::from(first);
+        let rank = u64::try_from(rank).unwrap_or(u64::MAX);
+        let piece = turn.tokens.map(|n| n / count + u64::from(rank < n % count));
         let weight = 1.0 / count_to_f64(count);
-        take.add(piece, weight, turn, dollars);
+        take.add(piece, weight, turn);
         let slices = open(goal, turn.at);
         let each = u64::try_from(slices.len()).unwrap_or(u64::MAX);
         for slice in slices {
             shares.entry(slice).or_default().add(
-                piece / each,
+                piece.map(|n| n / each),
                 weight / count_to_f64(each),
                 turn,
-                dollars,
             );
         }
     }
     let shares: BTreeMap<SliceName, Amounts> = shares
         .iter()
-        .map(|(slice, part)| (slice.clone(), amounts(part, priced)))
+        .map(|(slice, part)| (slice.clone(), amounts(part)))
         .collect();
-    let mut whole = amounts(&take, priced);
+    let mut whole = amounts(&take);
     // The sums of floats may differ in the last place: the take is never below its shares.
     let added = |pick: fn(&Amounts) -> f64| plus_sum(shares.values().map(pick));
     whole.turns = whole.turns.max(added(|got| got.turns));
     whole.minutes = whole.minutes.max(added(|got| got.minutes));
-    whole.dollars = whole
-        .dollars
-        .map(|dollars| dollars.max(added(|got| got.dollars.unwrap_or(0.0))));
     (whole, shares)
 }
 
@@ -1049,12 +782,9 @@ pub(crate) struct RunLine {
     pub(crate) label: Option<String>,
     pub(crate) goal: String,
     pub(crate) slice: Option<String>,
-    pub(crate) models: BTreeMap<ModelId, ModelLine>,
-    pub(crate) tokens: u64,
+    pub(crate) models: BTreeMap<ModelId, Tokens>,
     pub(crate) turns: u64,
     pub(crate) minutes: f64,
-    pub(crate) dollars: Option<f64>,
-    pub(crate) unpriced: Vec<String>,
     pub(crate) unread: u64,
     pub(crate) take: Option<Amounts>,
     pub(crate) shares: BTreeMap<String, Amounts>,
@@ -1063,7 +793,9 @@ pub(crate) struct RunLine {
 }
 
 const RUN_KIND: &str = "run";
-const RUN_VERSION: u32 = 1;
+const RUN_VERSION: u32 = 2;
+// Version 1 also held dollars and one sum of tokens, which are not read.
+const READ_VERSIONS: [u32; 2] = [1, 2];
 
 pub(crate) fn run_line(
     usage: &Usage,
@@ -1073,7 +805,6 @@ pub(crate) fn run_line(
     time: &str,
     tool: &str,
 ) -> RunLine {
-    let sums = usage.model_sums();
     let all = whole(usage);
     RunLine {
         kind: RUN_KIND.to_owned(),
@@ -1084,23 +815,9 @@ pub(crate) fn run_line(
         label: who.label,
         goal: who.goal.to_string(),
         slice: who.slice.map(|slice| slice.to_string()),
-        models: sums
-            .iter()
-            .map(|(id, sum)| {
-                (
-                    id.clone(),
-                    ModelLine {
-                        tokens: sum.tokens,
-                        dollars: sum.dollars.map(round_dollars),
-                    },
-                )
-            })
-            .collect(),
-        tokens: all.tokens,
+        models: all.models,
         turns: u64::try_from(usage.turns.len()).unwrap_or(u64::MAX),
         minutes: all.minutes,
-        dollars: all.dollars,
-        unpriced: usage.unpriced().into_iter().collect(),
         unread: usage.unread,
         take,
         shares: shares
@@ -1122,7 +839,7 @@ pub(crate) fn run_text(line: &RunLine) -> Result<String, String> {
 pub(crate) fn read_run(line: &str) -> Option<RunLine> {
     serde_json::from_str::<RunLine>(line)
         .ok()
-        .filter(|found| found.kind == RUN_KIND && found.version == RUN_VERSION)
+        .filter(|found| found.kind == RUN_KIND && READ_VERSIONS.contains(&found.version))
 }
 
 // The file of an agent's transcript: the path the hook names, else where its session keeps it.
@@ -1224,37 +941,60 @@ pub(crate) fn to_fold(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Numbers {
     pub(crate) runs: u64,
-    pub(crate) tokens: u64,
+    pub(crate) tokens: BTreeMap<ModelId, Tokens>,
     pub(crate) turns: f64,
     pub(crate) minutes: f64,
-    pub(crate) dollars: f64,
-    // Runs that count here and have no dollars.
-    pub(crate) unpriced: u64,
+}
+
+// The word of a model id in a metric name: lowercase, each character that is not a letter, a digit
+// or `-` made `-`. Two ids that give one word add up.
+fn metric_word(id: &ModelId) -> String {
+    id.0.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
 }
 
 impl Numbers {
-    fn add(&mut self, tokens: u64, turns: f64, minutes: f64, dollars: Option<f64>) {
-        self.tokens = self.tokens.saturating_add(tokens);
+    fn add(&mut self, models: &BTreeMap<ModelId, Tokens>, turns: f64, minutes: f64) {
+        for (id, tokens) in models {
+            let held = self.tokens.entry(id.clone()).or_default();
+            *held = held.plus(*tokens);
+        }
         self.turns += turns;
         self.minutes += minutes;
-        match dollars {
-            Some(found) => self.dollars += found,
-            None => self.unpriced += 1,
-        }
     }
 
-    // The numbers as `shipit complete` keeps them; tokens are exact up to 2^53.
+    // The numbers as `shipit complete` keeps them: one per model and kind, never one sum, and a
+    // count of 0 left out; tokens are exact up to 2^53.
     pub(crate) fn metrics(&self) -> BTreeMap<MetricName, MetricValue> {
+        let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+        for (id, tokens) in &self.tokens {
+            let word = metric_word(id);
+            for (kind, n) in tokens.kinds() {
+                let held = counts.entry(format!("run-{word}-{kind}")).or_default();
+                *held = held.saturating_add(n);
+            }
+        }
         [
             ("run-count", count_to_f64(self.runs)),
-            ("run-tokens", count_to_f64(self.tokens)),
             ("run-turns", round_minutes(self.turns)),
             ("run-minutes", round_minutes(self.minutes)),
-            ("run-dollars", round_dollars(self.dollars)),
-            ("run-unpriced", count_to_f64(self.unpriced)),
         ]
         .into_iter()
-        .filter_map(|(name, value)| MetricName::parse(name).zip(MetricValue::from_number(value)))
+        .map(|(name, value)| (name.to_owned(), value))
+        .chain(
+            counts
+                .into_iter()
+                .filter(|(_name, n)| *n > 0)
+                .map(|(name, n)| (name, count_to_f64(n))),
+        )
+        .filter_map(|(name, value)| MetricName::parse(&name).zip(MetricValue::from_number(value)))
         .collect()
     }
 }
@@ -1266,8 +1006,9 @@ pub(crate) struct Sums {
     pub(crate) goal: Numbers,
     // The models of each role on each slice.
     pub(crate) models: BTreeMap<SliceName, BTreeMap<String, BTreeSet<ModelId>>>,
-    pub(crate) unpriced: BTreeSet<String>,
     pub(crate) unread: u64,
+    // Shared runs of version 1, whose take and shares are counted without tokens.
+    pub(crate) old_shared: u64,
 }
 
 // What each slice's runs come to. A run on a slice counts whole; a run shared among slices counts
@@ -1276,7 +1017,9 @@ pub(crate) fn slice_sums(runs: &[RunLine]) -> Sums {
     let mut sums = Sums::default();
     for run in runs {
         sums.unread = sums.unread.saturating_add(run.unread);
-        sums.unpriced.extend(run.unpriced.iter().cloned());
+        if run.version < RUN_VERSION && run.take.is_some() {
+            sums.old_shared += 1;
+        }
         let ids: BTreeSet<ModelId> = run.models.keys().cloned().collect();
         let mut counts_on = |slice: &SliceName| {
             sums.models
@@ -1290,12 +1033,7 @@ pub(crate) fn slice_sums(runs: &[RunLine]) -> Sums {
             counts_on(&slice);
             let numbers = sums.slices.entry(slice).or_default();
             numbers.runs += 1;
-            numbers.add(
-                run.tokens,
-                count_to_f64(run.turns),
-                run.minutes,
-                run.dollars,
-            );
+            numbers.add(&run.models, count_to_f64(run.turns), run.minutes);
         } else if let Some(take) = &run.take {
             let mut rest = take.clone();
             for (name, share) in &run.shares {
@@ -1304,27 +1042,22 @@ pub(crate) fn slice_sums(runs: &[RunLine]) -> Sums {
                 };
                 counts_on(&slice);
                 sums.slices.entry(slice).or_default().add(
-                    share.tokens,
+                    &share.models,
                     share.turns,
                     share.minutes,
-                    share.dollars,
                 );
-                rest.tokens = rest.tokens.saturating_sub(share.tokens);
+                for (id, taken) in &share.models {
+                    if let Some(left) = rest.models.get_mut(id) {
+                        *left = left.minus(*taken);
+                    }
+                }
                 rest.turns -= share.turns;
                 rest.minutes -= share.minutes;
-                rest.dollars = rest
-                    .dollars
-                    .zip(share.dollars)
-                    .map(|(left, taken)| left - taken);
             }
-            let dollars_left = rest.dollars.is_some_and(|found| found > 0.0);
-            if rest.tokens > 0 || rest.turns > 0.0 || rest.minutes > 0.0 || dollars_left {
-                sums.goal.add(
-                    rest.tokens,
-                    rest.turns.max(0.0),
-                    rest.minutes.max(0.0),
-                    rest.dollars.map(|found| found.max(0.0)),
-                );
+            let tokens_left = rest.models.values().any(|left| *left != Tokens::default());
+            if tokens_left || rest.turns > 0.0 || rest.minutes > 0.0 {
+                sums.goal
+                    .add(&rest.models, rest.turns.max(0.0), rest.minutes.max(0.0));
             }
         }
     }
@@ -2224,7 +1957,10 @@ mod tests {
             let (take, shares) = split(&run, name, &two, all);
             (
                 input_in(&take.models),
-                shares.values().map(|got| input_in(&got.models)).sum::<u64>(),
+                shares
+                    .values()
+                    .map(|got| input_in(&got.models))
+                    .sum::<u64>(),
             )
         };
         assert_eq!(tokens_of(&spans(None), &demo), (1001, 950));
@@ -2654,7 +2390,10 @@ mod tests {
         let take = old.take.clone().expect("a take");
         assert!(take.models.is_empty());
         assert!(close(take.turns, 4.0));
-        assert_eq!(read_run(&lead.replace(r#""version":1"#, r#""version":3"#)), None);
+        assert_eq!(
+            read_run(&lead.replace(r#""version":1"#, r#""version":3"#)),
+            None
+        );
         assert_eq!(slice_sums(&[old]).old_shared, 1);
         let mut now = bare_run("demo", "s4", None, 0);
         now.take = Some(Amounts {
