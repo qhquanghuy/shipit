@@ -1292,12 +1292,71 @@ mod tests {
 
     use super::*;
 
-    const FIXTURE: &str = include_str!("../../tests/fixtures/setup-valid.toml");
+    // The tests here read the 0.1.0 tier tables, which the shared fixture no longer has.
+    const TIER_FIXTURE: &str = r#"version = 1
+
+[gate]
+base = "main"
+max_files = 60
+check = ["nix flake check --print-build-logs"]
+
+[gate.environment]
+prefix = []
+
+[agents]
+max_fix_rounds = 2
+effort_cap = "high"
+
+[[agents.tiers]]
+tier = 1
+model = "haiku"
+
+[[agents.tiers]]
+tier = 2
+model = "sonnet"
+
+[[agents.tiers]]
+tier = 3
+model = "opus"
+
+[[agents.tiers]]
+tier = 4
+model = "fable"
+stand_in = { model = "opus", effort = "high" }
+
+[agents.roles.scout]
+tier = 1
+retries = 1
+escalate_to = { tier = 2 }
+
+[agents.roles.planner]
+tier = 3
+effort = "high"
+
+[agents.roles.maker]
+tier = 2
+effort = "high"
+
+[agents.roles.tester]
+tier = 3
+effort = "medium"
+
+[agents.roles.reader]
+tier = 1
+
+[packs]
+skill = "superpowers"
+domain = "coding"
+model = "claude"
+
+[owner]
+max_lines = 30
+status_update_max_lines = 10"#;
     const RANGES: &str = include_str!("../../tests/fixtures/setup-ranges.toml");
     const RANGES_ORDER: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
 
     fn fixture() -> Value {
-        toml::from_str(FIXTURE).unwrap()
+        toml::from_str(TIER_FIXTURE).unwrap()
     }
 
     fn ranges() -> Value {
@@ -1799,7 +1858,7 @@ mod tests {
 
     #[test]
     fn stand_in_and_escalate_to_inline_or_as_a_table_are_the_same_setup() {
-        let tables = FIXTURE
+        let tables = TIER_FIXTURE
             .replace(
                 "stand_in = { model = \"opus\", effort = \"high\" }\n",
                 "\n[agents.tiers.stand_in]\nmodel = \"opus\"\neffort = \"high\"\n",
@@ -1808,10 +1867,10 @@ mod tests {
                 "escalate_to = { tier = 2 }\n",
                 "\n[agents.roles.scout.escalate_to]\ntier = 2\n",
             );
-        assert_ne!(tables, FIXTURE);
+        assert_ne!(tables, TIER_FIXTURE);
         let parsed = |text: &str| parse_setup(&toml_table(text.as_bytes()).unwrap());
-        assert_eq!(parsed(&tables), parsed(FIXTURE));
-        assert!(parsed(FIXTURE).is_ok());
+        assert_eq!(parsed(&tables), parsed(TIER_FIXTURE));
+        assert!(parsed(TIER_FIXTURE).is_ok());
     }
 
     #[test]
@@ -2174,8 +2233,16 @@ mod tests {
     }
 
     #[test]
+    fn the_shared_fixture_is_the_setup_its_0_1_0_tables_mean() {
+        assert_eq!(
+            crate::pure::testing::setup_with(&[]),
+            parse_setup(fixture().as_table().unwrap()).unwrap()
+        );
+    }
+
+    #[test]
     fn the_notice_names_the_file_and_holds_the_lines() {
-        let table = toml_table(FIXTURE.as_bytes()).unwrap();
+        let table = toml_table(TIER_FIXTURE.as_bytes()).unwrap();
         let setup = parse_setup(&table).unwrap();
         let first = |label: &str| {
             format!(
@@ -2552,7 +2619,7 @@ agents = 4
             unknown.push_str(" = 1\n");
             let expected: Vec<String> =
                 keys.iter().map(|key| format!(".{key}: unknown key")).collect();
-            prop_assert_eq!(lines_of_text(&format!("{unknown}{FIXTURE}")), expected);
+            prop_assert_eq!(lines_of_text(&format!("{unknown}{TIER_FIXTURE}")), expected);
         }
 
         // The integers of the file are i64: a bigger one is not a TOML value at all.
