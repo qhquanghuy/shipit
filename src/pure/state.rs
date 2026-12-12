@@ -2687,13 +2687,16 @@ mod tests {
             full: false,
         });
         if let Some(work) = blocked.work.as_mut() {
-            work.informed = Some(rework(
-                "patch",
-                vec![
-                    finding("F1", Class::MustFix),
-                    finding("F2", Class::MustAnswer),
-                ],
-            ));
+            work.informed = Some(ReceiptView {
+                result: Outcome::ApproveAfterFixes,
+                ..rework(
+                    "patch",
+                    vec![
+                        finding("F1", Class::MustFix),
+                        finding("F2", Class::MustAnswer),
+                    ],
+                )
+            });
         }
         let receipt = |tree: &str| Logged {
             slice: name("beta"),
@@ -2722,7 +2725,7 @@ mod tests {
         blocked.entries.push(receipt("t3"));
         assert_eq!(
             judged(&blocked, &[]).next.to_string(),
-            "lead: fix-round limit (2) reached: decide, then record it with shipit log beta note --text <decision> --goal demo"
+            "reviewer: fix-round limit (2) reached: say whether informed-review F1 (fable:high) may wait as known issues; owner: answer informed-review F2"
         );
     }
 
