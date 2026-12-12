@@ -1233,6 +1233,7 @@ mod tests {
         fn a_message_at_another_speed_tier_or_region_counts_its_tokens_like_any_other(
             model in 0_usize..3,
             kinds in proptest::array::uniform6(0_u32..1_000_000),
+            searches in 0_u32..5,
             field in 0_usize..3,
             text in prop_oneof![
                 Just("fast".to_owned()),
@@ -1247,6 +1248,7 @@ mod tests {
                 let mut next = message("m1", id, kinds[0], kinds[1]);
                 (next.cache_5m, next.cache_1h, next.cache_rest, next.read) =
                     (kinds[2], kinds[3], kinds[4], kinds[5]);
+                next.searches = searches;
                 next.off = off;
                 fold(&[line_of(&next)])
             };
@@ -1259,7 +1261,7 @@ mod tests {
                 cache_write_5m: u64::from(kinds[2]) + u64::from(kinds[4]),
                 cache_write_1h: u64::from(kinds[3]),
                 cache_read: u64::from(kinds[5]),
-                searches: 0,
+                searches: u64::from(searches),
             };
             prop_assert_eq!(got.turns.first().map(|turn| turn.tokens), Some(wanted));
             prop_assert_eq!(got.turns, plain.turns);
@@ -1854,10 +1856,15 @@ mod tests {
                 for (key, n) in &took {
                     *taken.entry(key.clone()).or_default() += n;
                 }
+                let mut shared: BTreeMap<(ModelId, &str), u64> = BTreeMap::new();
                 for share in shares.values() {
                     for (key, n) in by_kind(&share.models) {
-                        prop_assert!(n <= took.get(&key).copied().unwrap_or(0), "{key:?} {n} {take:?}");
+                        *shared.entry(key).or_default() += n;
                     }
+                }
+                for (key, n) in &shared {
+                    let most = took.get(key).copied().unwrap_or(0);
+                    prop_assert!(*n <= most, "{key:?} {n} {take:?}");
                 }
                 for pick in [
                     (|got: &Amounts| got.turns) as fn(&Amounts) -> f64,
