@@ -98,12 +98,13 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A finding carries a proof level: shown and traced block, an opinion never starts a fix round alone; a disputed trace goes to the owner.**
   Shown is a failing test or command. Traced is steps with file and line, and the maker checks the steps. An opinion is neither.
   - Ruled out: every finding blocking by its label alone.
-- **Fix rounds are limited (two by default); past the limit the lead rules and writes known issues.**
-  Nothing is hidden: each open must-fix becomes a known issue with a reason. The limit is `agents.max_fix_rounds`.
+- **Fix rounds are limited (two by default); past the limit the reviewer who raised each open must-fix says whether it may wait as a known issue, with a reason; a no goes to the owner.**
+  Nothing is hidden: each open must-fix becomes a known issue with a reason, or a decision point. The reviewer knows its finding, and the lead runs on a cheaper model. The limit is `agents.max_fix_rounds`.
   - Ruled out: review rounds without end.
-- **A fix made after the last allowed round gets one short confirm review of only that diff, inside the limit.**
-  A review receipt is keyed by the change, so a fix after the last round is a new version. The limit counts full rounds.
-  - Ruled out: a receipt on a version no reviewer saw.
+  - Replaced: a ruling by the lead past the limit.
+- **From round 2 each reviewer gets only its own earlier report and the fix diff; the second opinion stays blind.**
+  A review receipt is keyed by the change, so a fix is a new version and each reviewer owes a receipt for it; a short review of the fix costs less, and `shipit check` still runs every test.
+  - Ruled out: a full review every round; a reviewer judging the other's finding; a receipt on a version no reviewer saw.
 
 ## Models
 
