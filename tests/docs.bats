@@ -487,6 +487,15 @@ sandbox_promises() {
   [ "$status" -eq 1 ]
   [[ $output == *"docs/guide.md:"* ]]
   [[ $output == *"a sandbox with a version or a promise word"* ]]
+  local word
+  for word in planned later future 'will be' 'next release'; do
+    copy_docs "$BATS_TEST_TMPDIR/w"
+    printf 'An OS sandbox is %s.\n' "$word" >>"$BATS_TEST_TMPDIR/w/docs/guide.md"
+    run sandbox_promises "$BATS_TEST_TMPDIR/w"
+    [ "$status" -eq 1 ]
+    [[ $output == *"docs/guide.md:"* ]]
+    rm -rf "$BATS_TEST_TMPDIR/w"
+  done
   copy_docs "$BATS_TEST_TMPDIR/s3"
   sed -i 's/a started agent can still write outside its worktree/a started agent is held/' "$BATS_TEST_TMPDIR/s3/docs/claude-code.md"
   run sandbox_promises "$BATS_TEST_TMPDIR/s3"
