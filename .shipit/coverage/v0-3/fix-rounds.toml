@@ -1,0 +1,3 @@
+[DW16]
+text = "Past the fix-round limit, `shipit status` names the reviewer who raised each open must-fix finding. Its \"may wait\", with a reason, makes a known issue; its \"no\" shows as an owner decision point. No code and no text says the lead rules. Proof: a property test, and a repo test over skills and docs. [16]"
+tests = []
