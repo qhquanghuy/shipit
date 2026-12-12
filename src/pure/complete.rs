@@ -659,6 +659,7 @@ mod tests {
     use crate::pure::logbook::{FixedNote, SameNote};
     use crate::pure::metric::MetricValue;
     use crate::pure::repo_path::RepoPath;
+    use crate::pure::review::{ReceiptKind, TraceVerdict, Verdict};
     use crate::pure::roadmap::{Element, Slice};
 
     fn goal() -> GoalName {
@@ -1528,6 +1529,65 @@ mod tests {
                 .filter(|(kind, ..)| *kind == 0)
                 .map(|(_kind, at, finding, text)| {
                     format!("{} second-opinion {finding}: {text}", slices[*at])
+                })
+                .collect();
+            prop_assert_eq!(owner_decisions(&entries), wanted);
+        }
+
+        #[test]
+        fn an_owner_ruling_logged_as_agree_after_a_dispute_is_an_owner_decision(
+            picks in proptest::collection::vec(
+                (0..2_usize, 0..2_usize, 0..2_usize, 0..4_usize),
+                0..8,
+            ),
+        ) {
+            let slices = ["alpha", "beta"];
+            let keys = ["k1", "k2"];
+            let findings = ["F1", "F2"];
+            let entries: Vec<Logged> = picks
+                .iter()
+                .map(|&(at, key, finding, act)| {
+                    let verdict = |verdict: Verdict| Logged {
+                        slice: slice(slices[at]),
+                        entry: Entry::Note {
+                            text: TraceVerdict {
+                                kind: ReceiptKind::SecondOpinion,
+                                finding: findings[finding].to_owned(),
+                                key: keys[key].to_owned(),
+                                by: "opus:high".to_owned(),
+                                verdict,
+                            }
+                            .note(),
+                        },
+                    };
+                    match act {
+                        0 => answer(slices[at], findings[finding], "t"),
+                        1 => verdict(Verdict::Dispute { reason: "no".to_owned() }),
+                        2 => verdict(Verdict::Agree),
+                        _ => Logged {
+                            slice: slice(slices[at]),
+                            entry: Entry::Note { text: "plain".to_owned() },
+                        },
+                    }
+                })
+                .collect();
+            let wanted: Vec<String> = picks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &(at, key, finding, act))| {
+                    let disputed = picks
+                        .iter()
+                        .take(i)
+                        .any(|&earlier| earlier == (at, key, finding, 1));
+                    let name = slices[at];
+                    let id = findings[finding];
+                    match act {
+                        0 => Some(format!("{name} second-opinion {id}: t")),
+                        2 if disputed => Some(format!(
+                            "{name} second-opinion {id}: the owner ruled for the reviewer (agree by opus:high)"
+                        )),
+                        _ => None,
+                    }
                 })
                 .collect();
             prop_assert_eq!(owner_decisions(&entries), wanted);
