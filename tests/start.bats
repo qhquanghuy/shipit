@@ -336,3 +336,18 @@ WRAP
   [ "$stderr" = "shipit: alpha is split into alpha-a: start one of its parts" ]
   [ -z "$(git branch --list slice/demo/alpha)" ]
 }
+
+@test "start: a light slice starts without a plan review, and a full one is refused" {
+  make_slice_repo
+  an_open_gamma
+  write_build_plan alpha "the plan"
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [[ $output == "started alpha on slice/demo/alpha;"* ]]
+  write_build_plan gamma "the plan"
+  lg gamma raise --reason "a risky change"
+  sh_start gamma
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: gamma is planned: its build plan needs a counting review first" ]
+  [ -z "$(git branch --list slice/demo/gamma)" ]
+}

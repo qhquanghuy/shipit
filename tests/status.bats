@@ -34,7 +34,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   [ "$(the_line proof)" = "demo/proof: planned. Next: wait for beta, gamma to ship" ]
   write_build_plan alpha "the plan"
   st
-  [ "$(the_line alpha)" = "demo/alpha: planned. Next: build plan reviewer: review the build plan, then shipit receipt plan-review alpha --goal demo" ]
+  [ "$(the_line alpha)" = "demo/alpha: build plan ready. Next: lead: start it with shipit start alpha --goal demo" ]
   plan_ready alpha
   plan_ready beta
   "$SHIPIT_BIN" receipt plan-review roadmap --author opus:high --by fable:high --result approve
@@ -243,6 +243,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
 
 @test "status: a changed build plan loses its review" {
   make_slice_repo
+  lg alpha raise --reason "a risky change"
   plan_ready alpha
   write_build_plan alpha "a different plan"
   st
