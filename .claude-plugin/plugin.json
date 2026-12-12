@@ -1,6 +1,6 @@
 {
   "name": "shipit",
-  "description": "Checks and receipts for agent work: a review needs a check receipt, only the owner ships, no global installs, a cap on parallel agents.",
+  "description": "Checks and receipts for agent work: a review needs a check receipt, and parallel agents have a cap.",
   "author": {
     "name": "ShipIt"
   },
