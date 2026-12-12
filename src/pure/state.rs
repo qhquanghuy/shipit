@@ -748,11 +748,8 @@ fn confirmed_items(
     (items, unconfirmed)
 }
 
-// The diff decides once the version is checked; before, the owns give an estimate. The slice's
-// raises come last, in logbook order.
-fn review_of(facts: &Facts, setup: &Setup) -> Risk {
-    let raised: Vec<String> = facts
-        .entries
+fn raised(entries: &[Logged]) -> Vec<String> {
+    entries
         .iter()
         .filter_map(|logged| match &logged.entry {
             Entry::Raise { reason } => Some(reason.clone()),
@@ -764,7 +761,33 @@ fn review_of(facts: &Facts, setup: &Setup) -> Risk {
             | Entry::ShippedProof { .. }
             | Entry::Started { .. } => None,
         })
-        .collect();
+        .collect()
+}
+
+// A raise after the start comes from the work review and must not send made work back to
+// planned; work made without `shipit start` has no start to count from, so no raise counts.
+fn raised_before_start(facts: &Facts) -> Vec<String> {
+    let start = facts
+        .entries
+        .iter()
+        .position(|logged| matches!(logged.entry, Entry::Started { .. }));
+    let before = match start {
+        Some(at) => facts.entries.get(..at).unwrap_or_default(),
+        None if facts.work.is_some() => &[],
+        None => &facts.entries,
+    };
+    raised(before)
+}
+
+// The plan review only helps before the make, so the owns and early raises decide, never the diff.
+fn plan_owed(facts: &Facts, setup: &Setup) -> bool {
+    estimate(setup, &facts.owns, &raised_before_start(facts)).level() == Level::Full
+}
+
+// The diff decides once the version is checked; before, the owns give an estimate. The slice's
+// raises come last, in logbook order.
+fn review_of(facts: &Facts, setup: &Setup) -> Risk {
+    let raised = raised(&facts.entries);
     match facts.work.as_ref().and_then(|work| work.checked.as_ref()) {
         Some(Check::Judged(diff)) => judged(setup, diff, &raised),
         Some(Check::Unjudged) | None => estimate(setup, &facts.owns, &raised),
@@ -830,7 +853,12 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
     };
     let work_ok =
         informed.counts && second_ok && (!test_drive || drive.counts) && unconfirmed.is_empty();
-    let state = chain(facts, shipped, plan.counts, work_ok);
+    // A review on record counts at both levels, so a light plan sent back for rework stays planned.
+    let plan_ok = facts.plan.as_ref().is_some_and(|filed| match filed.review {
+        Some(_) => plan.counts,
+        None => !plan_owed(facts, policy.setup),
+    });
+    let state = chain(facts, shipped, plan_ok, work_ok);
     let started = !shipped && matches!(facts.kind, Kind::Slice { .. }) && work.is_some();
     let without_start = started
         && !facts
