@@ -1,0 +1,3 @@
+[DW17]
+text = "With no build, in a ShipIt project, the agent gate refuses agent starts and prints the build command. Outside a ShipIt project it allows. The plugin texts name no removed gate. Proof: bats. [17]"
+tests = []
