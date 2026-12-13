@@ -8,7 +8,7 @@ use crate::pure::agent_ledger::{
     CommitVerdict, MAKERS_LOG, agent_of_worktree, commit_verdict, missing_commit_line,
 };
 use crate::pure::failure::Failure;
-use crate::pure::hooks::{LEFTHOOK_MAIN, PRE_COMMIT_MAIN};
+use crate::pure::hooks::committed_configs;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -36,11 +36,10 @@ fn hook_text(git: &Git) -> Option<String> {
 }
 
 // What the worktree holds of the configs a generated hook stub runs: only what is committed, since
-// the worktree is made from commits (a lefthook-local file is per person and is not there).
+// the worktree is made from commits.
 fn config_texts(git: &Git) -> Vec<String> {
-    [PRE_COMMIT_MAIN]
+    committed_configs()
         .iter()
-        .chain(LEFTHOOK_MAIN)
         .filter_map(|name| read_text(&git.top().join(name)).ok())
         .collect()
 }

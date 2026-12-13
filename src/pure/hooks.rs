@@ -270,6 +270,21 @@ pub(crate) fn is_lefthook_local(name: &str) -> bool {
     name.starts_with("lefthook-local.") || name.starts_with(".lefthook-local.")
 }
 
+// Stand-in until the twin is built.
+pub(crate) fn lefthook_local_config(main: &str) -> String {
+    main.to_owned()
+}
+
+pub(crate) fn committed_configs() -> Vec<String> {
+    std::iter::once(PRE_COMMIT_MAIN.to_owned())
+        .chain(
+            LEFTHOOK_MAIN
+                .iter()
+                .flat_map(|main| [(*main).to_owned(), lefthook_local_config(main)]),
+        )
+        .collect()
+}
+
 // A top-level key of the hook in any spelling: bare or quoted, with a comment or a flow mapping
 // after the colon. A second one would make lefthook refuse the whole file.
 pub(crate) fn has_hook_key(hook: GitHook, text: &str) -> bool {
@@ -954,6 +969,16 @@ mod tests {
                 Manager::Plain { .. } => "none",
             };
             prop_assert_eq!(name, expected);
+        }
+
+        #[test]
+        fn each_lefthook_config_has_its_local_twin(at in 0..LEFTHOOK_MAIN.len()) {
+            let main = LEFTHOOK_MAIN.get(at).copied().unwrap_or_default();
+            let twin = lefthook_local_config(main);
+            let file_name = twin.rsplit('/').next().unwrap_or_default();
+            prop_assert!(is_lefthook_local(file_name));
+            prop_assert_ne!(twin.as_str(), main);
+            prop_assert!(committed_configs().contains(&twin));
         }
 
         #[test]
