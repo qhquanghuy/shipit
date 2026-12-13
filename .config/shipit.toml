@@ -72,7 +72,7 @@ setup_files = [
   ".github",
 ]
 
-# Every check runs in the dev shell, which has pmd, lizard, cargo-deny and gitleaks.
+# Every check runs in the dev shell, which has pmd, cargo-deny and gitleaks.
 [gate.environment]
 prefix = ["nix", "develop", "--command"]
 
