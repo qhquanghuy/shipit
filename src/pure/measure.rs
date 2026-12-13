@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use crate::pure::receipt::Oid;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7,12 +5,6 @@ pub(crate) struct Place {
     pub(crate) file: String,
     pub(crate) first: u64,
     pub(crate) last: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Function {
-    pub(crate) file: String,
-    pub(crate) cognitive: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,67 +78,6 @@ pub(crate) fn touching<'a>(
         })
         .map(Vec::as_slice)
         .collect()
-}
-
-fn as_float(count: u64) -> f64 {
-    f64::from(u32::try_from(count).unwrap_or(u32::MAX))
-}
-
-// The lines of the changed files that lie inside a clone or a marked block, each counted once,
-// over all the lines of the changed files, in percent. A marked block counts whether or not
-// the tool found a clone in it, so hiding a block can never lower the number.
-pub(crate) fn clone_ratio(
-    clones: &[Vec<Place>],
-    marked: &[Marked],
-    lines_of: &[(String, u64)],
-) -> f64 {
-    let mut spans: BTreeMap<&str, Vec<(u64, u64)>> = BTreeMap::new();
-    for place in clones.iter().flatten() {
-        spans
-            .entry(&place.file)
-            .or_default()
-            .push((place.first, place.last));
-    }
-    for block in marked {
-        spans
-            .entry(&block.file)
-            .or_default()
-            .push((block.first, block.last));
-    }
-    let mut total = 0_u64;
-    let mut covered = 0_u64;
-    for (file, lines) in lines_of {
-        total = total.saturating_add(*lines);
-        let mut inside: Vec<(u64, u64)> = spans
-            .get(file.as_str())
-            .into_iter()
-            .flatten()
-            .map(|(first, last)| ((*first).max(1), (*last).min(*lines)))
-            .filter(|(first, last)| first <= last)
-            .collect();
-        inside.sort_unstable();
-        let mut reached = 0_u64;
-        for (first, last) in inside {
-            let from = first.max(reached.saturating_add(1));
-            if from <= last {
-                covered = covered.saturating_add(last - from + 1);
-                reached = last;
-            }
-        }
-    }
-    if total == 0 {
-        return 0.0;
-    }
-    as_float(covered) * 100.0 / as_float(total)
-}
-
-pub(crate) fn highest(functions: &[Function], changed: &[String]) -> u64 {
-    functions
-        .iter()
-        .filter(|function| changed.contains(&function.file))
-        .map(|function| function.cognitive)
-        .max()
-        .unwrap_or(0)
 }
 
 // The marker words are spelled in two pieces so that this file, which the check reads too, does
@@ -380,32 +311,6 @@ mod tests {
         })
     }
 
-    fn clones() -> impl Strategy<Value = Vec<Vec<Place>>> {
-        proptest::collection::vec(proptest::collection::vec(place(), 2..4), 0..5)
-    }
-
-    fn marks() -> impl Strategy<Value = Vec<Marked>> {
-        proptest::collection::vec(
-            place().prop_map(|place| Marked {
-                file: place.file,
-                first: place.first,
-                last: place.last,
-                why: "x".to_owned(),
-            }),
-            0..4,
-        )
-    }
-
-    fn lines_of() -> impl Strategy<Value = Vec<(String, u64)>> {
-        proptest::collection::vec(0_u64..80, 4).prop_map(|counts| {
-            ["a.rs", "b.rs", "c.rs", "d.rs"]
-                .iter()
-                .zip(counts)
-                .map(|(name, count)| ((*name).to_owned(), count))
-                .collect()
-        })
-    }
-
     proptest! {
         #[test]
         fn csv_round_trip(
@@ -448,29 +353,6 @@ mod tests {
         }
 
         #[test]
-        fn ratio_is_between_0_and_100(
-            clones in clones(),
-            marked in marks(),
-            lines_of in lines_of(),
-        ) {
-            let ratio = clone_ratio(&clones, &marked, &lines_of);
-            prop_assert!((0.0..=100.0).contains(&ratio), "{ratio}");
-        }
-
-        #[test]
-        fn a_marked_block_never_lowers_the_ratio(
-            clones in clones(),
-            marked in marks(),
-            extra in marks(),
-            lines_of in lines_of(),
-        ) {
-            let before = clone_ratio(&clones, &marked, &lines_of);
-            let mut all = marked;
-            all.extend(extra);
-            prop_assert!(clone_ratio(&clones, &all, &lines_of) >= before);
-        }
-
-        #[test]
         fn every_marker_word_is_a_whole_line_with_a_reason_and_an_on(
             lines in proptest::collection::vec(proptest::sample::select(alphabet()), 0..12),
         ) {
@@ -502,25 +384,6 @@ mod tests {
         }
 
         #[test]
-        fn a_marked_block_counts_as_cloned_lines(
-            marked in marks(),
-            lines_of in lines_of(),
-        ) {
-            let as_places: Vec<Vec<Place>> = marked
-                .iter()
-                .map(|block| vec![Place {
-                    file: block.file.clone(),
-                    first: block.first,
-                    last: block.last,
-                }])
-                .collect();
-            prop_assert_eq!(
-                clone_ratio(&[], &marked, &lines_of).to_bits(),
-                clone_ratio(&as_places, &[], &lines_of).to_bits()
-            );
-        }
-
-        #[test]
         fn neutralising_keeps_every_line_and_its_length(
             pieces in proptest::collection::vec(
                 proptest::sample::select(vec![
@@ -542,25 +405,6 @@ mod tests {
             let tame_text = String::from_utf8(tame).expect("replaces ASCII with ASCII");
             prop_assert!(!tame_text.contains(OFF) && !tame_text.contains(ON));
             prop_assert_eq!(neutralised(tame_text.as_bytes()), tame_text.into_bytes());
-        }
-
-        #[test]
-        fn highest_counts_changed_files_only(
-            functions in proptest::collection::vec(
-                (file(), 0_u64..50).prop_map(|(file, cognitive)| Function { file, cognitive }),
-                0..8,
-            ),
-            changed in proptest::collection::vec(file(), 0..3),
-        ) {
-            let result = highest(&functions, &changed);
-            let inside: Vec<Function> = functions
-                .iter()
-                .filter(|function| changed.contains(&function.file))
-                .cloned()
-                .collect();
-            prop_assert_eq!(highest(&inside, &changed), result);
-            prop_assert!(inside.iter().all(|function| function.cognitive <= result));
-            prop_assert!(result == 0 || inside.iter().any(|function| function.cognitive == result));
         }
 
         #[test]

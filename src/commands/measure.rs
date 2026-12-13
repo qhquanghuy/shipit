@@ -5,37 +5,33 @@ use crate::commands::check::settle_base;
 use crate::commands::setup::load_setup_table;
 use crate::edge::check_env::given_merge_base;
 use crate::edge::clones::find_clones;
-use crate::edge::complexity::functions;
 use crate::edge::git::Git;
 use crate::edge::records::store_dir;
 use crate::edge::slice_git::refuse_unclean_work;
 use crate::pure::failure::Failure;
 use crate::pure::measure::{
-    Marked, OFF, changed_rust_files, clone_ratio, highest, marked_blocks, touching,
-    tracked_rust_files,
+    Marked, OFF, changed_rust_files, marked_blocks, touching, tracked_rust_files,
 };
 use crate::pure::receipt::Oid;
 use crate::pure::setup::HEAD;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str =
-    "usage: shipit measure <clones|clone-ratio|cognitive-complexity|merge-base>";
+pub(crate) const USAGE: &str = "usage: shipit measure <clones|merge-base>";
 // The marker words are spelled in pieces: this file is measured too, and it may not hold them.
 pub(crate) const SUMMARY: &str = concat!(
     "Measures the files this slice changed since the merge base with the base branch (inside \
      shipit check, the merge base the check was given): clones lists the copies that touch them, \
-     clone-ratio and cognitive-complexity print one number each, merge-base prints the commit. \
-     Only .rs files are measured. Clones are near-exact copies only: a copy with one renamed \
+     merge-base prints the commit. Only .rs files are measured. Clones are near-exact copies only: a copy with one renamed \
      variable, or a piece under 100 tokens, is not found. A wanted clone is wrapped in '// CPD",
     "-OFF: <why>' and '// CPD",
     "-ON', each alone on its line (any other line of a changed file that holds either word is an \
-     error): the block is printed in the output and counted as cloned in the ratio, \
+     error): the block is printed in the output, \
      and a clone with a place wholly inside it does not count as touching the slice. PMD reads \
      copies of the files with the marker words made harmless, so a marker never hides code from \
      it; a new copy of a block that an unchanged file marks off is found. PMD cannot read some valid Rust files (a string that ends in a backslash, for one): \
      a tracked file it cannot read is an error naming it, and so is a name with a comma, a line \
-     break or bytes that are not UTF-8. Cognitive complexity is recorded, never gated."
+     break or bytes that are not UTF-8."
 );
 pub(crate) const EXITS: [&str; 4] = [
     "measured (clones: none touch the slice)",
@@ -44,23 +40,19 @@ pub(crate) const EXITS: [&str; 4] = [
         "-OFF marker is broken (no reason, no CPD",
         "-ON, or not alone on its line)"
     ),
-    "usage or setup error (bad arguments, missing or invalid setup file, no shared history with the base, git failed, pmd or lizard could not run, its output could not be read, or pmd cannot read a tracked file)",
+    "usage or setup error (bad arguments, missing or invalid setup file, no shared history with the base, git failed, pmd could not run, its output could not be read, or pmd cannot read a tracked file)",
     "uncommitted changes, or a tracked file hidden from git",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum What {
     Clones,
-    CloneRatio,
-    CognitiveComplexity,
     MergeBase,
 }
 
 fn parse(args: &[OsString]) -> Result<What, Failure> {
     match args {
         [word] if word == "clones" => Ok(What::Clones),
-        [word] if word == "clone-ratio" => Ok(What::CloneRatio),
-        [word] if word == "cognitive-complexity" => Ok(What::CognitiveComplexity),
         [word] if word == "merge-base" => Ok(What::MergeBase),
         _ => Err(Failure::usage(USAGE)),
     }
@@ -136,11 +128,6 @@ pub(crate) fn run(
         ))
     })?;
     let changed = changed_rust_files(&tracked, &git.changed_names(&merge_base)?);
-    if what == What::CognitiveComplexity {
-        let found = functions(git.top(), &changed)?;
-        writeln!(out, "{}", highest(&found, &changed)).ok();
-        return Ok(());
-    }
     let texts = texts_at_head(&git, &changed)?;
     let marked = marked_in(&texts)?;
     let found = find_clones(
@@ -148,19 +135,6 @@ pub(crate) fn run(
         &store_dir(&git.common_dir()?),
         if changed.is_empty() { &[] } else { &tracked },
     )?;
-    if what == What::CloneRatio {
-        let lines: Vec<(String, u64)> = texts
-            .iter()
-            .map(|(file, text)| {
-                (
-                    file.clone(),
-                    u64::try_from(text.lines().count()).unwrap_or(u64::MAX),
-                )
-            })
-            .collect();
-        writeln!(out, "{:.2}", clone_ratio(&found, &marked, &lines)).ok();
-        return Ok(());
-    }
     for block in &marked {
         writeln!(
             out,
