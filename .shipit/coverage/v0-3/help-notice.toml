@@ -4,4 +4,4 @@ tests = ["plain shipit and shipit help list each visible command on one line of 
 
 [DW23]
 text = "A `shipit` command that runs inside Claude Code, in a session the session record does not know, prints one notice: the plugin's hooks are not loaded, what is off, and how to load the plugin. `shipit doctor` reports the same. Nothing is refused. Proof: bats. [owner, 2026-12-12: B]"
-tests = []
+tests = ["inside Claude Code a command in a session the session record does not know prints one notice and still runs, doctor too", "no notice in a session the record knows, outside a ShipIt project, or for help and the version", "the_notice_is_due_iff_the_record_does_not_name_the_session", "a_session_is_checked_only_inside_claude_code_with_an_id_and_for_no_hook_command"]

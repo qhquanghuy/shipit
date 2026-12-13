@@ -14,7 +14,7 @@ Status: early. Plain `shipit` lists the commands, one short line each, and `ship
 
 ## Start here
 
-1. Install the ShipIt plugin and the skill pack's plugin (`packs.skill`, Superpowers today): the commands are in `docs/claude-code.md`.
+1. Install the ShipIt plugin and the skill pack's plugin (`packs.skill`, Superpowers today): the commands are in `docs/claude-code.md`. Where Claude Code cannot write its settings file (on Nix, for one), load the plugin from its folder in each session with Claude Code's plugin folder option (`docs/claude-code.md`).
 2. Adopt ShipIt in your project with `shipit init` (see "Adopt ShipIt in a project" below).
 3. Run the `shipit` skill. It shows where the project stands and names the skill to run next.
 
@@ -199,7 +199,7 @@ the base branch's check commands, never the pull request's own. The job summary 
 **Machine facts.** `shipit doctor` shows the system, the common tools, the setup's health and one line about installs: use
 what the project provides, never install globally. Hooks and CI are guardrails, not security.
 
-**Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start and parallel agents: see `docs/claude-code.md`.
+**Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start and parallel agents: see `docs/claude-code.md`. In a Claude Code session that the session record does not know, a `shipit` command prints one notice: the plugin's hooks are not loaded or did not see the session begin, what is off, and how to load the plugin; `shipit doctor` prints it too. Nothing is refused.
 
 Known gaps:
 
