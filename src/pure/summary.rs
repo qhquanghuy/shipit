@@ -430,6 +430,7 @@ mod tests {
             by: "opus:high".to_owned(),
             author: "sonnet:high".to_owned(),
             not_the_role: Some("maker"),
+            claimed: Claimed::default(),
             rank: "tier".to_owned(),
             result: "rework".to_owned(),
             counts: Counts {
@@ -553,6 +554,36 @@ mod tests {
                 rechecked
             );
             prop_assert_eq!(text.contains("gate.recheck = false"), !rechecked);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_claimed_worker_reads_claimed_in_its_row(
+            author in any::<bool>(),
+            by in any::<bool>(),
+            not_maker in any::<bool>(),
+        ) {
+            let shown = Row {
+                not_the_role: not_maker.then_some("maker"),
+                claimed: Claimed { author, by },
+                ..row("abcdef012345", true)
+            };
+            let line = row_line(&shown);
+            let cells: Vec<&str> = line.split(" | ").collect();
+            let author_cell = match (not_maker, author) {
+                (true, true) => "sonnet high (not the setup's maker; claimed)",
+                (true, false) => "sonnet high (not the setup's maker)",
+                (false, true) => "sonnet high (claimed)",
+                (false, false) => "sonnet high",
+            };
+            let by_cell = if by { "opus high (claimed)" } else { "opus high" };
+            prop_assert_eq!(cells.get(2..4), Some(&[by_cell, author_cell][..]));
         }
     }
 

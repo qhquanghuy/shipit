@@ -39,20 +39,20 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   plan_ready beta
   "$SHIPIT_BIN" receipt plan-review roadmap --author opus:high --by fable:high --result approve
   st
-  [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap reviewed. roadmap v1: stored by hand, not recorded." ]
-  [ "$(the_line alpha)" = "demo/alpha: build plan ready. Next: lead: start it with shipit start alpha --goal demo" ]
-  [ "$(the_line beta)" = "demo/beta: build plan ready. Next: wait for alpha to ship" ]
+  [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap reviewed (claimed: author, reviewer). roadmap v1: stored by hand, not recorded." ]
+  [ "$(the_line alpha)" = "demo/alpha: build plan ready. Next: lead: start it with shipit start alpha --goal demo. Claims: plan-review claimed: author, reviewer." ]
+  [ "$(the_line beta)" = "demo/beta: build plan ready. Next: wait for alpha to ship. Claims: plan-review claimed: author, reviewer." ]
   mapped_work alpha DW1
   st
-  [ "$(the_line alpha)" = "demo/alpha: made. Next: run shipit check on slice/demo/alpha. Started without shipit start." ]
+  [ "$(the_line alpha)" = "demo/alpha: made. Next: run shipit check on slice/demo/alpha. Claims: plan-review claimed: author, reviewer. Started without shipit start." ]
   [[ $output == *"started: 1 of 3"* ]]
   check_here
   st
-  [ "$(the_line alpha)" = "demo/alpha: checked. Next: missing: informed review. Started without shipit start." ]
+  [ "$(the_line alpha)" = "demo/alpha: checked. Next: missing: informed review. Claims: plan-review claimed: author, reviewer. Started without shipit start." ]
   "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
   "$SHIPIT_BIN" receipt second-opinion alpha --author sonnet:high --by opus:high --result approve
   st
-  [ "$(the_line alpha)" = "demo/alpha: ready to ship. Next: $READY. Started without shipit start." ]
+  [ "$(the_line alpha)" = "demo/alpha: ready to ship. Next: $READY. Claims: plan-review claimed: author, reviewer; informed-review claimed: author, reviewer; second-opinion claimed: author, reviewer. Started without shipit start." ]
   git checkout -q main
   git merge -q --no-ff slice/demo/alpha -m "merge alpha"
   lg alpha shipped --merge HEAD
@@ -62,7 +62,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   st
   [[ $output == *"started: 0 of 3"* ]]
   [[ $output == *"shipped (demo): alpha"* ]]
-  [ "$(the_line beta)" = "demo/beta: build plan ready. Next: lead: start it with shipit start beta --goal demo" ]
+  [ "$(the_line beta)" = "demo/beta: build plan ready. Next: lead: start it with shipit start beta --goal demo. Claims: plan-review claimed: author, reviewer." ]
 }
 
 @test "status: a roadmap reviewed with fixes is reviewed" {
@@ -70,7 +70,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   run "$SHIPIT_BIN" receipt plan-review roadmap --author opus:high --by fable:high --result approve-after-fixes --finding 'issue (blocking): one slice is too big'
   [ "$status" -eq 0 ]
   st
-  [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap reviewed. roadmap v1: stored by hand, not recorded." ]
+  [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap reviewed (claimed: author, reviewer). roadmap v1: stored by hand, not recorded." ]
 }
 
 @test "status: a light slice is ready to ship with the informed review alone" {
@@ -80,7 +80,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   check_here
   "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
   st
-  [ "$(the_line alpha)" = "demo/alpha: ready to ship. Next: $READY. Started without shipit start." ]
+  [ "$(the_line alpha)" = "demo/alpha: ready to ship. Next: $READY. Claims: plan-review claimed: author, reviewer; informed-review claimed: author, reviewer. Started without shipit start." ]
 }
 
 @test "status: a slice not started shows a full review estimate from its owns" {
@@ -106,8 +106,8 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   plan_ready alpha
   mapped_work alpha DW1
   check_here
-  local light="demo/alpha: checked. Next: missing: informed review. Started without shipit start."
-  local full="demo/alpha: checked. Next: missing: informed review, second opinion. Review: full"
+  local light="demo/alpha: checked. Next: missing: informed review. Claims: plan-review claimed: author, reviewer. Started without shipit start."
+  local full="demo/alpha: checked. Next: missing: informed review, second opinion. Claims: plan-review claimed: author, reviewer. Review: full"
   st
   [ "$(the_line alpha)" = "$light" ]
   "$SHIPIT_BIN" check --base main >/dev/null 2>&1
@@ -181,13 +181,13 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   "$SHIPIT_BIN" receipt second-opinion alpha --author sonnet:high --by opus:high --result approve >/dev/null
   st
   [ "$status" -eq 0 ]
-  [ "$(the_line alpha)" = "demo/alpha: checked. Next: missing: proof of demo:DW1. Open: nice to fix 1. Started without shipit start." ]
+  [ "$(the_line alpha)" = "demo/alpha: checked. Next: missing: proof of demo:DW1. Open: nice to fix 1. Claims: plan-review claimed: author, reviewer; informed-review claimed: author, reviewer; second-opinion claimed: author, reviewer. Started without shipit start." ]
   st --json
   [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | .unconfirmed' <<<"$output")" = '["demo:DW1"]' ]
   lg alpha known-issue --kind informed-review --finding F1 --reason "DW1: waits for the owner's run" --by sonnet:high
   [ "$status" -eq 0 ]
   st
-  [ "$(the_line alpha)" = "demo/alpha: ready to ship. Next: $READY. Not proven: demo:DW1. Started without shipit start." ]
+  [ "$(the_line alpha)" = "demo/alpha: ready to ship. Next: $READY. Not proven: demo:DW1. Claims: plan-review claimed: author, reviewer; informed-review claimed: author, reviewer; second-opinion claimed: author, reviewer. Started without shipit start." ]
 }
 
 @test "status: deleting each receipt lowers the state" {
@@ -401,9 +401,9 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   "$SHIPIT_BIN" receipt informed-review alpha --author haiku:high --by fable:high --result approve
   "$SHIPIT_BIN" receipt second-opinion alpha --author fable:high --by fable:high --result approve
   st
-  [[ $(the_line alpha) == *"Claims: informed-review author is not the setup's maker; second-opinion author is not the setup's maker."* ]]
+  [[ $(the_line alpha) == *"Claims: plan-review claimed: author, reviewer; informed-review author is not the setup's maker; informed-review claimed: author, reviewer; second-opinion author is not the setup's maker; second-opinion claimed: author, reviewer."* ]]
   st --json
-  [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | .claims' <<<"$output")" = '["informed-review author is not the setup'"'"'s maker","second-opinion author is not the setup'"'"'s maker"]' ]
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | .claims' <<<"$output")" = '["plan-review claimed: author, reviewer","informed-review author is not the setup'"'"'s maker","informed-review claimed: author, reviewer","second-opinion author is not the setup'"'"'s maker","second-opinion claimed: author, reviewer"]' ]
 }
 
 @test "status: a goal reworded since the slice started names the item, and a version stored or changed by hand is called out" {
@@ -452,7 +452,7 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   plan_ready beta
   st
   [ "$(the_line alpha)" = "demo/alpha: split. Next: nothing: its work moved to alpha-a" ]
-  [ "$(the_line beta)" = "demo/beta: build plan ready. Next: wait for alpha-a to ship" ]
+  [ "$(the_line beta)" = "demo/beta: build plan ready. Next: wait for alpha-a to ship. Claims: plan-review claimed: author, reviewer." ]
   [[ $output != *"shipped (demo)"* ]]
   st --json
   [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | [.state, .parts]' <<<"$output")" = '["split",["alpha-a"]]' ]

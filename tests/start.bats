@@ -37,7 +37,7 @@ sh_start() {
   [ -z "$(git config --get branch.slice/demo/alpha.remote || true)" ]
   [ "$(jq -r 'select(.event == "started") | [.slice, .branch] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "alpha slice/demo/alpha" ]
   st
-  [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha" ]]
+  [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha. Claims: plan-review claimed: author, reviewer." ]]
   [[ $output == *"started: 1 of 3"* ]]
 }
 
@@ -313,7 +313,7 @@ WRAP
   [ "$status" -eq 0 ]
   [ -z "$(git diff --name-status main slice/demo/alpha)" ]
   st
-  [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha" ]]
+  [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha. Claims: plan-review claimed: author, reviewer." ]]
 }
 
 @test "start: a setup-only slice still passes shipit check" {
