@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use crate::pure::base::BranchName;
 use crate::pure::failure::Failure;
 use crate::pure::hooks::GitHook;
@@ -17,6 +19,7 @@ pub(crate) const LEFTHOOK_COMMIT_KEY: &str = "hooks-snippets/lefthook-commit.yml
 pub(crate) const PRE_COMMIT_COMMIT_KEY: &str = "hooks-snippets/pre-commit-commit.yml";
 
 pub(crate) const CI_FILE: &str = ".github/workflows/shipit.yml";
+pub(crate) const SETTINGS_FILE: &str = ".claude/settings.json";
 
 // The embedded texts of a hook: the hook file, the lefthook entry, the pre-commit framework entry.
 pub(crate) const fn hook_keys(hook: GitHook) -> [&'static str; 3] {
@@ -72,14 +75,80 @@ impl TestCommand {
 }
 
 // A given command wins. Else only a runner whose passed lines shipit coverage reads (libtest,
-// nextest, TAP) and whose command is certain.
+// nextest, TAP) and whose command is certain. The check line and the permission list name the same one.
+pub(crate) fn test_command<'a>(
+    given: Option<&'a TestCommand>,
+    top_files: &[String],
+) -> Option<&'a str> {
+    match given {
+        Some(command) => Some(command.as_str()),
+        None if top_files.iter().any(|name| name == "Cargo.toml") => Some("cargo test"),
+        None => None,
+    }
+}
+
 pub(crate) fn test_check(given: Option<&TestCommand>, top_files: &[String]) -> Option<String> {
-    let command = match given {
-        Some(command) => command.as_str(),
-        None if top_files.iter().any(|name| name == "Cargo.toml") => "cargo test",
-        None => return None,
-    };
-    Some(format!("shipit coverage -- {command}"))
+    test_command(given, top_files).map(|command| format!("shipit coverage -- {command}"))
+}
+
+// A `(`, `)` or `*` in the command could end or widen the rule, so no rule is made for it.
+pub(crate) fn test_rule(command: &str) -> Option<String> {
+    (!command.contains(['(', ')', '*'])).then(|| format!("Bash({command} *)"))
+}
+
+// The README's permission list: the base stands in two rules, the test command's rule where the
+// README has `Bash(./test.sh *)`, and no rule for the project's program.
+const ALLOW_TO_BASE: &[&str] = &[
+    "Bash(shipit *)",
+    "Bash(git status *)",
+    "Bash(git log *)",
+    "Bash(git diff *)",
+    "Bash(git show *)",
+    "Bash(git rev-parse *)",
+    "Bash(git fetch *)",
+    "Bash(git grep *)",
+    "Bash(git worktree add *)",
+    "Bash(git worktree list *)",
+    "Bash(git worktree remove .claude/worktrees/*)",
+    "Bash(git branch -d worktree-agent-*)",
+    "Bash(git switch -c *)",
+    "Bash(git checkout -b *)",
+    "Bash(git switch slice/*)",
+    "Bash(git checkout slice/*)",
+    "Bash(git switch --detach *)",
+];
+
+const ALLOW_FROM_ADD: &[&str] = &[
+    "Bash(git add *)",
+    "Bash(git commit *)",
+    "Bash(git push -u origin slice/*)",
+    "Bash(git push -u origin plain/*)",
+    "Bash(git push -u origin adopt/*)",
+    "Bash(gh pr create *)",
+    "Bash(gh pr view *)",
+    "Bash(gh pr diff *)",
+    "Bash(mkdir -p .shipit/td/*)",
+    "Bash(mkdir -p .shipit/drive/*)",
+    "Bash(.shipit/drive/*)",
+    "Bash(sha256sum *)",
+];
+
+const PLUGIN_READ: &str = "Read(~/.claude/plugins/cache/shipit/**)";
+
+pub(crate) fn permission_list(base: &BranchName, test: Option<&str>) -> String {
+    let own =
+        |rules: &[&str]| -> Vec<String> { rules.iter().map(|rule| (*rule).to_owned()).collect() };
+    let rules: Vec<String> = own(ALLOW_TO_BASE)
+        .into_iter()
+        .chain([
+            format!("Bash(git switch {base})"),
+            format!("Bash(git merge --ff-only origin/{base})"),
+        ])
+        .chain(own(ALLOW_FROM_ADD))
+        .chain(test.and_then(test_rule))
+        .chain([PLUGIN_READ.to_owned()])
+        .collect();
+    format!("{:#}\n", json!({ "permissions": { "allow": rules } }))
 }
 
 // `pack` is the starting setup's `[agents]` table. The base and the check line are quoted as JSON
@@ -142,14 +211,24 @@ pub(crate) enum HookMode {
     HookOnly,
 }
 
+// `LeadsOutside`: `.claude` is there and its real place is not in the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsFile {
+    Missing,
+    Exists,
+    LeadsOutside,
+}
+
 #[derive(Debug)]
 pub(crate) struct InitFacts {
     pub(crate) setup_exists: bool,
+    pub(crate) settings: SettingsFile,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InitSteps {
     pub(crate) write_setup: bool,
+    pub(crate) write_settings: bool,
     pub(crate) hook: bool,
 }
 
@@ -163,6 +242,7 @@ pub(crate) fn init_plan(facts: &InitFacts, mode: HookMode) -> Result<InitSteps, 
     }
     Ok(InitSteps {
         write_setup,
+        write_settings: write_setup && facts.settings == SettingsFile::Missing,
         hook: mode != HookMode::NoHook,
     })
 }
@@ -174,14 +254,36 @@ pub(crate) enum Start {
     Pushed,
 }
 
-pub(crate) fn next_lines(
-    base: &BranchName,
-    start: Start,
-    wrote_check: bool,
-    recheck: bool,
-) -> Vec<String> {
+// What init did about `.claude/settings.json`, as the next lines tell it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settings {
+    Written { test_rule: bool },
+    Kept,
+    LeadsOutside,
+}
+
+impl Settings {
+    pub(crate) const fn of(file: SettingsFile, test_rule: bool) -> Self {
+        match file {
+            SettingsFile::Missing => Self::Written { test_rule },
+            SettingsFile::Exists => Self::Kept,
+            SettingsFile::LeadsOutside => Self::LeadsOutside,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Adoption {
+    pub(crate) start: Start,
+    pub(crate) wrote_check: bool,
+    pub(crate) recheck: bool,
+    pub(crate) settings: Settings,
+    pub(crate) other_files: bool,
+}
+
+pub(crate) fn next_lines(base: &BranchName, adoption: &Adoption) -> Vec<String> {
     let mut lines = Vec::new();
-    match start {
+    match adoption.start {
         Start::NoCommits => lines.push(format!(
             "No commits yet: make a first commit on {base} (for example a README) and push it, then go on."
         )),
@@ -190,27 +292,48 @@ pub(crate) fn next_lines(
         )),
         Start::Pushed => {}
     }
-    lines.push(
-        "Next: the owner creates .claude/settings.json with the permission list of the README (an agent cannot write that file); then commit it alone on adopt/settings: the owner pushes it and opens pull request 1."
-            .to_owned(),
-    );
-    let check_step = if wrote_check {
+    lines.push(format!(
+        "Next: one adoption pull request on adopt/shipit, made from {base}, with {SETUP_PATH}, {SETTINGS_FILE} and, with the CI job, {CI_FILE} alone."
+    ));
+    lines.push(if adoption.recheck {
         format!(
-            "add your other checks to check in {SETUP_PATH} (the test run is there, wrapped in shipit coverage)"
+            "Write the CI job: shipit init --ci-job --base {base}, then set SHIPIT_COMMIT in {CI_FILE} to a ShipIt commit hash."
         )
     } else {
-        format!("fill in check in {SETUP_PATH}")
-    };
-    lines.push(format!(
-        "After it merges: on adopt/setup, made from the updated {base}, {check_step} and commit that file alone; shipit check; the owner pushes it and opens pull request 2 (the setup file only)."
-    ));
+        "No CI job: gate.recheck is false, so every pull request summary says checked locally, not rechecked (docs/setup.md)."
+            .to_owned()
+    });
+    lines.push(if adoption.wrote_check {
+        format!(
+            "Then add your other checks to check in {SETUP_PATH} (the test run is there, wrapped in shipit coverage)."
+        )
+    } else {
+        format!(
+            "Then fill in check in {SETUP_PATH}, with the test run wrapped as \"shipit coverage -- <test command>\"."
+        )
+    });
+    lines.push(match adoption.settings {
+        Settings::Written { test_rule: true } => format!(
+            "{SETTINGS_FILE} holds the permission list and a rule for the test command; a rule for the project's program (Bash(./greet.sh *) in the README) is optional: without it the program's commands ask."
+        ),
+        Settings::Written { test_rule: false } => format!(
+            "{SETTINGS_FILE} holds the permission list; the rules for the test command and the program (Bash(./test.sh *) and Bash(./greet.sh *) in the README) are optional: without them those commands ask."
+        ),
+        Settings::Kept => format!(
+            "Kept {SETTINGS_FILE}: init never overwrites it; add the rules of the README's permission list to it."
+        ),
+        Settings::LeadsOutside => format!(
+            "Not written: .claude leads outside the project; {SETTINGS_FILE} needs the README's permission list."
+        ),
+    });
+    if adoption.other_files {
+        lines.push(format!(
+            "A file named above to commit or to change goes first, in a pull request of its own on adopt/hooks (a changed file makes shipit check exit 3); after it merges, make adopt/shipit from the updated {base}."
+        ));
+    }
     lines.push(
-        if recheck {
-            "After it merges: on adopt/ci, shipit init --ci-job, set SHIPIT_COMMIT to a ShipIt commit hash; the owner pushes it and opens pull request 3 (the CI job only)."
-        } else {
-            "No CI job: gate.recheck is false, so every pull request summary says checked locally, not rechecked (docs/setup.md)."
-        }
-        .to_owned(),
+        "Commit those files on adopt/shipit, run shipit check, push with git push -u origin adopt/shipit (the folder must be trusted once in an interactive session) and open the pull request; the owner reads the three files and merges it."
+            .to_owned(),
     );
     lines.push(format!(
         "A branch with no commits beyond {base} exits 2 in shipit check: commit first, or pass --base {base}."
@@ -246,6 +369,49 @@ mod tests {
     fn base_name() -> impl Strategy<Value = BranchName> {
         "[a-zA-Z0-9\"\\\\/._é-]{1,12}"
             .prop_filter_map("a branch name", |text| BranchName::parse(&text))
+    }
+
+    fn adoption(start: Start, wrote_check: bool, recheck: bool) -> Adoption {
+        Adoption {
+            start,
+            wrote_check,
+            recheck,
+            settings: Settings::Kept,
+            other_files: false,
+        }
+    }
+
+    fn any_settings() -> impl Strategy<Value = Settings> {
+        prop_oneof![
+            Just(Settings::Written { test_rule: true }),
+            Just(Settings::Written { test_rule: false }),
+            Just(Settings::Kept),
+            Just(Settings::LeadsOutside),
+        ]
+    }
+
+    // Only `.permissions.allow`, and it holds strings.
+    fn rules_of(text: &str) -> Result<Vec<String>, TestCaseError> {
+        let value: serde_json::Value = serde_json::from_str(text)
+            .map_err(|why| TestCaseError::fail(format!("not JSON: {why}")))?;
+        prop_assert_eq!(value.as_object().map(serde_json::Map::len), Some(1));
+        prop_assert_eq!(
+            value
+                .pointer("/permissions")
+                .and_then(serde_json::Value::as_object)
+                .map(serde_json::Map::len),
+            Some(1)
+        );
+        value
+            .pointer("/permissions/allow")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|rules| {
+                rules
+                    .iter()
+                    .map(|rule| rule.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<String>>>()
+            })
+            .ok_or_else(|| TestCaseError::fail("allow is not a list of strings"))
     }
 
     fn pack() -> &'static str {
@@ -385,15 +551,24 @@ mod tests {
         }
 
         #[test]
-        fn init_plan_refuses_before_any_step(exists in any::<bool>(), mode in prop_oneof![
-            Just(HookMode::Full), Just(HookMode::NoHook), Just(HookMode::HookOnly),
-        ]) {
-            let planned = init_plan(&InitFacts { setup_exists: exists }, mode);
+        fn init_plan_refuses_before_any_step(
+            exists in any::<bool>(),
+            mode in prop_oneof![
+                Just(HookMode::Full), Just(HookMode::NoHook), Just(HookMode::HookOnly),
+            ],
+            settings in prop_oneof![
+                Just(SettingsFile::Missing),
+                Just(SettingsFile::Exists),
+                Just(SettingsFile::LeadsOutside),
+            ],
+        ) {
+            let planned = init_plan(&InitFacts { setup_exists: exists, settings }, mode);
             if exists && mode != HookMode::HookOnly {
                 prop_assert_eq!(planned.map_err(|failure| failure.exit.code()), Err(1));
             } else {
                 prop_assert_eq!(planned, Ok(InitSteps {
                     write_setup: mode != HookMode::HookOnly,
+                    write_settings: mode != HookMode::HookOnly && settings == SettingsFile::Missing,
                     hook: mode != HookMode::NoHook,
                 }));
             }
@@ -409,37 +584,81 @@ mod tests {
         }
 
         #[test]
-        fn the_next_lines_name_three_pull_requests_settings_first(
+        fn the_permission_list_is_the_main_list_with_the_base_and_the_test_rule(
+            base in base_name(),
+            command in proptest::option::of(prop_oneof!["[^\\p{Cc}]{1,20}", "[a-z ]{1,10}"]),
+        ) {
+            let main = rules_of(&permission_list(&name("main"), None))?;
+            let list = rules_of(&permission_list(&base, command.as_deref()))?;
+            prop_assert!(main.iter().all(|rule| !rule.contains("./test.sh") && !rule.contains("./greet.sh")));
+            prop_assert!(main.iter().any(|rule| rule == "Bash(git push -u origin adopt/*)"));
+            prop_assert_eq!(main.last().map(String::as_str), Some("Read(~/.claude/plugins/cache/shipit/**)"));
+            let rule = command.as_deref().and_then(test_rule);
+            let plain = command.as_deref().is_some_and(|text| !text.contains(['(', ')', '*']));
+            prop_assert_eq!(rule.is_some(), plain);
+            if let (Some(text), Some(rule)) = (&command, &rule) {
+                prop_assert_eq!(rule, &format!("Bash({text} *)"));
+            }
+            let mut wanted: Vec<String> = main
+                .iter()
+                .map(|rule| match rule.as_str() {
+                    "Bash(git switch main)" => format!("Bash(git switch {base})"),
+                    "Bash(git merge --ff-only origin/main)" => {
+                        format!("Bash(git merge --ff-only origin/{base})")
+                    }
+                    other => other.to_owned(),
+                })
+                .collect();
+            // where `Bash(./test.sh *)` stands in the README: before the plugin read
+            let at = wanted.len().saturating_sub(1);
+            wanted.splice(at..at, rule);
+            prop_assert_eq!(list, wanted);
+        }
+
+        #[test]
+        fn the_next_lines_name_one_adoption_pull_request(
             base in base_name(),
             wrote in any::<bool>(),
+            recheck in any::<bool>(),
+            settings in any_settings(),
+            other_files in any::<bool>(),
         ) {
-            let common = next_lines(&base, Start::Pushed, wrote, true);
-            prop_assert_eq!(common.len(), 4);
-            let none = next_lines(&base, Start::NoCommits, wrote, true);
+            let lines = |start| {
+                next_lines(&base, &Adoption { start, wrote_check: wrote, recheck, settings, other_files })
+            };
+            let common = lines(Start::Pushed);
+            let none = lines(Start::NoCommits);
             prop_assert!(none.first().is_some_and(|line| line.starts_with("No commits yet: ")));
             prop_assert_eq!(none.get(1..), Some(common.as_slice()));
-            let unpushed = next_lines(&base, Start::NoOrigin, wrote, true);
+            let unpushed = lines(Start::NoOrigin);
             prop_assert!(unpushed.first().is_some_and(|line| line.starts_with("No origin/")));
             prop_assert_eq!(unpushed.get(1..), Some(common.as_slice()));
-            let at = |needle: &str| common.iter().position(|line| line.contains(needle));
-            let (one, two, three) = (
-                at("pull request 1"),
-                at("pull request 2 (the setup file only)"),
-                at("pull request 3 (the CI job only)"),
-            );
-            prop_assert_eq!((one, two, three), (Some(0), Some(1), Some(2)));
-            prop_assert!(common.first().is_some_and(|line| line.contains(".claude/settings.json")));
-            for line in common.get(1..3).unwrap_or_default() {
-                prop_assert!(line.starts_with("After it merges"));
+            let starting = |line: &&String| line.starts_with("Next: one adoption pull request");
+            prop_assert_eq!(common.iter().filter(starting).count(), 1);
+            prop_assert!(common.first().is_some_and(|line| line.starts_with("Next: one adoption pull request on adopt/shipit, made from ")));
+            for banned in ["pull request 1", "pull request 2", "pull request 3", "the owner creates", "the owner pushes"] {
+                prop_assert!(common.iter().all(|line| !line.contains(banned)), "{}", banned);
             }
-            let from_updated = format!("made from the updated {base}");
-            let named = common.get(1).is_some_and(|line| line.contains(&from_updated));
-            prop_assert!(named);
-            prop_assert!(common.iter().all(|line| !line.contains("as a normal slice")));
-            let setup_line = common.get(1).map(String::as_str).unwrap_or_default();
-            prop_assert_eq!(setup_line.contains("fill in check in"), !wrote);
+            let commit = common.iter().position(|line| line.starts_with("Commit those files on adopt/shipit"));
+            prop_assert!(commit.is_some());
+            let commit_line = commit.and_then(|at| common.get(at)).map(String::as_str).unwrap_or_default();
+            prop_assert!(commit_line.contains("git push -u origin adopt/shipit"));
+            let settings_start = match settings {
+                Settings::Written { test_rule: true } => ".claude/settings.json holds the permission list and a rule for the test command",
+                Settings::Written { test_rule: false } => ".claude/settings.json holds the permission list; the rules for the test command and the program",
+                Settings::Kept => "Kept .claude/settings.json: init never overwrites it",
+                Settings::LeadsOutside => "Not written: .claude leads outside the project",
+            };
+            prop_assert!(common.get(3).is_some_and(|line| line.starts_with(settings_start)));
+            let hooks = common
+                .iter()
+                .position(|line| line.contains("in a pull request of its own on adopt/hooks"));
+            prop_assert_eq!(hooks.is_some(), other_files);
+            prop_assert!(hooks.is_none_or(|at| Some(at) < commit));
+            let check_line = common.get(2).map(String::as_str).unwrap_or_default();
+            prop_assert_eq!(check_line.contains("fill in check in"), !wrote);
             prop_assert_eq!(
-                setup_line.contains("the test run is there, wrapped in shipit coverage"),
+                check_line.contains("the test run is there, wrapped in shipit coverage"),
                 wrote
             );
         }
@@ -455,8 +674,8 @@ mod tests {
             wrote in any::<bool>(),
             recheck in any::<bool>(),
         ) {
-            let lines = next_lines(&base, start, wrote, recheck);
-            let on = next_lines(&base, start, wrote, true);
+            let lines = next_lines(&base, &adoption(start, wrote, recheck));
+            let on = next_lines(&base, &adoption(start, wrote, true));
             prop_assert_eq!(
                 lines.iter().any(|line| line.contains("shipit init --ci-job")),
                 recheck

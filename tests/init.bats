@@ -102,31 +102,58 @@ foreign_hook() {
   run "$SHIPIT_BIN" init --no-hook --test 'bats --tap "my tests"'
   [ "$status" -eq 0 ]
   grep -qF 'check = ["shipit coverage -- bats --tap \"my tests\""]' .config/shipit.toml
+  jq -e '.permissions.allow | index("Bash(bats --tap \"my tests\" *)")' .claude/settings.json
   [[ $output == *"add your other checks to check in .config/shipit.toml (the test run is there, wrapped in shipit coverage)"* ]]
 }
 
-@test "init: the three adoption pull requests can be followed in order" {
+# readme_list: the json block of the README's permission list.
+readme_list() {
+  sed -n '/^```json$/,/^```$/p' "$SHIPIT_SRC/README.md" | sed '1d;$d'
+}
+
+@test "init: one adoption pull request can be followed, with the permission list init wrote" {
   new_project
   run "$SHIPIT_BIN" init
   [ "$status" -eq 0 ]
-  [[ $output == *"Next: the owner creates .claude/settings.json"*"(an agent cannot write that file)"*"opens pull request 1."*"After it merges: on adopt/setup, made from the updated main"*"pull request 2 (the setup file only)."*"After it merges: on adopt/ci"*"pull request 3 (the CI job only)."* ]]
+  [[ $output == *"wrote .config/shipit.toml (base main)"$'\n'*"wrote .claude/settings.json"* ]]
+  [[ $output == *"Next: one adoption pull request on adopt/shipit"* ]]
+  [[ $output == *"git push -u origin adopt/shipit"* ]]
   [[ $output != *"No commits yet"* ]]
   [[ $output != *"No origin/"* ]]
-  git switch -q -c adopt/settings
-  mkdir .claude
-  printf '{}\n' >.claude/settings.json
-  git add .claude/settings.json
-  git commit -q -m "the permission list"
-  git switch -q main
-  git merge -q --no-ff -m "merge adopt/settings" adopt/settings
-  git push -q origin main
-  git switch -q -c adopt/setup
-  sed -i 's/^check = \[\].*/check = ["true"]/' .config/shipit.toml
-  git add .config/shipit.toml
-  git commit -q -m "the setup"
-  [ -z "$(git status --porcelain)" ]
-  run_shipit check
+  [[ $output != *"pull request 2"* ]]
+  [ "$(jq -S . .claude/settings.json)" = "$(readme_list | jq -S 'del(.permissions.allow[] | select(. == "Bash(./test.sh *)" or . == "Bash(./greet.sh *)"))')" ]
+  run "$SHIPIT_BIN" init --ci-job --base main
   [ "$status" -eq 0 ]
+  git switch -q -c adopt/shipit
+  sed -i 's/^check = \[\].*/check = ["true"]/' .config/shipit.toml
+  git add .config/shipit.toml .claude/settings.json .github/workflows/shipit.yml
+  git commit -q -m "adopt ShipIt"
+  [ -z "$(git status --porcelain)" ]
+  run --separate-stderr "$SHIPIT_BIN" check
+  [ "$status" -eq 0 ]
+  [[ $stderr == *"shipit: no setup file on origin/main; nothing to compare"* ]]
+}
+
+@test "init: an existing .claude/settings.json is kept" {
+  new_project
+  mkdir .claude
+  echo mine >.claude/settings.json
+  run "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [ "$(cat .claude/settings.json)" = "mine" ]
+  [[ $output == *"Kept .claude/settings.json: init never overwrites it"* ]]
+  [[ $output != *"wrote .claude/settings.json"* ]]
+}
+
+@test "init: a .claude link that leaves the project gets no permission list" {
+  new_project
+  mkdir "$BATS_TEST_TMPDIR/elsewhere"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere" .claude
+  run "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$BATS_TEST_TMPDIR/elsewhere")" ]
+  [[ $output == *"Not written: .claude leads outside the project"* ]]
+  [[ $output != *"wrote .claude/settings.json"* ]]
 }
 
 @test "init --no-recheck writes gate.recheck = false and offers no CI job" {
@@ -135,7 +162,7 @@ foreign_hook() {
   [ "$status" -eq 0 ]
   grep -q '^recheck = false' .config/shipit.toml
   [[ $output == *"No CI job: gate.recheck is false, so every pull request summary says checked locally, not rechecked (docs/setup.md)."* ]]
-  [[ $output != *"pull request 3"* ]]
+  [[ $output != *"shipit init --ci-job"* ]]
 }
 
 @test "an unpushed base is named in the output" {
@@ -252,13 +279,13 @@ foreign_hook() {
   [ -x "$BATS_TEST_TMPDIR"/work.*/.git/hooks/pre-push ]
 }
 
-@test "two-PR adoption: the setup file alone on a branch checks and pushes" {
+@test "adoption: the setup file and the permission list on a slice branch check and push" {
   new_project
   on_path
   "$SHIPIT_BIN" init >/dev/null
   git checkout -q -b slice/adopt
-  git add .config/shipit.toml
-  git commit -q -m "chore: setup file"
+  git add .config/shipit.toml .claude/settings.json
+  git commit -q -m "chore: setup file and permission list"
   run --separate-stderr "$SHIPIT_BIN" check
   [ "$status" -eq 0 ]
   [[ $stderr == *"no setup file on origin/main; nothing to compare"* ]]
@@ -270,8 +297,8 @@ foreign_hook() {
   new_project
   on_path
   "$SHIPIT_BIN" init >/dev/null
-  git add .config/shipit.toml
-  git commit -q -m "chore: setup file"
+  git add .config/shipit.toml .claude/settings.json
+  git commit -q -m "chore: setup file and permission list"
   git push -q origin main
   git checkout -q -b slice/x
   echo one >f1
@@ -289,8 +316,8 @@ foreign_hook() {
   new_project
   on_path
   "$SHIPIT_BIN" init >/dev/null
-  git add .config/shipit.toml
-  git commit -q -m "chore: setup file"
+  git add .config/shipit.toml .claude/settings.json
+  git commit -q -m "chore: setup file and permission list"
   git push -q origin main
   git checkout -q -b slice/x
   echo one >f1
@@ -609,7 +636,7 @@ same_except() {
   [[ $output != *"machine.md"* ]]
 }
 
-@test "--no-hook writes the setup only, whatever the manager" {
+@test "--no-hook writes the setup and the permission list only, whatever the manager" {
   new_project
   printf 'pre-commit:\n  commands: {}\n' >lefthook.yml
   before=$(sums)
@@ -617,5 +644,5 @@ same_except() {
   [ "$status" -eq 0 ]
   [ ! -e lefthook-local.yml ]
   [ ! -e "$(hook_file)" ]
-  same_except .config/shipit.toml
+  same_except .config/shipit.toml .claude/settings.json
 }

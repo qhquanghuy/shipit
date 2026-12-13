@@ -12,7 +12,7 @@ use crate::edge::run::run_check;
 use crate::edge::store::{check_receipt_path, write_json_atomic};
 use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_notice};
 use crate::pure::baseline::{
-    Diffs, Flow, Judgement, Touched, judge_diff, parse_baseline, setup_changes, setup_only,
+    Diffs, Flow, Judgement, Touched, adoption_only, judge_diff, parse_baseline, setup_changes,
 };
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::failure::Failure;
@@ -210,11 +210,9 @@ fn judge_setup(
 ) -> Result<Option<Vec<String>>, Failure> {
     let Some(tip) = tip else {
         // A base with no setup file is the adoption: it vouches for nothing, so only the setup
-        // file alone may come with it, or a slice could name an old branch to skip every check.
-        if setup_only(
-            &without_own_map(git.changed_names(merge_base)?, own_map),
-            &[],
-        ) {
+        // file, the CI job and .claude/settings.json may come with it, or a slice could name an
+        // old branch to skip every check.
+        if adoption_only(&without_own_map(git.changed_names(merge_base)?, own_map)) {
             return Ok(None);
         }
         return Err(changed_setup(

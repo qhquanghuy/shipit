@@ -1,10 +1,11 @@
 use toml::{Table, Value};
 
-use crate::pure::baseline::setup_changes;
+use crate::pure::baseline::{ADOPTION_FILES, setup_changes};
 use crate::pure::branch::is_slice_branch;
 use crate::pure::quote::{json_string, summary_safe, warning_safe};
 use crate::pure::rules::{Parsed, Problem, fail};
 use crate::pure::setup::toml_table;
+use crate::pure::text::comma_list;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -170,7 +171,8 @@ pub(crate) fn summary(report: &Report, check: Result<(), u8>) -> String {
             format!("gate (max_files and check): from the base branch {base}")
         }
         (Mode::Slice, true) => format!(
-            "adopting: {base} has no setup file, so this pull request may change the setup file only"
+            "adopting: {base} has no setup file, so this pull request may change only these files: {}",
+            comma_list(ADOPTION_FILES)
         ),
         (Mode::Plain, false) => format!("checks: from the base branch {base}"),
         (Mode::Plain, true) => {

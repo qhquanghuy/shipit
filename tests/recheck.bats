@@ -194,12 +194,16 @@ last_line() {
   git checkout -q -b slice/adopt
   mkdir -p .config
   fixture_with 'gate.check=[]' >.config/shipit.toml
+  mkdir -p .github/workflows .claude
+  echo "name: shipit" >.github/workflows/shipit.yml
+  echo '{}' >.claude/settings.json
   git add -A
   git commit -q -m "adopt ShipIt"
   run_recheck slice/adopt
   [ "$status" -eq 0 ]
-  [ "$(nth 3)" = 'adopting: "main" has no setup file, so this pull request may change the setup file only' ]
+  [ "$(nth 3)" = 'adopting: "main" has no setup file, so this pull request may change only these files: .config/shipit.toml, .github/workflows/shipit.yml, .claude/settings.json' ]
   grep -qxF 'setup file: added' "$SUMMARY"
+  grep -qxF 'check: passed' "$SUMMARY"
   [[ $output == *'::warning title=ShipIt::this pull request adopts ShipIt: "main" has no setup file'* ]]
 }
 

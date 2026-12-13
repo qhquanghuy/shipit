@@ -172,10 +172,12 @@ pub(crate) fn append_safety(
     Ok(())
 }
 
+// A `//` line is a comment in a JSON-like hook config; the shell readers keep `is_comment`.
 pub(crate) fn already_installed(hook: GitHook, text: &str) -> bool {
     let needle = format!("shipit {}", hook.name());
-    text.lines()
-        .any(|line| !is_comment(line) && line.contains(&needle))
+    text.lines().any(|line| {
+        !is_comment(line) && !line.trim_start().starts_with("//") && line.contains(&needle)
+    })
 }
 
 pub(crate) fn plain_hook_plan(
@@ -266,6 +268,24 @@ pub(crate) fn lefthook_local_name(main: &str) -> Option<&'static str> {
 // The per-person files lefthook merges over the main config, whatever their format.
 pub(crate) fn is_lefthook_local(name: &str) -> bool {
     name.starts_with("lefthook-local.") || name.starts_with(".lefthook-local.")
+}
+
+// lefthook merges the `-local` twin over the main config; a team may commit it.
+pub(crate) fn lefthook_local_config(main: &str) -> String {
+    main.split_once("lefthook").map_or_else(
+        || main.to_owned(),
+        |(before, after)| format!("{before}lefthook-local{after}"),
+    )
+}
+
+pub(crate) fn committed_configs() -> Vec<String> {
+    std::iter::once(PRE_COMMIT_MAIN.to_owned())
+        .chain(
+            LEFTHOOK_MAIN
+                .iter()
+                .flat_map(|main| [(*main).to_owned(), lefthook_local_config(main)]),
+        )
+        .collect()
 }
 
 // A top-level key of the hook in any spelling: bare or quoted, with a comment or a flow mapping
@@ -520,6 +540,27 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
     }
 }
 
+// Whether the step leaves a change in a file of the project, which the adoption pull request
+// cannot hold: a hook file to commit or to change, or a `.gitignore` line to add. A hook file in
+// the git folder is no project file.
+pub(crate) fn changes_a_project_file(manager: &Manager, step: &HookStep) -> bool {
+    let written = matches!(step, HookStep::Write { .. } | HookStep::Append { .. });
+    let printed = matches!(step, HookStep::Print { .. });
+    match manager {
+        Manager::HooksPath {
+            tracked,
+            inside_project,
+            ..
+        } => (written && (*tracked || *inside_project)) || (printed && *tracked),
+        Manager::Lefthook { main, ignored, .. } => {
+            let into_main = matches!(step, HookStep::Print { path, .. } if path == main);
+            (written && !ignored) || (printed && (into_main || !ignored))
+        }
+        Manager::PreCommit => printed,
+        Manager::Plain { .. } => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -635,6 +676,21 @@ mod tests {
             let python = format!("#!/usr/bin/python3\n{text}");
             prop_assert_eq!(append_safety(GitHook::Push, true, true, true, &python), Err(Unsafe::NotShell));
         }
+
+        #[test]
+        fn a_commented_line_never_counts_as_installed(
+            hook in any_hook(),
+            indent in "[ \t]{0,4}",
+            mark in prop_oneof![Just("#"), Just("//")],
+            before in "[a-z ]{0,6}",
+            after in "[a-z ]{0,6}",
+        ) {
+            let body = format!("{before}shipit {}{after}", hook.name());
+            let commented = format!("{indent}{mark}{body}\n");
+            let live = format!("{indent}{body}\n");
+            prop_assert!(!already_installed(hook, &commented));
+            prop_assert!(already_installed(hook, &live));
+        }
     }
 
     fn texts(hook: GitHook) -> Texts<'static> {
@@ -707,6 +763,66 @@ mod tests {
                 }
             }),
         ]
+    }
+
+    // A step of every kind; `pick` chooses the path of a lefthook step among the files it names.
+    fn step_of(manager: &Manager, kind: u8, pick: u8, text: &str) -> HookStep {
+        let path = match manager {
+            Manager::Lefthook { main, local, .. } => match (pick % 3, local) {
+                (0, _) | (_, None) => main.clone(),
+                (1, Some((name, _hook))) => name.clone(),
+                (_, Some(_)) => "elsewhere".to_owned(),
+            },
+            Manager::HooksPath { file, .. } | Manager::Plain { file, .. } => file.clone(),
+            Manager::PreCommit => PRE_COMMIT_MAIN.to_owned(),
+        };
+        match kind % 4 {
+            0 => HookStep::Write {
+                path,
+                text: text.to_owned(),
+            },
+            1 => HookStep::Append {
+                path,
+                line: text.to_owned(),
+            },
+            2 => HookStep::Print {
+                path,
+                reason: "why".to_owned(),
+                text: text.to_owned(),
+            },
+            _ => HookStep::Nothing(text.to_owned()),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_hook_step_changes_a_project_file_exactly_in_the_listed_cases(
+            manager in manager_strategy(),
+            kind in any::<u8>(),
+            pick in any::<u8>(),
+            text in "[a-z ]{0,6}",
+        ) {
+            let step = step_of(&manager, kind, pick, &text);
+            let written = matches!(step, HookStep::Write { .. } | HookStep::Append { .. });
+            let printed = matches!(step, HookStep::Print { .. });
+            let expected = match &manager {
+                Manager::HooksPath { tracked, inside_project, .. } => {
+                    (written && (*tracked || *inside_project)) || (printed && *tracked)
+                }
+                Manager::Lefthook { main, ignored, .. } => {
+                    let into_main = matches!(&step, HookStep::Print { path, .. } if path == main);
+                    (written && !ignored) || (printed && (into_main || !ignored))
+                }
+                Manager::PreCommit => printed,
+                Manager::Plain { .. } => false,
+            };
+            prop_assert_eq!(changes_a_project_file(&manager, &step), expected);
+        }
     }
 
     // The manager as it is after the step was carried out on its file.
@@ -856,6 +972,16 @@ mod tests {
                 Manager::Plain { .. } => "none",
             };
             prop_assert_eq!(name, expected);
+        }
+
+        #[test]
+        fn each_lefthook_config_has_its_local_twin(at in 0..LEFTHOOK_MAIN.len()) {
+            let main = LEFTHOOK_MAIN.get(at).copied().unwrap_or_default();
+            let twin = lefthook_local_config(main);
+            let file_name = twin.rsplit('/').next().unwrap_or_default();
+            prop_assert!(is_lefthook_local(file_name));
+            prop_assert_ne!(twin.as_str(), main);
+            prop_assert!(committed_configs().contains(&twin));
         }
 
         #[test]

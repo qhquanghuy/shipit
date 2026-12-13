@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use toml::{Table, Value};
 
 use crate::pure::failure::Failure;
+use crate::pure::init::{CI_FILE, SETTINGS_FILE};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::rules::{Parsed, Problem};
 use crate::pure::setup::{
@@ -153,6 +154,18 @@ fn is_setup_file(name: &[u8], listed: &[RepoPath]) -> bool {
 // A diff that touches the setup file or listed files and nothing else.
 pub(crate) fn setup_only(names: &[Vec<u8>], listed: &[RepoPath]) -> bool {
     !names.is_empty() && names.iter().all(|name| is_setup_file(name, listed))
+}
+
+// The one list of what an adoption pull request may hold, for check, recheck and coverage.
+pub(crate) const ADOPTION_FILES: [&str; 3] = [SETUP_PATH, CI_FILE, SETTINGS_FILE];
+
+pub(crate) fn is_adoption_file(name: &[u8]) -> bool {
+    ADOPTION_FILES.iter().any(|file| file.as_bytes() == name)
+}
+
+// A diff of the adoption files and nothing else; a folder above one is not one.
+pub(crate) fn adoption_only(names: &[Vec<u8>]) -> bool {
+    !names.is_empty() && names.iter().all(|name| is_adoption_file(name))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -407,6 +420,35 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn an_adoption_change_holds_only_the_setup_file_the_ci_job_and_the_permission_list(
+            names in proptest::collection::vec(
+                prop_oneof![
+                    Just(".config/shipit.toml".to_owned()),
+                    Just(".github/workflows/shipit.yml".to_owned()),
+                    Just(".claude/settings.json".to_owned()),
+                    Just(".github/workflows/other.yml".to_owned()),
+                    Just(".claude/settings.local.json".to_owned()),
+                    Just(".config/shipit.toml.bak".to_owned()),
+                    Just(".github".to_owned()),
+                    Just(".claude".to_owned()),
+                    Just(".config".to_owned()),
+                    "src/[a-z]{1,5}(/[a-z]{1,5}){0,2}",
+                ],
+                0..6,
+            ),
+        ) {
+            let names: Vec<Vec<u8>> = names.into_iter().map(String::into_bytes).collect();
+            let adoption = [
+                ".config/shipit.toml",
+                ".github/workflows/shipit.yml",
+                ".claude/settings.json",
+            ];
+            let expected = !names.is_empty()
+                && names.iter().all(|name| adoption.iter().any(|file| file.as_bytes() == name.as_slice()));
+            prop_assert_eq!(adoption_only(&names), expected);
+        }
 
         // The base tip is the policy: the slice's own list (even one that drops or adds the
         // file it changes) only shows up as a changed field, never as a listed file.
