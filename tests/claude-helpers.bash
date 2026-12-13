@@ -20,12 +20,6 @@ hook_input() {
     '{hook_event_name: "PreToolUse", permission_mode: "default", session_id: "s1", tool_use_id: "t1"} + $extra'
 }
 
-# bash_input <cwd> <command> [mode]: the event of a Bash tool call.
-bash_input() {
-  hook_input "$(jq -cn --arg cwd "$1" --arg command "$2" --arg mode "${3:-default}" \
-    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}, permission_mode: $mode}')"
-}
-
 # run_hook <command> <input> [folder]: run `shipit <command>` with the input on stdin, from the
 # folder (default: a new folder outside any repository). Asserts exit 0 and that stdout is empty
 # or one JSON object. Stdout is in $output, stderr in $stderr.

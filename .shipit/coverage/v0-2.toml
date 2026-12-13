@@ -17,7 +17,7 @@ tests = ["the_owner_is_named_only_to_answer_confirm_or_merge", "a_question_goes_
 
 [DW4]
 text = "In a slice session, ShipIt refuses no command only for its form."
-tests = ["the hook table holds only the agent gate and the install gate before a tool runs, and no hook on an event that can refuse", "receipt: a commit without a trailer is no refusal", "a_start_line_with_the_old_author_mark_still_reads"]
+tests = ["the hook table holds only the agent gate before a tool runs, and no hook on an event that can refuse", "receipt: a commit without a trailer is no refusal", "a_start_line_with_the_old_author_mark_still_reads"]
 
 [DW5]
 text = "Two slices of one goal run in parallel from one lead session, each maker in its own worktree (Agent isolation), each commit on its own slice branch; a maker not on its slice branch cannot commit."

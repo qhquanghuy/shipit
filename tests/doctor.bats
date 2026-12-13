@@ -68,7 +68,6 @@ doctor_with() {
   run "$SHIPIT_BIN" doctor
   [ "$status" -eq 0 ]
   grep -qxF 'setup: not in a git repository' <<<"$output"
-  grep -qxF 'machine notes: no machine notes yet (built-in list and recipe)' <<<"$output"
   repo=$(make_repo)
   cd "$repo"
   git rm -q .config/shipit.toml
@@ -78,26 +77,21 @@ doctor_with() {
   grep -qxF 'setup: .config/shipit.toml missing' <<<"$output"
 }
 
-@test "with machine notes, their recipe and never-list are shown" {
+@test "doctor prints the machine facts, the setup health and one line about installs, and no machine notes even when a notes file exists" {
   mkdir -p "$HOME/.config/shipit"
-  printf '%s\n' '# notes' 'Missing tool: ask Ada' 'Never: `pip install`, `foo bar -x`' >"$HOME/.config/shipit/machine.md"
+  printf '%s\n' '# notes' 'Missing tool: ask Ada' 'Never: `pip install`' >"$HOME/.config/shipit/machine.md"
   cd "$BATS_TEST_TMPDIR"
   run "$SHIPIT_BIN" doctor
   [ "$status" -eq 0 ]
-  grep -qxF 'machine notes: ~/.config/shipit/machine.md' <<<"$output"
-  grep -qxF 'missing tool: ask Ada' <<<"$output"
-  grep -qxF 'never: pip install, foo bar -x' <<<"$output"
-}
-
-@test "the example in docs/machine-notes.md is read as the notes" {
-  mkdir -p "$HOME/.config/shipit"
-  awk '/^```$/ { n++; next } n == 1' "$SHIPIT_SRC/docs/machine-notes.md" >"$HOME/.config/shipit/machine.md"
-  [ -s "$HOME/.config/shipit/machine.md" ]
-  cd "$BATS_TEST_TMPDIR"
-  run "$SHIPIT_BIN" doctor
-  [ "$status" -eq 0 ]
-  grep -q '^missing tool: use `nix shell nixpkgs#<tool> --command <command>` for one run' <<<"$output"
-  grep -qxF 'never: pip install, npm install -g, cargo install' <<<"$output"
+  [ "$(grep -c '^machine: ' <<<"$output")" -eq 1 ]
+  [ "$(grep -c '^agent config: ' <<<"$output")" -eq 1 ]
+  [ "$(grep -c '^setup: ' <<<"$output")" -eq 1 ]
+  [ "$(grep -cxF 'tools:' <<<"$output")" -eq 1 ]
+  [ "$(grep -c '^missing tool: ' <<<"$output")" -eq 1 ]
+  grep -qxF 'missing tool: Use what the project provides (for example its nix develop shell). If a tool is still missing, ask the owner; never install it globally.' <<<"$output"
+  [[ $'\n'$output != *$'\nmachine notes'* ]]
+  [[ $'\n'$output != *$'\nnever:'* ]]
+  [[ $output != *"ask Ada"* ]]
 }
 
 @test "a home folder that belongs to someone else: the agent config cannot be created" {
