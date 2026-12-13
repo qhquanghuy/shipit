@@ -4,10 +4,10 @@ use std::fmt;
 use crate::pure::markdown::{Kind, lines};
 use crate::pure::markdown_parts::without_code_spans;
 use crate::pure::model_order::Model;
-use crate::pure::setup::{NonEmpty, Setup};
+use crate::pure::setup::Setup;
 
 pub(crate) const SCAN_ROOTS: [&str; 3] = ["agents", "data", "skills"];
-// The only folder where model names may be said: it is the pack that says them.
+// The only folder where model names may be said: it is the starting setup's folder.
 pub(crate) const MODEL_PACKS: &str = "data/packs/model/";
 pub(crate) const HARNESS_FILE: &str = "harness/claude-code.txt";
 pub(crate) const VOCABULARY: &str = "docs/vocab.md";
@@ -58,11 +58,7 @@ pub(crate) fn model_names(setup: &Setup) -> Vec<String> {
         .iter()
         .chain(&setup.agents.other_vendors)
         .map(Model::as_str);
-    for name in given
-        .chain(setup.packs.model.as_ref().map(NonEmpty::as_str))
-        .chain(embedded_model_packs())
-        .map(str::to_lowercase)
-    {
+    for name in given.chain(embedded_model_packs()).map(str::to_lowercase) {
         if !names.contains(&name) {
             names.push(name);
         }
@@ -262,7 +258,7 @@ impl Words {
     }
 }
 
-// What a file may say: the model pack says models, and a harness file says harness names.
+// What a file may say: the starting setup's folder says models, and a harness file says harness names.
 struct Report {
     harness: bool,
     model: bool,
@@ -716,33 +712,6 @@ mod tests {
             model_names(&vendors),
             ["haiku", "sonnet", "opus", "fable", "gpt-x", "claude"]
         );
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig {
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        })]
-
-        // The packs.model name comes before the embedded packs and is optional; no embedded pack
-        // starts with `q`, so the name is never one the binary has.
-        #[test]
-        fn the_packs_model_name_is_read_and_the_embedded_model_packs_always_are(
-            pack in prop::option::of("q[a-z]{1,6}"),
-        ) {
-            let mut setup = setup_with(&[]);
-            setup.packs.model = None;
-            if let Some(name) = &pack {
-                setup = setup_with(&[("packs.model", toml::Value::String(name.clone()))]);
-            }
-            let wanted: Vec<String> = ["haiku", "sonnet", "opus", "fable"]
-                .into_iter()
-                .map(str::to_owned)
-                .chain(pack)
-                .chain(["claude".to_owned()])
-                .collect();
-            prop_assert_eq!(model_names(&setup), wanted);
-        }
     }
 
     #[test]

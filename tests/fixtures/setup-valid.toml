@@ -59,9 +59,7 @@ models = ["opus"]
 default = "opus:high"
 
 [packs]
-skill = "superpowers"
 domain = "coding"
-model = "claude"
 
 [owner]
 max_lines = 30

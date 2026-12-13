@@ -8,7 +8,7 @@ Turns one goal into a reviewed roadmap that the owner approves, and settles how 
 ## Inputs
 - The goal (the argument): `goals/<goal>/goal.vN.md` in the store, newest version, with numbered done-when items (Store files). With no goal, write it with the owner first.
 - The setup (`.config/shipit.toml`): `gate.max_files` (the cap), `agents.order`, `agents.roles`, `agents.max_fix_rounds` and `agents.parallel`.
-- The domain pack ([coding pack](../../data/packs/domain/coding.md)) for what a slice is and how its size is measured, and the skill pack (`packs.skill`) for the goal and roadmap phase.
+- The domain pack ([coding pack](../../data/packs/domain/coding.md)) for what a slice is and how its size is measured.
 ## Output
 One `roadmap`: `shipit template roadmap`, checked with `shipit validate roadmap <file> --goal <goal>`.
 ## Effects

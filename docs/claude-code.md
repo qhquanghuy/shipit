@@ -208,13 +208,13 @@ When `shipit claude-agent-count` sees a launched maker start again outside its o
 
 ## Skills
 
-The plugin has five skills. The owner types them as `/shipit:shipit`, `/shipit:shipit-roadmap`, `/shipit:shipit-slice`, `/shipit:shipit-test-drive` and `/shipit:shipit-review` (the bare name works unless another command has it). Agents load them by themselves through the `Skill` tool. No skill sets `disable-model-invocation`, because an agent starts each of them at some point. The owner's view is `docs/guide.md`.
+The plugin has five skills. The owner types them as `/shipit:shipit`, `/shipit:shipit-roadmap`, `/shipit:shipit-slice`, `/shipit:shipit-test-drive` and `/shipit:shipit-review` (the bare name works unless another command has it). An agent with the `Skill` tool (the lead, `shipit:slice`) loads them by itself; the tester gets `shipit-test-drive` through the `skills` line of its role file. No skill sets `disable-model-invocation`, because an agent starts each of them at some point. The owner's view is `docs/guide.md`.
 
 **Roles.** Every agent a skill starts is a named role of the plugin, so the screen shows `shipit:maker` and not a general agent; the one exception is the plain maker of a plain pull request (Known gaps). The `tools` line of each role file is checked by `tests/claude-plugin.bats`:
 
 | Role | `tools` |
 |---|---|
-| `shipit:maker`, `shipit:tester` | `Read, Grep, Glob, Bash, Write, Edit, Skill` |
+| `shipit:maker`, `shipit:tester` | `Read, Grep, Glob, Bash, Write, Edit` |
 | `shipit:scout`, `shipit:reader`, `shipit:plan-reviewer` | `Read, Grep, Glob, Bash` |
 | `shipit:work-reviewer` | `Read, Grep, Glob, Bash, Write, Edit` |
 | `shipit:model-scout` | `Read, Grep, Glob, Bash, WebSearch, WebFetch` |

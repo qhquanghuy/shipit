@@ -37,10 +37,8 @@ pub(crate) const GATE_OPTIONAL: [&str; 2] = ["setup_files", "recheck"];
 pub(crate) const AGENTS_KEYS: [&str; 3] = ["max_fix_rounds", "order", "roles"];
 pub(crate) const AGENTS_OPTIONAL: [&str; 2] = ["other_vendors", "parallel"];
 const TIER_AGENTS_KEYS: [&str; 4] = ["max_fix_rounds", "effort_cap", "tiers", "roles"];
-pub(crate) const PACKS_KEYS: [&str; 3] = ["skill", "domain", "model"];
+pub(crate) const PACKS_KEYS: [&str; 1] = ["domain"];
 pub(crate) const PACKS_OPTIONAL: [&str; 1] = ["addons"];
-// `PACKS_KEYS` keeps its three names: they are the schema order that `check` prints.
-const PACKS_REQUIRED: [&str; 1] = ["domain"];
 pub(crate) const OWNER_KEYS: [&str; 2] = ["max_lines", "status_update_max_lines"];
 pub(crate) const OWNER_OPTIONAL: [&str; 2] = ["example_max_lines", "decisions"];
 const DEFAULT_EXAMPLE_LINES: u64 = 15;
@@ -264,9 +262,7 @@ struct TierRoles {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Packs {
-    pub(crate) skill: Option<NonEmpty>,
     pub(crate) domain: NonEmpty,
-    pub(crate) model: Option<NonEmpty>,
     pub(crate) addons: Vec<Addon>,
 }
 
@@ -866,22 +862,12 @@ fn parse_packs(value: &Value) -> Parsed<Packs> {
     let object = object_at(value, path)?;
     let mut problems = Problems::default();
     let known: Vec<&str> = PACKS_KEYS.iter().chain(&PACKS_OPTIONAL).copied().collect();
-    problems.add(shape(path, object, &PACKS_REQUIRED, &known));
-    let named = |key: &str| {
-        optional(object, key, |value| {
-            non_empty_value(value)
-                .ok_or_else(|| vec![Problem::new(format!("{path}.{key}"), NOT_EMPTY)])
-        })
-    };
-    let skill = problems.take(named("skill"));
+    problems.add(shape(path, object, &PACKS_KEYS, &known));
     let domain = problems.take(at(object, "domain", path, non_empty_value, NOT_EMPTY));
-    let model = problems.take(named("model"));
     let addons = problems.take(optional(object, "addons", parse_addons));
     problems.finish(|| {
         Some(Packs {
-            skill: skill?,
             domain: domain?,
-            model: model?,
             addons: addons?.unwrap_or_default(),
         })
     })
@@ -1354,9 +1340,7 @@ effort = "medium"
 tier = 1
 
 [packs]
-skill = "superpowers"
 domain = "coding"
-model = "claude"
 
 [owner]
 max_lines = 30
@@ -1783,14 +1767,14 @@ status_update_max_lines = 10"#;
         put(&mut value, "/gate/max_files", int(0));
         put(&mut value, "/gate/base", text(""));
         put(&mut value, "/agents/roles/maker/effort", text("max"));
-        put(&mut value, "/packs/model", int(3));
+        put(&mut value, "/packs/domain", int(3));
         assert_eq!(
             lines_of(&value),
             [
                 ".gate.base: must be a branch name (see git check-ref-format --branch)",
                 ".gate.max_files: must be an integer of at least 1",
                 ".agents.roles.maker.effort: must not be above agents.effort_cap",
-                ".packs.model: must be a non-empty string",
+                ".packs.domain: must be a non-empty string",
             ]
         );
     }
@@ -1844,7 +1828,7 @@ status_update_max_lines = 10"#;
     }
 
     // The shape before the reshape: every old key is refused where it stands, and the new tables
-    // are missing; `version` and `packs` kept their place and are accepted.
+    // are missing; `version` and `packs` kept their place, and `packs` loses its two 0.2.0 keys.
     #[test]
     fn the_old_shape_is_refused_key_by_key() {
         let old = include_str!("../../tests/fixtures/setup-old-shape.toml");
@@ -1862,6 +1846,7 @@ status_update_max_lines = 10"#;
         .map(|key| format!(".{key}: unknown key"))
         .into();
         expected.extend(["gate", "agents", "owner"].map(|key| format!(".{key}: missing")));
+        expected.extend(["skill", "model"].map(|key| format!(".packs.{key}: unknown key")));
         assert_eq!(lines_of_text(old), expected);
     }
 
@@ -2218,6 +2203,21 @@ status_update_max_lines = 10"#;
         #![proptest_config(config())]
 
         #[test]
+        fn the_packs_table_holds_domain_and_addons_only(
+            key in proptest::sample::select(vec!["skill", "model"]),
+            value in "[a-z]{1,8}",
+        ) {
+            let mut old = ranges();
+            put(&mut old, &format!("/packs/{key}"), text(&value));
+            prop_assert_eq!(lines_of(&old), [format!(".packs.{key}: unknown key")]);
+            let setup = parse_setup(ranges().as_table().unwrap()).unwrap();
+            let packs = serde_json::to_value(&setup.packs).unwrap();
+            let keys: Vec<&str> = packs.as_object().unwrap().keys().map(String::as_str).collect();
+            // serde_json's map is sorted by key.
+            prop_assert_eq!(keys, ["addons", "domain"]);
+        }
+
+        #[test]
         fn the_lines_of_a_model_order_setup_read_back_as_itself(setup in arb_setup()) {
             let mut rest = Table::try_from(&setup).unwrap();
             rest.remove("agents");
@@ -2476,11 +2476,7 @@ agents = 4
             any::<bool>(),
             proptest::sample::subsequence(Addon::all(), 0..=Addon::all().len()).prop_shuffle(),
         );
-        let strings = (
-            proptest::option::of(arb_text()),
-            arb_text(),
-            proptest::option::of(arb_text()),
-        );
+        let strings = arb_text();
         let limits = (
             1_u64..50,
             0_u64..50,
@@ -2491,7 +2487,7 @@ agents = 4
         (scalars, strings, limits, arb_agents_parts(), optional_keys).prop_map(
             |(
                 (base, cap_value, fix_rounds, check, run, setup_files),
-                (skill, domain, model),
+                domain,
                 limits,
                 (order, other_vendors, roles),
                 (recheck, decisions, keep, addons),
@@ -2520,9 +2516,7 @@ agents = 4
                         },
                     },
                     packs: Packs {
-                        skill: skill.map(NonEmpty),
                         domain: NonEmpty(domain),
-                        model: model.map(NonEmpty),
                         addons,
                     },
                     owner: Owner {
@@ -2663,9 +2657,7 @@ agents = 4
             };
             remove(&mut value, &pointer);
             let optional = key == "stand_in"
-                || (key == "effort" && !path.contains("stand_in"))
-                || path == ".packs.skill"
-                || path == ".packs.model";
+                || (key == "effort" && !path.contains("stand_in"));
             let expected = if optional {
                 Vec::new()
             } else {

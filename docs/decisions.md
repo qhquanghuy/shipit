@@ -114,8 +114,8 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **The owner may name a model for one run; it is recorded and shown, and a review below its author is still refused.**
   The lead logs the choice before the run starts, the start check allows it for that run, and the pull request shows it.
   - Ruled out: a model outside the role's list that passes unseen.
-- **The setup is the authority for the model order and each role's models; the model pack only gives the starting values.**
-  Model names appear only in a model pack and in a project's setup file.
+- **The setup is the authority for the model order and each role's models; the starting setup only gives the starting values.**
+  Model names appear only in the starting setup (`data/packs/model/`) and in a project's setup file.
   - Ruled out: models chosen in a skill or by the session. An agent start that named no model inherited the session's model.
 
 ## Owner
@@ -226,11 +226,14 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   A fix is made once, and projects get it by updating the plugin and moving their CI pin.
   - Ruled out: copying scripts and hooks into each project, where copies drift and every update is manual.
   - Ruled out: a contract that each project builds, where every project rebuilds the same thing.
+- **The setup's `[packs]` holds the domain pack and its add-ons only; ShipIt's own skills carry the flow, and Superpowers is optional.**
+  No command read the skill key, its citation tests pinned another project's line numbers, and the models are setup values; the starting setup stays embedded for `shipit init`.
+  - Ruled out: keeping the skill pack as a document, and a pack for models.
 - **Claude Code first.**
   Rules are enforced by real hooks. Other harnesses wait.
   - Ruled out: many harnesses from day one. Where hooks are missing, rules would become instructions.
 - **A setup of an older version still reads, and ShipIt prints the lines that replace its old tables; it never rewrites the setup file.**
-  A change to the setup is a committed change that the owner reads in the diff.
+  A change to the setup is a committed change that the owner reads in the diff. A 0.2.0 setup that still has the `skill` or `model` key of `[packs]` is refused, and the owner deletes the two lines.
   - Ruled out: rewriting the owner's setup file.
 - **The tool is written in Rust and built with Nix.**
   Types and the compiler enforce more: newtypes, exhaustive matches, no panics, every warning an error. It is one binary, with no jq and no bash version at run time.

@@ -8,7 +8,7 @@ Make one way of working reusable across projects, domains and LLMs, so that the 
 the goal, answers decision points and ships, and agents do the rest in a way the owner can trust.
 
 ShipIt is a framework, not a how-to. It fixes the flow, the roles, the rules and the receipts.
-Packs say how each phase is carried out.
+ShipIt's own skills carry each phase; the domain pack says what the work is.
 
 ```
 goal → roadmap → build plan → make → check → review (light: informed review; full: + second opinion) + test drive → fix rounds → recheck → ship
@@ -214,8 +214,8 @@ the packs in use and the limits on messages to the owner. `[agents.parallel]` na
   exception is the pull request that adopts ShipIt: the base has no setup file yet, so recheck
   uses the pull request's own and says so.
 - The setup file is the authority for the model order and for each role's models, default and
-  risky choice. A choice is a model plus its effort level. The model pack only supplies the
-  starting values that `shipit init` writes.
+  risky choice. A choice is a model plus its effort level. The starting setup
+  (`data/packs/model/`) only supplies the starting values that `shipit init` writes.
 
 ### 3. Five skills
 
@@ -269,11 +269,9 @@ The tool itself never goes online; research is done by an agent through the skil
 
 | Kind | First pack | Says |
 |---|---|---|
-| Skill pack | Superpowers | Which Superpowers skill carries out each phase, and where ShipIt's rules override its defaults (for example, no review after every task). |
 | Domain pack | Coding | The rules for the code (its Code part). A slice is a pull request. Size is the number of changed files against the base branch. Recheck is CI. The test drive runs in an empty directory with only the built result, its documentation and sample data. |
-| Model pack | Claude | The model order and, for each role, its models, default and risky choice. |
 
-Model names appear only in a model pack and in a project's setup file.
+Model names appear only in the starting setup (`data/packs/model/`) and in a project's setup file.
 
 Add-ons, named in `packs.addons` and off unless named, add rules to the Code part (`functional`,
 `property-tests`).
@@ -344,7 +342,7 @@ The goal is met when all of these are true.
     whose outcome is not listed or that misses a required part.
 12. A script fails the build when a skill or pack uses a rejected term, a model name outside the
     model pack, or a harness name outside the harness files.
-13. The Superpowers pack states every place where a ShipIt rule overrides a Superpowers default.
+13. The Superpowers pack states every place where a ShipIt rule overrides a Superpowers default (gone in 0.3.0: the owner folded the skill pack, 2026-12-12).
 
 **Proof on real work**
 
@@ -360,11 +358,11 @@ The goal is met when all of these are true.
 
 ## Non-goals (version 1)
 
-- A second harness, a second skill pack, or a domain pack other than coding.
+- A second harness, or a domain pack other than coding.
 - Work that does not live in git.
 - Security against an agent that deliberately forges receipts.
 - Merging or releasing automatically.
-- Teaching how to plan, brainstorm or implement. That belongs to the skill pack.
+- Teaching how to plan, brainstorm or implement. That belongs to other skills, such as Superpowers; where they differ, ShipIt's flow wins.
 
 ## Anti-goals
 
@@ -444,7 +442,6 @@ ShipIt has failed, even if it works, when any of these is true.
 - ShipIt's repository is public, so CI in any project can fetch it without a secret.
 - firectl is a Rust command-line tool. Its CI is GitHub Actions and already has Nix. Its checks
   are `cargo fmt --check`, `cargo clippy --all-targets` and `cargo nextest run`. Its cap is 60.
-- The first skill pack targets Superpowers 7.0.2.
 - Tagging and releasing count as shipping, as merging does.
 
 ## Left to the builder

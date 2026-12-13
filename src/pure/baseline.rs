@@ -238,7 +238,8 @@ mod tests {
     // Every field path of the schema, then one unknown key inside `gate` (placed after its
     // schema keys), the two 0.1.0 keys of `agents` (outside the schema, so by name) and one at the
     // top; `zzz` is a top-level table with no keys. `packs.aaa` sorts before `packs.addons`, so
-    // the test fails unless `schema_of` lists the optional keys of `packs`.
+    // the test fails unless `schema_of` lists the optional keys of `packs`; the two 0.2.0 keys
+    // are outside the schema now, so they come by name after it.
     const PATHS: [&str; 29] = [
         "version",
         "gate.base",
@@ -255,11 +256,11 @@ mod tests {
         "agents.parallel",
         "agents.effort_cap",
         "agents.tiers",
-        "packs.skill",
         "packs.domain",
-        "packs.model",
         "packs.addons",
         "packs.aaa",
+        "packs.model",
+        "packs.skill",
         "owner.max_lines",
         "owner.status_update_max_lines",
         "owner.example_max_lines",
