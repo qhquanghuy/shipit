@@ -215,7 +215,8 @@ The plugin has five skills. The owner types them as `/shipit:shipit`, `/shipit:s
 | Role | `tools` |
 |---|---|
 | `shipit:maker`, `shipit:tester` | `Read, Grep, Glob, Bash, Write, Edit, Skill` |
-| `shipit:scout`, `shipit:reader`, `shipit:plan-reviewer`, `shipit:work-reviewer` | `Read, Grep, Glob, Bash` |
+| `shipit:scout`, `shipit:reader`, `shipit:plan-reviewer` | `Read, Grep, Glob, Bash` |
+| `shipit:work-reviewer` | `Read, Grep, Glob, Bash, Write, Edit` |
 | `shipit:model-scout` | `Read, Grep, Glob, Bash, WebSearch, WebFetch` |
 | `shipit:slice` | all tools |
 
@@ -225,8 +226,8 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 - The plain pull request of the `shipit` skill starts one plain agent given the text of `agents/maker.md`, isolated, which makes `plain/<name>`, because the agent gate admits `shipit:maker` only on a slice branch. The agent gate does not see an agent started as a plain agent: that maker is not role-checked against `agents.roles.maker.models`, not recorded, and not held to its branch by the commit hook. The gate change is left to a later slice.
 - Nothing checks what a maker or a work reviewer runs or writes after it has started. The agent gate decides only where it starts: a reviewer in a worktree of its own, a maker never from the main working copy. So a started agent can still write outside its worktree, the main working copy included. The lead (the owner's session, with no agent type) is not judged. The permission list is the only check on a call. ShipIt guards the proof, not the working copy, and has no sandbox of its own: confining a started agent is the harness's job, such as Claude Code's own sandbox.
 - The rule `Bash(git checkout slice/*)` holds for every agent of the session: run in the main working copy, `git checkout slice/<goal>/<slice> -- <path>` overwrites the owner's file there. The text names it only for a maker in its own worktree; as for every call, only the permission list checks where it runs (the gap above).
-- With `--permission-mode acceptEdits` the harness also accepts `mkdir`, `touch`, `mv` and `cp` inside the project with no rule, so an agent with no file tool, the work reviewer included, can still overwrite a file of the main working copy; its text forbids it, and nothing checks it.
-- The form scan reads only the text of the role files and the skills. A form an agent makes up where no text names one is still refused by the harness's own check in a headless run, and asks in an interactive one.
+- With `--permission-mode acceptEdits` the harness also accepts `mkdir`, `touch`, `mv` and `cp` inside the project with no rule, so an agent with no file tool, such as the reader or the scout, can still overwrite a file of the main working copy; its text forbids it, and nothing checks it.
+- The form scan reads only the text of the role files, the skills and the forms. A form an agent makes up where no text names one is still refused by the harness's own check in a headless run, and asks in an interactive one.
 - Outside a ShipIt session (no plugin loaded) the lead's own agents show as general ones.
 
 **Sessions and messages.** Name a session with `claude -n "$(shipit session-name <goal> <slice>)"` as under Sessions; a slice session ends with one message to the lead, which confirms with `shipit status`.
