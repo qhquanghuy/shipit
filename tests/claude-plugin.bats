@@ -314,3 +314,15 @@ post_tool_use_ok() {
   jq '.hooks.PermissionRequest = [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
   [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
 }
+
+@test "the install gate and the machine notes are gone: no source file and no text names them" {
+  cd "$SHIPIT_SRC"
+  local f
+  for f in src/pure/shell_words.rs src/pure/install_gate.rs src/pure/machine_notes.rs src/commands/claude_install_gate.rs src/edge/terminal.rs tests/claude-install-gate.bats docs/machine-notes.md; do
+    [ ! -e "$f" ]
+  done
+  # docs/upgrade.md may name them for the people who still have the files.
+  run grep -rniE --exclude=upgrade.md 'install gate|install-gate|machine notes|machine-notes|shell_words|machine\.md' README.md docs skills agents bin hooks .claude-plugin src
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
