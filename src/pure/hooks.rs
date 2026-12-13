@@ -172,10 +172,12 @@ pub(crate) fn append_safety(
     Ok(())
 }
 
+// A `//` line is a comment in a JSON-like hook config; the shell readers keep `is_comment`.
 pub(crate) fn already_installed(hook: GitHook, text: &str) -> bool {
     let needle = format!("shipit {}", hook.name());
-    text.lines()
-        .any(|line| !is_comment(line) && line.contains(&needle))
+    text.lines().any(|line| {
+        !is_comment(line) && !line.trim_start().starts_with("//") && line.contains(&needle)
+    })
 }
 
 pub(crate) fn plain_hook_plan(
