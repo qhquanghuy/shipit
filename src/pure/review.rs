@@ -98,11 +98,40 @@ pub(crate) struct Receipt<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) author_is_planner: Option<bool>,
     pub(crate) by: &'a Rank,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) by_agent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) claimed: Vec<&'static str>,
     pub(crate) rank: Basis,
     pub(crate) result: Outcome,
     pub(crate) findings: &'a [Finding],
     pub(crate) time: String,
     pub(crate) tool: String,
+}
+
+// A side typed with no run of its role in the agent record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Claimed {
+    pub(crate) author: bool,
+    pub(crate) by: bool,
+}
+
+impl Claimed {
+    fn sides(self, by: &'static str) -> Vec<&'static str> {
+        [(self.author, "author"), (self.by, by)]
+            .into_iter()
+            .filter_map(|(claimed, word)| claimed.then_some(word))
+            .collect()
+    }
+
+    pub(crate) fn words(self) -> Vec<&'static str> {
+        self.sides("by")
+    }
+
+    pub(crate) fn who(self) -> Option<String> {
+        let sides = self.sides("reviewer");
+        (!sides.is_empty()).then(|| sides.join(", "))
+    }
 }
 
 // The time of a receipt file that already exists, for the refusal that names it.

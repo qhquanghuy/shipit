@@ -1,8 +1,9 @@
+use std::cmp::Reverse;
 use std::fmt;
 
 use serde::Serialize;
 
-use crate::pure::agent_ledger::{Admitted, goal_runs};
+use crate::pure::agent_ledger::{Admitted, goal_runs, seconds};
 use crate::pure::failure::Failure;
 use crate::pure::model_order::Model;
 use crate::pure::setup::{Effort, Role, Setup};
@@ -75,7 +76,7 @@ fn rank_of(policy: &Setup, worker: &Worker) -> Result<Rank, Failure> {
     if place.is_none() && !vendor {
         return Err(Failure::usage(format!(
             "\"{}\" is not a model of the setup's order or of agents.other_vendors",
-            worker.model
+            plain(&worker.model)
         )));
     }
     Ok(Rank {
@@ -149,17 +150,74 @@ pub(crate) fn role_runs(log: &str, of: &AuthorRole<'_>) -> Vec<(String, Admitted
         .collect()
 }
 
-pub(crate) fn author_run_missing(of: &AuthorRole<'_>) -> Failure {
-    Failure::no(format!(
-        "the agent record has {} runs of {}: name the author's run with --author-agent <agent id>",
-        of.role,
-        of.place()
-    ))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pick {
+    Highest,
+    Newest,
 }
 
-// Effort is never compared: the receipts name the model.
+// A run of the record. The model is its text as recorded: `rank_of` judges it as it judges a typed one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Recorded {
+    pub(crate) agent: String,
+    model: String,
+    effort: Option<Effort>,
+}
+
+impl fmt::Display for Recorded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.effort {
+            Some(effort) => write!(f, "{}:{}", plain(&self.model), effort_name(effort)),
+            None => f.write_str(&plain(&self.model)),
+        }
+    }
+}
+
+pub(crate) fn recorded_of(agent: &str, line: &Admitted) -> Recorded {
+    Recorded {
+        agent: agent.to_owned(),
+        model: line.model.clone(),
+        effort: line.effort.as_deref().and_then(Effort::parse),
+    }
+}
+
+// Every run counts, whatever its model text and effort, so no edit of the record makes a run
+// vanish. The author is the highest placed run (another vendor's only when none is placed); the
+// reviewer the newest, at the same time the lower place, which the rank rule judges more strictly.
+// Any remaining tie goes to the later line.
+pub(crate) fn pick_run(
+    policy: &Setup,
+    runs: &[(String, Admitted)],
+    pick: Pick,
+) -> Option<Recorded> {
+    let place = |line: &Admitted| policy.agents.order.place(&line.model);
+    let chosen = match pick {
+        Pick::Highest => runs
+            .iter()
+            .max_by_key(|(_, line)| (place(line), seconds(&line.time))),
+        Pick::Newest => runs.iter().max_by_key(|(_, line)| {
+            (
+                seconds(&line.time),
+                Reverse(place(line).unwrap_or(u64::MAX)),
+            )
+        }),
+    };
+    chosen.map(|(agent, line)| recorded_of(agent, line))
+}
+
+// Effort never counts for rank, so the typed effort can change nothing the rule judges.
+pub(crate) fn recorded_worker(recorded: &Recorded, typed: Option<&Worker>) -> Option<Worker> {
+    Some(Worker {
+        model: recorded.model.clone(),
+        effort: recorded
+            .effort
+            .or_else(|| typed.map(|typed| typed.effort))?,
+    })
+}
+
+// Effort is never compared: the receipts name the model. With no typed author nothing is compared.
 pub(crate) fn author_admitted(
-    author: &Worker,
+    author: Option<&Worker>,
     agent: &str,
     line: Option<&Admitted>,
     of: &AuthorRole<'_>,
@@ -177,7 +235,7 @@ pub(crate) fn author_admitted(
             of.place()
         )));
     }
-    if line.model != author.model {
+    if let Some(author) = author.filter(|author| line.model != author.model) {
         return Err(Failure::no(format!(
             "--author {author} is not the model the gate admitted for agent {agent} ({})",
             shown(line)
@@ -443,7 +501,7 @@ mod tests {
                     ),
                 )
             });
-            let verdict = author_admitted(&author, "a1", found.as_ref(), &of);
+            let verdict = author_admitted(Some(&author), "a1", found.as_ref(), &of);
             let expected = match &found {
                 None => Err(Failure::no(
                     "no admitted run of agent a1 in the agent record: name the agent id that the author's Agent call returned",
