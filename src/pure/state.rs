@@ -212,6 +212,8 @@ pub(crate) struct Work {
     pub(crate) second: Option<ReceiptView>,
     pub(crate) drive: Option<ReceiptView>,
     pub(crate) tested: Option<Tested>,
+    // Origin's remote-tracking ref, which `git push -u` moves, so no fetch is needed.
+    pub(crate) pushed: bool,
 }
 
 #[derive(Debug)]
@@ -997,13 +999,24 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             &unconfirmed,
         ),
         (Kind::Slice { .. }, State::Split) => split_next(facts),
-        (Kind::Slice { .. }, State::ReadyToShip) => Next(vec![
-            Part::Owner(OwnerAct::Merge),
-            Part::Lead(format!(
-                "shipit log {} shipped --merge <merge commit> --goal {}",
-                facts.name, facts.goal
-            )),
-        ]),
+        (Kind::Slice { .. }, State::ReadyToShip) => {
+            let push = facts
+                .work
+                .as_ref()
+                .is_some_and(|work| !work.pushed)
+                .then(|| Part::Lead(format!("git push -u origin {}", facts.branch)));
+            Next(
+                push.into_iter()
+                    .chain([
+                        Part::Owner(OwnerAct::Merge),
+                        Part::Lead(format!(
+                            "shipit log {} shipped --merge <merge commit> --goal {}",
+                            facts.name, facts.goal
+                        )),
+                    ])
+                    .collect(),
+            )
+        }
     };
     View {
         goal: facts.goal.clone(),
@@ -1628,6 +1641,7 @@ mod tests {
             second: given.second.then(|| counting("patch")),
             drive: given.drive.then(|| counting("tree")),
             tested: None,
+            pushed: true,
         });
         let entries = if given.shipped {
             vec![Logged {
