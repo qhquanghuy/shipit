@@ -238,7 +238,7 @@ mod tests {
     use toml::Value;
 
     use super::*;
-    use crate::pure::agent_ledger::{MakerRecord, record_line};
+    use crate::pure::agent_ledger::{MakerRecord, record_line, utc_text};
     use crate::pure::testing::ranges_with;
 
     const GOALS: [&str; 2] = ["demo", "w2"];
@@ -507,6 +507,78 @@ mod tests {
                         run.model
                     )))
                 );
+            }
+        }
+
+        #[test]
+        fn the_author_is_the_highest_run_and_the_reviewer_the_newest(
+            specs in proptest::collection::vec(
+                (
+                    0..MODELS.len() + VENDORS.len(),
+                    proptest::option::of(0..EFFORTS.len()),
+                    0..4i64,
+                ),
+                0..6,
+            ),
+            typed in proptest::option::of(some_worker()),
+        ) {
+            let policy = vendors();
+            let names: Vec<&str> = MODELS.iter().chain(VENDORS.iter()).copied().collect();
+            let runs: Vec<(String, Admitted)> = specs
+                .iter()
+                .enumerate()
+                .map(|(at, (model, effort, hour))| {
+                    let mut run = line(
+                        &format!("c{at}"),
+                        ("maker", "demo", "beta"),
+                        (names[*model], effort.map(|effort| EFFORTS[effort])),
+                    );
+                    run.time = utc_text(hour * 3600);
+                    (format!("a{at}"), run)
+                })
+                .collect();
+            let place = |run: &Admitted| policy.agents.order.place(&run.model);
+            let time = |run: &Admitted| seconds(&run.time);
+            let typed = typed.map(|text| worker(&text));
+            for pick in [Pick::Highest, Pick::Newest] {
+                let Some(found) = pick_run(&policy, &runs, pick) else {
+                    prop_assert!(runs.is_empty());
+                    continue;
+                };
+                let (_, run) = runs
+                    .iter()
+                    .find(|(agent, _)| *agent == found.agent)
+                    .expect("a run of the list");
+                prop_assert_eq!(&found.model, &run.model);
+                prop_assert_eq!(found.effort, run.effort.as_deref().and_then(Effort::parse));
+                match pick {
+                    Pick::Highest => {
+                        let top = runs.iter().map(|(_, run)| place(run)).max().flatten();
+                        prop_assert_eq!(place(run), top);
+                        let newest = runs
+                            .iter()
+                            .filter(|(_, run)| place(run) == top)
+                            .map(|(_, run)| time(run))
+                            .max()
+                            .flatten();
+                        prop_assert_eq!(time(run), newest);
+                    }
+                    Pick::Newest => {
+                        let latest = runs.iter().map(|(_, run)| time(run)).max().flatten();
+                        prop_assert_eq!(time(run), latest);
+                        let strictest = runs
+                            .iter()
+                            .filter(|(_, run)| time(run) == latest)
+                            .map(|(_, run)| place(run).unwrap_or(u64::MAX))
+                            .min();
+                        prop_assert_eq!(Some(place(run).unwrap_or(u64::MAX)), strictest);
+                    }
+                }
+                let expected = found
+                    .effort
+                    .or(typed.as_ref().map(|typed| typed.effort))
+                    .map(|effort| Worker { model: found.model.clone(), effort });
+                prop_assert_eq!(recorded_worker(&found, typed.as_ref()), expected);
             }
         }
 
