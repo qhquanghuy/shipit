@@ -7,7 +7,7 @@ load helpers
 # name exists in the code. A new doc or skill is covered without editing this file.
 #
 # Checked, in every one of those files (docs/goal.md included):
-#   - each --flag is in the output of `shipit help`, or is one of the git, nix and cargo flags
+#   - each --flag is in the usage or summary of a command that `shipit help` lists, or is one of the git, nix and cargo flags
 #     listed below;
 #   - each backticked setup key path (such as `gate.max_files`) is in the output of `shipit setup`;
 #   - each SHIPIT_ variable is in src/ or in tests/helpers.bash.
@@ -49,11 +49,11 @@ setup_paths() {
 # check_docs <root>: print one line for each thing a doc names that the code does not have;
 # status 1 if there is any.
 check_docs() {
-  local root=$1 files others word flag path var message piece full_help src paths bad=0
+  local root=$1 files others word name flag path var message piece full_help src paths bad=0
   files=$(files_in "$root")
   [[ -n $files ]] || { echo "no docs under $root"; return 1; }
   others=$(grep -v '/docs/goal\.md$' <<<"$files" || true)
-  full_help=$("$SHIPIT_BIN" help)
+  full_help=$(for name in $("$SHIPIT_BIN" help | awk '/^commands:$/ { on = 1; next } /^$/ { on = 0 } on && /^  [a-z]/ { print $1 }'); do "$SHIPIT_BIN" help "$name" | head -n 2; done)
   src=$(source_text)
   # agents.tiers and agents.effort_cap are keys of the 0.1.0 shape, which still reads;
   # docs/upgrade.md and docs/setup.md name them.
