@@ -1,0 +1,3 @@
+[DW5]
+text = "`shipit measure` has `clones` and `merge-base` only, and lizard is named in no file. Proof: bats, and `nix flake check`. [13]"
+tests = []
