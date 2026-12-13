@@ -635,6 +635,21 @@ mod tests {
             let python = format!("#!/usr/bin/python3\n{text}");
             prop_assert_eq!(append_safety(GitHook::Push, true, true, true, &python), Err(Unsafe::NotShell));
         }
+
+        #[test]
+        fn a_commented_line_never_counts_as_installed(
+            hook in any_hook(),
+            indent in "[ \t]{0,4}",
+            mark in prop_oneof![Just("#"), Just("//")],
+            before in "[a-z ]{0,6}",
+            after in "[a-z ]{0,6}",
+        ) {
+            let body = format!("{before}shipit {}{after}", hook.name());
+            let commented = format!("{indent}{mark}{body}\n");
+            let live = format!("{indent}{body}\n");
+            prop_assert!(!already_installed(hook, &commented));
+            prop_assert!(already_installed(hook, &live));
+        }
     }
 
     fn texts(hook: GitHook) -> Texts<'static> {
