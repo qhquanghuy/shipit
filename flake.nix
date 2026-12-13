@@ -397,6 +397,21 @@
                   (cd ../maker && cargo --version >/dev/null)
                   [ -d ../outside/victim ] || fail "the sweep followed a symlink out of the git folder"
                   rm .git/shipit-cargo/slice/link
+                  # A symlinked slice folder, or shipit-cargo itself: the same.
+                  mv .git/shipit-cargo/slice .git/shipit-cargo/slice.real
+                  mkdir -p ../outside/one/victim
+                  ln -s "$wt/outside" .git/shipit-cargo/slice
+                  (cd ../maker && cargo --version >/dev/null)
+                  [ -d ../outside/one/victim ] || fail "the sweep followed a symlinked slice folder out of the git folder"
+                  rm .git/shipit-cargo/slice
+                  mv .git/shipit-cargo/slice.real .git/shipit-cargo/slice
+                  mv .git/shipit-cargo .git/shipit-cargo.real
+                  mkdir -p ../outside/slice/one/victim
+                  ln -s "$wt/outside" .git/shipit-cargo
+                  (cd ../maker && cargo --version >/dev/null)
+                  [ -d ../outside/slice/one/victim ] || fail "the sweep followed a symlinked shipit-cargo folder out of the git folder"
+                  rm .git/shipit-cargo
+                  mv .git/shipit-cargo.real .git/shipit-cargo
                   # A folder the sweep cannot remove does not stop cargo.
                   mkdir -p .git/shipit-cargo/slice/g/f/build/ro
                   touch .git/shipit-cargo/slice/g/f/build/ro/file
