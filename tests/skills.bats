@@ -1166,8 +1166,8 @@ check_owner_moments() {
 @test "skills: a reviewer tries a test, a script, then a search before a trace" {
   local review=$SHIPIT_SRC/skills/shipit-review/SKILL.md reviewer=$SHIPIT_SRC/agents/work-reviewer.md steps phrase
   steps=$(section "$review" Steps)
-  for phrase in '`shown`' '`traced`' 'tries a test, then a small script, then a search' 'in its own worktree' \
-    'git switch --detach' "never in the slice's worktree" 'never a commit'; do
+  for phrase in '`shown`' '`traced`' "try a test of your own, then the project's program with an input of your own, then a search, before a trace" 'never runs `shipit check`' \
+    'in its own worktree' 'git switch --detach' "never in the slice's worktree" 'never a commit'; do
     grep -qF -- "$phrase" <<<"$steps"
   done
   for phrase in '`shown`' '`traced`' 'in its own worktree' 'git switch --detach' "never in the slice's worktree" 'never commit'; do
