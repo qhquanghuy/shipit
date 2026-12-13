@@ -93,16 +93,25 @@
               if [[ -z ''${CARGO_TARGET_DIR-}''${CARGO_BUILD_TARGET_DIR-}''${CARGO_BUILD_BUILD_DIR-} ]]; then
                 top=$($git rev-parse --show-toplevel 2>/dev/null || true)
               fi
+              # Another worktree's manifest is not the current worktree's build.
+              for arg in "$@"; do
+                case $arg in --manifest-path | --manifest-path=*) top= ;; esac
+              done
               branch=
               if [[ -n $top && -f $top/Cargo.toml ]]; then
-                # A reviewer's worktree is detached: it belongs to the one slice branch that holds its commit.
-                branch=$($git symbolic-ref --quiet --short HEAD || $git for-each-ref --contains HEAD --format='%(refname:short)' refs/heads/slice/)
+                # A reviewer's worktree is detached: it belongs to the one slice branch that holds its commit,
+                # unless main holds it too.
+                if ! branch=$($git symbolic-ref --quiet --short HEAD); then
+                  if ! $git merge-base --is-ancestor HEAD main 2>/dev/null; then
+                    branch=$($git for-each-ref --contains HEAD --format='%(refname:short)' refs/heads/slice/)
+                  fi
+                fi
               fi
               if [[ $branch != slice/*/* || $branch == *$'\n'* ]]; then
                 exec "$cargo" "$@"
               fi
               common=$($git rev-parse --path-format=absolute --git-common-dir)
-              shared=''${common%/*}/target/$branch
+              shared=$common/shipit-cargo/$branch
               config="build.build-dir='$shared/build'"
               ${pkgs.coreutils}/bin/mkdir -p "$shared"
               # One decision and one build at a time per slice: the lock is held until cargo ends, and
@@ -112,14 +121,19 @@
               # build.rs writes the absolute paths of the worktree that ran it into the build. So when
               # another worktree built here last, the workspace's own crates are removed and built
               # again from this worktree's files; the dependencies stay. When the packages cannot be read
-              # or resolved offline, the slice's build folder goes instead, and nothing else.
+              # or resolved offline, the slice's build folder goes instead, and nothing else. The folder
+              # sits in the git folder, out of reach of a cargo clean. These steps are frozen: they never
+              # write Cargo.lock, so a stale lock still fails --locked in the build itself.
+              clean() {
+                "$cargo" --config "$config" clean --frozen --quiet --manifest-path "$top/Cargo.toml" "$@" "''${crates[@]/#/--package=}" 2>/dev/null
+              }
               last=
               [[ ! -f $shared/.source ]] || last=$(<"$shared/.source")
               if [[ $last != "$top" ]]; then
                 if [[ -n $last ]]; then
-                  mapfile -t crates < <("$cargo" metadata --no-deps --format-version 1 --offline 2>/dev/null | ${pkgs.jq}/bin/jq -r '.packages[].name' || true)
-                  if ((''${#crates[@]} == 0)) ||
-                    ! "$cargo" --config "$config" clean --offline --quiet "''${crates[@]/#/--package=}" 2>/dev/null; then
+                  mapfile -t crates < <("$cargo" metadata --no-deps --format-version 1 --frozen --manifest-path "$top/Cargo.toml" 2>/dev/null | ${pkgs.jq}/bin/jq -r '.packages[].name' || true)
+                  # The dev and the release profile are the two a build can have here.
+                  if ((''${#crates[@]} == 0)) || ! clean || ! clean --release; then
                     ${pkgs.coreutils}/bin/rm -rf "$shared/build"
                   fi
                 fi
