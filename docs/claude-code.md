@@ -278,6 +278,7 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
       "Bash(git commit *)",
       "Bash(git push -u origin slice/*)",
       "Bash(git push -u origin plain/*)",
+      "Bash(git push -u origin adopt/*)",
       "Bash(gh pr create *)",
       "Bash(gh pr view *)",
       "Bash(gh pr diff *)",

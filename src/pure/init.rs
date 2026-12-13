@@ -96,9 +96,58 @@ pub(crate) fn test_rule(command: &str) -> Option<String> {
     (!command.contains(['(', ')', '*'])).then(|| format!("Bash({command} *)"))
 }
 
-// Stand-in until the list lands: the test rule only.
-pub(crate) fn permission_list(_base: &BranchName, test: Option<&str>) -> String {
-    let rules: Vec<String> = test.and_then(test_rule).into_iter().collect();
+// The README's permission list: the base stands in two rules, the test command's rule where the
+// README has `Bash(./test.sh *)`, and no rule for the project's program.
+const ALLOW_TO_BASE: &[&str] = &[
+    "Bash(shipit *)",
+    "Bash(git status *)",
+    "Bash(git log *)",
+    "Bash(git diff *)",
+    "Bash(git show *)",
+    "Bash(git rev-parse *)",
+    "Bash(git fetch *)",
+    "Bash(git grep *)",
+    "Bash(git worktree add *)",
+    "Bash(git worktree list *)",
+    "Bash(git worktree remove .claude/worktrees/*)",
+    "Bash(git branch -d worktree-agent-*)",
+    "Bash(git switch -c *)",
+    "Bash(git checkout -b *)",
+    "Bash(git switch slice/*)",
+    "Bash(git checkout slice/*)",
+    "Bash(git switch --detach *)",
+];
+
+const ALLOW_FROM_ADD: &[&str] = &[
+    "Bash(git add *)",
+    "Bash(git commit *)",
+    "Bash(git push -u origin slice/*)",
+    "Bash(git push -u origin plain/*)",
+    "Bash(git push -u origin adopt/*)",
+    "Bash(gh pr create *)",
+    "Bash(gh pr view *)",
+    "Bash(gh pr diff *)",
+    "Bash(mkdir -p .shipit/td/*)",
+    "Bash(mkdir -p .shipit/drive/*)",
+    "Bash(.shipit/drive/*)",
+    "Bash(sha256sum *)",
+];
+
+const PLUGIN_READ: &str = "Read(~/.claude/plugins/cache/shipit/**)";
+
+pub(crate) fn permission_list(base: &BranchName, test: Option<&str>) -> String {
+    let own =
+        |rules: &[&str]| -> Vec<String> { rules.iter().map(|rule| (*rule).to_owned()).collect() };
+    let rules: Vec<String> = own(ALLOW_TO_BASE)
+        .into_iter()
+        .chain([
+            format!("Bash(git switch {base})"),
+            format!("Bash(git merge --ff-only origin/{base})"),
+        ])
+        .chain(own(ALLOW_FROM_ADD))
+        .chain(test.and_then(test_rule))
+        .chain([PLUGIN_READ.to_owned()])
+        .collect();
     format!("{:#}\n", json!({ "permissions": { "allow": rules } }))
 }
 
@@ -173,7 +222,6 @@ pub(crate) enum SettingsFile {
 #[derive(Debug)]
 pub(crate) struct InitFacts {
     pub(crate) setup_exists: bool,
-    #[expect(dead_code, reason = "stand-in: init_plan reads it once the list lands")]
     pub(crate) settings: SettingsFile,
 }
 
@@ -194,7 +242,7 @@ pub(crate) fn init_plan(facts: &InitFacts, mode: HookMode) -> Result<InitSteps, 
     }
     Ok(InitSteps {
         write_setup,
-        write_settings: false,
+        write_settings: write_setup && facts.settings == SettingsFile::Missing,
         hook: mode != HookMode::NoHook,
     })
 }
@@ -209,9 +257,7 @@ pub(crate) enum Start {
 // What init did about `.claude/settings.json`, as the next lines tell it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Settings {
-    Written {
-        test_rule: bool,
-    },
+    Written { test_rule: bool },
     Kept,
     LeadsOutside,
 }
@@ -231,14 +277,11 @@ pub(crate) struct Adoption {
     pub(crate) start: Start,
     pub(crate) wrote_check: bool,
     pub(crate) recheck: bool,
-    #[expect(dead_code, reason = "stand-in: the next lines read it once they land")]
     pub(crate) settings: Settings,
-    #[expect(dead_code, reason = "stand-in: the next lines read it once they land")]
     pub(crate) other_files: bool,
 }
 
 pub(crate) fn next_lines(base: &BranchName, adoption: &Adoption) -> Vec<String> {
-    let (wrote_check, recheck) = (adoption.wrote_check, adoption.recheck);
     let mut lines = Vec::new();
     match adoption.start {
         Start::NoCommits => lines.push(format!(
@@ -249,27 +292,48 @@ pub(crate) fn next_lines(base: &BranchName, adoption: &Adoption) -> Vec<String> 
         )),
         Start::Pushed => {}
     }
-    lines.push(
-        "Next: the owner creates .claude/settings.json with the permission list of the README (an agent cannot write that file); then commit it alone on adopt/settings: the owner pushes it and opens pull request 1."
-            .to_owned(),
-    );
-    let check_step = if wrote_check {
+    lines.push(format!(
+        "Next: one adoption pull request on adopt/shipit, made from {base}, with {SETUP_PATH}, {SETTINGS_FILE} and, with the CI job, {CI_FILE} alone."
+    ));
+    lines.push(if adoption.recheck {
         format!(
-            "add your other checks to check in {SETUP_PATH} (the test run is there, wrapped in shipit coverage)"
+            "Write the CI job: shipit init --ci-job --base {base}, then set SHIPIT_COMMIT in {CI_FILE} to a ShipIt commit hash."
         )
     } else {
-        format!("fill in check in {SETUP_PATH}")
-    };
-    lines.push(format!(
-        "After it merges: on adopt/setup, made from the updated {base}, {check_step} and commit that file alone; shipit check; the owner pushes it and opens pull request 2 (the setup file only)."
-    ));
+        "No CI job: gate.recheck is false, so every pull request summary says checked locally, not rechecked (docs/setup.md)."
+            .to_owned()
+    });
+    lines.push(if adoption.wrote_check {
+        format!(
+            "Then add your other checks to check in {SETUP_PATH} (the test run is there, wrapped in shipit coverage)."
+        )
+    } else {
+        format!(
+            "Then fill in check in {SETUP_PATH}, with the test run wrapped as \"shipit coverage -- <test command>\"."
+        )
+    });
+    lines.push(match adoption.settings {
+        Settings::Written { test_rule: true } => format!(
+            "{SETTINGS_FILE} holds the permission list and a rule for the test command; a rule for the project's program (Bash(./greet.sh *) in the README) is optional: without it the program's commands ask."
+        ),
+        Settings::Written { test_rule: false } => format!(
+            "{SETTINGS_FILE} holds the permission list; the rules for the test command and the program (Bash(./test.sh *) and Bash(./greet.sh *) in the README) are optional: without them those commands ask."
+        ),
+        Settings::Kept => format!(
+            "Kept {SETTINGS_FILE}: init never overwrites it; add the rules of the README's permission list to it."
+        ),
+        Settings::LeadsOutside => format!(
+            "Not written: .claude leads outside the project; {SETTINGS_FILE} needs the README's permission list."
+        ),
+    });
+    if adoption.other_files {
+        lines.push(format!(
+            "A file named above to commit or to change goes first, in a pull request of its own on adopt/hooks (a changed file makes shipit check exit 3); after it merges, make adopt/shipit from the updated {base}."
+        ));
+    }
     lines.push(
-        if recheck {
-            "After it merges: on adopt/ci, shipit init --ci-job, set SHIPIT_COMMIT to a ShipIt commit hash; the owner pushes it and opens pull request 3 (the CI job only)."
-        } else {
-            "No CI job: gate.recheck is false, so every pull request summary says checked locally, not rechecked (docs/setup.md)."
-        }
-        .to_owned(),
+        "Commit those files on adopt/shipit, run shipit check, push with git push -u origin adopt/shipit (the folder must be trusted once in an interactive session) and open the pull request; the owner reads the three files and merges it."
+            .to_owned(),
     );
     lines.push(format!(
         "A branch with no commits beyond {base} exits 2 in shipit check: commit first, or pass --base {base}."
@@ -581,7 +645,7 @@ mod tests {
             prop_assert!(commit_line.contains("git push -u origin adopt/shipit"));
             let settings_start = match settings {
                 Settings::Written { test_rule: true } => ".claude/settings.json holds the permission list and a rule for the test command",
-                Settings::Written { test_rule: false } => ".claude/settings.json holds the permission list; the rules for the test command and the program are optional",
+                Settings::Written { test_rule: false } => ".claude/settings.json holds the permission list; the rules for the test command and the program",
                 Settings::Kept => "Kept .claude/settings.json: init never overwrites it",
                 Settings::LeadsOutside => "Not written: .claude leads outside the project",
             };

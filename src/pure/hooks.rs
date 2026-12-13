@@ -522,9 +522,25 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
     }
 }
 
-// Stand-in until the cases land.
-pub(crate) fn changes_a_project_file(_manager: &Manager, _step: &HookStep) -> bool {
-    false
+// Whether the step leaves a change in a file of the project, which the adoption pull request
+// cannot hold: a hook file to commit or to change, or a `.gitignore` line to add. A hook file in
+// the git folder is no project file.
+pub(crate) fn changes_a_project_file(manager: &Manager, step: &HookStep) -> bool {
+    let written = matches!(step, HookStep::Write { .. } | HookStep::Append { .. });
+    let printed = matches!(step, HookStep::Print { .. });
+    match manager {
+        Manager::HooksPath {
+            tracked,
+            inside_project,
+            ..
+        } => (written && (*tracked || *inside_project)) || (printed && *tracked),
+        Manager::Lefthook { main, ignored, .. } => {
+            let into_main = matches!(step, HookStep::Print { path, .. } if path == main);
+            (written && !ignored) || (printed && (into_main || !ignored))
+        }
+        Manager::PreCommit => printed,
+        Manager::Plain { .. } => false,
+    }
 }
 
 #[cfg(test)]
