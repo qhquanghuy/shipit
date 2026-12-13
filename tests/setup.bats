@@ -4,10 +4,10 @@ bats_require_minimum_version 1.5.0
 load helpers
 
 # What `shipit setup` prints for the fixture: the setup as compact JSON.
-PRINTED='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:high"},"slice_lead":{"models":["sonnet"],"default":"sonnet:high"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["fable"],"default":"fable:high"},"maker":{"models":["sonnet"],"default":"sonnet:high"},"informed_review":{"models":["opus"],"default":"opus:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku"],"default":"haiku:medium"},"tester":{"models":["opus"],"default":"opus:medium"},"scout":{"models":["haiku","sonnet"],"default":"haiku:medium","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["opus"],"default":"opus:high"}},"parallel":{"slices":3,"agents":4}},"packs":{"skill":"superpowers","domain":"coding","model":"claude","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true}}'
+PRINTED='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:high"},"slice_lead":{"models":["sonnet"],"default":"sonnet:high"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["fable"],"default":"fable:high"},"maker":{"models":["sonnet"],"default":"sonnet:high"},"informed_review":{"models":["opus"],"default":"opus:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku"],"default":"haiku:medium"},"tester":{"models":["opus"],"default":"opus:medium"},"scout":{"models":["haiku","sonnet"],"default":"haiku:medium","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["opus"],"default":"opus:high"}},"parallel":{"slices":3,"agents":4}},"packs":{"domain":"coding","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true}}'
 
 # What it prints for the model-order fixture.
-PRINTED_RANGES='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:medium"},"slice_lead":{"models":["sonnet"],"default":"sonnet:medium"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["opus","fable"],"default":"fable:medium","risky":"fable:high"},"maker":{"models":["sonnet","opus"],"default":"sonnet:medium"},"informed_review":{"models":["opus","fable"],"default":"opus:high","risky":"fable:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku","sonnet"],"default":"haiku:high","risky":"sonnet:medium"},"tester":{"models":["opus"],"default":"opus:high"},"scout":{"models":["haiku","sonnet"],"default":"haiku:high","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["sonnet"],"default":"sonnet:high"}},"parallel":{"slices":3,"agents":4}},"packs":{"skill":"superpowers","domain":"coding","model":"claude","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true}}'
+PRINTED_RANGES='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:medium"},"slice_lead":{"models":["sonnet"],"default":"sonnet:medium"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["opus","fable"],"default":"fable:medium","risky":"fable:high"},"maker":{"models":["sonnet","opus"],"default":"sonnet:medium"},"informed_review":{"models":["opus","fable"],"default":"opus:high","risky":"fable:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku","sonnet"],"default":"haiku:high","risky":"sonnet:medium"},"tester":{"models":["opus"],"default":"opus:high"},"scout":{"models":["haiku","sonnet"],"default":"haiku:high","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["sonnet"],"default":"sonnet:high"}},"parallel":{"slices":3,"agents":4}},"packs":{"domain":"coding","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true}}'
 
 # The 0.1.0 [agents] tables the notice upgrades; the fixture has the 0.2.0 ones.
 TIER_AGENTS='[agents]
@@ -93,6 +93,15 @@ in_repo() {
   [ "$output" = "$PRINTED_RANGES" ]
 }
 
+@test "setup: a setup that names packs.skill or packs.model gives exit 2 and one unknown key line each" {
+  in_repo "$(sed -e '/^domain = /i skill = "superpowers"' -e '/^domain = /a model = "claude"' "$FIXTURE")"
+  stub_run
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: .config/shipit.toml is invalid:
+.packs.skill: unknown key
+.packs.model: unknown key" ]
+}
+
 @test "no setup file dies 2 with what to do" {
   repo=$(make_repo)
   cd "$repo"
@@ -125,13 +134,13 @@ in_repo() {
 }
 
 @test "several broken rules give several lines, each with its path" {
-  in_repo "$(fixture_with 'gate.max_files=0' 'gate.base=""' 'agents.roles.maker.default="opus:high"' 'packs.model=3')"
+  in_repo "$(fixture_with 'gate.max_files=0' 'gate.base=""' 'agents.roles.maker.default="opus:high"' 'packs.domain=3')"
   stub_run
   [ "$status" -eq 2 ]
   [[ $stderr == *$'\n'".gate.max_files: "* ]]
   [[ $stderr == *$'\n'".gate.base: "* ]]
   [[ $stderr == *$'\n'".agents.roles.maker.default: "* ]]
-  [[ $stderr == *$'\n'".packs.model: "* ]]
+  [[ $stderr == *$'\n'".packs.domain: "* ]]
   [ "$(printf '%s\n' "$stderr" | wc -l)" -eq 5 ]
 }
 

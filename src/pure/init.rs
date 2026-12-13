@@ -282,7 +282,10 @@ mod tests {
             let setup = parsed(&text);
             prop_assert_eq!(setup.pointer("/gate/base"), Some(&json!(base.as_str())));
             prop_assert_eq!(setup.pointer("/gate/recheck"), Some(&json!(recheck)));
-            prop_assert_eq!(setup.pointer("/packs/addons"), Some(&json!([])));
+            prop_assert_eq!(
+                setup.pointer("/packs"),
+                Some(&json!({"domain": "coding", "addons": []}))
+            );
             prop_assert_eq!(setup.pointer("/gate/max_files"), Some(&json!(60)));
             prop_assert_eq!(setup.pointer("/agents/parallel/slices"), Some(&json!(3)));
             prop_assert_eq!(setup.pointer("/agents/parallel/agents"), Some(&json!(4)));
@@ -342,7 +345,7 @@ mod tests {
                 return Err(TestCaseError::fail("not exactly one addons line"));
             };
             let before = at.checked_sub(1).and_then(|before| lines.get(before));
-            prop_assert_eq!(before, Some(&"model = \"claude\""));
+            prop_assert_eq!(before, Some(&"domain = \"coding\""));
             let all = Addon::all();
             let line = lines.get(*at).copied().unwrap_or_default();
             for addon in &all {

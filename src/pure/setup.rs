@@ -1354,9 +1354,7 @@ effort = "medium"
 tier = 1
 
 [packs]
-skill = "superpowers"
 domain = "coding"
-model = "claude"
 
 [owner]
 max_lines = 30
@@ -1783,14 +1781,14 @@ status_update_max_lines = 10"#;
         put(&mut value, "/gate/max_files", int(0));
         put(&mut value, "/gate/base", text(""));
         put(&mut value, "/agents/roles/maker/effort", text("max"));
-        put(&mut value, "/packs/model", int(3));
+        put(&mut value, "/packs/domain", int(3));
         assert_eq!(
             lines_of(&value),
             [
                 ".gate.base: must be a branch name (see git check-ref-format --branch)",
                 ".gate.max_files: must be an integer of at least 1",
                 ".agents.roles.maker.effort: must not be above agents.effort_cap",
-                ".packs.model: must be a non-empty string",
+                ".packs.domain: must be a non-empty string",
             ]
         );
     }
@@ -1844,7 +1842,7 @@ status_update_max_lines = 10"#;
     }
 
     // The shape before the reshape: every old key is refused where it stands, and the new tables
-    // are missing; `version` and `packs` kept their place and are accepted.
+    // are missing; `version` and `packs` kept their place, and `packs` loses its two 0.2.0 keys.
     #[test]
     fn the_old_shape_is_refused_key_by_key() {
         let old = include_str!("../../tests/fixtures/setup-old-shape.toml");
@@ -1862,6 +1860,7 @@ status_update_max_lines = 10"#;
         .map(|key| format!(".{key}: unknown key"))
         .into();
         expected.extend(["gate", "agents", "owner"].map(|key| format!(".{key}: missing")));
+        expected.extend(["skill", "model"].map(|key| format!(".packs.{key}: unknown key")));
         assert_eq!(lines_of_text(old), expected);
     }
 
@@ -2216,6 +2215,20 @@ status_update_max_lines = 10"#;
 
     proptest! {
         #![proptest_config(config())]
+
+        #[test]
+        fn the_packs_table_holds_domain_and_addons_only(
+            key in proptest::sample::select(vec!["skill", "model"]),
+            value in "[a-z]{1,8}",
+        ) {
+            let mut old = ranges();
+            put(&mut old, &format!("/packs/{key}"), text(&value));
+            prop_assert_eq!(lines_of(&old), [format!(".packs.{key}: unknown key")]);
+            let setup = parse_setup(ranges().as_table().unwrap()).unwrap();
+            let packs = serde_json::to_value(&setup.packs).unwrap();
+            let keys: Vec<&str> = packs.as_object().unwrap().keys().map(String::as_str).collect();
+            prop_assert_eq!(keys, ["domain", "addons"]);
+        }
 
         #[test]
         fn the_lines_of_a_model_order_setup_read_back_as_itself(setup in arb_setup()) {

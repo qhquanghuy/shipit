@@ -435,7 +435,7 @@ changed_msg() {
   run_check
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: no setup file on old; nothing to compare
-$(changed_msg 'version, gate.base, gate.max_files, gate.check, gate.environment, agents.max_fix_rounds, agents.order, agents.roles, packs.skill, packs.domain, packs.model, owner.max_lines, owner.status_update_max_lines' old)" ]
+$(changed_msg 'version, gate.base, gate.max_files, gate.check, gate.environment, agents.max_fix_rounds, agents.order, agents.roles, packs.domain, owner.max_lines, owner.status_update_max_lines' old)" ]
   [ ! -e "$LOG" ]
   no_receipt
 }
