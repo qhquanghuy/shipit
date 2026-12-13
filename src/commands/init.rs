@@ -16,16 +16,16 @@ use crate::pure::hooks::{
     hooks_file, is_lefthook_local, manager, merge_steps,
 };
 use crate::pure::init::{
-    CI_FILE, CI_KEY, HookMode, InitFacts, PACK_KEY, Start, choose_base, ci_job, embedded,
-    hook_keys, init_plan, next_lines, starting_setup, test_check, tools_line,
+    CI_FILE, CI_KEY, HookMode, InitFacts, PACK_KEY, Start, TestCommand, choose_base, ci_job,
+    embedded, hook_keys, init_plan, next_lines, starting_setup, test_check, tools_line,
 };
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
-pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] | shipit init --ci-job [--base <branch>]";
-pub(crate) const SUMMARY: &str = "Writes the starting setup and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job.";
+pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --ci-job [--base <branch>]";
+pub(crate) const SUMMARY: &str = "Writes the starting setup and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
     "a file exists that init never overwrites",
@@ -42,16 +42,31 @@ struct Init {
     mode: HookMode,
     ci_job: bool,
     recheck: bool,
+    test: Option<TestCommand>,
 }
 
 fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
     let mut base: Option<BranchName> = None;
     let (mut no_hook, mut hook_only, mut ci_job, mut no_recheck) = (false, false, false, false);
+    let mut test: Option<TestCommand> = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         if arg == "--base" {
             if base.replace(base_argument(rest.next(), USAGE)?).is_some() {
                 return Err(Failure::usage(format!("--base given twice; {USAGE}")));
+            }
+        } else if arg == "--test" {
+            let command = rest
+                .next()
+                .and_then(|text| text.to_str())
+                .and_then(TestCommand::parse)
+                .ok_or_else(|| {
+                    Failure::usage(format!(
+                        "--test needs a command: one line of text with no control character; {USAGE}"
+                    ))
+                })?;
+            if test.replace(command).is_some() {
+                return Err(Failure::usage(format!("--test given twice; {USAGE}")));
             }
         } else if arg == "--no-hook" {
             no_hook = true;
@@ -83,6 +98,11 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             "--no-recheck cannot be given with --hook-only or --ci-job; {USAGE}"
         )));
     }
+    if test.is_some() && (hook_only || ci_job) {
+        return Err(Failure::usage(format!(
+            "--test cannot be given with --hook-only or --ci-job; {USAGE}"
+        )));
+    }
     let mode = if no_hook {
         HookMode::NoHook
     } else if hook_only {
@@ -95,6 +115,7 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
         mode,
         ci_job,
         recheck: !no_recheck,
+        test,
     })
 }
 
@@ -351,10 +372,10 @@ pub(crate) fn run(
     };
     let steps = init_plan(&facts, init.mode)?;
     let born = git.commit_of(OsStr::new(HEAD)).is_some();
-    let check = test_check(&config_names(git.top()));
+    let check = test_check(init.test.as_ref(), &config_names(git.top()));
     let setup = if steps.write_setup {
         let base = base_of(&git, init.base, born)?;
-        Some((checked_setup(&base, check, init.recheck)?, base))
+        Some((checked_setup(&base, check.as_deref(), init.recheck)?, base))
     } else {
         None
     };
@@ -459,6 +480,10 @@ mod tests {
                 test: None
             })
         );
+    }
+
+    #[test]
+    fn init_args_refusals() {
         let needs = "--test needs a command: one line of text with no control character";
         for (words, message) in [
             (vec!["--test"], needs),

@@ -55,12 +55,31 @@ pub(crate) fn choose_base(
         .or_else(|| unborn.and_then(BranchName::parse))
 }
 
-// Only a runner whose passed lines shipit coverage reads (libtest, nextest, TAP) and whose command is certain.
-pub(crate) fn test_check(top_files: &[String]) -> Option<&'static str> {
-    top_files
-        .iter()
-        .any(|name| name == "Cargo.toml")
-        .then_some("shipit coverage -- cargo test")
+// No control character: U+007F breaks a TOML string, and a line break would end the shell line,
+// so the rest would run outside shipit coverage.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TestCommand(String);
+
+impl TestCommand {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty() && !text.chars().any(char::is_control)).then(|| Self(text.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+// A given command wins. Else only a runner whose passed lines shipit coverage reads (libtest,
+// nextest, TAP) and whose command is certain.
+pub(crate) fn test_check(given: Option<&TestCommand>, top_files: &[String]) -> Option<String> {
+    let command = match given {
+        Some(command) => command.as_str(),
+        None if top_files.iter().any(|name| name == "Cargo.toml") => "cargo test",
+        None => return None,
+    };
+    Some(format!("shipit coverage -- {command}"))
 }
 
 // `pack` is the model pack's `[agents]` table. The base and the check line are quoted as JSON
@@ -223,8 +242,8 @@ mod tests {
 
     use super::*;
     use crate::pure::setup::{parse_setup, toml_table};
-    use crate::pure::tests_ran::is_coverage_line;
     use crate::pure::testing::name;
+    use crate::pure::tests_ran::is_coverage_line;
 
     fn base_name() -> impl Strategy<Value = BranchName> {
         "[a-zA-Z0-9\"\\\\/._é-]{1,12}"
