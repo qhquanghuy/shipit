@@ -1,0 +1,3 @@
+[DW3]
+text = "`shipit template` lists 7 kinds. The five forms decision-point, scout-report, model-advice, explanation and known-issue are refused as unknown kinds, and stay as plain text in the skills. The logbook entry `known-issue` stays. Proof: bats. [11]"
+tests = []
