@@ -574,6 +574,18 @@ reviewer_texts() {
   [[ $output == *"agents/work-reviewer.md: names a small script"* ]]
 }
 
+# owner_pushes_mentions <root>: each line of the shipped text and the source that says the owner pushes; fails when there is one or a path is missing.
+# The one line dropped is init's own test that bans the phrase, so a moved test fails here and is never skipped.
+owner_pushes_mentions() {
+  local root=$1 path bad=0 hits
+  for path in README.md docs skills agents data src; do
+    [[ -e $root/$path ]] || { echo "$path: missing"; bad=1; }
+  done
+  hits=$(grep -rniF 'owner pushes' "$root/README.md" "$root/docs" "$root/skills" "$root/agents" "$root/data" "$root/src" | grep -vF 'for banned in') || true
+  if [[ -n $hits ]]; then echo "$hits"; bad=1; fi
+  return "$bad"
+}
+
 @test "docs: no text says the owner pushes" {
   local copy=$BATS_TEST_TMPDIR/op
   run owner_pushes_mentions "$SHIPIT_SRC"
