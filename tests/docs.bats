@@ -548,3 +548,33 @@ check_no_lead_ruling() {
   [ "$status" -eq 1 ]
   [ "$output" = "shipit-slice: fix rounds used up does not name no-wait" ]
 }
+
+# The order of proof, word for word in the reviewer's role file, the three review forms and docs/formats.md.
+REVIEWER_ORDER="try a test of your own, then the project's program with an input of your own, then a search, before a trace"
+
+# reviewer_texts <root>: one line for each reviewer text that lacks the order of proof or names a small script; status 1 if any.
+reviewer_texts() {
+  local root=$1 file bad=0
+  for file in agents/work-reviewer.md data/templates/informed-review.md data/templates/second-opinion.md data/templates/review.md docs/formats.md; do
+    grep -qF -- "$REVIEWER_ORDER" "$root/$file" || { echo "$file: does not give the order of proof"; bad=1; }
+    ! grep -qF -- "small script" "$root/$file" || { echo "$file: names a small script"; bad=1; }
+  done
+  return "$bad"
+}
+
+@test "docs: the reviewer's role and the review forms give one order of proof and never a small script" {
+  local copy=$BATS_TEST_TMPDIR/rt file
+  run reviewer_texts "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  mkdir -p "$copy/agents" "$copy/data/templates" "$copy/docs"
+  for file in agents/work-reviewer.md data/templates/informed-review.md data/templates/second-opinion.md data/templates/review.md docs/formats.md; do
+    cp "$SHIPIT_SRC/$file" "$copy/$file"
+  done
+  sed -i 's/then a search, before a trace/then a trace/' "$copy/data/templates/second-opinion.md"
+  printf 'Try a small script.\n' >>"$copy/agents/work-reviewer.md"
+  run reviewer_texts "$copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"data/templates/second-opinion.md: does not give the order of proof"* ]]
+  [[ $output == *"agents/work-reviewer.md: names a small script"* ]]
+}
