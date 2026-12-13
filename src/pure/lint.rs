@@ -709,6 +709,16 @@ mod tests {
     }
 
     #[test]
+    fn without_packs_model_the_embedded_model_packs_are_still_model_names() {
+        let mut setup = setup_with(&[]);
+        setup.packs.model = None;
+        assert_eq!(
+            model_names(&setup),
+            ["haiku", "sonnet", "opus", "fable", "claude"]
+        );
+    }
+
+    #[test]
     fn harness_globs_skip_blank_lines_and_comments() {
         assert_eq!(
             harness_globs("# harness files\n\nharness/*\n  skills/x/*.md  \n"),
