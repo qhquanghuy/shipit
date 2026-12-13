@@ -858,6 +858,7 @@ mod tests {
 
     use super::*;
     use crate::pure::kinds::KINDS;
+    use crate::pure::review::{ReceiptKind, form_result};
 
     type Bodies = Vec<(&'static str, Vec<String>)>;
 
@@ -1099,11 +1100,91 @@ mod tests {
         ]
     }
 
+    const RECEIPT_KINDS: [ReceiptKind; 4] = [
+        ReceiptKind::PlanReview,
+        ReceiptKind::InformedReview,
+        ReceiptKind::SecondOpinion,
+        ReceiptKind::TestDrive,
+    ];
+
+    // A finding line that the formats accept, and whether it blocks.
+    fn finding_line() -> impl Strategy<Value = (bool, String)> {
+        let blocking = prop::sample::select(vec![
+            "issue (blocking)",
+            "issue (blocking, shown)",
+            "issue (blocking, traced)",
+            "suggestion (blocking, security)",
+        ]);
+        let other = prop::sample::select(vec![
+            "nitpick",
+            "nitpick (shown)",
+            "question",
+            "suggestion (non-blocking)",
+            "issue (non-blocking, opinion)",
+        ]);
+        (any::<bool>(), blocking, other, "[a-z]{1,8}").prop_map(
+            |(blocks, blocking, other, body)| {
+                let head = if blocks { blocking } else { other };
+                (blocks, format!("{head}: x{body}"))
+            },
+        )
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        // The receipt reads the form with the checks of `shipit validate` and keeps its findings
+        // as the formats read them; a form of another kind is refused.
+        #[test]
+        fn a_valid_form_gives_its_outcome_and_its_findings_in_order(
+            which in 0..RECEIPT_KINDS.len(),
+            other in 1..RECEIPT_KINDS.len(),
+            outcome in 0_usize..3,
+            drawn in proptest::collection::vec(finding_line(), 0..5),
+            seed in any::<u64>(),
+        ) {
+            let kind = RECEIPT_KINDS.get(which).copied().expect("a kind");
+            let other = RECEIPT_KINDS.get((which + other) % RECEIPT_KINDS.len()).copied().expect("a kind");
+            let spec = spec_of(kind.name());
+            let shown = spec.outcomes.get(outcome % spec.outcomes.len()).expect("an outcome").name;
+            let must_fix = is_must_fix_result(shown);
+            let mut found: Vec<String> = drawn
+                .iter()
+                .filter(|(blocks, _)| must_fix || !blocks)
+                .map(|(_, line)| line.clone())
+                .collect();
+            if must_fix && !drawn.iter().any(|(blocks, _)| *blocks) {
+                found.push("issue (blocking): xlast".to_owned());
+            }
+            let mut parts = bodies(spec, shown, seed);
+            parts.retain(|(name, _)| *name != "Findings");
+            if !found.is_empty() {
+                let at = parts
+                    .iter()
+                    .position(|(part, _)| spec.last.first() == Some(part))
+                    .unwrap_or(parts.len());
+                parts.insert(at, ("Findings", found.iter().map(|line| format!("- {line}")).collect()));
+            }
+            let text = render(spec, shown, seed, &parts);
+            let expected: Vec<_> = found
+                .iter()
+                .enumerate()
+                .map(|(index, line)| parse_finding(index, line).expect("a finding"))
+                .collect();
+            let result = FindingOutcome::parse(shown).expect("a result");
+            prop_assert_eq!(form_result(kind, "out.md", &text), Ok((result, expected)), "{}", text);
+            let swapped = text.replacen(
+                &format!("kind = \"{}\"", kind.name()),
+                &format!("kind = \"{}\"", other.name()),
+                1,
+            );
+            let wrong = format!("header: kind is \"{}\", expected \"{}\"", other.name(), kind.name());
+            let got = form_result(kind, "out.md", &swapped);
+            prop_assert!(got.as_ref().is_err_and(|problems| problems.contains(&wrong)), "{:?}", got);
+        }
 
         #[test]
         fn generated_outputs_pass(kind in 0_usize..32, outcome in 0_usize..32, seed in any::<u64>()) {
