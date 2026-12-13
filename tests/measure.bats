@@ -108,38 +108,14 @@ measure() {
   [ "$output" = "clones: none touch the slice" ]
 }
 
-@test "measure: clone-ratio and cognitive-complexity print one number each" {
-  clone_repo
-  printf '// touched\n' >>src/one.rs
-  commit_all "touch one"
-  measure clone-ratio
-  [ "$status" -eq 0 ]
-  [ "$output" = "98.04" ]
-  measure cognitive-complexity
-  [ "$status" -eq 0 ]
-  [ "$output" = "17" ]
-  git checkout -q main
-  measure clone-ratio
-  [ "$output" = "0.00" ]
-  measure cognitive-complexity
-  [ "$output" = "0" ]
-}
-
 @test "measure: a marked block is printed with its reason" {
   clone_repo
-  printf '// touched\n' >>src/one.rs
-  commit_all "touch one"
-  measure clone-ratio
-  local before=$output
   { printf '// CPD-OFF: shared on purpose\n'; clone_function; printf '// CPD-ON\n'; } >src/one.rs
   commit_all "mark the block"
   measure clones
   [ "$status" -eq 0 ]
   [ "$output" = "hidden from the clone check: src/one.rs:1-52: shared on purpose
 clones: none touch the slice" ]
-  measure clone-ratio
-  [ "$status" -eq 0 ]
-  awk -v a="$output" -v b="$before" 'BEGIN { exit !(a >= b) }'
 }
 
 @test "measure: a CPD-OFF without a reason exits 1" {
@@ -150,8 +126,6 @@ clones: none touch the slice" ]
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: CPD-OFF markers are broken:
   src/one.rs:1: CPD-OFF needs a reason: // CPD-OFF: <why>" ]
-  measure clone-ratio
-  [ "$status" -eq 1 ]
 }
 
 @test "measure: a CPD-OFF without CPD-ON exits 1" {
@@ -173,9 +147,6 @@ clones: none touch the slice" ]
   PATH="$BATS_TEST_TMPDIR/bin" measure clones
   [ "$status" -eq 2 ]
   [[ $stderr == "shipit: cannot run pmd: "* ]]
-  PATH="$BATS_TEST_TMPDIR/bin" measure cognitive-complexity
-  [ "$status" -eq 2 ]
-  [[ $stderr == "shipit: cannot run lizard: "* ]]
 }
 
 @test "measure: merge-base prints the commit the branch left the base at" {
@@ -206,9 +177,12 @@ clones: none touch the slice" ]
 
 @test "measure: an unknown word is a usage error" {
   clone_repo
-  measure everything
-  [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: usage: shipit measure <clones|clone-ratio|cognitive-complexity|merge-base>" ]
+  local word
+  for word in everything clone-ratio cognitive-complexity; do
+    measure "$word"
+    [ "$status" -eq 2 ]
+    [ "$stderr" = "shipit: usage: shipit measure <clones|merge-base>" ]
+  done
 }
 
 
@@ -235,7 +209,7 @@ unreadable_source() {
   [ "$stderr" = "shipit: pmd cannot read src/bad.rs; its clones cannot be checked (rewrite what it stops at)" ]
   printf '// touched\n' >>src/bad.rs
   commit_all "touch the unreadable file"
-  measure clone-ratio
+  measure clones
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: pmd cannot read src/bad.rs; its clones cannot be checked (rewrite what it stops at)" ]
 }
@@ -252,8 +226,6 @@ unreadable_source() {
     [ "$status" -eq 1 ]
     [[ $stderr == "shipit: CPD-OFF markers are broken:
   src/one.rs:5"[0-9]*": CPD-OFF and CPD-ON must stand alone on their line: // CPD-OFF: <why> or // CPD-ON" ]]
-    measure clone-ratio
-    [ "$status" -eq 1 ]
   done
 }
 
