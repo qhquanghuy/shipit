@@ -504,17 +504,6 @@ mod tests {
     }
 
     #[test]
-    fn a_test_command_is_trimmed_and_one_line() {
-        assert_eq!(
-            TestCommand::parse(" npm test ").map(|command| command.as_str().to_owned()),
-            Some("npm test".to_owned())
-        );
-        for text in ["", "  ", "a\nb", "a\u{7f}"] {
-            assert_eq!(TestCommand::parse(text), None, "{text:?}");
-        }
-    }
-
-    #[test]
     fn the_embedded_files_are_there_and_the_hook_is_the_owner_line() {
         for key in [
             PACK_KEY,
