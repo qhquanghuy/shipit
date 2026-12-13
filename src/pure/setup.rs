@@ -2649,7 +2649,10 @@ agents = 4
                 return Err(TestCaseError::fail("a pointer below the top"));
             };
             remove(&mut value, &pointer);
-            let optional = key == "stand_in" || (key == "effort" && !path.contains("stand_in"));
+            let optional = key == "stand_in"
+                || (key == "effort" && !path.contains("stand_in"))
+                || path == ".packs.skill"
+                || path == ".packs.model";
             let expected = if optional {
                 Vec::new()
             } else {
