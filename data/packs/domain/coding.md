@@ -37,12 +37,10 @@ The check is the list `gate.check` of the setup, run by `shipit check`. For code
 The measures and scans of this pack are these check commands, added after the tests:
 
 - `shipit measure clones`, which fails when a clone touches the slice;
-- `shipit metric clone-ratio "$(shipit measure clone-ratio)"`, which records the share of the changed lines that are cloned;
-- `shipit metric cognitive-complexity "$(shipit measure cognitive-complexity)"`, which records the highest cognitive complexity of a function in the changed files, and never fails on it;
 - `cargo deny check`, for a Rust project: advisories, licences, bans and sources of the dependencies, per `deny.toml`; the advisories need the network, so this command runs outside the Nix build;
 - `base="$(shipit measure merge-base)" && gitleaks git --redact --no-banner --log-opts="--text $base..HEAD" .`, which scans the commits of the slice for secrets and prints no secret; `--text` is there because a `binary` line in a `.gitattributes` file would otherwise hide a secret from the scan.
 
-The limits of the clone and complexity measures are in `shipit help measure`.
+The limits of the clone measure are in `shipit help measure`.
 
 ## Setup files
 
