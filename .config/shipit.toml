@@ -4,7 +4,7 @@ version = 1
 base = "main"
 # A change this size is still reviewable in one sitting; a bigger one is split.
 max_files = 60
-# Cheap checks first, then the builds and tests, then the metrics, which record and never fail.
+# Cheap checks first, then the builds and tests.
 # The tests run directly, not through `nix flake check`: Nix prints no log for a check it
 # already built (a rerun of the same tree, for example after an amended message), so coverage would
 # see no test. The variables of the check and of the build are unset for them: the bats tests run
@@ -17,8 +17,6 @@ check = [
   "base=\"$(shipit measure merge-base)\" && gitleaks git --redact --no-banner --log-opts=\"--text $base..HEAD\" .",
   "nix flake check --print-build-logs",
   "shipit coverage -- env -u SHIPIT_MERGE_BASE -u SHIPIT_CHECK -u SHIPIT_BRANCH -u SHIPIT_BIN -u CARGO_TARGET_DIR bash -c 'cargo build --locked && cargo test --locked && bats --tap tests'",
-  "shipit metric clone-ratio \"$(shipit measure clone-ratio)\"",
-  "shipit metric cognitive-complexity \"$(shipit measure cognitive-complexity)\"",
 ]
 
 # A slice must not weaken the checks it is judged by, so a change to a file a check reads counts
@@ -139,9 +137,7 @@ models = ["sonnet"]
 default = "sonnet:high"
 
 [packs]
-skill = "superpowers"
 domain = "coding"
-model = "claude"
 addons = ["functional", "property-tests"]
 
 [owner]
@@ -157,7 +153,6 @@ decisions = "docs/decisions.md"
 full_paths = [
   "src/commands/claude_*.rs",
   "src/pure/claude_hook.rs",
-  "src/pure/install_gate.rs",
   "src/pure/rank.rs",
   "src/pure/model_order.rs",
   "src/pure/risk.rs",
