@@ -1,0 +1,7 @@
+[DW1]
+text = "The install gate is gone: `shipit help` does not list `claude-install-gate`, hooks/hooks.json has no hook on Bash or Monitor, and shell_words.rs, install_gate.rs and machine_notes.rs do not exist. Proof: bats, and a repo test. [10]"
+tests = []
+
+[DW2]
+text = "`shipit doctor` prints the machine facts, the setup health and one line about installs. It prints no machine notes. `shipit init` changes nothing under the home folder. Proof: bats with a fresh home. [10]"
+tests = []
