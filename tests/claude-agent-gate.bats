@@ -435,3 +435,69 @@ start_as() {
   [ "$(reason)" = "ShipIt: the agent cannot start: cannot append to $log." ]
   [ ! -e "$CLAUDE_PLUGIN_DATA/agents/s1/r-t9" ]
 }
+
+# A commit from before the setup file: the repository is still the project's.
+old_commit() {
+  git commit-tree -m old "$(git hash-object -t tree /dev/null)"
+}
+
+# denied_in <folder>: a work reviewer with no isolation and no branch line is refused there; passed_in: the gate says nothing.
+denied_in() {
+  run_hook claude-agent-gate "$(agent_input "$1" shipit:work-reviewer review '{"model": "opus"}')" "$1"
+  [ "$(decision)" = deny ]
+}
+
+passed_in() {
+  run_hook claude-agent-gate "$(agent_input "$1" shipit:work-reviewer review '{"model": "opus"}')" "$1"
+  [ -z "$output" ]
+}
+
+@test "a worktree or a checkout from before the setup file is judged as the project" {
+  local old wt="$BATS_TEST_TMPDIR/w"
+  old=$(old_commit)
+  git worktree add -q --detach "$wt" "$old"
+  denied_in "$wt"
+  git checkout -q --detach "$old"
+  [ ! -e .config/shipit.toml ]
+  denied_in "$REPO"
+}
+
+@test "a repository is a project by its default branch or its store, and not by another branch" {
+  local plain="$BATS_TEST_TMPDIR/other"
+  git init -q -b main "$plain"
+  git -C "$plain" config user.name t
+  git -C "$plain" config user.email t@example.invalid
+  git -C "$plain" commit -q --allow-empty -m first
+  git -C "$plain" checkout -q -b side
+  mkdir -p "$plain/.config"
+  cp "$REPO/.config/shipit.toml" "$plain/.config/shipit.toml"
+  git -C "$plain" add .config
+  git -C "$plain" commit -q -m setup
+  git -C "$plain" checkout -q main
+  # The setup file is on a branch that is not the default: no project.
+  passed_in "$plain"
+  # On the default branch, a checkout from before it is still the project.
+  git -C "$plain" checkout -q --detach
+  git -C "$plain" branch -q -f main side
+  git -C "$plain" checkout -q --detach "$(git -C "$plain" rev-list --max-parents=0 side)"
+  denied_in "$plain"
+  # The store folder of the repository makes it one too.
+  local store="$BATS_TEST_TMPDIR/store"
+  git init -q -b main "$store"
+  passed_in "$store"
+  mkdir "$store/.git/shipit"
+  denied_in "$store"
+}
+
+@test "origin's main stands in for the default branch when origin/HEAD is missing and main is gone" {
+  git init -q --bare "$BATS_TEST_TMPDIR/remote.git"
+  git remote add origin "$BATS_TEST_TMPDIR/remote.git"
+  git push -q origin main
+  git fetch -q origin
+  git symbolic-ref --quiet refs/remotes/origin/HEAD && git remote set-head origin -d
+  local old
+  old=$(old_commit)
+  git checkout -q --detach "$old"
+  git branch -q -D main
+  denied_in "$REPO"
+}
