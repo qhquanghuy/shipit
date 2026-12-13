@@ -25,6 +25,8 @@ if [[ -n ${BATS_TEST_TMPDIR:-} ]]; then
   export HOME
 fi
 export GIT_CONFIG_NOSYSTEM=1
+# A run inside Claude Code must not hand its session to the commands under test.
+unset CLAUDECODE CLAUDE_CODE_SESSION_ID
 
 # The valid setup file: the fixture the unit tests read too.
 FIXTURE="$SHIPIT_SRC/tests/fixtures/setup-valid.toml"

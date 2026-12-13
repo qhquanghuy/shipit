@@ -84,3 +84,45 @@ load helpers
   [ "$status" -eq 2 ]
   [[ $output == *"usage: shipit help [command]"* ]]
 }
+
+@test "inside Claude Code a command in a session the session record does not know prints one notice and still runs, doctor too" {
+  local repo plain notice
+  notice="shipit: notice: this Claude Code session is not in ShipIt's session record: the plugin's hooks are not loaded, or they did not see this session begin here (in another folder, before the setup file, or after /clear). Without the hooks the model check, the review gate, the agent cap, the agent record and the run records are off. Load the plugin (claude plugin install shipit@shipit, or claude --plugin-dir <ShipIt folder> where the settings file is read-only) and start a new session."
+  repo=$(make_repo)
+  cd "$repo"
+  run --separate-stderr "$SHIPIT_BIN" session-name v1
+  plain=$output
+  run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s9 "$SHIPIT_BIN" session-name v1
+  [ "$status" -eq 0 ]
+  [ "$output" = "$plain" ]
+  [ "$stderr" = "$notice" ]
+  run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s9 "$SHIPIT_BIN" doctor
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "$notice" ]
+  [[ $output == *"setup: .config/shipit.toml ok"* ]]
+}
+
+@test "no notice in a session the record knows, outside a ShipIt project, or for help and the version" {
+  local repo bare
+  repo=$(make_repo)
+  cd "$repo"
+  mkdir -p .git/shipit
+  printf '%s\n' '{"session":"s1","transcript":"/t","branch":"main","time":"2026-12-12T00:00:00Z"}' >.git/shipit/sessions.jsonl
+  run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s1 "$SHIPIT_BIN" session-name v1
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  for args in "" "help" "--version"; do
+    # shellcheck disable=SC2086
+    run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s9 "$SHIPIT_BIN" $args
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ]
+  done
+  bare="$BATS_TEST_TMPDIR/bare"
+  mkdir -p "$bare"
+  git -C "$bare" init -q -b main
+  git -C "$bare" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m init
+  cd "$bare"
+  run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s9 "$SHIPIT_BIN" session-name v1
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
