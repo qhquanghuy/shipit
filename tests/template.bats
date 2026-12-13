@@ -9,15 +9,15 @@ setup() {
 }
 
 @test "template: a form is printed whole, from outside any repository" {
-  run --separate-stderr "$SHIPIT_BIN" template decision-point
+  run --separate-stderr "$SHIPIT_BIN" template test-drive
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   [ "${lines[0]}" = '## Form' ]
-  [[ $output == *'kind = "decision-point"'*'**Next:**'* ]]
+  [[ $output == *'kind = "test-drive"'*'## Exploration'* ]]
 }
 
 @test "template: every review and report form ends with the three claim lists, in order" {
-  for kind in review informed-review second-opinion plan-review explanation scout-report test-drive; do
+  for kind in review informed-review second-opinion plan-review test-drive; do
     run --separate-stderr "$SHIPIT_BIN" template "$kind"
     [ "$status" -eq 0 ]
     [ "${lines[0]}" = '## Form' ]
@@ -31,14 +31,23 @@ setup() {
 @test "template: without a kind it lists the kinds" {
   run --separate-stderr "$SHIPIT_BIN" template
   [ "$status" -eq 0 ]
-  [ "$output" = 'kinds: build-plan, decision-point, explanation, informed-review, known-issue, model-advice, plan-review, review, roadmap, scout-report, second-opinion, test-drive' ]
+  [ "$output" = 'kinds: build-plan, informed-review, plan-review, review, roadmap, second-opinion, test-drive' ]
+}
+
+@test "template: the five plain forms are unknown kinds" {
+  for kind in decision-point scout-report model-advice explanation known-issue; do
+    run --separate-stderr "$SHIPIT_BIN" template "$kind"
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
+    [ "$stderr" = "shipit: unknown kind \"$kind\"; kinds: build-plan, informed-review, plan-review, review, roadmap, second-opinion, test-drive" ]
+  done
 }
 
 @test "template: an unknown kind and extra arguments exit 2" {
   run --separate-stderr "$SHIPIT_BIN" template nonsense
   [ "$status" -eq 2 ]
-  [ "$stderr" = 'shipit: unknown kind "nonsense"; kinds: build-plan, decision-point, explanation, informed-review, known-issue, model-advice, plan-review, review, roadmap, scout-report, second-opinion, test-drive' ]
-  run --separate-stderr "$SHIPIT_BIN" template decision-point more
+  [ "$stderr" = 'shipit: unknown kind "nonsense"; kinds: build-plan, informed-review, plan-review, review, roadmap, second-opinion, test-drive' ]
+  run --separate-stderr "$SHIPIT_BIN" template review more
   [ "$status" -eq 2 ]
   [ "$stderr" = 'shipit: usage: shipit template [kind]' ]
 }
