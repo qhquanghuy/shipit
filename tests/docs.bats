@@ -573,3 +573,26 @@ reviewer_texts() {
   [[ $output == *"data/templates/second-opinion.md: does not give the order of proof"* ]]
   [[ $output == *"agents/work-reviewer.md: names a small script"* ]]
 }
+
+@test "docs: no text says the owner pushes" {
+  local copy=$BATS_TEST_TMPDIR/op
+  run owner_pushes_mentions "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_docs "$copy"
+  cp -r "$SHIPIT_SRC/agents" "$copy/agents"
+  cp -r "$SHIPIT_SRC/data" "$copy/data"
+  cp -r "$SHIPIT_SRC/src" "$copy/src"
+  printf 'The owner pushes the branch.\n' >>"$copy/docs/guide.md"
+  run owner_pushes_mentions "$copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"guide.md"* ]]
+  cp "$SHIPIT_SRC/docs/guide.md" "$copy/docs/guide.md"
+  printf '// the owner pushes\n' >>"$copy/src/pure/state.rs"
+  run owner_pushes_mentions "$copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"state.rs"* ]]
+  rm -r "$copy/data"
+  run owner_pushes_mentions "$copy"
+  [ "$status" -eq 1 ]
+}
