@@ -64,7 +64,7 @@ Next: shipit receipt second-opinion <slice> --from review.md' ]
   } >merged.md
   run --separate-stderr "$SHIPIT_BIN" validate review merged.md
   [ "$status" -eq 0 ]
-  [ "$output" = 'valid review: approve' ]
+  [ "$output" = 'valid review: approve (0 must fix, 0 nice to fix, 0 must answer)' ]
 }
 
 @test "validate: an invalid output exits 1 and lists each problem" {

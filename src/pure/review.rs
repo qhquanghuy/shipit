@@ -47,13 +47,6 @@ impl ReceiptKind {
 }
 
 // The result and the findings of a form, read with the checks of `shipit validate`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "shipit receipt --from reads it in the next step of the slice"
-    )
-)]
 pub(crate) fn form_result(
     receipt: ReceiptKind,
     file: &str,

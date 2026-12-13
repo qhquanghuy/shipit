@@ -3,7 +3,9 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::commands::setup::load_setup_table;
+use crate::commands::validate::not_valid;
 use crate::edge::clock::now_utc;
+use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::hook_process::record_text;
 use crate::edge::records::{
@@ -26,14 +28,14 @@ use crate::pure::rank::{
     role_notice, role_runs,
 };
 use crate::pure::receipt::Oid;
-use crate::pure::review::{Receipt, ReceiptKind, Subject, receipt_time, tool};
+use crate::pure::review::{Receipt, ReceiptKind, Subject, form_result, receipt_time, tool};
 use crate::pure::roadmap::{Element, Roadmap, SliceName};
 use crate::pure::setup::{HEAD, Setup};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> --author <w> --by <w> --result <r> [--finding <t>]… [--author-agent <id>] [--commit <c>] [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, after checking that the reviewer does not rank below the author under the base branch's setup.";
+pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> (--from <file> | --result <r> [--finding <t>]…) --author <w> --by <w> [--author-agent <id>] [--commit <c>] [--goal <name>]";
+pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, with the result and the findings of the checked review file (--from) or typed (--result, --finding), after checking that the reviewer does not rank below the author under the base branch's setup.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written",
     "refused: rank rule (a reviewer below its author), the author's run, a receipt for this version exists, no check receipt for this content, or no changes against the base",
@@ -47,6 +49,7 @@ struct Args {
     author: Option<String>,
     author_agent: Option<String>,
     by: Option<String>,
+    from: Option<String>,
     result: Option<String>,
     commit: Option<String>,
     findings: Vec<String>,
@@ -66,6 +69,7 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
                 USAGE,
             )?,
             Some("--by") => once(&mut parsed.by, "--by", rest.next(), USAGE)?,
+            Some("--from") => once(&mut parsed.from, "--from", rest.next(), USAGE)?,
             Some("--result") => once(&mut parsed.result, "--result", rest.next(), USAGE)?,
             Some("--commit") => once(&mut parsed.commit, "--commit", rest.next(), USAGE)?,
             Some("--finding") => parsed
@@ -98,23 +102,15 @@ fn request(args: Args) -> Result<Request, Failure> {
     };
     let kind = ReceiptKind::parse(kind)
         .ok_or_else(|| Failure::usage(format!("unknown kind \"{kind}\"; {USAGE}")))?;
-    let result = args
-        .result
-        .as_deref()
-        .ok_or_else(|| Failure::usage(format!("--result is required; {USAGE}")))?;
-    let outcome = Outcome::parse(result)
-        .ok_or_else(|| Failure::usage(say(NOT_A_RESULT, &[("word", &result)])))?;
-    let findings = args
-        .findings
-        .iter()
-        .enumerate()
-        .map(|(index, text)| parse_finding(index, text))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(Failure::usage)?;
-    let problems = outcome_problems(kind.result_kind(), outcome, &findings);
-    if !problems.is_empty() {
-        return Err(Failure::usage(problems.join("\n")));
-    }
+    let (outcome, findings) = match (&args.from, &args.result) {
+        (Some(_), Some(_)) => Err(from_and_typed()),
+        (Some(_), None) if !args.findings.is_empty() => Err(from_and_typed()),
+        (Some(file), None) => from_file(kind, file),
+        (None, Some(result)) => typed(kind, result, &args.findings),
+        (None, None) => Err(Failure::usage(format!(
+            "--from or --result is required; {USAGE}"
+        ))),
+    }?;
     if args.commit.is_some() && kind == ReceiptKind::PlanReview {
         return Err(Failure::usage(format!(
             "--commit is for work, not a plan; {USAGE}"
@@ -136,6 +132,38 @@ fn request(args: Args) -> Result<Request, Failure> {
         commit: args.commit,
         goal: args.goal,
     })
+}
+
+fn from_and_typed() -> Failure {
+    Failure::usage(format!(
+        "--from takes the result and the findings from the file: give no --result or --finding; {USAGE}"
+    ))
+}
+
+// The checks of `shipit validate`, so a file it refuses gives no receipt.
+fn from_file(kind: ReceiptKind, file: &str) -> Result<(Outcome, Vec<Finding>), Failure> {
+    let text = read_text(Path::new(file))?;
+    form_result(kind, file, &text).map_err(|problems| not_valid(file, kind.name(), problems))
+}
+
+fn typed(
+    kind: ReceiptKind,
+    result: &str,
+    texts: &[String],
+) -> Result<(Outcome, Vec<Finding>), Failure> {
+    let outcome = Outcome::parse(result)
+        .ok_or_else(|| Failure::usage(say(NOT_A_RESULT, &[("word", &result)])))?;
+    let findings = texts
+        .iter()
+        .enumerate()
+        .map(|(index, text)| parse_finding(index, text))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Failure::usage)?;
+    let problems = outcome_problems(kind.result_kind(), outcome, &findings);
+    if !problems.is_empty() {
+        return Err(Failure::usage(problems.join("\n")));
+    }
+    Ok((outcome, findings))
 }
 
 // What a receipt is about: the slice it names (none for a roadmap), where it is kept, the key
@@ -440,5 +468,6 @@ pub(crate) fn run(
             .map_or_else(|| "roadmap".to_owned(), ToString::to_string),
     )
     .ok();
+    writeln!(out, "Next: shipit status").ok();
     Ok(())
 }

@@ -12,6 +12,7 @@ use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::kinds::{kind, kind_names};
 use crate::pure::messages::GOAL_NAME;
+use crate::pure::review::ReceiptKind;
 use crate::pure::roadmap_delta::{entries, refusals};
 use crate::pure::setup::HEAD;
 use crate::pure::store_path::OwnerFile;
@@ -82,7 +83,7 @@ fn goal_text(
     read_text(&path).map(|text| (Some(text), stored))
 }
 
-fn not_valid(label: &str, name: &str, problems: Vec<String>) -> Failure {
+pub(crate) fn not_valid(label: &str, name: &str, problems: Vec<String>) -> Failure {
     let mut said = format!("{label} is not a valid {name}:");
     for problem in problems {
         said.push_str("\n  ");
@@ -174,5 +175,19 @@ pub(crate) fn run(
         .ok();
     }
     writeln!(out).ok();
+    if let Some(receipt) = ReceiptKind::parse(&name) {
+        let target = match receipt {
+            ReceiptKind::PlanReview => "<slice|roadmap>",
+            ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {
+                "<slice>"
+            }
+        };
+        writeln!(
+            out,
+            "Next: shipit receipt {name} {target} --from {}",
+            file.to_string_lossy()
+        )
+        .ok();
+    }
     Ok(())
 }
