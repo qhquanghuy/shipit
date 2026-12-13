@@ -22,9 +22,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A rule a tool can enforce lives in the tool, not in prose.**
   Rules that live only in instructions get skipped. Rules a tool enforces do not.
   - Ruled out: long instruction files that agents skim.
-- **The install gate refuses only an installer that really runs; an unreadable command that names one only warns, and only the permission check can stop an install.**
-  ShipIt refuses no command only for its form. The warning reaches the agent after the command ran, and the docs say so in plain words.
-  - Replaced: refusing on the raw words of a command.
+- **ShipIt guards no install: `shipit doctor` prints one line, to use what the project provides and never install globally, and the permission list decides what runs.**
+  A hook that guards the machine does not serve the proof, and it could refuse only a command it could read; the permission list stops any install the owner has not allowed.
+  - Replaced: a hook on every shell call that refused a global install it could read and warned about one it could not, and a notes file on each machine that set its list and recipe.
 - **Every command a role file or a skill names is in the one form the permission list accepts: one command per call, with no chain, pipe, variable, `cd`, redirect, heredoc or loop, except the review's link hash, which is piped and asks; a test scans the texts for any other form.** (lead's call)
   A headless run refuses any part of a command the permission list does not hold, and an interactive one asks the owner. An agent writes a command in the form its text shows, so the form is fixed in the text and held by a test.
   - Ruled out: a hook that refuses a command for its form; ShipIt refuses no command only for its form.

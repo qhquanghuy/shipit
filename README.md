@@ -196,10 +196,10 @@ The v1 limit, plainly: coverage proves that a mapped test exists and ran, not wh
 runs the full `shipit check`: the size cap, the comparison of the setup with the base's, and the checks. On any other branch it runs only
 the base branch's check commands, never the pull request's own. The job summary reports changes to the setup and to the CI job.
 
-**Machine facts.** `shipit doctor` shows the system, the common tools, the setup's health and the machine notes
-(`docs/machine-notes.md`). Hooks and CI are guardrails, not security.
+**Machine facts.** `shipit doctor` shows the system, the common tools, the setup's health and one line about installs: use
+what the project provides, never install globally. Hooks and CI are guardrails, not security.
 
-**Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start, global installs and parallel agents: see `docs/claude-code.md`.
+**Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start and parallel agents: see `docs/claude-code.md`.
 
 Known gaps:
 
