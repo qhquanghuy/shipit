@@ -1,0 +1,11 @@
+[DW4]
+text = "`shipit receipt <kind> <slice> --from <file>` takes the result and the findings from the checked review file. A file that fails its form gives no receipt. Proof: a property test, and bats for the refusal. [11]"
+tests = []
+
+[DW15]
+text = "After a review file is checked, the tool prints the next step, `shipit receipt ... --from <file>`; after the receipt it prints `shipit status`. Proof: bats on the exact lines. [16]"
+tests = []
+
+[DW21]
+text = "`shipit receipt` takes the author's and the reviewer's model from the agent record when a run is recorded. With no recorded run a typed model is accepted, and the receipt, `shipit status` and the pull request summary say \"claimed\". Proof: bats with a seeded record, and a property test. [21]"
+tests = []
