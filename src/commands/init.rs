@@ -400,12 +400,23 @@ mod tests {
     #[test]
     fn init_args() {
         assert_eq!(
+            parse_args(&os(&["--no-hook", "--test", "cargo nextest run"])),
+            Ok(Init {
+                base: None,
+                mode: HookMode::NoHook,
+                ci_job: false,
+                recheck: true,
+                test: TestCommand::parse("cargo nextest run")
+            })
+        );
+        assert_eq!(
             parse_args(&[]),
             Ok(Init {
                 base: None,
                 mode: HookMode::Full,
                 ci_job: false,
-                recheck: true
+                recheck: true,
+                test: None
             })
         );
         assert_eq!(
@@ -414,7 +425,8 @@ mod tests {
                 base: None,
                 mode: HookMode::Full,
                 ci_job: false,
-                recheck: false
+                recheck: false,
+                test: None
             })
         );
         assert_eq!(
@@ -423,7 +435,8 @@ mod tests {
                 base: None,
                 mode: HookMode::NoHook,
                 ci_job: false,
-                recheck: false
+                recheck: false,
+                test: None
             })
         );
         assert_eq!(
@@ -432,7 +445,8 @@ mod tests {
                 base: Some(name("main")),
                 mode: HookMode::HookOnly,
                 ci_job: false,
-                recheck: true
+                recheck: true,
+                test: None
             })
         );
         assert_eq!(
@@ -441,10 +455,23 @@ mod tests {
                 base: Some(name("dev")),
                 mode: HookMode::Full,
                 ci_job: true,
-                recheck: true
+                recheck: true,
+                test: None
             })
         );
+        let needs = "--test needs a command: one line of text with no control character";
         for (words, message) in [
+            (vec!["--test"], needs),
+            (vec!["--test", " "], needs),
+            (vec!["--test", "a", "--test", "b"], "--test given twice"),
+            (
+                vec!["--hook-only", "--test", "x"],
+                "--test cannot be given with --hook-only or --ci-job",
+            ),
+            (
+                vec!["--test", "x", "--ci-job"],
+                "--test cannot be given with --hook-only or --ci-job",
+            ),
             (vec!["--nope"], "unknown argument '--nope'"),
             (vec!["--base"], "--base needs a branch name"),
             (vec!["--base", "a", "--base", "b"], "--base given twice"),

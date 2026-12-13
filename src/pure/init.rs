@@ -223,6 +223,7 @@ mod tests {
 
     use super::*;
     use crate::pure::setup::{parse_setup, toml_table};
+    use crate::pure::tests_ran::is_coverage_line;
     use crate::pure::testing::name;
 
     fn base_name() -> impl Strategy<Value = BranchName> {
@@ -257,7 +258,7 @@ mod tests {
             if cargo {
                 files.push("Cargo.toml".to_owned());
             }
-            let text = starting_setup(&base, pack(), test_check(&files), recheck);
+            let text = starting_setup(&base, pack(), test_check(None, &files).as_deref(), recheck);
             prop_assert!(text.contains("\nexample_max_lines = 15\n"));
             let setup = parsed(&text);
             prop_assert_eq!(setup.pointer("/gate/base"), Some(&json!(base.as_str())));
@@ -272,6 +273,37 @@ mod tests {
                 json!([])
             };
             prop_assert_eq!(setup.pointer("/gate/check"), Some(&wanted));
+        }
+
+        #[test]
+        fn a_test_command_is_one_line_of_text(
+            text in prop_oneof![
+                "\\PC{0,8}[\\p{Cc}\\s]{0,2}\\PC{0,8}",
+                any::<String>(),
+            ],
+        ) {
+            let trimmed = text.trim();
+            let ok = !trimmed.is_empty() && !trimmed.chars().any(char::is_control);
+            prop_assert_eq!(
+                TestCommand::parse(&text).map(|command| command.as_str().to_owned()),
+                ok.then(|| trimmed.to_owned())
+            );
+        }
+
+        #[test]
+        fn a_given_test_command_is_written_wrapped_in_coverage(
+            base in base_name(),
+            command in "[^\\p{Cc}]{1,40}".prop_filter_map("a test command", |text| TestCommand::parse(&text)),
+            cargo in any::<bool>(),
+            recheck in any::<bool>(),
+        ) {
+            let files = if cargo { vec!["Cargo.toml".to_owned()] } else { Vec::new() };
+            let line = test_check(Some(&command), &files);
+            prop_assert_eq!(line.clone(), Some(format!("shipit coverage -- {}", command.as_str())));
+            let line = line.unwrap_or_default();
+            prop_assert!(is_coverage_line(&line));
+            let setup = parsed(&starting_setup(&base, pack(), Some(&line), recheck));
+            prop_assert_eq!(setup.pointer("/gate/check"), Some(&json!([line])));
         }
 
         #[test]
@@ -449,6 +481,17 @@ mod tests {
                 let listed = line.as_deref().is_some_and(|text| text.contains(&tool.0));
                 prop_assert_eq!(listed, missing.contains(&tool.0));
             }
+        }
+    }
+
+    #[test]
+    fn a_test_command_is_trimmed_and_one_line() {
+        assert_eq!(
+            TestCommand::parse(" npm test ").map(|command| command.as_str().to_owned()),
+            Some("npm test".to_owned())
+        );
+        for text in ["", "  ", "a\nb", "a\u{7f}"] {
+            assert_eq!(TestCommand::parse(text), None, "{text:?}");
         }
     }
 

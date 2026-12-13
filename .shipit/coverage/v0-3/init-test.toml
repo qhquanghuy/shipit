@@ -1,3 +1,3 @@
 [DW28]
 text = "`shipit init --test \"<command>\"` writes the test run wrapped in `shipit coverage`, and `shipit check` prints a notice when no check runs under `shipit coverage`. Proof: property tests, and bats. [19]"
-tests = []
+tests = ["a_given_test_command_is_written_wrapped_in_coverage", "init --test writes the test run wrapped in shipit coverage"]
