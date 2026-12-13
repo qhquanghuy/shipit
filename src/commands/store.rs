@@ -151,7 +151,7 @@ fn run_put(
     let (kind, draft, given) = parse_put(args)?;
     let kind = kind.to_string_lossy();
     match put_kind(&kind, given.slice.as_deref(), given.round.as_deref()).map_err(Failure::usage)? {
-        PutKind::Owner(owned) => put_owned(git, &setup, owned, draft, &given.goal, out),
+        PutKind::Owner(owned) => put_owned(git, owned, draft, &given.goal, out),
         PutKind::Placed(place) => put_placed(
             git,
             setup,
@@ -166,7 +166,6 @@ fn run_put(
 // as not recorded, which is the truth.
 fn put_owned(
     git: &Git,
-    setup: &Setup,
     owned: OwnerFile,
     draft: &OsStr,
     goal: &GoalName,
@@ -184,13 +183,8 @@ fn put_owned(
         }
         OwnerFile::Roadmap => {
             let name = goal.to_string();
-            let (text, _verdict) = valid_text(
-                git,
-                setup,
-                "roadmap",
-                draft,
-                &Goal::Stored(OsStr::new(&name)),
-            )?;
+            let (text, _verdict) =
+                valid_text(git, "roadmap", draft, &Goal::Stored(OsStr::new(&name)))?;
             if roadmap_goal(&text).as_ref() != Some(goal) {
                 return Err(Failure::no(format!(
                     "{label} names another goal than \"{goal}\": a roadmap is put under the goal it names"
@@ -240,7 +234,7 @@ fn put_placed(
             )));
         }
     }
-    let (text, _verdict) = valid_text(git, &setup, kind, draft, &Goal::Nothing)?;
+    let (text, _verdict) = valid_text(git, kind, draft, &Goal::Nothing)?;
     let store = store_dir(&common);
     let parts: Vec<String> = ["goals".to_owned(), goal.to_string()]
         .into_iter()

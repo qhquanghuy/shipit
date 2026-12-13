@@ -18,10 +18,7 @@ use crate::pure::text::comma_list;
 
 const FORM: &str = "## Form";
 const HEADER_KEYS: [&str; 3] = ["kind", "outcome", "input"];
-const NEXT: &str = "Next";
 const FINDING_LABELS: [&str; 4] = ["issue", "suggestion", "question", "nitpick"];
-const PLACEHOLDER_LABEL: &str = "[project · slice · phase]";
-const EXAMPLE: &str = "example";
 const SLICES: &str = "## Slices";
 const COVERAGE: &str = "## Done-when coverage";
 const SPIKE: &str = "settled by spike ";
@@ -44,15 +41,12 @@ pub(crate) struct Spec {
     pub(crate) flows: &'static [&'static str],
     // The parts the output ends with, in this order.
     pub(crate) last: &'static [&'static str],
-    pub(crate) owner_message: bool,
     pub(crate) checks: &'static [(&'static str, Check)],
     // The part whose items are findings, and the kind of result they go with.
     pub(crate) findings: Option<(&'static str, ResultKind)>,
     // Parts where one item `none` says there is nothing to say.
     pub(crate) none_allowed: &'static [&'static str],
     pub(crate) embedded: Embedded,
-    // Parts that an outcome refuses: (outcome, part).
-    pub(crate) forbidden: &'static [(&'static str, &'static str)],
     pub(crate) contradicts: &'static [Contradiction],
 }
 
@@ -78,7 +72,6 @@ pub(crate) enum Check {
     // An answer whose why starts with a done-when id such as `DW3`.
     AnswerForDoneWhen(&'static [&'static str]),
     Contains(&'static [&'static str]),
-    FileLines,
     // The item contains one of the phrases and then the name of a slice or proof step.
     NamesElement(&'static [&'static str]),
     // The item names what ran, in a code span with something in it.
@@ -105,8 +98,6 @@ impl Spec {
 #[derive(Debug)]
 pub(crate) struct Context<'a> {
     pub(crate) file: &'a str,
-    pub(crate) max_lines: u64,
-    pub(crate) example_max_lines: u64,
     // The text of the goal file a roadmap is held against.
     pub(crate) goal: Option<&'a str>,
 }
@@ -178,7 +169,7 @@ fn map_problems(file: &str, text: &str) -> Vec<String> {
 
 pub(crate) fn header(file: &str, text: &str) -> Result<Header, Vec<String>> {
     let table = block_table(file, text, FORM).map_err(|why| vec![why])?;
-    // Text above the Form section would escape the owner's line cap, which counts what follows it.
+    // The Form section comes first, so the kind and the outcome are the first thing read.
     let first = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -295,94 +286,6 @@ pub(crate) fn parts<'a>(spec: &Spec, all: Vec<Line<'a>>) -> Vec<Part<'a>> {
     done
 }
 
-// The lines after the Form section's block: a form's own header is not part of the message.
-fn body<'l, 'a>(all: &'l [Line<'a>]) -> &'l [Line<'a>] {
-    let after = all
-        .iter()
-        .position(|line| matches!(line.kind, Kind::Prose) && line.text == FORM)
-        .and_then(|form| all.get(form + 1..))
-        .unwrap_or_default();
-    let open = after
-        .iter()
-        .position(|line| matches!(line.kind, Kind::Open { info: "toml" }));
-    let inside = open
-        .and_then(|open| after.get(open + 1..))
-        .unwrap_or_default();
-    inside
-        .iter()
-        .position(|line| matches!(line.kind, Kind::Close))
-        .and_then(|close| inside.get(close + 1..))
-        .unwrap_or_default()
-}
-
-fn is_label(text: &str) -> bool {
-    text.trim()
-        .strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .is_some_and(|inner| {
-            let fields: Vec<&str> = inner.split('·').map(str::trim).collect();
-            fields.len() == 3 && fields.iter().all(|field| !field.is_empty())
-        })
-}
-
-// The lines of an owner message outside example blocks, then the lines inside them. A fence whose
-// info string is exactly `example` is an example block; its two fence lines count with its lines,
-// so an empty block is not free. An unclosed fence never gets here (`lines` refuses it), so an
-// example cannot hide a line.
-fn counted(all: &[Line<'_>]) -> (usize, usize) {
-    let mut in_example = false;
-    let (mut normal, mut example) = (0, 0);
-    for line in all {
-        let inside = match line.kind {
-            Kind::Open { info } => {
-                in_example = info == EXAMPLE;
-                in_example
-            }
-            Kind::Inside | Kind::Close => in_example,
-            Kind::Prose => false,
-        };
-        if inside {
-            example += 1;
-        } else {
-            normal += 1;
-        }
-    }
-    (normal, example)
-}
-
-// The label problem, and the length problems, of an owner message. Every line outside example
-// blocks counts, wherever it sits: above, inside or below the Form section.
-fn owner_problems(
-    all: &[Line<'_>],
-    max_lines: u64,
-    example_max_lines: u64,
-) -> (Option<String>, Vec<String>) {
-    let label = body(all).iter().find(|line| !line.text.trim().is_empty());
-    let label_problem = if label.is_some_and(|line| line.text.trim() == PLACEHOLDER_LABEL) {
-        Some(format!(
-            "label: {PLACEHOLDER_LABEL} is still the template's; name the project, the slice and the phase"
-        ))
-    } else {
-        (!label.is_some_and(|line| is_label(line.text)))
-            .then(|| format!("label: the line after the Form section must be {PLACEHOLDER_LABEL}"))
-    };
-    let final_empty = all.last().is_some_and(|line| line.text.is_empty());
-    let (normal, example) = counted(all);
-    let count = normal.saturating_sub(usize::from(final_empty));
-    let mut length = Vec::new();
-    if u64::try_from(count).is_ok_and(|count| count > max_lines) {
-        length.push(format!(
-            "too long: {count} lines (owner.max_lines is {max_lines})"
-        ));
-    }
-    if u64::try_from(example).is_ok_and(|example| example > example_max_lines) {
-        length.push(format!(
-            "too many example lines: {example} (owner.example_max_lines is {example_max_lines})"
-        ));
-    }
-    (label_problem, length)
-}
-
 fn part_problems(
     names: &[&'static str],
     required: &[&str],
@@ -434,20 +337,6 @@ fn line_range(lines: &str) -> Option<(u64, u64)> {
         None => lines.parse::<u64>().ok().map(|line| (line, line)),
     };
     range.filter(|(first, last)| first <= last)
-}
-
-// `path:line: text` or `path:first-last: text`, the path without spaces.
-fn is_file_lines(item: &str) -> bool {
-    let Some((place, text)) = item.split_once(": ") else {
-        return false;
-    };
-    let Some((path, lines)) = place.rsplit_once(':') else {
-        return false;
-    };
-    !path.is_empty()
-        && !path.contains(char::is_whitespace)
-        && line_range(lines).is_some()
-        && !text.trim().is_empty()
 }
 
 const BARE_FILES: [&str; 7] = [
@@ -564,8 +453,6 @@ impl Check {
             }
             Self::Contains(phrases) => (!phrases.iter().any(|phrase| item.contains(phrase)))
                 .then(|| format!("must contain one of: {}", comma_list(phrases.iter()))),
-            Self::FileLines => (!is_file_lines(item))
-                .then(|| "must start with <file>:<line> or <file>:<first>-<last>".to_owned()),
             Self::NamesElement(phrases) => (!names_an_element(item, phrases, names)).then(|| {
                 format!(
                     "must name a slice or proof step after one of: {}",
@@ -910,11 +797,6 @@ pub(crate) fn validate(spec: &Spec, ctx: &Context<'_>, text: &str) -> Result<Ver
             )]
         })?;
     let all = lines(text).map_err(|why| vec![why])?;
-    let (label, length) = if spec.owner_message {
-        owner_problems(&all, ctx.max_lines, ctx.example_max_lines)
-    } else {
-        (None, Vec::new())
-    };
     let (names, embedded) = match spec.embedded {
         Embedded::Nothing => (None, Vec::new()),
         Embedded::Roadmap => roadmap_problems(ctx.file, text, ctx.goal),
@@ -927,20 +809,7 @@ pub(crate) fn validate(spec: &Spec, ctx: &Context<'_>, text: &str) -> Result<Ver
         .and_then(|blank| lines(blank).ok())
         .map(|blank| parts(spec, blank))
         .unwrap_or_default();
-    let mut problems: Vec<String> = label.into_iter().collect();
-    problems.extend(part_problems(
-        &spec.part_names(),
-        outcome.parts,
-        &found,
-        &blank,
-    ));
-    for (shown, part) in spec.forbidden {
-        if *shown == head.outcome && found.iter().any(|found| found.name == *part) {
-            problems.push(format!(
-                "part \"{part}\" does not belong to the outcome {shown}"
-            ));
-        }
-    }
+    let mut problems = part_problems(&spec.part_names(), outcome.parts, &found, &blank);
     for (name, check) in spec.checks {
         if let Some(part) = once(&found, name).filter(|part| !part.is_empty()) {
             let none_is_ok = spec.none_allowed.contains(name);
@@ -970,14 +839,6 @@ pub(crate) fn validate(spec: &Spec, ctx: &Context<'_>, text: &str) -> Result<Ver
     if let Some((name, _kind)) = spec.findings {
         problems.extend(hidden_findings(name, &loose, &found));
     }
-    let next_is_last = found
-        .iter()
-        .rposition(|part| part.name == NEXT)
-        .is_none_or(|last| last + 1 == found.len());
-    if spec.owner_message && !next_is_last {
-        problems.push(format!("part \"{NEXT}\" must be the last part"));
-    }
-    problems.extend(length);
     problems.extend(embedded);
     if problems.is_empty() {
         Ok(Verdict {
@@ -997,7 +858,6 @@ mod tests {
 
     use super::*;
     use crate::pure::kinds::KINDS;
-    use crate::pure::messages::FENCE_UNCLOSED;
 
     type Bodies = Vec<(&'static str, Vec<String>)>;
 
@@ -1101,10 +961,8 @@ mod tests {
                     format!("{}{id}because of {seed}", chosen(&fits, seed))
                 }
                 Some(Check::Contains(phrases)) => format!("a {}word", chosen(phrases, seed)),
-                Some(Check::FileLines | Check::Place) if seed.is_multiple_of(2) => {
-                    "src/a.rs:3-5: words".to_owned()
-                }
-                Some(Check::FileLines | Check::Place) => "src/a.rs:4: words".to_owned(),
+                Some(Check::Place) if seed.is_multiple_of(2) => "src/a.rs:3-5: words".to_owned(),
+                Some(Check::Place) => "src/a.rs:4: words".to_owned(),
                 Some(Check::CodeSpan) => format!("ran `cargo test` {seed}"),
                 Some(Check::Item) | None => format!("words {seed}"),
                 Some(Check::NamesElement(phrases)) => {
@@ -1138,9 +996,6 @@ mod tests {
             "## Form\n\n```toml\nkind = \"{}\"\noutcome = \"{shown}\"\ninput = \"x\"\n```\n\n",
             spec.kind
         );
-        if spec.owner_message {
-            text.push_str("[shipit · slice · phase]\n\n");
-        }
         for (name, items) in parts {
             if bold {
                 writeln!(text, "**{name}:** some words").ok();
@@ -1168,11 +1023,9 @@ mod tests {
         render(spec, outcome, seed, &bodies(spec, outcome, seed))
     }
 
-    fn ctx(max_lines: u64) -> Context<'static> {
+    fn ctx() -> Context<'static> {
         Context {
             file: "out.md",
-            max_lines,
-            example_max_lines: 15,
             goal: Some(GOAL),
         }
     }
@@ -1205,7 +1058,7 @@ mod tests {
     }
 
     fn problems_of(spec: &Spec, text: &str) -> Vec<String> {
-        validate(spec, &ctx(1000), text).expect_err("refused")
+        validate(spec, &ctx(), text).expect_err("refused")
     }
 
     fn with_body(spec: &Spec, outcome: &str, part: &str, items: &[&str]) -> String {
@@ -1256,7 +1109,7 @@ mod tests {
         fn generated_outputs_pass(kind in 0_usize..32, outcome in 0_usize..32, seed in any::<u64>()) {
             let (spec, outcome) = pick(kind, outcome);
             let text = filled(spec, outcome.name, seed);
-            let verdict = validate(spec, &ctx(1000), &text);
+            let verdict = validate(spec, &ctx(), &text);
             prop_assert_eq!(verdict.map(|done| done.outcome), Ok(outcome.name.to_owned()), "{}", text);
         }
 
@@ -1288,7 +1141,7 @@ mod tests {
             let text = render(spec, &shown, seed, &bodies(spec, outcome.name, seed));
             let listed = comma_list(spec.outcomes.iter().map(|listed| listed.name));
             prop_assert_eq!(
-                validate(spec, &ctx(1000), &text),
+                validate(spec, &ctx(), &text),
                 Err(vec![format!("header: outcome \"{shown}\" is not one of: {listed}")])
             );
         }
@@ -1367,7 +1220,7 @@ mod tests {
             ),
         ) {
             let text: String = pieces.concat();
-            match validate(spec_of("second-opinion"), &ctx(30), &text) {
+            match validate(spec_of("second-opinion"), &ctx(), &text) {
                 Ok(_) => {}
                 Err(problems) => prop_assert!(!problems.is_empty()),
             }
@@ -1397,7 +1250,7 @@ mod tests {
                 refused
             };
             // The result may name a part the outcome does not list, so Findings is always there.
-            let got = validate(spec, &ctx(1000), &text);
+            let got = validate(spec, &ctx(), &text);
             match got {
                 Ok(done) => {
                     prop_assert!(expected.is_empty(), "{:?}", expected);
@@ -1426,23 +1279,7 @@ mod tests {
                 )]
             );
             let answered = with_body(spec, "approve-after-fixes", part, &[&format!("{start}{why}")]);
-            prop_assert!(validate(spec, &ctx(1000), &answered).is_ok());
-        }
-
-        #[test]
-        fn file_lines_rule(
-            path in "[a-z/.]{1,6}",
-            space in any::<bool>(),
-            first in 0_u64..20,
-            last in 0_u64..20,
-            range in any::<bool>(),
-        ) {
-            let path = if space { format!("{path} x") } else { path };
-            let place = if range { format!("{path}:{first}-{last}") } else { format!("{path}:{first}") };
-            let spec = spec_of("explanation");
-            let text = with_body(spec, "understood", "Parts", &[&format!("{place}: words")]);
-            let accepted = !space && (!range || first <= last);
-            prop_assert_eq!(validate(spec, &ctx(1000), &text).is_ok(), accepted, "{}", place);
+            prop_assert!(validate(spec, &ctx(), &answered).is_ok());
         }
 
         #[test]
@@ -1459,7 +1296,7 @@ mod tests {
                 }
             }
             let text = render(spec, outcome.name, seed, &parts);
-            prop_assert!(validate(spec, &ctx(1000), &text).is_err());
+            prop_assert!(validate(spec, &ctx(), &text).is_err());
         }
     }
 
@@ -1471,31 +1308,31 @@ mod tests {
         }],
         flows: &[],
         last: &[],
-        owner_message: false,
         checks: &[("Facts", Check::Contains(&["(source: "]))],
         findings: None,
         none_allowed: &["Facts"],
         embedded: Embedded::Nothing,
-        forbidden: &[],
         contradicts: &[],
     };
 
     #[test]
     fn a_lone_none_passes_in_a_listed_part_only() {
         let alone = with_body(&FACTS_MAY_BE_NONE, "found", "Facts", &["none"]);
-        assert!(validate(&FACTS_MAY_BE_NONE, &ctx(1000), &alone).is_ok());
+        assert!(validate(&FACTS_MAY_BE_NONE, &ctx(), &alone).is_ok());
         let with_more = with_body(
             &FACTS_MAY_BE_NONE,
             "found",
             "Facts",
             &["none", "(source: x)"],
         );
-        assert!(validate(&FACTS_MAY_BE_NONE, &ctx(1000), &with_more).is_err());
-        let scout = spec_of("scout-report");
-        let text = with_body(scout, "found", "Facts", &["none"]);
+        assert!(validate(&FACTS_MAY_BE_NONE, &ctx(), &with_more).is_err());
+        let review = spec_of("plan-review");
+        let text = with_body(review, "approve", "Done-when", &["none"]);
         assert_eq!(
-            problems_of(scout, &text),
-            ["part \"Facts\" item 1 must contain one of: (source: "]
+            problems_of(review, &text),
+            [
+                "part \"Done-when\" item 1 must start with one of: [covered], [gap], then a done-when id such as DW3 and why"
+            ]
         );
     }
 
@@ -1522,7 +1359,7 @@ mod tests {
             let name = if use_known { known.to_owned() } else { name };
             let text = with_body(spec, "ready-for-review", part, &[&format!("a thing, {phrase}{name} and more")]);
             let exists = ["alpha", "beta", "proof"].contains(&name.as_str());
-            let got = validate(spec, &ctx(1000), &text);
+            let got = validate(spec, &ctx(), &text);
             prop_assert_eq!(got.is_ok(), exists, "{:?}", got);
             if !exists {
                 let message = format!(
@@ -1531,7 +1368,7 @@ mod tests {
                 prop_assert_eq!(got, Err(vec![message]));
             }
             let spike = with_body(spec, "ready-for-review", "Risks", &[&format!("a risk, settled by spike {name}")]);
-            prop_assert!(validate(spec, &ctx(1000), &spike).is_ok());
+            prop_assert!(validate(spec, &ctx(), &spike).is_ok());
         }
     }
 
@@ -1540,7 +1377,7 @@ mod tests {
         let spec = spec_of("roadmap");
         for part in ["Shared contracts", "Owner decisions", "Risks"] {
             let text = with_body(spec, "ready-for-review", part, &["none"]);
-            assert!(validate(spec, &ctx(1000), &text).is_ok(), "{part}");
+            assert!(validate(spec, &ctx(), &text).is_ok(), "{part}");
         }
         let text = with_body(
             spec,
@@ -1607,7 +1444,7 @@ mod tests {
     fn a_build_plans_coverage_block_is_read_by_the_formats() {
         let spec = spec_of("build-plan");
         let good = filled(spec, "ready-for-review", 1);
-        assert!(validate(spec, &ctx(1000), &good).is_ok());
+        assert!(validate(spec, &ctx(), &good).is_ok());
 
         let bad = good.replace("DW1 = [\"a_test\"", "DW1 = [\"a_DW3_test\"");
         assert_eq!(
@@ -1616,7 +1453,7 @@ mod tests {
         );
         let empty = good.replace("DW1 = [\"a_test\", \"another test\"]", "");
         assert!(
-            validate(spec, &ctx(1000), &empty).is_ok(),
+            validate(spec, &ctx(), &empty).is_ok(),
             "an empty map is valid"
         );
     }
@@ -1627,7 +1464,7 @@ mod tests {
             ..ProptestConfig::default()
         })]
 
-        // The line cap counts what follows the Form section, so nothing may come before it.
+        // The Form section comes first, so the kind and the outcome are the first thing read.
         #[test]
         fn text_above_the_form_is_refused(
             kind in 0_usize..32,
@@ -1673,137 +1510,6 @@ mod tests {
         }
     }
 
-    proptest! {
-        #![proptest_config(ProptestConfig {
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        })]
-
-        // Every line counts, wherever it sits: between the heading and the block, inside the
-        // `input` value, or after the label.
-        #[test]
-        fn every_line_counts_against_the_cap(extra in 1_usize..40, place in 0_usize..3) {
-            let spec = spec_of("decision-point");
-            let good = filled(spec, "waiting-for-the-owner", 0);
-            let max = u64::try_from(good.lines().count()).expect("small");
-            prop_assert!(validate(spec, &ctx(max), &good).is_ok());
-            let lines = "more words\n".repeat(extra);
-            let text = match place {
-                0 => good.replacen("## Form\n\n", &format!("## Form\n\n{lines}"), 1),
-                1 => good.replacen("input = \"x\"", &format!("input = \"\"\"\n{lines}\"\"\""), 1),
-                _ => format!("{good}{lines}"),
-            };
-            let total = text.lines().count();
-            prop_assert_eq!(
-                validate(spec, &ctx(max), &text),
-                Err(vec![format!("too long: {total} lines (owner.max_lines is {max})")])
-            );
-        }
-    }
-
-    fn fenced(mark: &str, info: &str, count: usize) -> String {
-        format!(
-            "{mark}{info}\n{}{mark}\n",
-            "an example line\n".repeat(count)
-        )
-    }
-
-    // Puts a block above the label, or after the last part.
-    fn with_block(good: &str, block: &str, place: bool) -> String {
-        if place {
-            good.replacen("## Form\n\n", &format!("## Form\n\n{block}"), 1)
-        } else {
-            format!("{good}{block}")
-        }
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig {
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        })]
-
-        // Each cap judges only its own lines: the fence lines count toward neither, the example
-        // lines of every block add up, and the two messages come in the same order.
-        #[test]
-        fn each_cap_judges_only_its_own_lines(
-            blocks in proptest::collection::vec(0_usize..12, 1..4),
-            plain in 0_usize..4,
-            example_cap in 0_u64..30,
-            mark in proptest::sample::select(vec!["```", "~~~", "`````"]),
-            place in any::<bool>(),
-        ) {
-            let spec = spec_of("decision-point");
-            let good = filled(spec, "waiting-for-the-owner", 0);
-            let max = u64::try_from(good.lines().count()).expect("small");
-            let mut text = with_block(&good, &"more words\n".repeat(plain), place);
-            for count in &blocks {
-                text = with_block(&text, &fenced(mark, "example", *count), place);
-            }
-            let example: usize = blocks.iter().map(|count| count + 2).sum();
-            let mut expected = Vec::new();
-            if plain > 0 {
-                expected.push(format!(
-                    "too long: {} lines (owner.max_lines is {max})",
-                    good.lines().count() + plain
-                ));
-            }
-            if u64::try_from(example).expect("small") > example_cap {
-                expected.push(format!(
-                    "too many example lines: {example} (owner.example_max_lines is {example_cap})"
-                ));
-            }
-            let ctx = Context { example_max_lines: example_cap, ..ctx(max) };
-            let verdict = validate(spec, &ctx, &text);
-            prop_assert_eq!(verdict.err().unwrap_or_default(), expected);
-        }
-
-        // Only the info string `example`, exactly, makes an example block.
-        #[test]
-        fn a_fence_with_any_other_info_string_counts_as_plain_lines(
-            info in proptest::sample::select(vec!["", "text", "json", "examples", "Example", "example x"]),
-            count in 0_usize..12,
-            place in any::<bool>(),
-        ) {
-            let spec = spec_of("decision-point");
-            let good = filled(spec, "waiting-for-the-owner", 0);
-            let max = u64::try_from(good.lines().count()).expect("small");
-            let text = with_block(&good, &fenced("```", info, count), place);
-            let total = text.lines().count();
-            prop_assert_eq!(
-                validate(spec, &ctx(max), &text),
-                Err(vec![format!("too long: {total} lines (owner.max_lines is {max})")])
-            );
-        }
-    }
-
-    #[test]
-    fn an_example_fence_that_never_closes_is_the_unclosed_fence_error() {
-        let spec = spec_of("decision-point");
-        let good = filled(spec, "waiting-for-the-owner", 0);
-        let line = good.lines().count() + 1;
-        let text = format!("{good}```example\nan example line\n");
-        assert_eq!(
-            validate(spec, &ctx(1000), &text),
-            Err(vec![format!(
-                "out.md: {}",
-                say(FENCE_UNCLOSED, &[("line", &line)])
-            )])
-        );
-    }
-    #[test]
-    fn a_part_before_the_form_does_not_escape_the_line_cap() {
-        let spec = spec_of("decision-point");
-        let good = filled(spec, "waiting-for-the-owner", 0);
-        let (form, rest) = good.split_once("[shipit").expect("a label");
-        let moved = format!("**What:** one\n**Context:** two\n{form}[shipit{rest}");
-        let problems = problems_of(spec, &moved);
-        assert_eq!(
-            problems,
-            ["header: the output must start with the \"## Form\" section"]
-        );
-    }
-
     // A blank form with an outcome chosen is every kind's easiest way to say nothing.
     #[test]
     fn a_blank_form_is_refused_for_every_outcome() {
@@ -1829,30 +1535,18 @@ mod tests {
                         spec.kind
                     );
                 }
-                if spec.owner_message {
-                    assert!(
-                        problems
-                            .iter()
-                            .any(|problem| problem
-                                .contains("is still the template's; name the project")),
-                        "{}: {problems:?}",
-                        spec.kind
-                    );
-                }
             }
         }
     }
 
     #[test]
     fn a_filled_part_with_one_template_line_is_content() {
-        let spec = spec_of("known-issue");
+        let spec = spec_of("build-plan");
         let blank = form(spec.kind).expect("a form");
-        let filled_in = blank.replace(
-            "Why it is left open.",
-            "Why it is left open. And a real reason.",
-        );
+        let line = "What the slice makes true, in one or two sentences, and which done-when items it meets.";
+        let filled_in = blank.replace(line, &format!("{line} And a real goal."));
         let problems = problems_of(spec, &filled_in);
-        assert!(!problems.contains(&"part \"Reason\" is still the template's text".to_owned()));
+        assert!(!problems.contains(&"part \"Goal\" is still the template's text".to_owned()));
     }
 
     #[test]
@@ -1865,7 +1559,7 @@ mod tests {
             "{problems:?}"
         );
         let text = with_body(spec, "findings", "Done-when", &["[fail] nothing works"]);
-        assert!(validate(spec, &ctx(1000), &text).is_ok());
+        assert!(validate(spec, &ctx(), &text).is_ok());
 
         let spec = spec_of("second-opinion");
         let text = with_body(
@@ -1908,22 +1602,6 @@ mod tests {
     }
 
     #[test]
-    fn a_part_of_another_outcome_is_refused() {
-        let spec = spec_of("explanation");
-        let text = with_body(spec, "understood", "Unclear", &["src/a.rs:3: why"]);
-        assert_eq!(
-            problems_of(spec, &text),
-            ["part \"Unclear\" does not belong to the outcome understood"]
-        );
-        let spec = spec_of("scout-report");
-        let text = with_body(spec, "found", "Missing", &["the owner of the repository"]);
-        assert_eq!(
-            problems_of(spec, &text),
-            ["part \"Missing\" does not belong to the outcome found"]
-        );
-    }
-
-    #[test]
     fn a_checked_part_without_items_is_named() {
         let spec = spec_of("second-opinion");
         let text = with_body(spec, "approve", "Security", &[]);
@@ -1951,7 +1629,7 @@ mod tests {
             ),
         );
         let text = render(spec, "approve", 0, &parts);
-        let done = validate(spec, &ctx(1000), &text).expect("valid");
+        let done = validate(spec, &ctx(), &text).expect("valid");
         assert_eq!(done.counts, Some([0, 1, 1]));
 
         let mut worse = bodies(spec, "approve", 0);
@@ -1966,7 +1644,7 @@ mod tests {
 
     #[test]
     fn header_problems_are_the_formats_messages_and_the_headers_own() {
-        let spec = spec_of("decision-point");
+        let spec = spec_of("plan-review");
         let check = |text: &str| problems_of(spec, text);
         assert_eq!(
             check("no block\n"),
@@ -1987,59 +1665,16 @@ mod tests {
         );
         assert_eq!(
             check("## Form\n```toml\nkind = \"x\"\noutcome = \"y\"\ninput = \"z\"\n```\n"),
-            ["header: kind is \"x\", expected \"decision-point\""]
+            ["header: kind is \"x\", expected \"plan-review\""]
         );
     }
 
-    #[test]
-    fn an_owner_message_needs_its_label_and_ends_with_next() {
-        let spec = spec_of("decision-point");
-        let good = filled(spec, "waiting-for-the-owner", 0);
-        assert!(validate(spec, &ctx(30), &good).is_ok());
-
-        let unlabelled = good.replace("[shipit · slice · phase]", "[shipit · slice]");
-        assert_eq!(
-            validate(spec, &ctx(30), &unlabelled),
-            Err(vec![
-                "label: the line after the Form section must be [project · slice · phase]"
-                    .to_owned()
-            ])
-        );
-
-        let misordered = format!("{good}**What:** again\n");
-        assert_eq!(
-            validate(spec, &ctx(30), &misordered),
-            Err(vec![
-                "part \"What\" appears 2 times".to_owned(),
-                "part \"Next\" must be the last part".to_owned()
-            ])
-        );
-    }
-
-    #[test]
-    fn exactly_max_lines_pass_and_one_more_fails_with_the_count() {
-        let spec = spec_of("decision-point");
-        let text = filled(spec, "waiting-for-the-owner", 0);
-        let count = text.lines().count();
-        let max = u64::try_from(count).expect("a small count");
-        assert!(validate(spec, &ctx(max), &text).is_ok());
-        assert_eq!(
-            validate(spec, &ctx(max - 1), &text),
-            Err(vec![format!(
-                "too long: {count} lines (owner.max_lines is {})",
-                max - 1
-            )])
-        );
-    }
-
-    const CLAIM_KINDS: [&str; 7] = [
+    const CLAIM_KINDS: [&str; 5] = [
         "review",
         "informed-review",
         "second-opinion",
         "plan-review",
-        "scout-report",
         "test-drive",
-        "explanation",
     ];
     const CLAIMS: [&str; 3] = ["Verified", "Inferred", "Unverifiable"];
 
@@ -2095,7 +1730,7 @@ mod tests {
         ) {
             let (spec, outcome) = outcome_of(kind, outcome);
             let text = with_body(spec, outcome, claim, &[none]);
-            prop_assert!(validate(spec, &ctx(1000), &text).is_ok());
+            prop_assert!(validate(spec, &ctx(), &text).is_ok());
         }
 
         // The three lists are the last parts, in order: any other part after one is refused.
@@ -2132,10 +1767,10 @@ mod tests {
                 prop_assert_eq!(problems_of(spec, &text), vec![message.to_owned()]);
             }
             let named = with_body(spec, outcome, "Verified", &[&format!("`{span}`: {words}")]);
-            prop_assert!(validate(spec, &ctx(1000), &named).is_ok());
+            prop_assert!(validate(spec, &ctx(), &named).is_ok());
             for claim in ["Inferred", "Unverifiable"] {
                 let any = with_body(spec, outcome, claim, &[&words]);
-                prop_assert!(validate(spec, &ctx(1000), &any).is_ok());
+                prop_assert!(validate(spec, &ctx(), &any).is_ok());
             }
         }
 
@@ -2172,7 +1807,7 @@ mod tests {
             } else {
                 with_body(spec, outcome, part, &[&place])
             };
-            let got = validate(spec, &ctx(1000), &text);
+            let got = validate(spec, &ctx(), &text);
             prop_assert_eq!(got.is_ok(), accepted, "{} {:?}", place, got);
             if !accepted {
                 prop_assert_eq!(
@@ -2207,7 +1842,7 @@ mod tests {
                 format!("https://example.com/{word}"),
             ][style].clone();
             let text = with_body(spec, outcome, "Look here", &[&place]);
-            prop_assert!(validate(spec, &ctx(1000), &text).is_err(), "{}", place);
+            prop_assert!(validate(spec, &ctx(), &text).is_err(), "{}", place);
         }
 
         // Unless it is `none`, the reading path has a flow for each entry point and a diagram for
@@ -2226,7 +1861,7 @@ mod tests {
                     lines.extend(["```mermaid".to_owned(), "sequenceDiagram".to_owned(), "```".to_owned()]);
                 }
             }
-            let got = validate(spec, &ctx(1000), &reading_path(spec, outcome, &lines));
+            let got = validate(spec, &ctx(), &reading_path(spec, outcome, &lines));
             let missing: Vec<String> = drawn
                 .iter()
                 .enumerate()
@@ -2248,7 +1883,7 @@ mod tests {
                 vec!["part \"Reading path\" needs a \"### Flow: <entry point>\" heading for each entry point, or the single item none".to_owned()]
             );
             let nothing = reading_path(spec, outcome, &[format!("- {none}")]);
-            prop_assert!(validate(spec, &ctx(1000), &nothing).is_ok());
+            prop_assert!(validate(spec, &ctx(), &nothing).is_ok());
         }
 
         // Look here cannot be none; the reading path and other files can.
@@ -2259,10 +1894,10 @@ mod tests {
             let (spec, outcome) = outcome_of(kind, 0);
             for part in ["Reading path", "Other files"] {
                 let text = with_body(spec, outcome, part, &["none"]);
-                prop_assert!(validate(spec, &ctx(1000), &text).is_ok());
+                prop_assert!(validate(spec, &ctx(), &text).is_ok());
             }
             let text = with_body(spec, outcome, "Look here", &["none"]);
-            prop_assert!(validate(spec, &ctx(1000), &text).is_err());
+            prop_assert!(validate(spec, &ctx(), &text).is_err());
         }
 
         #[test]
@@ -2273,7 +1908,7 @@ mod tests {
             let (spec, outcome) = outcome_of(kind, 0);
             let text = with_body(spec, outcome, "Other files", &[&format!("tests: risk: {risk} words")]);
             prop_assert_eq!(
-                validate(spec, &ctx(1000), &text).is_ok(),
+                validate(spec, &ctx(), &text).is_ok(),
                 ["high", "medium", "low"].contains(&risk)
             );
         }
@@ -2287,7 +1922,7 @@ mod tests {
         ) {
             let (spec, outcome) = outcome_of(kind, 0);
             let text = with_body(spec, outcome, "Teach-back", &[&format!("{start}{why}")]);
-            prop_assert!(validate(spec, &ctx(1000), &text).is_ok());
+            prop_assert!(validate(spec, &ctx(), &text).is_ok());
         }
 
         // Each item of a review of a roadmap or a build plan names the done-when item it judges.
@@ -2301,7 +1936,7 @@ mod tests {
             let spec = spec_of("plan-review");
             let outcome = "approve-after-fixes";
             let named = with_body(spec, outcome, "Done-when", &[&format!("{mark}DW{id}{tail}")]);
-            prop_assert_eq!(validate(spec, &ctx(1000), &named).is_ok(), !tail.starts_with('x'));
+            prop_assert_eq!(validate(spec, &ctx(), &named).is_ok(), !tail.starts_with('x'));
             let unnamed = with_body(spec, outcome, "Done-when", &[&format!("{mark}{bare}")]);
             prop_assert_eq!(
                 problems_of(spec, &unnamed),
@@ -2363,7 +1998,7 @@ mod tests {
                 .1
                 .extend(["```text".to_owned(), format!("{} in a fence", rule.start), "```".to_owned()]);
             let text = render(spec, rule.outcome, seed, &parts);
-            prop_assert!(validate(spec, &ctx(1000), &text).is_ok());
+            prop_assert!(validate(spec, &ctx(), &text).is_ok());
         }
     }
 
