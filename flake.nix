@@ -112,17 +112,23 @@
               fi
               common=$($git rev-parse --path-format=absolute --git-common-dir)
               # A slice's folder goes once its branch is gone, unless a build holds its lock. The lock is
-              # taken first and the branch read again, so a branch made in between keeps its folder.
-              for dir in "$common"/shipit-cargo/slice/*/*; do
-                [[ -d $dir && ! -L $dir && ! -L ''${dir%/*} ]] || continue
-                gone=slice/''${dir#"$common"/shipit-cargo/slice/}
-                if ! $git show-ref --verify --quiet "refs/heads/$gone"; then
-                  (
-                    ${pkgs.flock}/bin/flock --nonblock 9 || exit 0
-                    $git show-ref --verify --quiet "refs/heads/$gone" || ${pkgs.coreutils}/bin/rm -rf "$dir"
-                  ) 9>>"$dir/.lock" || true
-                fi
-              done
+              # taken first and the branch read again, which makes a late branch unlikely to lose its folder.
+              # Only real folders inside the git folder are swept: a symlink at any level ends the sweep.
+              realpath=${pkgs.coreutils}/bin/realpath
+              root=$($realpath "$common/shipit-cargo/slice" 2>/dev/null || true)
+              if [[ -n $root && $root == "$($realpath "$common")"/* ]]; then
+                for dir in "$common"/shipit-cargo/slice/*/*; do
+                  [[ -d $dir && ! -L $dir && ! -L ''${dir%/*} ]] || continue
+                  real=$($realpath "$dir") && [[ $real == "$root"/* ]] || continue
+                  gone=slice/''${dir#"$common"/shipit-cargo/slice/}
+                  if ! $git show-ref --verify --quiet "refs/heads/$gone"; then
+                    (
+                      ${pkgs.flock}/bin/flock --nonblock 9 || exit 0
+                      $git show-ref --verify --quiet "refs/heads/$gone" || ${pkgs.coreutils}/bin/rm -rf "$dir" 2>/dev/null
+                    ) 9>>"$dir/.lock" || true
+                  fi
+                done
+              fi
               shared=$common/shipit-cargo/$branch
               config="build.build-dir='$shared/build'"
               ${pkgs.coreutils}/bin/mkdir -p "$shared"
@@ -134,8 +140,9 @@
               # another worktree built here last, the workspace's own crates are removed and built
               # again from this worktree's files; the dependencies stay. When the packages cannot be read
               # or resolved offline, the slice's build folder goes instead, and nothing else. The folder
-              # sits in the git folder, out of reach of a cargo clean in the main working copy. These steps are frozen: they never
-              # write Cargo.lock, so a stale lock still fails --locked in the build itself.
+              # sits in the git folder, out of reach of a cargo clean in the main working copy. These
+              # steps are frozen: they never write Cargo.lock, so a stale lock still fails --locked in
+              # the build itself.
               clean() {
                 "$cargo" --config "$config" clean --frozen --quiet --manifest-path "$top/Cargo.toml" "$@" "''${crates[@]/#/--package=}" 2>/dev/null
               }
