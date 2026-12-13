@@ -416,7 +416,8 @@
                   mkdir -p .git/shipit-cargo/slice/g/f/build/ro
                   touch .git/shipit-cargo/slice/g/f/build/ro/file
                   chmod a-w .git/shipit-cargo/slice/g/f/build/ro
-                  (cd ../maker && cargo --version >/dev/null 2>&1) || fail "a folder the sweep cannot remove stopped cargo"
+                  noise=$(cd ../maker && cargo --version 2>&1 >/dev/null) || fail "a folder the sweep cannot remove stopped cargo"
+                  [ -z "$noise" ] || fail "sweep noise on stderr: $noise"
                   chmod u+w .git/shipit-cargo/slice/g/f/build/ro
                   # The slice's lock is held for the whole build.
                   touch ../maker/slow
