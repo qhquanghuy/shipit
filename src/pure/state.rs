@@ -2645,6 +2645,46 @@ mod tests {
         })]
 
         #[test]
+        fn a_ready_slice_names_the_push_command_until_it_is_pushed(
+            given in given(),
+            ready in any::<bool>(),
+        ) {
+            let given = if ready {
+                Given {
+                    plan_file: true,
+                    plan_ok: true,
+                    made: true,
+                    checked: true,
+                    informed: true,
+                    second: true,
+                    drive: true,
+                    shipped: false,
+                    ..given
+                }
+            } else {
+                given
+            };
+            let pushed = facts(&given);
+            let mut unpushed = facts(&given);
+            if let Some(work) = unpushed.work.as_mut() {
+                work.pushed = false;
+            }
+            let (with, without) = (judged(&pushed, &[]), judged(&unpushed, &[]));
+            if ready {
+                prop_assert_eq!(without.state, State::ReadyToShip);
+            }
+            let (with_text, without_text) = (with.next.to_string(), without.next.to_string());
+            if without.state == State::ReadyToShip {
+                prop_assert_eq!(
+                    without_text,
+                    format!("lead: git push -u origin slice/demo/beta; {with_text}")
+                );
+            } else {
+                prop_assert_eq!(without_text, with_text);
+            }
+        }
+
+        #[test]
         fn the_owner_is_named_only_to_answer_confirm_or_merge(
             given in given(),
             is_proof in any::<bool>(),
