@@ -40,6 +40,14 @@ pub(crate) fn rejected_terms(vocab: &str) -> Option<Vec<String>> {
     )
 }
 
+fn embedded_model_packs<'a>() -> impl Iterator<Item = &'a str> {
+    let folder = MODEL_PACKS.strip_prefix("data/").unwrap_or(MODEL_PACKS);
+    crate::DATA
+        .iter()
+        .filter_map(move |(path, _text)| path.strip_prefix(folder)?.split_once('/'))
+        .map(|(name, _file)| name)
+}
+
 pub(crate) fn model_names(setup: &Setup) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let given = setup
@@ -51,6 +59,7 @@ pub(crate) fn model_names(setup: &Setup) -> Vec<String> {
         .map(Model::as_str);
     for name in given
         .chain(setup.packs.model.as_ref().map(NonEmpty::as_str))
+        .chain(embedded_model_packs())
         .map(str::to_lowercase)
     {
         if !names.contains(&name) {
