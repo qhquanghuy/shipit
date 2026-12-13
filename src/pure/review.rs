@@ -110,7 +110,7 @@ pub(crate) struct Receipt<'a> {
 }
 
 // A side typed with no run of its role in the agent record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Claimed {
     pub(crate) author: bool,
     pub(crate) by: bool,
@@ -131,6 +131,19 @@ impl Claimed {
     pub(crate) fn who(self) -> Option<String> {
         let sides = self.sides("reviewer");
         (!sides.is_empty()).then(|| sides.join(", "))
+    }
+}
+
+// A receipt written before the agent record names no `claimed` field: it claims nothing.
+pub(crate) fn claimed_of(doc: &Value) -> Claimed {
+    let words: Vec<&str> = doc
+        .get("claimed")
+        .and_then(Value::as_array)
+        .map(|words| words.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    Claimed {
+        author: words.contains(&"author"),
+        by: words.contains(&"by"),
     }
 }
 
@@ -292,6 +305,7 @@ pub(crate) struct ReceiptView {
     pub(crate) by: Worker,
     // The role the receipt says its `--author` is not: a claim that status shows.
     pub(crate) not_the_role: Option<&'static str>,
+    pub(crate) claimed: Claimed,
     pub(crate) findings: Vec<Stored>,
 }
 
@@ -323,6 +337,7 @@ pub(crate) fn read_receipt(docs: Option<&[Value]>) -> Option<ReceiptView> {
         author: worker_of(doc.get("author")?)?,
         by: worker_of(doc.get("by")?)?,
         not_the_role,
+        claimed: claimed_of(doc),
         findings: stored_findings(doc)?,
     })
 }
@@ -530,6 +545,7 @@ mod tests {
                 author: worker(author),
                 by: worker(by),
                 not_the_role: None,
+                claimed: Claimed::default(),
                 findings,
             };
             let policy = crate::pure::testing::setup_with(&[]);

@@ -8,6 +8,7 @@ use crate::pure::logbook::{Entry, Logged};
 use crate::pure::metric::{Fence, MetricName, MetricValue};
 use crate::pure::model_order::Choice;
 use crate::pure::rank::effort_name;
+use crate::pure::review::Claimed;
 use crate::pure::risk::{Basis, Level, Risk};
 use crate::pure::roadmap::SliceName;
 use crate::pure::state::{Confirmation, Counts};
@@ -29,6 +30,7 @@ pub(crate) struct Row {
     pub(crate) by: String,
     pub(crate) author: String,
     pub(crate) not_the_role: Option<&'static str>,
+    pub(crate) claimed: Claimed,
     pub(crate) rank: String,
     pub(crate) result: String,
     pub(crate) counts: Counts,
@@ -202,16 +204,34 @@ fn counts_text(counts: Counts) -> String {
     )
 }
 
+fn noted(worker: &str, notes: &[String]) -> String {
+    if notes.is_empty() {
+        spoken(worker)
+    } else {
+        format!("{} ({})", spoken(worker), notes.join("; "))
+    }
+}
+
 fn row_line(row: &Row) -> String {
     let version = format!(
         "{} ({})",
         row.key,
         if row.current { "current" } else { "old" }
     );
-    let author = match row.not_the_role {
-        Some(role) => format!("{} (not the setup's {role})", spoken(&row.author)),
-        None => spoken(&row.author),
-    };
+    let author_notes: Vec<String> = row
+        .not_the_role
+        .map(|role| format!("not the setup's {role}"))
+        .into_iter()
+        .chain(row.claimed.author.then(|| "claimed".to_owned()))
+        .collect();
+    let author = noted(&row.author, &author_notes);
+    let by_notes: Vec<String> = row
+        .claimed
+        .by
+        .then(|| "claimed".to_owned())
+        .into_iter()
+        .collect();
+    let by = noted(&row.by, &by_notes);
     let result = if row.counts == Counts::default() {
         row.result.clone()
     } else {
@@ -228,9 +248,8 @@ fn row_line(row: &Row) -> String {
         format!("{} ({})", row.result, comma_list(parts))
     };
     format!(
-        "| {} | {version} | {} | {author} | {} | {result} |",
+        "| {} | {version} | {by} | {author} | {} | {result} |",
         row.kind,
-        spoken(&row.by),
         rank_cell(&row.rank, &row.kind, &row.author)
     )
 }

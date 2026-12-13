@@ -11,7 +11,8 @@ use crate::pure::logbook::{Entry, Logged, closed};
 use crate::pure::rank::rank_verdict;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{
-    ReceiptKind, ReceiptView, Stored, TraceVerdict, Verdict, counts, latest_verdict, open_findings,
+    Claimed, ReceiptKind, ReceiptView, Stored, TraceVerdict, Verdict, counts, latest_verdict,
+    open_findings,
 };
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
 use crate::pure::roadmap::SliceName;
@@ -716,6 +717,9 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
             .claims
             .push(format!("{} author is not the setup's {role}", slot.kind));
     }
+    if let Some(who) = receipt.claimed.who() {
+        judged.claims.push(format!("{} claimed: {who}", slot.kind));
+    }
     judged
 }
 
@@ -1358,7 +1362,7 @@ pub(crate) fn sort_branches(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RoadmapReview {
     Missing,
-    Reviewed,
+    Reviewed(Claimed),
     NotApproved(Outcome),
     Below(String),
     NoRoadmap,
@@ -1376,7 +1380,7 @@ pub(crate) fn roadmap_review(
         return RoadmapReview::Below(failure.message);
     }
     match receipt.result {
-        Outcome::Approve | Outcome::ApproveAfterFixes => RoadmapReview::Reviewed,
+        Outcome::Approve | Outcome::ApproveAfterFixes => RoadmapReview::Reviewed(receipt.claimed),
         Outcome::Rework | Outcome::Pass | Outcome::Findings => {
             RoadmapReview::NotApproved(receipt.result)
         }
@@ -1406,7 +1410,10 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         RoadmapReview::Missing => format!(
             "goal {name}: roadmap needs a review (shipit receipt plan-review roadmap --goal {name})"
         ),
-        RoadmapReview::Reviewed => format!("goal {name}: roadmap reviewed"),
+        RoadmapReview::Reviewed(claimed) => match claimed.who() {
+            Some(who) => format!("goal {name}: roadmap reviewed (claimed: {who})"),
+            None => format!("goal {name}: roadmap reviewed"),
+        },
         RoadmapReview::NotApproved(result) => format!(
             "goal {name}: roadmap review says {result}: store a new roadmap version, then review it"
         ),
