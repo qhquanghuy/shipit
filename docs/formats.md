@@ -351,6 +351,8 @@ proof level (`shown`, `traced` or `opinion`), or a perspective (any other word o
 
 A finding names at most one level. A finding with no level is kept without one and counts by its class, as before proof levels; `shipit receipt` names each blocking one of an informed review or a second opinion on stderr, as `shipit: <Fn> names no proof level: a blocking finding is shown or traced`, and still writes the receipt. A receipt written before proof levels reads the same way. The receipt keeps the level as `"proof"`, and `shipit format findings` prints it when the finding names one.
 
+**A receipt from a file.** `shipit receipt <kind> <slice> --from <file>` reads the outcome and the Findings items of a file of that kind, with the checks of `shipit validate`. A file that is not valid gives no receipt: it is refused as `shipit validate` refuses it, exit 1. `shipit validate` names the receipt as the next step of a plan review, an informed review, a second opinion or a test drive (`Next: shipit receipt <kind> <slice> --from <file>`), and `shipit receipt` names `Next: shipit status`. `--result` and `--finding` still type them by hand, never beside `--from`.
+
 **Verdicts.** The maker answers a traced finding with `shipit log <slice> agree --kind <kind> --finding <Fn> --by <w>` or
 `shipit log <slice> dispute --kind <kind> --finding <Fn> --by <w> --reason <why>`. Each appends a `note` to the logbook
 with a fixed text:
