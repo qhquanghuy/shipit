@@ -211,12 +211,12 @@ permission_part() {
   awk '/^### Permissions the skills need$/ { on = 1; next } /^##/ { on = 0 } on' "$1"
 }
 
-# check_headless_list <file>: prints a line and fails when the permission part does not make the list
-# the first adoption pull request and say the folder is trusted once, or tells anyone to pass --settings.
+# check_headless_list <file>: prints a line and fails when the permission part does not put the list
+# in the adoption pull request and say the folder is trusted once, or tells anyone to pass --settings.
 check_headless_list() {
   local part bad=0
   part=$(permission_part "$1")
-  [[ $part == *'first adoption pull request'* ]] || { echo "${1##*/}: the permission part does not make the list the first adoption pull request"; bad=1; }
+  [[ $part == *'adoption pull request'* ]] || { echo "${1##*/}: the permission part does not put the list in the adoption pull request"; bad=1; }
   [[ $part == *'Trust the folder once in an interactive session'* ]] || { echo "${1##*/}: the permission part does not say: Trust the folder once in an interactive session"; bad=1; }
   [[ $part != *'--settings'* ]] || { echo "${1##*/}: the permission part holds --settings"; bad=1; }
   return "$bad"
@@ -238,20 +238,21 @@ check_headless_list() {
   done
 }
 
-@test "docs: adoption starts with the permission list, trusted once" {
+@test "docs: adoption is one pull request, its permission list written by init" {
   local part step
   part=$(awk '/^## Adopt ShipIt in a project$/ { on = 1; next } /^## / { on = 0 } on' "$SHIPIT_SRC/README.md")
   step=$(grep -m1 '^1\. ' <<<"$part")
   [[ $step == *'shipit init'* ]]
-  step=$(grep -m1 'Pull request 1' <<<"$part")
-  [[ $step == *'.claude/settings.json'* ]]
-  [[ $step == *'adopt/settings'* ]]
-  step=$(grep -m1 'Pull request 2' <<<"$part")
-  [[ $step == *'after pull request 1 merges'* ]]
-  [[ $step == *'from the updated base'* ]]
-  [[ $part == *'Adoption is one command and three small pull requests'* ]]
+  [[ $part == *'one pull request'* ]]
+  [[ $part == *'.claude/settings.json'* ]]
+  [[ $part == *'adopt/shipit'* ]]
+  [[ $part == *'git push -u origin adopt/shipit'* ]]
+  [[ $part == *'trusted'* ]]
+  [[ $part != *'Pull request 2'* ]]
+  [[ $part != *'three small pull requests'* ]]
   step=$(grep -m1 '\.claude/settings\.json' "$SHIPIT_SRC/docs/guide.md")
   [[ $step == *'merge'* ]]
+  [[ $step == *'shipit init'* ]]
 }
 
 # user_settings_mentions <root>: the lines of the docs, skills and roles that name the user's own
@@ -281,7 +282,7 @@ user_settings_mentions() {
 check_newcomer_list() {
   local part need bad=0
   part=$(permission_part "$1")
-  for need in 'acceptEdits' '"Bash(git switch -c *)"' '"Bash(git checkout -b *)"' '"Bash(mkdir -p .shipit/td/*)"' '"Bash(mkdir -p .shipit/drive/*)"' '"Bash(.shipit/drive/*)"' '.shipit/td/' '.shipit/drive/' '"Bash(git switch main)"' '"Bash(git merge --ff-only origin/main)"' '"Bash(./greet.sh *)"' '"Bash(git switch --detach *)"' 'and `main` with your base branch'; do
+  for need in 'acceptEdits' '"Bash(git switch -c *)"' '"Bash(git checkout -b *)"' '"Bash(mkdir -p .shipit/td/*)"' '"Bash(mkdir -p .shipit/drive/*)"' '"Bash(.shipit/drive/*)"' '.shipit/td/' '.shipit/drive/' '"Bash(git switch main)"' '"Bash(git merge --ff-only origin/main)"' '"Bash(./greet.sh *)"' '"Bash(git push -u origin adopt/*)"' '"Bash(git switch --detach *)"' 'and `main` with your base branch'; do
     [[ $part == *"$need"* ]] || { echo "${1##*/}: the permission part lacks $need"; bad=1; }
   done
   for need in '"Edit(//tmp' '"Bash(*)"' '"Edit(*)"' 'mktemp' '"Bash(git merge *)"' '"Bash(git switch *)"' '"Bash(git restore' '"Bash(git checkout *)"' '"Bash(./*)"'; do
@@ -321,13 +322,6 @@ check_newcomer_list() {
   run check_newcomer_list "$BATS_TEST_TMPDIR/docs4/docs/claude-code.md"
   [ "$status" -eq 1 ]
   [[ $output == *'holds "Bash(git merge *)"'* ]]
-}
-
-@test "docs: the owner pushes the adoption branches" {
-  local part
-  part=$(awk '/^## Adopt ShipIt in a project$/ { on = 1; next } /^## / { on = 0 } on' "$SHIPIT_SRC/README.md")
-  [[ $part == *"The owner pushes"* ]]
-  [[ $part == *"adopt/"* ]]
 }
 
 # check_decisions <file>: prints one line for each thing the decisions file lacks or must not hold, and returns 1 if there is any.
@@ -519,7 +513,8 @@ sandbox_promises() {
 # limit, and one when the fix rounds used up outcome of shipit-slice does not name no-wait.
 check_no_lead_ruling() {
   local root=$1 file n bad=0
-  for file in $(files_in "$root"); do
+  for file in $(files_in "$root") "$root"/data/packs/*/*.md "$root"/src/*/*.rs; do
+    [[ -f $file ]] || continue
     while IFS=: read -r n _; do
       echo "${file#"$root"/}:$n: says the lead rules"
       bad=1

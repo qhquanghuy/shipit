@@ -461,7 +461,8 @@ has_all() {
 check_plain_forms() {
   local root=$1 file n line name found bad=0
   five_skills "$root" || return 1
-  for file in "$root"/skills/*/SKILL.md "$root"/agents/*.md "$root"/docs/*.md "$root/README.md"; do
+  for file in "$root"/skills/*/SKILL.md "$root"/agents/*.md "$root"/docs/*.md "$root"/data/packs/*/*.md "$root/README.md"; do
+    [[ -f $file ]] || continue
     [[ $file == "$root/docs/upgrade.md" ]] && continue
     while IFS=: read -r n _; do
       echo "${file#"$root"/}:$n: runs the tool on a plain form"
@@ -1093,7 +1094,6 @@ check_plain_pr() {
 # check_owner_moments <root>: in the five skills and the guide, the owner (or "you", in the guide) only
 # decides, verifies, reviews or merges. (1) A line where the owner runs, copies, creates, writes, stores,
 # logs or opens something fails, unless it names a session or is the release, shipit complete --confirm.
-# On a line that names .claude/settings.json only create passes (owner Q19); every other verb on it is judged.
 # (2) A line that asks the owner, and does not say never, holds decision point.
 check_owner_moments() {
   local root=$1 file rel n line rest verb bad=0 verbs='(run|runs|copy|copies|create|creates|write|writes|store|stores|log|logs|open|opens)'
@@ -1106,7 +1106,6 @@ check_owner_moments() {
       while [[ $rest =~ (^|[^a-z])(the\ owner|you)[[:space:]]+$verbs([^a-z]|$) ]]; do
         verb=${BASH_REMATCH[3]}
         rest=${rest#*"${BASH_REMATCH[0]}"}
-        [[ $line == *'.claude/settings.json'* && $verb == create* ]] && continue
         echo "$rel:$n: the owner $verb: only decide, verify, review or merge"
         bad=1
         break
@@ -1160,7 +1159,12 @@ check_owner_moments() {
   printf '\nYou create `.claude/settings.json` and you run `shipit log`.\n' >>"$BATS_TEST_TMPDIR/copy7/docs/guide.md"
   run check_owner_moments "$BATS_TEST_TMPDIR/copy7"
   [ "$status" -eq 1 ]
-  [[ $output == *"docs/guide.md:"*": the owner run: only decide"* ]]
+  [[ $output == *"docs/guide.md:"*": the owner create: only decide"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy8"
+  printf '\nYou create `.claude/settings.json`.\n' >>"$BATS_TEST_TMPDIR/copy8/docs/guide.md"
+  run check_owner_moments "$BATS_TEST_TMPDIR/copy8"
+  [ "$status" -eq 1 ]
+  [[ $output == *"docs/guide.md:"*": the owner create: only decide"* ]]
 }
 
 @test "skills: a reviewer tries a test, a script, then a search before a trace" {
