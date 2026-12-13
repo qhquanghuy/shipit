@@ -124,12 +124,13 @@ ask_prefixes() {
     grep -oE '`[^`]*`' | tr -d '`'
 }
 
-# command_spans <root>: one line "<file relative to root><TAB><span>" for each command in the role files
-# and the skills: an inline code span, or a line of a fenced block, that starts with a program word and a
+# command_spans <root>: one line "<file relative to root><TAB><span>" for each command in the role files,
+# the skills and the forms: an inline code span, or a line of a fenced block, that starts with a program word and a
 # space, with ./ or .shipit/drive/, with NAME=, or with name(). A one-word span is a mention, no command.
 command_spans() {
   local root=$1 file
-  for file in "$root"/agents/*.md "$root"/skills/*/SKILL.md; do
+  for file in "$root"/agents/*.md "$root"/skills/*/SKILL.md "$root"/data/templates/*.md; do
+    [[ -f $file ]] || continue
     awk -v rel="${file#"$root"/}" '
       function cmd(t) {
         return t ~ /^(shipit|git|gh|mkdir|cp|mktemp|printf|cd|echo|sleep|tail|sed|cat|grep|ls|head|chmod|rm|for|while|timeout|bash|sh|sha256sum|shasum) / \
