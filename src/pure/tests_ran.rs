@@ -545,6 +545,44 @@ mod tests {
         }
 
         #[test]
+        fn an_adoption_change_needs_no_map(
+            setup in proptest::option::of(prop_oneof![Just('A'), Just('M')]),
+            ci in proptest::option::of(prop_oneof![Just('A'), Just('M')]),
+            permissions in proptest::option::of(prop_oneof![Just('A'), Just('M')]),
+            others in proptest::collection::vec("src/[a-z]{1,6}", 0..2),
+            with_map in any::<bool>(),
+        ) {
+            let mut changes: Vec<(char, String)> = Vec::new();
+            for (status, path) in [
+                (setup, ".config/shipit.toml"),
+                (ci, ".github/workflows/shipit.yml"),
+                (permissions, ".claude/settings.json"),
+            ] {
+                if let Some(status) = status {
+                    changes.push((status, path.to_owned()));
+                }
+            }
+            changes.extend(others.iter().map(|path| ('M', path.clone())));
+            if with_map {
+                changes.push(('A', ".shipit/coverage/demo/beta.toml".to_owned()));
+            }
+            let adoption = setup == Some('A') && others.is_empty() && !with_map;
+            // Without the new rule the setup file alone is the only change that needs no map.
+            let today_not_needed = others.is_empty()
+                && !with_map
+                && ci.is_none()
+                && permissions.is_none();
+            let expected = if adoption || today_not_needed {
+                MapRule::NotNeeded
+            } else if with_map {
+                MapRule::Added
+            } else {
+                MapRule::Missing
+            };
+            prop_assert_eq!(map_rule(&changes, None, &[]), expected);
+        }
+
+        #[test]
         fn only_this_branchs_own_map_counts_as_the_added_map(
             other in "[a-z]{1,5}",
             removed in any::<bool>(),
