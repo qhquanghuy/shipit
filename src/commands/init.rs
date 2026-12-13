@@ -12,12 +12,13 @@ use crate::edge::write::{append_block, append_line, write_new};
 use crate::pure::base::BranchName;
 use crate::pure::failure::Failure;
 use crate::pure::hooks::{
-    GitHook, HookFacts, HookFile, HookStep, Manager, ManagerFacts, Texts, follow_up, hook_plan,
-    hooks_file, is_lefthook_local, manager, merge_steps,
+    GitHook, HookFacts, HookFile, HookStep, Manager, ManagerFacts, Texts, changes_a_project_file,
+    follow_up, hook_plan, hooks_file, is_lefthook_local, manager, merge_steps,
 };
 use crate::pure::init::{
-    CI_FILE, CI_KEY, HookMode, InitFacts, PACK_KEY, Start, TestCommand, choose_base, ci_job,
-    embedded, hook_keys, init_plan, next_lines, starting_setup, test_check, tools_line,
+    Adoption, CI_FILE, CI_KEY, HookMode, InitFacts, PACK_KEY, SETTINGS_FILE, Settings,
+    SettingsFile, Start, TestCommand, choose_base, ci_job, embedded, hook_keys, init_plan,
+    next_lines, permission_list, starting_setup, test_check, test_command, test_rule, tools_line,
 };
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
@@ -25,7 +26,7 @@ use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --ci-job [--base <branch>]";
-pub(crate) const SUMMARY: &str = "Writes the starting setup and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>.";
+pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
     "a file exists that init never overwrites",
@@ -190,6 +191,19 @@ fn checked_setup(base: &BranchName, check: Option<&str>, recheck: bool) -> Resul
     parse_setup(&table)
         .map_err(|problems| Failure::usage(invalid("the starting setup", &problems)))?;
     Ok(text)
+}
+
+// An existing file is kept, a link counts. A `.claude` whose real place is outside the project gets
+// nothing: the write would land elsewhere.
+fn settings_file(git: &Git) -> SettingsFile {
+    let claude = git.top().join(".claude");
+    if path_exists(&git.top().join(SETTINGS_FILE)) {
+        SettingsFile::Exists
+    } else if path_exists(&claude) && !inside_project(&claude, &[git.top()]) {
+        SettingsFile::LeadsOutside
+    } else {
+        SettingsFile::Missing
+    }
 }
 
 fn git_succeeds(git: &Git, args: &[&str]) -> bool {
@@ -367,12 +381,16 @@ pub(crate) fn run(
         return write_ci_job(&git, init.base, out);
     }
     let setup_path = git.top().join(SETUP_PATH);
+    let settings = settings_file(&git);
     let facts = InitFacts {
         setup_exists: path_exists(&setup_path),
+        settings,
     };
     let steps = init_plan(&facts, init.mode)?;
     let born = git.commit_of(OsStr::new(HEAD)).is_some();
-    let check = test_check(init.test.as_ref(), &config_names(git.top()));
+    let top_files = config_names(git.top());
+    let check = test_check(init.test.as_ref(), &top_files);
+    let test = test_command(init.test.as_ref(), &top_files);
     let setup = if steps.write_setup {
         let base = base_of(&git, init.base, born)?;
         Some((checked_setup(&base, check.as_deref(), init.recheck)?, base))
@@ -391,7 +409,16 @@ pub(crate) fn run(
     if let Some((text, base)) = &setup {
         write_new(&setup_path, text, false, SETUP_EXISTS)?;
         writeln!(out, "wrote {SETUP_PATH} (base {base})").ok();
+        if steps.write_settings {
+            let exists = format!("{SETTINGS_FILE} already exists; init never overwrites it");
+            let list = permission_list(base, test);
+            write_new(&git.top().join(SETTINGS_FILE), &list, false, &exists)?;
+            writeln!(out, "wrote {SETTINGS_FILE}").ok();
+        }
     }
+    let other_files = hooks.as_ref().is_some_and(|(push, commit)| {
+        changes_a_project_file(&push.0, &push.1) || changes_a_project_file(&commit.0, &commit.1)
+    });
     if let Some((push, commit)) = hooks {
         apply_hooks(&git, push, commit, out)?;
     }
@@ -401,12 +428,14 @@ pub(crate) fn run(
         if let Some(line) = tools_line(&tools) {
             writeln!(out, "{line}").ok();
         }
-        for line in next_lines(
-            base,
-            start_of(&git, base, born),
-            check.is_some(),
-            init.recheck,
-        ) {
+        let adoption = Adoption {
+            start: start_of(&git, base, born),
+            wrote_check: check.is_some(),
+            recheck: init.recheck,
+            settings: Settings::of(settings, test.and_then(test_rule).is_some()),
+            other_files,
+        };
+        for line in next_lines(base, &adoption) {
             writeln!(out, "{line}").ok();
         }
     }

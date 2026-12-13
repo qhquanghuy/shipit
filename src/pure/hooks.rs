@@ -522,6 +522,11 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
     }
 }
 
+// Stand-in until the cases land.
+pub(crate) fn changes_a_project_file(_manager: &Manager, _step: &HookStep) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -724,6 +729,66 @@ mod tests {
                 }
             }),
         ]
+    }
+
+    // A step of every kind; `pick` chooses the path of a lefthook step among the files it names.
+    fn step_of(manager: &Manager, kind: u8, pick: u8, text: &str) -> HookStep {
+        let path = match manager {
+            Manager::Lefthook { main, local, .. } => match (pick % 3, local) {
+                (0, _) | (_, None) => main.clone(),
+                (1, Some((name, _hook))) => name.clone(),
+                (_, Some(_)) => "elsewhere".to_owned(),
+            },
+            Manager::HooksPath { file, .. } | Manager::Plain { file, .. } => file.clone(),
+            Manager::PreCommit => PRE_COMMIT_MAIN.to_owned(),
+        };
+        match kind % 4 {
+            0 => HookStep::Write {
+                path,
+                text: text.to_owned(),
+            },
+            1 => HookStep::Append {
+                path,
+                line: text.to_owned(),
+            },
+            2 => HookStep::Print {
+                path,
+                reason: "why".to_owned(),
+                text: text.to_owned(),
+            },
+            _ => HookStep::Nothing(text.to_owned()),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_hook_step_changes_a_project_file_exactly_in_the_listed_cases(
+            manager in manager_strategy(),
+            kind in any::<u8>(),
+            pick in any::<u8>(),
+            text in "[a-z ]{0,6}",
+        ) {
+            let step = step_of(&manager, kind, pick, &text);
+            let written = matches!(step, HookStep::Write { .. } | HookStep::Append { .. });
+            let printed = matches!(step, HookStep::Print { .. });
+            let expected = match &manager {
+                Manager::HooksPath { tracked, inside_project, .. } => {
+                    (written && (*tracked || *inside_project)) || (printed && *tracked)
+                }
+                Manager::Lefthook { main, ignored, .. } => {
+                    let into_main = matches!(&step, HookStep::Print { path, .. } if path == main);
+                    (written && !ignored) || (printed && (into_main || !ignored))
+                }
+                Manager::PreCommit => printed,
+                Manager::Plain { .. } => false,
+            };
+            prop_assert_eq!(changes_a_project_file(&manager, &step), expected);
+        }
     }
 
     // The manager as it is after the step was carried out on its file.
