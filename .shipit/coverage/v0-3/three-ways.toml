@@ -1,0 +1,3 @@
+[DW10]
+text = "The roadmap skill and the docs offer three ways to run slices and do not name the Claude Code workflow. Proof: the run-modes test in tests/skills.bats, set to three. [20]"
+tests = ["skills: the lead offers three ways to run slices, recommends exactly one, and the owner picks"]

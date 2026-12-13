@@ -241,11 +241,10 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 
 **Sessions and messages.** Name a session with `claude -n "$(shipit session-name <goal> <slice>)"` as under Sessions; a slice session ends with one message to the lead, which confirms with `shipit status`.
 
-**How slices run.** The third decision point of `shipit-roadmap` offers four ways, recommends one, and the owner picks:
+**How slices run.** The third decision point of `shipit-roadmap` offers three ways, recommends one, and the owner picks:
 - **Same session:** the lead runs `shipit-slice` itself, one slice at a time; each maker is started with isolation "worktree".
 - **Subagents:** the lead runs the slices of a wave together; each maker is started with isolation "worktree". The lead recommends it for two or more slices in a wave.
 - **One session per slice:** the lead (or the owner) writes the build plan and starts the slice in the main working copy; `shipit start` prints the worktree's path; then the owner opens a new session in the worktree (`cd <path> && claude -n "$(shipit session-name <goal> <slice>)"`), which runs the rest of `shipit-slice`. For a slice the owner wants to watch.
-- **Claude Code workflow:** a workflow script the lead writes, each maker started with isolation "worktree". Not yet tried with ShipIt, so never recommended.
 
 The Agent tool of Claude Code 2.1.327 has no `cwd`: an agent it starts works in the folder of the session (measured), unless it is started with isolation. The maker works only in a working copy on a slice branch, or in an isolated worktree on its slice branch, so the owner-run session in the main working copy is never where a maker works. The maker of a plain pull request is a plain agent in an isolated worktree on `plain/<name>`. `shipit:slice` writes and reviews a build plan, and ends.
 

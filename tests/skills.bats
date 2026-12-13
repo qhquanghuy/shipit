@@ -889,31 +889,30 @@ check_drafts_in_project() {
   done < <(grep -oE '[A-Za-z0-9_./-]+\.md' "$drive")
 }
 
-# check_run_modes <root>: the roadmap skill offers the four ways in order, the Claude Code workflow is
-# not yet tried, step 9 asks for exactly one recommendation, and the example marks one way that is
-# not the workflow.
+# check_run_modes <root>: the roadmap skill offers the three ways in order, step 9 asks for exactly one recommendation, the example offers three ways and marks one, and the roadmap skill and the three docs say three ways, never four.
 check_run_modes() {
-  local root=$1 file rows block marked bad=0
+  local root=$1 file rows block marked ways doc bad=0
   five_skills "$root" || return 1
   file=$(skill_file "$root" shipit-roadmap)
   rows=$(section "$file" 'How slices run' | grep -E '^\| ' | tail -n +2 | cut -d'|' -f2 | sed -e 's/^ *//' -e 's/ *$//' -e 's/`//g' | paste -sd, -)
-  [[ $rows == 'same session,subagents,one session per slice,Claude Code workflow' ]] || { echo "shipit-roadmap: the ways are not the four, in order: $rows"; bad=1; }
-  section "$file" 'How slices run' | grep -E '^\| `Claude Code workflow` \|' | cut -d'|' -f4 | grep -qF 'not yet tried' || { echo "shipit-roadmap: the workflow row does not say not yet tried"; bad=1; }
+  [[ $rows == 'same session,subagents,one session per slice' ]] || { echo "shipit-roadmap: the ways are not the three, in order: $rows"; bad=1; }
   step_line "$file" 9 | grep -qF 'recommends exactly one' || { echo "shipit-roadmap: step 9 does not say recommends exactly one"; bad=1; }
   step_line "$file" 9 | grep -qF 'the owner picks' || { echo "shipit-roadmap: step 9 does not say the owner picks"; bad=1; }
   block=$(section "$file" 'How slices run' | awk '/^```example$/ { on = 1; next } /^```$/ { on = 0 } on')
   marked=$(grep -c '(recommended)' <<<"$block" || true)
   [[ $marked -eq 1 ]] || { echo "shipit-roadmap: the example has $marked recommended lines, not one"; bad=1; }
-  if grep '(recommended)' <<<"$block" | grep -qi 'workflow'; then
-    echo "shipit-roadmap: the example recommends the Claude Code workflow"
-    bad=1
-  fi
+  ways=$(grep -oE '^[0-9]+\.' <<<"$block" | paste -sd' ' -)
+  [[ $ways == '1. 2. 3.' ]] || { echo "shipit-roadmap: the example does not offer exactly three ways: $ways"; bad=1; }
+  for doc in skills/shipit-roadmap/SKILL.md docs/decisions.md docs/guide.md docs/claude-code.md; do
+    grep -qiF 'three ways' "$root/$doc" || { echo "$doc: does not say three ways"; bad=1; }
+    if grep -qiF 'four ways' "$root/$doc"; then echo "$doc: says four ways"; bad=1; fi
+  done
   return "$bad"
 }
 
-@test "skills: the lead offers four ways to run slices, recommends exactly one, and the owner picks" {
+@test "skills: the lead offers three ways to run slices, recommends exactly one, and the owner picks" {
   cd "$SHIPIT_SRC"
-  run grep -rniE 'one agent per slice|lead fan-out|start your makers' README.md docs/claude-code.md docs/guide.md skills agents
+  run grep -rniE 'one agent per slice|lead fan-out|start your makers|claude code workflow' README.md docs skills agents
   [ "$status" -eq 1 ]
   [ "$output" = "" ]
   grep -qF 'the owner opens a new session in the worktree' skills/shipit-slice/SKILL.md
@@ -928,10 +927,20 @@ check_run_modes() {
   [ "$status" -eq 1 ]
   [[ $output == *"the example has 2 recommended lines"* ]]
   copy_plugin "$BATS_TEST_TMPDIR/copy2"
-  sed -i 's/^2\. subagents (recommended):/2. subagents:/; s/^4\. Claude Code workflow:/4. Claude Code workflow (recommended):/' "$BATS_TEST_TMPDIR/copy2/skills/shipit-roadmap/SKILL.md"
+  sed -i 's/three ways/four ways/' "$BATS_TEST_TMPDIR/copy2/docs/guide.md"
   run check_run_modes "$BATS_TEST_TMPDIR/copy2"
   [ "$status" -eq 1 ]
-  [[ $output == *"the example recommends the Claude Code workflow"* ]]
+  [ "$output" = $'docs/guide.md: does not say three ways\ndocs/guide.md: says four ways' ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy3"
+  sed -i '/^| one session per slice |/a | `Claude Code workflow` | a script the lead writes | never yet |' "$BATS_TEST_TMPDIR/copy3/skills/shipit-roadmap/SKILL.md"
+  run check_run_modes "$BATS_TEST_TMPDIR/copy3"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-roadmap: the ways are not the three, in order: same session,subagents,one session per slice,Claude Code workflow"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy4"
+  sed -i '/^3\. one session per slice/a 4. a script runs the makers' "$BATS_TEST_TMPDIR/copy4/skills/shipit-roadmap/SKILL.md"
+  run check_run_modes "$BATS_TEST_TMPDIR/copy4"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-roadmap: the example does not offer exactly three ways: 1. 2. 3. 4."* ]]
 }
 
 @test "skills: an isolated maker switches to its slice branch, checks it, and is never resumed" {

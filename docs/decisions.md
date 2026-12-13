@@ -127,9 +127,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   The owner may be working on several things at once and may not be a native English speaker. A concrete example helps the owner decide.
   - Ruled out: questions that rely on earlier messages.
 - **At the start of a goal the lead offers how slices run, with a recommendation, and the owner picks.**
-  There are four ways: same session, subagents, one session per slice, and a Claude Code workflow. The Claude Code workflow is not yet
-  tried with ShipIt, so it is never recommended.
+  There are three ways: same session, subagents, and one session per slice. The owner picks how much to watch: one slice at a time, a wave at once, or one slice in a session of its own.
   - Ruled out: one fixed way for every goal.
+  - Replaced: a fourth way, a script the lead writes that runs the makers; it was never tried with ShipIt, so it was never recommended.
 - **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
   With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
   - Ruled out: rebasing or force-pushing a reviewed branch.
