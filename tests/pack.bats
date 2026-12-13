@@ -44,3 +44,10 @@ repo_with() {
 }
 
 @test "pack: the slice skill tells the planner to run shipit pack before the build plan" { grep -qF '`shipit pack`' "$SHIPIT_SRC/skills/shipit-slice/SKILL.md"; }
+
+@test "pack: no skill, role file, embedded file or the README names packs.skill, packs.model, a skill pack or a model pack, and the README says ShipIt's flow wins" {
+  run grep -rlE 'packs\.(skill|model)|skill pack|model pack' "$SHIPIT_SRC/skills" "$SHIPIT_SRC/agents" "$SHIPIT_SRC/data" "$SHIPIT_SRC/README.md"
+  [ "$status" -eq 1 ]
+  [ ! -e "$SHIPIT_SRC/data/packs/skill" ]
+  grep -qF "ShipIt's flow wins" "$SHIPIT_SRC/README.md"
+}
