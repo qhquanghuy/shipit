@@ -1,5 +1,3 @@
-use crate::pure::machine_notes::Notes;
-
 pub(crate) const TOOLS: [&str; 15] = [
     "git",
     "bash",
@@ -19,6 +17,8 @@ pub(crate) const TOOLS: [&str; 15] = [
 ];
 
 const GIT_NEEDED: (u64, u64) = (2, 39);
+
+const INSTALLS: &str = "missing tool: Use what the project provides (for example its nix develop shell). If a tool is still missing, ask the owner; never install it globally.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ToolState {
@@ -67,8 +67,6 @@ pub(crate) struct Doctor {
     pub(crate) arch: String,
     pub(crate) headless: bool,
     pub(crate) agent_config: Writability,
-    pub(crate) notes_file: bool,
-    pub(crate) notes: Notes,
     pub(crate) tools: Vec<(String, ToolState)>,
     pub(crate) setup: SetupHealth,
 }
@@ -135,11 +133,6 @@ pub(crate) fn report(doctor: &Doctor) -> Vec<String> {
             "agent config: ~/.claude/CLAUDE.md {}",
             agent_config_text(doctor.agent_config)
         ),
-        if doctor.notes_file {
-            "machine notes: ~/.config/shipit/machine.md".to_owned()
-        } else {
-            "machine notes: no machine notes yet (built-in list and recipe)".to_owned()
-        },
         "tools:".to_owned(),
     ];
     lines.extend(
@@ -154,15 +147,7 @@ pub(crate) fn report(doctor: &Doctor) -> Vec<String> {
         SetupHealth::Invalid(problem) => format!("setup: .config/shipit.toml invalid: {problem}"),
         SetupHealth::NotARepository => "setup: not in a git repository".to_owned(),
     });
-    lines.push(format!("missing tool: {}", doctor.notes.recipe));
-    let never: Vec<String> = doctor
-        .notes
-        .never
-        .0
-        .iter()
-        .map(|words| words.join(" "))
-        .collect();
-    lines.push(format!("never: {}", never.join(", ")));
+    lines.push(INSTALLS.to_owned());
     lines
 }
 
@@ -171,7 +156,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::machine_notes::parse_notes;
 
     fn signals() -> impl Strategy<Value = Vec<Signal>> {
         proptest::sample::subsequence(
@@ -217,8 +201,6 @@ mod tests {
                 arch: "x86_64".to_owned(),
                 headless: false,
                 agent_config: Writability::Writable,
-                notes_file: false,
-                notes: parse_notes(None),
                 tools: TOOLS.iter().map(|tool| (*tool).to_owned()).zip(states).collect(),
                 setup: SetupHealth::Ok,
             };
@@ -232,7 +214,7 @@ mod tests {
                     .count();
                 prop_assert_eq!(own, 1, "{}", tool);
             }
-            prop_assert_eq!(lines.len(), 4 + TOOLS.len() + 3);
+            prop_assert_eq!(lines.len(), 3 + TOOLS.len() + 2);
         }
 
         #[test]
