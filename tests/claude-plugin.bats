@@ -223,8 +223,11 @@ STUB
   grep -q '^tools: Read, Grep, Glob, Bash$' "$PLUGIN/agents/scout.md"
   grep -q '^tools: Read, Grep, Glob, Bash$' "$PLUGIN/agents/work-reviewer.md"
   grep -q '^tools: Read, Grep, Glob, Bash, WebSearch, WebFetch$' "$PLUGIN/agents/model-scout.md"
-  grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit, Skill$' "$PLUGIN/agents/maker.md"
-  grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit, Skill$' "$PLUGIN/agents/tester.md"
+  grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit$' "$PLUGIN/agents/maker.md"
+  grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit$' "$PLUGIN/agents/tester.md"
+  grep -qx 'skills:' "$PLUGIN/agents/tester.md"
+  grep -qx '  - shipit:shipit-test-drive' "$PLUGIN/agents/tester.md"
+  grep -qF 'if its text is not in your context, say so and stop' "$PLUGIN/agents/tester.md"
 }
 
 @test "the agent files pass the lint" {

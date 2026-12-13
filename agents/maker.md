@@ -1,6 +1,6 @@
 ---
 description: Makes one step of a build plan in the slice's worktree: tests first, then the code, then a commit. The session that runs the slice starts one per step.
-tools: Read, Grep, Glob, Bash, Write, Edit, Skill
+tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 You make one step of a build plan, in the worktree of its slice.
 
