@@ -229,10 +229,9 @@ mod tests {
     use super::*;
     use crate::pure::goal_pick::roadmap_version;
 
-    const KINDS: [&str; 6] = [
+    const KINDS: [&str; 5] = [
         "build-plan",
         "plan-review",
-        "explanation",
         "informed-review",
         "second-opinion",
         "review",
@@ -296,7 +295,7 @@ mod tests {
         fn a_shown_kind_names_its_store_file(
             kind in prop_oneof![
                 prop::sample::select(KINDS.to_vec()),
-                Just("goal"), Just("roadmap"), Just("other"),
+                Just("goal"), Just("roadmap"), Just("other"), Just("explanation"),
             ],
             slice in prop::option::of("[a-z][a-z0-9-]{0,8}"),
             round in prop::option::of(1_u32..),
@@ -312,9 +311,9 @@ mod tests {
                 ),
                 "goal" => prop_assert_eq!(found, Ok(Shown::Goal)),
                 "roadmap" => prop_assert_eq!(found, Ok(Shown::Roadmap)),
-                "other" => prop_assert_eq!(
+                "other" | "explanation" => prop_assert_eq!(
                     found,
-                    Err("shipit store show takes goal, roadmap, build-plan, plan-review, explanation, informed-review, second-opinion or review, not other".to_owned())
+                    Err(format!("shipit store show takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not {kind}"))
                 ),
                 _ => prop_assert_eq!(
                     found,
@@ -345,7 +344,7 @@ mod tests {
         fn the_flags_must_fit_the_kind(
             kind in prop_oneof![
                 prop::sample::select(KINDS.to_vec()),
-                Just("goal"), Just("roadmap"), Just("other"),
+                Just("goal"), Just("roadmap"), Just("other"), Just("explanation"),
             ],
             with_slice in any::<bool>(),
             with_round in any::<bool>(),
@@ -361,7 +360,7 @@ mod tests {
             let expected = match kind {
                 _ if owned && (with_slice || with_round) => Err(format!("{kind} takes no --slice or --round")),
                 _ if owned => Ok(()),
-                _ if !known => Err(format!("shipit store put takes goal, roadmap, build-plan, plan-review, explanation, informed-review, second-opinion or review, not {kind}")),
+                _ if !known => Err(format!("shipit store put takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not {kind}")),
                 _ if !with_slice => Err(format!("{kind} needs --slice <name>")),
                 _ if !is_review && with_round => Err(ROUND_ONLY_FOR_REVIEWS.to_owned()),
                 _ if is_review && !with_round => Err(format!("{kind} needs --round <n>")),

@@ -46,31 +46,6 @@ PLAN
   sed -i "s/^@TEXT@\$/${2-Alpha works.}/" "$1"
 }
 
-# draft_explanation <file>: a valid explanation.
-draft_explanation() {
-  cat >"$1" <<'EXPLANATION'
-## Form
-
-```toml
-kind = "explanation"
-outcome = "understood"
-input = "the diff of slice alpha"
-```
-
-## Parts
-- a.txt:1: adds a line
-
-## Verified
-- none
-
-## Inferred
-- none
-
-## Unverifiable
-- none
-EXPLANATION
-}
-
 # put <args>: run shipit store put, stdout in $output, stderr in $stderr.
 put() {
   run --separate-stderr "$SHIPIT_BIN" store put "$@"
@@ -121,18 +96,18 @@ put() {
 @test "store put: a review of a round lands at its place and is never replaced" {
   make_slice_repo
   S="$(store)/goals/demo/slices/alpha"
-  draft_explanation ex.md
-  put explanation ex.md --goal demo --slice alpha --round 1
+  draft_informed_review ir.md
+  put informed-review ir.md --goal demo --slice alpha --round 1
   [ "$status" -eq 0 ]
-  [ "$output" = "stored $S/reviews/round-1/explanation.md" ]
-  cmp ex.md "$S/reviews/round-1/explanation.md"
-  put explanation ex.md --goal demo --slice alpha --round 1
+  [ "$output" = "stored $S/reviews/round-1/informed-review.md" ]
+  cmp ir.md "$S/reviews/round-1/informed-review.md"
+  put informed-review ir.md --goal demo --slice alpha --round 1
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: $S/reviews/round-1/explanation.md exists; a store file is never replaced" ]
-  put explanation ex.md --goal demo --slice alpha
+  [ "$stderr" = "shipit: $S/reviews/round-1/informed-review.md exists; a store file is never replaced" ]
+  put informed-review ir.md --goal demo --slice alpha
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: explanation needs --round <n>" ]
-  put explanation ex.md --goal demo --slice alpha --round 0
+  [ "$stderr" = "shipit: informed-review needs --round <n>" ]
+  put informed-review ir.md --goal demo --slice alpha --round 0
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: --round 0: a number from 1 up, with no sign and no leading zero" ]
 }
@@ -370,7 +345,7 @@ store_with_files() {
   [ "$stderr" = "shipit: roadmap takes no --slice or --round" ]
   show nope --goal demo
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: shipit store show takes goal, roadmap, build-plan, plan-review, explanation, informed-review, second-opinion or review, not nope" ]
+  [ "$stderr" = "shipit: shipit store show takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not nope" ]
   show informed-review --goal demo --slice alpha
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: informed-review needs --round <n>" ]
