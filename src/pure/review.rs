@@ -2,11 +2,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::pure::finding::{Class, Finding, Outcome, Proof, ResultKind};
+use crate::pure::kinds::kind;
 use crate::pure::logbook::{Entry, Logged};
 use crate::pure::rank::{Basis, Rank, Worker, rank_verdict};
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, Setup};
+use crate::pure::template::{self, Context};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReceiptKind {
@@ -42,6 +44,31 @@ impl ReceiptKind {
             Self::TestDrive => ResultKind::TestDrive,
         }
     }
+}
+
+// The result and the findings of a form, read with the checks of `shipit validate`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "shipit receipt --from reads it in the next step of the slice"
+    )
+)]
+pub(crate) fn form_result(
+    receipt: ReceiptKind,
+    file: &str,
+    text: &str,
+) -> Result<(Outcome, Vec<Finding>), Vec<String>> {
+    let spec = kind(receipt.name())
+        .ok_or_else(|| vec![format!("no form of the kind {}", receipt.name())])?;
+    let verdict = template::validate(spec, &Context { file, goal: None }, text)?;
+    let outcome = Outcome::parse(&verdict.outcome).ok_or_else(|| {
+        vec![format!(
+            "header: outcome \"{}\" is not a review or test-drive result",
+            verdict.outcome
+        )]
+    })?;
+    Ok((outcome, verdict.findings.unwrap_or_default()))
 }
 
 pub(crate) fn tool() -> String {

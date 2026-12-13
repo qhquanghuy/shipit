@@ -166,7 +166,7 @@ pub(crate) fn run(
     let name = name.to_string_lossy();
     let (_text, verdict) = valid_text(&git, &name, file, &goal)?;
     write!(out, "valid {name}: {}", verdict.outcome).ok();
-    if let Some([must_fix, nice_to_fix, must_answer]) = verdict.counts {
+    if let Some([must_fix, nice_to_fix, must_answer]) = verdict.counts() {
         write!(
             out,
             " ({must_fix} must fix, {nice_to_fix} nice to fix, {must_answer} must answer)"
