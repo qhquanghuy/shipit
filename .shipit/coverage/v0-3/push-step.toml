@@ -1,0 +1,3 @@
+[DW31]
+text = "When a slice is ready to ship and not pushed, `shipit status` names the push command. The permission list holds `git push -u origin adopt/*`, and no text says \"the owner pushes\". Proof: a property test, and bats. [22]"
+tests = ["a_ready_slice_names_the_push_command_until_it_is_pushed", "status: a ready slice names the push command until its branch is pushed", "docs: the permission list is what a newcomer needs, and no broader", "the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "docs: no text says the owner pushes"]

@@ -212,6 +212,8 @@ pub(crate) struct Work {
     pub(crate) second: Option<ReceiptView>,
     pub(crate) drive: Option<ReceiptView>,
     pub(crate) tested: Option<Tested>,
+    // Origin's remote-tracking ref, which `git push -u` moves, so no fetch is needed.
+    pub(crate) pushed: bool,
 }
 
 #[derive(Debug)]
@@ -997,13 +999,24 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             &unconfirmed,
         ),
         (Kind::Slice { .. }, State::Split) => split_next(facts),
-        (Kind::Slice { .. }, State::ReadyToShip) => Next(vec![
-            Part::Owner(OwnerAct::Merge),
-            Part::Lead(format!(
-                "shipit log {} shipped --merge <merge commit> --goal {}",
-                facts.name, facts.goal
-            )),
-        ]),
+        (Kind::Slice { .. }, State::ReadyToShip) => {
+            let push = facts
+                .work
+                .as_ref()
+                .is_some_and(|work| !work.pushed)
+                .then(|| Part::Lead(format!("git push -u origin {}", facts.branch)));
+            Next(
+                push.into_iter()
+                    .chain([
+                        Part::Owner(OwnerAct::Merge),
+                        Part::Lead(format!(
+                            "shipit log {} shipped --merge <merge commit> --goal {}",
+                            facts.name, facts.goal
+                        )),
+                    ])
+                    .collect(),
+            )
+        }
     };
     View {
         goal: facts.goal.clone(),
@@ -1628,6 +1641,7 @@ mod tests {
             second: given.second.then(|| counting("patch")),
             drive: given.drive.then(|| counting("tree")),
             tested: None,
+            pushed: true,
         });
         let entries = if given.shipped {
             vec![Logged {
@@ -2643,6 +2657,46 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn a_ready_slice_names_the_push_command_until_it_is_pushed(
+            given in given(),
+            ready in any::<bool>(),
+        ) {
+            let given = if ready {
+                Given {
+                    plan_file: true,
+                    plan_ok: true,
+                    made: true,
+                    checked: true,
+                    informed: true,
+                    second: true,
+                    drive: true,
+                    shipped: false,
+                    ..given
+                }
+            } else {
+                given
+            };
+            let pushed = facts(&given);
+            let mut unpushed = facts(&given);
+            if let Some(work) = unpushed.work.as_mut() {
+                work.pushed = false;
+            }
+            let (with, without) = (judged(&pushed, &[]), judged(&unpushed, &[]));
+            if ready {
+                prop_assert_eq!(without.state, State::ReadyToShip);
+            }
+            let (with_text, without_text) = (with.next.to_string(), without.next.to_string());
+            if without.state == State::ReadyToShip {
+                prop_assert_eq!(
+                    without_text,
+                    format!("lead: git push -u origin slice/demo/beta; {with_text}")
+                );
+            } else {
+                prop_assert_eq!(without_text, with_text);
+            }
+        }
 
         #[test]
         fn the_owner_is_named_only_to_answer_confirm_or_merge(

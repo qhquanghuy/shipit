@@ -282,6 +282,8 @@ fn work_of(
     let Some(commit) = branch_tip(git, branch) else {
         return Ok(None);
     };
+    let pushed =
+        git.commit_of(OsStr::new(&format!("refs/remotes/origin/{branch}"))) == Some(commit.clone());
     let beyond = commits_beyond(git, &commit, base_ref)?;
     let commits = if beyond == 1 && only_the_skeleton(git, base_ref, &commit, (goal, slice)) {
         0
@@ -317,6 +319,7 @@ fn work_of(
             .and_then(|key| receipt_of(&store, ReceiptKind::SecondOpinion, key)),
         drive: receipt_of(&store, ReceiptKind::TestDrive, &tip.tree),
         tested,
+        pushed,
         patch_id: patch.map(|key| key.to_string()),
         tree: tip.tree.to_string(),
     }))

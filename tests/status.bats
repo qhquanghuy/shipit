@@ -22,7 +22,8 @@ split_alpha() {
   sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
 }
 
-READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <merge commit> --goal demo"
+PUSHED="owner: merge the pull request; lead: shipit log alpha shipped --merge <merge commit> --goal demo"
+READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
 
 @test "status: a slice walks from planned to shipped" {
   suite_repo
@@ -63,6 +64,19 @@ READY="owner: merge the pull request; lead: shipit log alpha shipped --merge <me
   [[ $output == *"started: 0 of 3"* ]]
   [[ $output == *"shipped (demo): alpha"* ]]
   [ "$(the_line beta)" = "demo/beta: build plan ready. Next: lead: start it with shipit start beta --goal demo. Claims: plan-review claimed: author, reviewer." ]
+}
+
+@test "status: a ready slice names the push command until its branch is pushed" {
+  suite_repo
+  ready alpha DW1
+  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
+  git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git push -q -u origin slice/demo/alpha
+  st
+  [ "$(the_line alpha)" = "demo/alpha: ready to ship. Next: $PUSHED. Claims: plan-review claimed: author, reviewer; informed-review claimed: author, reviewer; second-opinion claimed: author, reviewer. Started without shipit start." ]
+  git update-ref refs/remotes/origin/slice/demo/alpha main
+  st
+  [ "$(the_line alpha)" = "demo/alpha: ready to ship. Next: $READY. Claims: plan-review claimed: author, reviewer; informed-review claimed: author, reviewer; second-opinion claimed: author, reviewer. Started without shipit start." ]
 }
 
 @test "status: a roadmap reviewed with fixes is reviewed" {
