@@ -241,7 +241,7 @@
                   expect() { [ "$2" = "$3" ] || fail "$1: got '$2', want '$3'"; }
                   say() { printf 'const SAY: &str = "%s";\n' "$2" >"$1/src/say.rs"; }
                   run() { (cd "$1" && cargo build --offline --quiet && ./target/debug/probe); }
-                  record() { cat "target/slice/g/$1/.source"; }
+                  record() { cat ".git/shipit-cargo/slice/g/$1/.source"; }
                   git init --quiet -b main repo
                   cd repo
                   wt=$(cd .. && pwd -P)
@@ -295,10 +295,14 @@
                   git worktree add --quiet --detach ../review slice/g/a
 
                   expect "maker" "$(run ../maker)" a2
-                  [ -d target/slice/g/a/build/debug ] && [ ! -e ../maker/target/debug/build ] || fail "maker: not built in the slice's folder"
+                  [ ! -e target/slice ] || fail "maker: built in the main working copy's target folder"
+                  [ -d .git/shipit-cargo/slice/g/a/build/debug ] && [ ! -e ../maker/target/debug/build ] || fail "maker: not built in the slice's folder"
                   tested=$(cd ../maker && cargo test --offline --quiet -- --nocapture 2>&1)
                   [[ $tested == *"test built from a2"* ]] || fail "maker's test: $tested"
-                  flock --nonblock target/slice/g/a/.lock true || fail "the slice's lock outlives cargo"
+                  flock --nonblock .git/shipit-cargo/slice/g/a/.lock true || fail "the slice's lock outlives cargo"
+                  # A cargo clean in the main working copy must not reach the slice's folder.
+                  cargo clean --offline --quiet
+                  [ -d .git/shipit-cargo/slice/g/a/build/debug ] || fail "main's cargo clean removed the slice's folder"
                   # A reviewer's worktree at the same commit, made before that build, while the maker's
                   # files no longer compile.
                   printf 'not rust\n' >../maker/src/say.rs
@@ -316,6 +320,19 @@
                   rm ../review/README
                   expect "review with a deleted file" "$(run ../review)" a2
                   expect "old" "$(run ../old)" a1
+                  # A stale Cargo.lock: the wrapper's own steps never write it, so --locked still fails.
+                  sed -i 's/^version = "0.1.0"/version = "0.2.0"/' ../review/Cargo.toml
+                  ! (cd ../review && cargo build --offline --quiet --locked 2>/dev/null) || fail "review: a stale Cargo.lock passed --locked"
+                  git -C ../review diff --quiet -- Cargo.lock || fail "review: the wrapper wrote Cargo.lock"
+                  git -C ../review checkout --quiet -- Cargo.toml
+                  # A release build: the clean reaches every profile of the slice's folder.
+                  expect "maker's release build" "$(cd ../maker && cargo build --offline --quiet --release && ./target/release/probe)" a3
+                  expect "review's release build" "$(cd ../review && cargo build --offline --quiet --release && ./target/release/probe)" a2
+                  # Another worktree's manifest: plain cargo, and the record stays.
+                  expect "maker before a --manifest-path build" "$(run ../maker)" a3
+                  (cd ../review && cargo build --offline --quiet --manifest-path ../maker/Cargo.toml)
+                  expect "record after a --manifest-path build" "$(record a)" "$wt/maker"
+                  expect "review after a --manifest-path build" "$(run ../review)" a2
                   # An agent's worktree: its own branch at the slice's tip, then detached.
                   git worktree add --quiet -b worktree-agent-1 ../agent slice/g/a
                   git -C ../agent switch --quiet --detach slice/g/a
@@ -330,7 +347,7 @@
                   (cd ../maker && cargo build --offline --quiet) &
                   held=
                   for _ in $(seq 100); do
-                    if ! flock --nonblock target/slice/g/a/.lock true; then held=1 && break; fi
+                    if ! flock --nonblock .git/shipit-cargo/slice/g/a/.lock true; then held=1 && break; fi
                     sleep 0.1
                   done
                   [ -n "$held" ] || fail "the slice's lock is free during a build"
@@ -340,10 +357,18 @@
                   printf '[dependencies]\nnone-such = "1"\n' >>../old/Cargo.toml
                   (cd ../old && cargo --version >/dev/null) || fail "old: cargo stopped by the clean"
                   expect "old's record" "$(record a)" "$wt/old"
-                  [ ! -e target/slice/g/a/build ] || fail "old: the fallback kept the build folder"
+                  [ ! -e .git/shipit-cargo/slice/g/a/build ] || fail "old: the fallback kept the build folder"
                   [ -x ../old/target/debug/probe ] || fail "old: the fallback removed its target folder"
                   expect "main" "$(run .)" base
                   [ -d target/debug/build ] || fail "main: not built in its own folder"
+                  # A detached commit that main holds, though one slice branch holds it too: plain cargo.
+                  say . m1
+                  git commit --quiet -am m1
+                  git branch slice/g/d
+                  git worktree add --quiet --detach ../mainold main
+                  expect "detached main" "$(run ../mainold)" m1
+                  [ ! -e .git/shipit-cargo/slice/g/d ] || fail "detached main: shared a slice's folder"
+                  [ -d ../mainold/target/debug/build ] || fail "detached main: not built in its own folder"
                   # A git folder on a slice branch with no Cargo.toml of its own, inside the project.
                   git init --quiet -b slice/g/c scratch
                   (cd scratch && cargo --version >/dev/null) || fail "no Cargo.toml: cargo failed"
