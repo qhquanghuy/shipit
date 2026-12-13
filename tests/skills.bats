@@ -109,6 +109,8 @@ check_outputs() {
       grep -q 'shipit status --summary' <<<"$out" || { echo "$name: Output does not name shipit status --summary"; bad=1; }
       continue
     fi
+    # Its output is a plain decision point; check_plain_forms holds its parts.
+    [[ $name == shipit ]] && continue
     kinds=$(grep -oE 'shipit template [a-z-]+' <<<"$out" | sort -u || true)
     if [[ -z $kinds || $(wc -l <<<"$kinds") -ne 1 ]]; then
       echo "$name: Output does not name exactly one shipit template <kind>"
@@ -182,7 +184,7 @@ check_step_numbers() {
 check_advice_and_machine() {
   local root=$1 name bad=0
   five_skills "$root" || return 1
-  grep -qF 'shipit template model-advice' "$(skill_file "$root" shipit)" || { echo "shipit: no shipit template model-advice"; bad=1; }
+  grep -qF 'agents.roles.model_scout' "$(skill_file "$root" shipit)" || { echo "shipit: no model advice step"; bad=1; }
   for name in shipit-slice shipit-test-drive; do
     grep -qF 'shipit doctor' "$(skill_file "$root" "$name")" || { echo "$name: no shipit doctor"; bad=1; }
   done
@@ -443,6 +445,65 @@ check_short() {
   run check_example_blocks "$BATS_TEST_TMPDIR/copy"
   [ "$status" -eq 1 ]
   [[ $output == *"shipit-slice: a step names decision-point without the example fence"* ]]
+}
+
+# has_all <text> <phrase>...: succeeds when the text holds every phrase.
+has_all() {
+  local text=$1 phrase
+  shift
+  for phrase in "$@"; do
+    grep -qF -- "$phrase" <<<"$text" || return 1
+  done
+}
+
+# check_plain_forms <root>: the five plain forms have no template, so no text runs the tool on them,
+# and the texts that give their shape still name its parts.
+check_plain_forms() {
+  local root=$1 file n line name found bad=0
+  five_skills "$root" || return 1
+  for file in "$root"/skills/*/SKILL.md "$root"/agents/*.md "$root"/docs/*.md "$root/README.md"; do
+    [[ $file == "$root/docs/upgrade.md" ]] && continue
+    while IFS=: read -r n _; do
+      echo "${file#"$root"/}:$n: runs the tool on a plain form"
+      bad=1
+    done < <(grep -nE 'shipit (template|validate) (decision-point|scout-report|model-advice|explanation|known-issue)|templates/(decision-point|scout-report|model-advice|explanation|known-issue)' "$file" || true)
+  done
+  for name in shipit shipit-roadmap shipit-slice shipit-review; do
+    found=0
+    while IFS= read -r line; do
+      has_all "$line" '[project · slice · phase]' What Context Recommendation Next && found=1
+    done <"$(skill_file "$root" "$name")"
+    [[ $found -eq 1 ]] || { echo "$name: does not name the parts of a decision-point"; bad=1; }
+  done
+  found=0
+  while IFS= read -r line; do
+    has_all "$line" 'known issue' 'the reason it may wait' 'its effect' 'who found it' && found=1
+  done <"$(skill_file "$root" shipit-slice)"
+  [[ $found -eq 1 ]] || { echo "shipit-slice: does not name the parts of a known issue"; bad=1; }
+  has_all "$(cat "$root/agents/scout.md")" '(source: ' || { echo "agents/scout.md: does not name the parts of its report"; bad=1; }
+  has_all "$(cat "$root/agents/model-scout.md")" Sources Next || { echo "agents/model-scout.md: does not name the parts of its report"; bad=1; }
+  has_all "$(cat "$root/agents/reader.md")" 'path:line' unclear || { echo "agents/reader.md: does not name the parts of its report"; bad=1; }
+  return "$bad"
+}
+
+@test "skills: no text runs the tool on a plain form, and each plain form names its parts" {
+  run check_plain_forms "$SHIPIT_SRC"
+  [ "$output" = "" ]
+  [ "$status" -eq 0 ]
+  copy_plugin "$BATS_TEST_TMPDIR/copy"
+  printf 'Then run `shipit validate scout-report out.md`.\n' >>"$BATS_TEST_TMPDIR/copy/agents/scout.md"
+  run check_plain_forms "$BATS_TEST_TMPDIR/copy"
+  [ "$status" -eq 1 ]
+  [[ $output == *"agents/scout.md:"*": runs the tool on a plain form"* ]]
+  copy_plugin "$BATS_TEST_TMPDIR/copy2"
+  sed -i 's/Recommendation/Advice/g' "$BATS_TEST_TMPDIR/copy2/skills/shipit-review/SKILL.md"
+  sed -i 's/(source: /(from: /g' "$BATS_TEST_TMPDIR/copy2/agents/scout.md"
+  sed -i 's/who found it/who saw it/g' "$BATS_TEST_TMPDIR/copy2/skills/shipit-slice/SKILL.md"
+  run check_plain_forms "$BATS_TEST_TMPDIR/copy2"
+  [ "$status" -eq 1 ]
+  [[ $output == *"shipit-review: does not name the parts of a decision-point"* ]]
+  [[ $output == *"agents/scout.md: does not name the parts of its report"* ]]
+  [[ $output == *"shipit-slice: does not name the parts of a known issue"* ]]
 }
 
 @test "skills: every relative link names a file of the plugin" {
