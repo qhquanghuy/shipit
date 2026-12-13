@@ -58,7 +58,7 @@ the file itself. A goal or roadmap version is placed in `goals/<goal>/`; each ot
 | `roadmap` | none | `roadmap.v<N>.md`, the same | refused |
 | `build-plan` | `--slice` | `build-plan.md` | replaced while the slice is not started, refused after |
 | `plan-review` | `--slice` | `plan-review.md` (the plan review that approved the build plan) | as `build-plan` |
-| `explanation`, `informed-review`, `second-opinion`, `review` | `--slice`, `--round` | `reviews/round-<n>/<kind>.md` | refused |
+| `informed-review`, `second-opinion`, `review` | `--slice`, `--round` | `reviews/round-<n>/<kind>.md` | refused |
 
 Rules:
 
@@ -71,17 +71,17 @@ Rules:
 - Names are parsed, so no place leaves `goals/<goal>/`: a round is a number from 1 up.
 - Every level from `<git common dir>/shipit` down to the file's folder is a real folder, never a link; a missing level is made.
 - A new file is written under a temporary name and hard-linked to its place, so a taken name is never replaced, a link there included.
-- A build plan or a plan review is replaced with an atomic rename only while the slice is not started (shown by `shipit status` as planned or build plan ready). A replaced build plan needs a new plan review, because the receipt is keyed by the file's hash. A replaced plan review is not tracked: no receipt or status reads the file.
-- After the start, a changed build plan is the lead's copy by hand. The old plan-review receipt no longer matches the new version, so the slice needs a new plan review (`shipit status` shows it).
+- A build plan or a plan review is replaced with an atomic rename only while the slice is not started (shown by `shipit status` as planned or build plan ready). At the full level a replaced build plan needs a new plan review, because the receipt is keyed by the file's hash; a light slice's build plan needs none. A replaced plan review is not tracked: no receipt or status reads the file.
+- After the start, a changed build plan is the lead's copy by hand. The old plan-review receipt no longer matches the new version, so a full slice needs a new plan review (`shipit status` shows it); a light one needs none.
 
 It prints `stored <path>` or `replaced <path>`, with the absolute path, on stdout. Exit 0 stored, 1 refused (the draft is not valid, a roadmap of another goal, or the place is taken), 2 usage, setup, goal, roadmap or slice error, a link on the way, or a write, hash or append that failed.
 
 The refusals, each after `shipit: `:
 
-- `shipit store put takes goal, roadmap, build-plan, plan-review, explanation, informed-review, second-opinion or review, not <kind>`
+- `shipit store put takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
 - `<kind> takes no --slice or --round` (`goal` and `roadmap`)
 - `<kind> needs --slice <name>`
-- `--round is only for explanation, informed-review, second-opinion and review`
+- `--round is only for informed-review, second-opinion and review`
 - `<kind> needs --round <n>`
 - `--slice <text>: <rule>`
 - `--round <text>: a number from 1 up, with no sign and no leading zero`
@@ -113,7 +113,7 @@ The limits: a stored line typed into the logbook by hand cannot be told from one
 
 `shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy]` prints a store file on stdout,
 byte for byte, from any working copy of the project, because Claude Code refuses to read a file under the git
-folder, and ShipIt reads it itself. The kinds are the six of Store put at the same places and with the same
+folder, and ShipIt reads it itself. The kinds are the five of Store put at the same places and with the same
 flags, and two more:
 
 | kind | flags | file |
@@ -131,9 +131,9 @@ Exit 0 shown or copied, 1 the file is not in the store, 2 usage, goal or roadmap
 
 The refusals, each after `shipit: `:
 
-- `shipit store show takes goal, roadmap, build-plan, plan-review, explanation, informed-review, second-opinion or review, not <kind>`
+- `shipit store show takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
 - `<kind> takes no --slice or --round` (`goal` and `roadmap`)
-- `<kind> needs --slice <name>`, `--round is only for explanation, informed-review, second-opinion and review`, `<kind> needs --round <n>`, `--slice <text>: <rule>`, `--round <text>: a number from 1 up, with no sign and no leading zero`, as for Store put
+- `<kind> needs --slice <name>`, `--round is only for informed-review, second-opinion and review`, `<kind> needs --round <n>`, `--slice <text>: <rule>`, `--round <text>: a number from 1 up, with no sign and no leading zero`, as for Store put
 - `<path> is not in the store`
 - `<level> is a symbolic link; the store holds no links`
 - `<level> is a symbolic link; the drafts folder holds no links` (`--copy`, a link below the top of the working copy)

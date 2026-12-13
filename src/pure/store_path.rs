@@ -4,11 +4,10 @@ use crate::pure::goal::GoalName;
 use crate::pure::messages::SLICE_NAME;
 use crate::pure::roadmap::SliceName;
 
-pub(crate) const REVIEW_KINDS: [&str; 4] =
-    ["explanation", "informed-review", "second-opinion", "review"];
+pub(crate) const REVIEW_KINDS: [&str; 3] = ["informed-review", "second-opinion", "review"];
 
 const ROUND_ONLY_FOR_REVIEWS: &str =
-    "--round is only for explanation, informed-review, second-opinion and review";
+    "--round is only for informed-review, second-opinion and review";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Round(u32);
@@ -44,7 +43,7 @@ pub(crate) fn place(kind: &str, slice: Option<&str>, round: Option<&str>) -> Res
     let plan_kind = matches!(kind, "build-plan" | "plan-review");
     if !plan_kind && review_kind.is_none() {
         return Err(format!(
-            "shipit store put takes goal, roadmap, build-plan, plan-review, explanation, informed-review, second-opinion or review, not {kind}"
+            "shipit store put takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not {kind}"
         ));
     }
     let slice = slice.ok_or_else(|| format!("{kind} needs --slice <name>"))?;
@@ -164,7 +163,7 @@ pub(crate) fn shown(kind: &str, slice: Option<&str>, round: Option<&str>) -> Res
         Some(found) => Ok(found),
         None if known => place(kind, slice, round).map(Shown::Placed),
         None => Err(format!(
-            "shipit store show takes goal, roadmap, build-plan, plan-review, explanation, informed-review, second-opinion or review, not {kind}"
+            "shipit store show takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not {kind}"
         )),
     }
 }
