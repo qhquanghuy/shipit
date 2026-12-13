@@ -38,18 +38,6 @@
             "onFailure": "block"
           }
         ]
-      },
-      {
-        "matcher": "Bash|Monitor",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/shipit",
-            "args": ["claude-install-gate"],
-            "timeout": 10,
-            "onFailure": "block"
-          }
-        ]
       }
     ],
     "SubagentStart": [
