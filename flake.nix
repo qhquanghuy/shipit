@@ -80,6 +80,54 @@
           );
 
           onlyX86Linux = pkgs.lib.optionalAttrs (system == "x86_64-linux");
+
+          # The worktrees of one slice share one cargo build folder (build.build-dir), so a reviewer's
+          # build reuses the slice's dependencies; each worktree keeps its own target folder and binary.
+          # Two slices never share a folder; elsewhere cargo runs as it is.
+          cargoPerSlice = pkgs.writeShellApplication {
+            name = "cargo";
+            text = ''
+              cargo=${pkgs.cargo}/bin/cargo
+              git=${pkgs.git}/bin/git
+              top=
+              if [[ -z ''${CARGO_TARGET_DIR-}''${CARGO_BUILD_TARGET_DIR-}''${CARGO_BUILD_BUILD_DIR-} ]]; then
+                top=$($git rev-parse --show-toplevel 2>/dev/null || true)
+              fi
+              branch=
+              if [[ -n $top && -f $top/Cargo.toml ]]; then
+                # A reviewer's worktree is detached: it belongs to the one slice branch that holds its commit.
+                branch=$($git symbolic-ref --quiet --short HEAD || $git for-each-ref --contains HEAD --format='%(refname:short)' refs/heads/slice/)
+              fi
+              if [[ $branch != slice/*/* || $branch == *$'\n'* ]]; then
+                exec "$cargo" "$@"
+              fi
+              common=$($git rev-parse --path-format=absolute --git-common-dir)
+              shared=''${common%/*}/target/$branch
+              config="build.build-dir='$shared/build'"
+              ${pkgs.coreutils}/bin/mkdir -p "$shared"
+              # One decision and one build at a time per slice: the lock is held until cargo ends, and
+              # cargo gets no copy of it, so a process cargo leaves behind does not hold it.
+              exec {lock}>>"$shared/.lock"
+              ${pkgs.flock}/bin/flock "$lock"
+              # build.rs writes the absolute paths of the worktree that ran it into the build. So when
+              # another worktree built here last, the workspace's own crates are removed and built
+              # again from this worktree's files; the dependencies stay. When the packages cannot be read
+              # or resolved offline, the slice's build folder goes instead, and nothing else.
+              last=
+              [[ ! -f $shared/.source ]] || last=$(<"$shared/.source")
+              if [[ $last != "$top" ]]; then
+                if [[ -n $last ]]; then
+                  mapfile -t crates < <("$cargo" metadata --no-deps --format-version 1 --offline 2>/dev/null | ${pkgs.jq}/bin/jq -r '.packages[].name' || true)
+                  if ((''${#crates[@]} == 0)) ||
+                    ! "$cargo" --config "$config" clean --offline --quiet "''${crates[@]/#/--package=}" 2>/dev/null; then
+                    ${pkgs.coreutils}/bin/rm -rf "$shared/build"
+                  fi
+                fi
+                printf '%s\n' "$top" >"$shared/.source"
+              fi
+              "$cargo" --config "$config" "$@" {lock}>&-
+            '';
+          };
         in
         {
           packages = {
@@ -172,6 +220,137 @@
                   touch "$out"
                 '';
 
+            # The dev shell's cargo: one build folder per slice, and the workspace's own crate always
+            # built from the files of the worktree that builds it.
+            cargo-per-slice =
+              pkgs.runCommandCC "shipit-cargo-per-slice"
+                {
+                  nativeBuildInputs = [
+                    cargoPerSlice
+                    pkgs.rustc
+                    pkgs.git
+                    pkgs.flock
+                  ];
+                }
+                ''
+                  export HOME=$TMPDIR CARGO_HOME=$TMPDIR/cargo
+                  git config --global user.name check
+                  git config --global user.email check@localhost
+                  git config --global advice.detachedHead false
+                  fail() { echo "$1" >&2; exit 1; }
+                  expect() { [ "$2" = "$3" ] || fail "$1: got '$2', want '$3'"; }
+                  say() { printf 'const SAY: &str = "%s";\n' "$2" >"$1/src/say.rs"; }
+                  run() { (cd "$1" && cargo build --offline --quiet && ./target/debug/probe); }
+                  record() { cat "target/slice/g/$1/.source"; }
+                  git init --quiet -b main repo
+                  cd repo
+                  wt=$(cd .. && pwd -P)
+                  mkdir src
+                  printf '[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n' >Cargo.toml
+                  printf 'target/\n' >.gitignore
+                  printf 'probe\n' >README
+                  # Like ShipIt's build.rs, it writes the absolute path of its worktree into the build.
+                  cat >build.rs <<'EOF'
+                  use std::path::Path;
+                  fn main() {
+                      let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+                      if Path::new(&root).join("slow").exists() {
+                          std::thread::sleep(std::time::Duration::from_secs(3));
+                      }
+                      let out = std::env::var("OUT_DIR").unwrap();
+                      let say = format!("{root}/src/say.rs");
+                      std::fs::write(Path::new(&out).join("say.rs"), format!("include!({say:?});")).unwrap();
+                      println!("cargo:rerun-if-changed=src");
+                  }
+                  EOF
+                  cat >src/main.rs <<'EOF'
+                  include!(concat!(env!("OUT_DIR"), "/say.rs"));
+                  fn main() {
+                      println!("{SAY}");
+                  }
+                  #[test]
+                  fn built_from() {
+                      // Outlives cargo, as the hung-tool tests of ShipIt do.
+                      let null = std::process::Stdio::null;
+                      std::process::Command::new("sleep").arg("5").stdin(null()).stdout(null()).stderr(null()).spawn().unwrap();
+                      println!("test built from {SAY}");
+                  }
+                  EOF
+                  say . base
+                  cargo generate-lockfile --offline
+                  git add -A
+                  git commit --quiet -m base
+                  git switch --quiet -c slice/g/a
+                  say . a1
+                  git commit --quiet -am a1
+                  say . a2
+                  git commit --quiet -am a2
+                  git switch --quiet -c slice/g/b main
+                  say . b
+                  git commit --quiet -am b
+                  git switch --quiet main
+                  git worktree add --quiet --detach ../old slice/g/a~1
+                  git worktree add --quiet ../maker slice/g/a
+                  git worktree add --quiet ../other slice/g/b
+                  git worktree add --quiet --detach ../review slice/g/a
+
+                  expect "maker" "$(run ../maker)" a2
+                  [ -d target/slice/g/a/build/debug ] && [ ! -e ../maker/target/debug/build ] || fail "maker: not built in the slice's folder"
+                  tested=$(cd ../maker && cargo test --offline --quiet -- --nocapture 2>&1)
+                  [[ $tested == *"test built from a2"* ]] || fail "maker's test: $tested"
+                  flock --nonblock target/slice/g/a/.lock true || fail "the slice's lock outlives cargo"
+                  # A reviewer's worktree at the same commit, made before that build, while the maker's
+                  # files no longer compile.
+                  printf 'not rust\n' >../maker/src/say.rs
+                  (cd ../review && cargo check --offline --quiet) || fail "review: compiled another worktree's files"
+                  expect "review" "$(run ../review)" a2
+                  expect "review's record" "$(record a)" "$wt/review"
+                  # A commit, a cargo call that builds nothing, then a build and a test.
+                  say ../maker a3
+                  git -C ../maker commit --quiet -am a3
+                  (cd ../maker && cargo --version >/dev/null)
+                  expect "maker after a commit" "$(run ../maker)" a3
+                  tested=$(cd ../maker && cargo test --offline --quiet -- --nocapture 2>&1)
+                  [[ $tested == *"test built from a3"* ]] || fail "maker's test after a commit: $tested"
+                  expect "review's binary after the maker's build" "$(../review/target/debug/probe)" a2
+                  rm ../review/README
+                  expect "review with a deleted file" "$(run ../review)" a2
+                  expect "old" "$(run ../old)" a1
+                  # An agent's worktree: its own branch at the slice's tip, then detached.
+                  git worktree add --quiet -b worktree-agent-1 ../agent slice/g/a
+                  git -C ../agent switch --quiet --detach slice/g/a
+                  expect "agent" "$(run ../agent)" a3
+                  expect "agent's record" "$(record a)" "$wt/agent"
+                  expect "other slice" "$(run ../other)" b
+                  expect "other slice's record" "$(record b)" "$wt/other"
+                  expect "slice a's record after slice b's build" "$(record a)" "$wt/agent"
+                  # The slice's lock is held for the whole build.
+                  touch ../maker/slow
+                  say ../maker a4
+                  (cd ../maker && cargo build --offline --quiet) &
+                  held=
+                  for _ in $(seq 100); do
+                    if ! flock --nonblock target/slice/g/a/.lock true; then held=1 && break; fi
+                    sleep 0.1
+                  done
+                  [ -n "$held" ] || fail "the slice's lock is free during a build"
+                  wait
+                  expect "maker after its locked build" "$(../maker/target/debug/probe)" a4
+                  # A dependency that cannot be resolved offline: the clean falls back to the slice's build folder.
+                  printf '[dependencies]\nnone-such = "1"\n' >>../old/Cargo.toml
+                  (cd ../old && cargo --version >/dev/null) || fail "old: cargo stopped by the clean"
+                  expect "old's record" "$(record a)" "$wt/old"
+                  [ ! -e target/slice/g/a/build ] || fail "old: the fallback kept the build folder"
+                  [ -x ../old/target/debug/probe ] || fail "old: the fallback removed its target folder"
+                  expect "main" "$(run .)" base
+                  [ -d target/debug/build ] || fail "main: not built in its own folder"
+                  # A git folder on a slice branch with no Cargo.toml of its own, inside the project.
+                  git init --quiet -b slice/g/c scratch
+                  (cd scratch && cargo --version >/dev/null) || fail "no Cargo.toml: cargo failed"
+                  [ ! -e scratch/target ] || fail "no Cargo.toml: a target folder appeared"
+                  touch "$out"
+                '';
+
             lint =
               pkgs.runCommand "shipit-lint"
                 {
@@ -224,6 +403,7 @@
           devShells.default = pkgs.mkShell {
             RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
             packages = [
+              cargoPerSlice
               pkgs.rustc
               pkgs.cargo
               pkgs.clippy
