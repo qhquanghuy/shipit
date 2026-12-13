@@ -94,6 +94,16 @@ LOG="$BATS_TEST_TMPDIR/log"
   [ "$(cat "$LOG")" = $'one\ntwo\nthree' ]
 }
 
+@test "check: a notice when no check runs under shipit coverage, and the check still passes" {
+  start_repo "gate.check=$(checks true)"
+  commit_files 1
+  run_check
+  [ "$status" -eq 0 ]
+  grep -qxF -- 'notice: no check runs under shipit coverage, so no test of a done-when map is confirmed to have run; wrap the test run as "shipit coverage -- <test command>"' <<<"$output"
+  [[ $output == *'<test command>"'$'\n''check: true'* ]]
+  ls "$(store)"/receipts/check/*.json
+}
+
 @test "check: each command sees SHIPIT_MERGE_BASE and SHIPIT_CHECK" {
   local one="printf '%s|%s\\n' \"\$SHIPIT_MERGE_BASE\" \"\$SHIPIT_CHECK\" >> '$LOG'"
   local two="printf '%s|%s\\n' \"\$SHIPIT_MERGE_BASE\" \"\$SHIPIT_CHECK\" >> '$LOG' # second"
