@@ -17,6 +17,7 @@ pub(crate) const LEFTHOOK_COMMIT_KEY: &str = "hooks-snippets/lefthook-commit.yml
 pub(crate) const PRE_COMMIT_COMMIT_KEY: &str = "hooks-snippets/pre-commit-commit.yml";
 
 pub(crate) const CI_FILE: &str = ".github/workflows/shipit.yml";
+pub(crate) const SETTINGS_FILE: &str = ".claude/settings.json";
 
 // The embedded texts of a hook: the hook file, the lefthook entry, the pre-commit framework entry.
 pub(crate) const fn hook_keys(hook: GitHook) -> [&'static str; 3] {

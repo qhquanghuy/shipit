@@ -210,7 +210,8 @@ fn judge_setup(
 ) -> Result<Option<Vec<String>>, Failure> {
     let Some(tip) = tip else {
         // A base with no setup file is the adoption: it vouches for nothing, so only the setup
-        // file alone may come with it, or a slice could name an old branch to skip every check.
+        // file, the CI job and .claude/settings.json may come with it, or a slice could name an
+        // old branch to skip every check.
         if adoption_only(&without_own_map(git.changed_names(merge_base)?, own_map)) {
             return Ok(None);
         }

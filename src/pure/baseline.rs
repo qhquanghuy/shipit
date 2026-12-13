@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use toml::{Table, Value};
 
 use crate::pure::failure::Failure;
+use crate::pure::init::{CI_FILE, SETTINGS_FILE};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::rules::{Parsed, Problem};
 use crate::pure::setup::{
@@ -155,8 +156,16 @@ pub(crate) fn setup_only(names: &[Vec<u8>], listed: &[RepoPath]) -> bool {
     !names.is_empty() && names.iter().all(|name| is_setup_file(name, listed))
 }
 
+// The one list of what an adoption pull request may hold, for check, recheck and coverage.
+pub(crate) const ADOPTION_FILES: [&str; 3] = [SETUP_PATH, CI_FILE, SETTINGS_FILE];
+
+pub(crate) fn is_adoption_file(name: &[u8]) -> bool {
+    ADOPTION_FILES.iter().any(|file| file.as_bytes() == name)
+}
+
+// A diff of the adoption files and nothing else; a folder above one is not one.
 pub(crate) fn adoption_only(names: &[Vec<u8>]) -> bool {
-    setup_only(names, &[])
+    !names.is_empty() && names.iter().all(|name| is_adoption_file(name))
 }
 
 #[derive(Debug, PartialEq, Eq)]

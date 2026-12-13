@@ -3,14 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::pure::baseline::is_adoption_file;
 use crate::pure::coverage_map::CoverageMap;
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, collapse, parse_done_when};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::roadmap::SliceName;
+use crate::pure::setup::SETUP_PATH;
 use crate::pure::text::comma_list;
 
 const MAP_DIR: &str = ".shipit/coverage/";
-const SETUP_FILE: &str = ".config/shipit.toml";
 
 // A map at `.shipit/coverage/<goal>/<slice>.toml`; any other path is no map.
 pub(crate) fn parse_map_path(path: &str) -> Option<(GoalName, SliceName)> {
@@ -207,20 +208,33 @@ pub(crate) enum MapRule {
     Missing,
 }
 
-// An empty change and a change of the setup file and the files the base lists alone need no map
-// (setup-only and adoption changes); any other change must add one, an empty map included. The branch `slice/<goal>/<slice>`
+// An empty change, a change of the setup file and the files the base lists alone, and an adoption
+// (the setup file added since the merge base, with the CI job and .claude/settings.json only) need
+// no map; any other change must add one, an empty map included. The branch `slice/<goal>/<slice>`
 // names its own map, so another slice's map added, or an older one removed, does not count.
+// The adoption signal is the merge base's, where check reads the base tip (check.rs, recheck.rs):
+// when the base adopted after the fork no map is asked of a diff of the three files, and when the
+// base dropped its setup after the fork a map is asked, which fails closed. Neither lets code skip
+// a map, since the exemption covers only a diff of the three files.
 pub(crate) fn map_rule(
     changes: &[(char, String)],
     own: Option<(&GoalName, &SliceName)>,
     setup_files: &[RepoPath],
 ) -> MapRule {
-    if changes.iter().all(|(_, path)| {
-        path == SETUP_FILE
-            || setup_files
-                .iter()
-                .any(|listed| listed.touches(path.as_bytes()))
-    }) {
+    let adopts = changes
+        .iter()
+        .any(|(status, path)| *status == 'A' && path == SETUP_PATH)
+        && changes
+            .iter()
+            .all(|(_, path)| is_adoption_file(path.as_bytes()));
+    if adopts
+        || changes.iter().all(|(_, path)| {
+            path == SETUP_PATH
+                || setup_files
+                    .iter()
+                    .any(|listed| listed.touches(path.as_bytes()))
+        })
+    {
         return MapRule::NotNeeded;
     }
     let added: Vec<(GoalName, SliceName)> = changes
