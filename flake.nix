@@ -142,7 +142,6 @@
                     pkgs.actionlint
                     pkgs.shellcheck
                     pkgs.pmd
-                    pkgs.python3Packages.lizard
                   ];
                   tests = fs.toSource {
                     root = ./.;
@@ -236,7 +235,6 @@
               pkgs.shellcheck
               pkgs.actionlint
               pkgs.pmd
-              pkgs.python3Packages.lizard
               pkgs.cargo-deny
               pkgs.gitleaks
             ];
