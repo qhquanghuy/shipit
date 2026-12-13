@@ -4,7 +4,7 @@ use std::fmt;
 use crate::pure::markdown::{Kind, lines};
 use crate::pure::markdown_parts::without_code_spans;
 use crate::pure::model_order::Model;
-use crate::pure::setup::Setup;
+use crate::pure::setup::{NonEmpty, Setup};
 
 pub(crate) const SCAN_ROOTS: [&str; 3] = ["agents", "data", "skills"];
 // The only folder where model names may be said: it is the pack that says them.
@@ -50,7 +50,7 @@ pub(crate) fn model_names(setup: &Setup) -> Vec<String> {
         .chain(&setup.agents.other_vendors)
         .map(Model::as_str);
     for name in given
-        .chain([setup.packs.model.as_str()])
+        .chain(setup.packs.model.as_ref().map(NonEmpty::as_str))
         .map(str::to_lowercase)
     {
         if !names.contains(&name) {
