@@ -1,0 +1,3 @@
+[DW5]
+text = "`shipit measure` has `clones` and `merge-base` only, and lizard is named in no file. Proof: bats, and `nix flake check`. [13]"
+tests = ["measure: an unknown word is a usage error", "measure: the removed complexity tool is named in no file"]

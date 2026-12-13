@@ -326,3 +326,35 @@ unreadable_source() {
     [ "$word" = clones ] || [ "$word" = merge-base ]
   done
 }
+
+# The goal's coverage maps are left out: each copies its done-when text, which may name the word.
+# Two ways to list: the flake's bats check copies the source without .git.
+names_word() {
+  if git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$1" grep -Ili -e "$2" -- ':(exclude).shipit/coverage'
+  else
+    (cd "$1" && grep -rIli -e "$2" .)
+  fi
+}
+
+# The word is built in two parts so this file does not name it and find itself.
+@test "measure: the removed complexity tool is named in no file" {
+  local word=liz
+  word+=ard
+  mkdir -p "$BATS_TEST_TMPDIR/tracked/.shipit/coverage" "$BATS_TEST_TMPDIR/copy"
+  git -C "$BATS_TEST_TMPDIR/tracked" init -q
+  printf 'uses L%s\n' "${word#l}" >"$BATS_TEST_TMPDIR/tracked/notes.txt"
+  printf 'text = "%s"\n' "$word" >"$BATS_TEST_TMPDIR/tracked/.shipit/coverage/g.toml"
+  git -C "$BATS_TEST_TMPDIR/tracked" add notes.txt .shipit/coverage/g.toml
+  printf '%s\n' "$word" >"$BATS_TEST_TMPDIR/tracked/loose.txt"
+  run names_word "$BATS_TEST_TMPDIR/tracked" "$word"
+  [ "$status" -eq 0 ]
+  [ "$output" = "notes.txt" ]
+  printf '%s\n' "$word" >"$BATS_TEST_TMPDIR/copy/notes.txt"
+  run names_word "$BATS_TEST_TMPDIR/copy" "$word"
+  [ "$status" -eq 0 ]
+  [ "$output" = "./notes.txt" ]
+  run names_word "$SHIPIT_SRC" "$word"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
