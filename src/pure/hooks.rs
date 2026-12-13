@@ -270,9 +270,12 @@ pub(crate) fn is_lefthook_local(name: &str) -> bool {
     name.starts_with("lefthook-local.") || name.starts_with(".lefthook-local.")
 }
 
-// Stand-in until the twin is built.
+// lefthook merges the `-local` twin over the main config; a team may commit it.
 pub(crate) fn lefthook_local_config(main: &str) -> String {
-    main.to_owned()
+    main.split_once("lefthook").map_or_else(
+        || main.to_owned(),
+        |(before, after)| format!("{before}lefthook-local{after}"),
+    )
 }
 
 pub(crate) fn committed_configs() -> Vec<String> {
