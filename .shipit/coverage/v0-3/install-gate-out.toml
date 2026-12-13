@@ -4,4 +4,4 @@ tests = ["the hook table holds only the agent gate before a tool runs, and no ho
 
 [DW2]
 text = "`shipit doctor` prints the machine facts, the setup health and one line about installs. It prints no machine notes. `shipit init` changes nothing under the home folder. Proof: bats with a fresh home. [10]"
-tests = []
+tests = ["doctor prints the machine facts, the setup health and one line about installs, and no machine notes even when a notes file exists", "init leaves a fresh home as it was and names no machine notes"]
