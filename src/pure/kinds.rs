@@ -56,56 +56,10 @@ pub(crate) const KINDS: &[Spec] = &[
         }],
         flows: &[],
         last: &[],
-        owner_message: false,
         checks: &[],
         findings: None,
         none_allowed: &[],
         embedded: Embedded::CoverageMap,
-        forbidden: &[],
-        contradicts: &[],
-    },
-    Spec {
-        kind: "decision-point",
-        outcomes: &[Outcome {
-            name: "waiting-for-the-owner",
-            parts: &["What", "Context", "Recommendation", "Next"],
-        }],
-        flows: &[],
-        last: &[],
-        owner_message: true,
-        checks: &[],
-        findings: None,
-        none_allowed: &[],
-        embedded: Embedded::Nothing,
-        forbidden: &[],
-        contradicts: &[],
-    },
-    Spec {
-        kind: "explanation",
-        outcomes: &[
-            Outcome {
-                name: "understood",
-                parts: &["Parts", "Verified", "Inferred", "Unverifiable"],
-            },
-            Outcome {
-                name: "unclear",
-                parts: &["Parts", "Unclear", "Verified", "Inferred", "Unverifiable"],
-            },
-        ],
-        flows: &[],
-        last: CLAIMS_LAST,
-        owner_message: false,
-        checks: &[
-            ("Parts", Check::FileLines),
-            ("Unclear", Check::FileLines),
-            VERIFIED,
-            INFERRED,
-            UNVERIFIABLE,
-        ],
-        findings: None,
-        none_allowed: &["Verified", "Inferred", "Unverifiable"],
-        embedded: Embedded::Nothing,
-        forbidden: &[("understood", "Unclear")],
         contradicts: &[],
     },
     Spec {
@@ -164,7 +118,6 @@ pub(crate) const KINDS: &[Spec] = &[
         ],
         flows: &["Reading path"],
         last: CLAIMS_LAST,
-        owner_message: false,
         checks: &[
             TEACH_BACK,
             READING_PATH,
@@ -185,40 +138,7 @@ pub(crate) const KINDS: &[Spec] = &[
             "Unverifiable",
         ],
         embedded: Embedded::Nothing,
-        forbidden: &[],
         contradicts: &[CONCERN_SECURITY, CONCERN_PERFORMANCE],
-    },
-    Spec {
-        kind: "known-issue",
-        outcomes: &[Outcome {
-            name: "open",
-            parts: &["Finding", "Reason", "Effect", "Found by"],
-        }],
-        flows: &[],
-        last: &[],
-        owner_message: false,
-        checks: &[],
-        findings: None,
-        none_allowed: &[],
-        embedded: Embedded::Nothing,
-        forbidden: &[],
-        contradicts: &[],
-    },
-    Spec {
-        kind: "model-advice",
-        outcomes: &[Outcome {
-            name: "ready-for-the-owner",
-            parts: &["What", "Context", "Recommendation", "Sources", "Next"],
-        }],
-        flows: &[],
-        last: &[],
-        owner_message: true,
-        checks: &[("Sources", Check::Contains(&["https://", "http://"]))],
-        findings: None,
-        none_allowed: &[],
-        embedded: Embedded::Nothing,
-        forbidden: &[],
-        contradicts: &[],
     },
     Spec {
         kind: "plan-review",
@@ -258,7 +178,6 @@ pub(crate) const KINDS: &[Spec] = &[
         ],
         flows: &[],
         last: CLAIMS_LAST,
-        owner_message: false,
         checks: &[
             (
                 "Done-when",
@@ -271,7 +190,6 @@ pub(crate) const KINDS: &[Spec] = &[
         findings: Some(("Findings", ResultKind::Review)),
         none_allowed: &["Verified", "Inferred", "Unverifiable"],
         embedded: Embedded::Nothing,
-        forbidden: &[],
         contradicts: &[Contradiction {
             outcome: "approve",
             part: "Done-when",
@@ -337,7 +255,6 @@ pub(crate) const KINDS: &[Spec] = &[
         ],
         flows: &["Reading path"],
         last: CLAIMS_LAST,
-        owner_message: false,
         checks: &[
             TEACH_BACK,
             READING_PATH,
@@ -360,7 +277,6 @@ pub(crate) const KINDS: &[Spec] = &[
             "Unverifiable",
         ],
         embedded: Embedded::Nothing,
-        forbidden: &[],
         contradicts: &[CONCERN_SECURITY, CONCERN_PERFORMANCE],
     },
     Spec {
@@ -377,7 +293,6 @@ pub(crate) const KINDS: &[Spec] = &[
         }],
         flows: &[],
         last: &[],
-        owner_message: false,
         checks: &[
             (
                 "Shared contracts",
@@ -392,53 +307,6 @@ pub(crate) const KINDS: &[Spec] = &[
         findings: None,
         none_allowed: &["Shared contracts", "Owner decisions", "Risks"],
         embedded: Embedded::Roadmap,
-        forbidden: &[],
-        contradicts: &[],
-    },
-    Spec {
-        kind: "scout-report",
-        outcomes: &[
-            Outcome {
-                name: "found",
-                parts: &["Question", "Facts", "Verified", "Inferred", "Unverifiable"],
-            },
-            Outcome {
-                name: "partial",
-                parts: &[
-                    "Question",
-                    "Facts",
-                    "Missing",
-                    "Where I looked",
-                    "Verified",
-                    "Inferred",
-                    "Unverifiable",
-                ],
-            },
-            Outcome {
-                name: "not-found",
-                parts: &[
-                    "Question",
-                    "Missing",
-                    "Where I looked",
-                    "Verified",
-                    "Inferred",
-                    "Unverifiable",
-                ],
-            },
-        ],
-        flows: &[],
-        last: CLAIMS_LAST,
-        owner_message: false,
-        checks: &[
-            ("Facts", Check::Contains(&["(source: "])),
-            VERIFIED,
-            INFERRED,
-            UNVERIFIABLE,
-        ],
-        findings: None,
-        none_allowed: &["Verified", "Inferred", "Unverifiable"],
-        embedded: Embedded::Nothing,
-        forbidden: &[("found", "Missing")],
         contradicts: &[],
     },
     Spec {
@@ -482,7 +350,6 @@ pub(crate) const KINDS: &[Spec] = &[
         ],
         flows: &[],
         last: CLAIMS_LAST,
-        owner_message: false,
         checks: &[
             ("Security", ANSWER),
             ("Performance", ANSWER),
@@ -493,7 +360,6 @@ pub(crate) const KINDS: &[Spec] = &[
         findings: Some(("Findings", ResultKind::Review)),
         none_allowed: &["Verified", "Inferred", "Unverifiable"],
         embedded: Embedded::Nothing,
-        forbidden: &[],
         contradicts: &[CONCERN_SECURITY, CONCERN_PERFORMANCE],
     },
     Spec {
@@ -523,7 +389,6 @@ pub(crate) const KINDS: &[Spec] = &[
         ],
         flows: &[],
         last: CLAIMS_LAST,
-        owner_message: false,
         checks: &[
             ("Done-when", Check::Answer(&["[pass] ", "[fail] "])),
             VERIFIED,
@@ -533,7 +398,6 @@ pub(crate) const KINDS: &[Spec] = &[
         findings: Some(("Findings", ResultKind::TestDrive)),
         none_allowed: &["Verified", "Inferred", "Unverifiable"],
         embedded: Embedded::Nothing,
-        forbidden: &[],
         contradicts: &[Contradiction {
             outcome: "pass",
             part: "Done-when",
@@ -595,28 +459,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn every_role_output_has_a_kind() {
-        assert_eq!(
-            kind_names(),
-            "build-plan, decision-point, explanation, informed-review, known-issue, model-advice, plan-review, review, roadmap, scout-report, second-opinion, test-drive"
-        );
-        assert!(kind("decision-point").is_some());
-        assert!(kind("review").is_some());
-        assert!(kind("plan-review").is_some());
-        assert!(kind("plan").is_none());
-    }
-
-    // The owner's line caps apply to the messages the owner answers; a review is read in a file.
-    #[test]
-    fn only_the_messages_to_the_owner_carry_the_line_caps() {
-        let capped: Vec<&str> = KINDS
-            .iter()
-            .filter(|spec| spec.owner_message)
-            .map(|spec| spec.kind)
-            .collect();
-        assert_eq!(capped, ["decision-point", "model-advice"]);
     }
 }

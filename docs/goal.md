@@ -108,7 +108,7 @@ without remembering earlier messages.
 happens next, who does it, and what the owner must do, or "nothing until …". `shipit status` names
 the next step for each slice, and every skill's outcomes say what follows.
 
-The decision-point template enforces this form: label, What, Context, Recommendation, Next.
+Every decision point has this form: label, What, Context, Recommendation, Next. The skills give it in plain text; no tool checks it.
 
 A concrete example helps the owner, so a fenced block whose info string is `example` is counted
 separately: its lines count against `[owner] example_max_lines`, not `max_lines`.
@@ -148,7 +148,7 @@ The commands, their usage and their exit codes are printed by `shipit help` and 
 | State | True when |
 |---|---|
 | planned | the slice is in the roadmap |
-| build plan ready | a build plan exists and has a valid review receipt |
+| build plan ready | a build plan exists and, at the full level, has a valid review receipt |
 | made | the slice's branch has commits beyond the base |
 | checked | a valid check receipt exists for the current version |
 | ready to ship | checked, and valid receipts exist for the informed review, the second opinion when the slice's review level is full, and, if marked, the test drive; every finding is fixed or is a known issue; every done-when item the slice meets is confirmed |
@@ -230,18 +230,15 @@ the packs in use and the limits on messages to the owner. `[agents.parallel]` na
 Each skill is written as a function: its inputs, its one output, the effects it may cause, and
 every outcome with what follows it.
 
-**Every output has a template**, so each skill and each role is a function from named inputs to
+**Every output a tool reads has a template**, so each skill and each role is a function from named inputs to
 one output of a known shape. A template fixes:
 
-- the **outcomes**: a closed list, for example a scout returns `found`, `partial` or `not found`;
-- the **required parts** for each outcome, for example every fact a scout reports has a source;
+- the **outcomes**: a closed list, for example a test drive returns `pass` or `findings`;
+- the **required parts** for each outcome, for example every done-when item of a test drive is answered `[pass]` or `[fail]`;
 - a small machine-readable header that names the outcome and the input it answered.
 
-Templates exist for: a decision point, the roadmap, the build plan, a scout's report, model advice, an explanation,
-a review (`review`, the merged review the owner reads; `informed-review` and `second-opinion`, the two
-reviews it is made from), a review of a roadmap or a build plan (`plan-review`), a test drive, and a
-known issue. Every review and every agent report (`review`, `informed-review`, `second-opinion`, `plan-review`,
-`explanation`, `scout-report` and `test-drive`) ends with the
+Templates exist for the seven forms a tool reads: the roadmap, the build plan, a review (`review`, the merged review the owner reads; `informed-review` and `second-opinion`, the two
+reviews it is made from), a review of a roadmap or a build plan (`plan-review`) and a test drive. The scout's report, model advice, the reader's explanation, a decision point and a known issue are plain text in the skills, with no template. Every review and the test drive (`review`, `informed-review`, `second-opinion`, `plan-review` and `test-drive`) ends with the
 Verified, Inferred and Unverifiable lists, as its last three parts, for every outcome. `shipit validate` checks a filled output against its
 template and refuses one with an unlisted outcome or a missing part. The lead hands an output to
 the next phase only after it validates.
@@ -264,7 +261,7 @@ The test drive has two passes: first every done-when item as a checklist, then f
 **Model advice at setup.** When a project adopts ShipIt, and again whenever the owner asks (for
 example after new models come out), a researcher looks up current models, prices and published
 results on the web and recommends a model and effort for each role, with sources, expected cost
-and trade-offs. Its output follows the model-advice template. It is a decision point: the owner
+and trade-offs. Its output is model advice in plain text, with a source for each choice. It is a decision point: the owner
 picks, and only then are the values written into the setup file, where the rank rule checks them.
 The tool itself never goes online; research is done by an agent through the skill.
 

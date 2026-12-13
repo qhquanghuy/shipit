@@ -13,7 +13,7 @@ use crate::pure::goal::GoalName;
 use crate::pure::kinds::{kind, kind_names};
 use crate::pure::messages::GOAL_NAME;
 use crate::pure::roadmap_delta::{entries, refusals};
-use crate::pure::setup::{HEAD, Setup};
+use crate::pure::setup::HEAD;
 use crate::pure::store_path::OwnerFile;
 use crate::pure::template::{Context, Verdict, validate};
 
@@ -123,7 +123,6 @@ fn frozen_problems(
 // The text of a draft held against its kind; the problems are the refusal.
 pub(crate) fn valid_text(
     git: &Git,
-    setup: &Setup,
     name: &str,
     file: &OsStr,
     goal: &Goal<'_>,
@@ -136,8 +135,6 @@ pub(crate) fn valid_text(
     let text = read_text(Path::new(file))?;
     let ctx = Context {
         file: &label,
-        max_lines: u64::from(&setup.owner.max_lines),
-        example_max_lines: u64::from(&setup.owner.example_max_lines),
         goal: goal.as_deref(),
     };
     match validate(spec, &ctx, &text) {
@@ -161,13 +158,13 @@ pub(crate) fn run(
 ) -> Result<(), Failure> {
     // The setup comes first: a command that needs one stops without it whatever the arguments.
     let git = Git::find()?;
-    let (setup, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    load_setup_table(&git, OsStr::new(HEAD))?;
     let [name, file, flags @ ..] = args else {
         return Err(Failure::usage(USAGE));
     };
     let goal = goal_flag(flags)?.unwrap_or(Goal::Nothing);
     let name = name.to_string_lossy();
-    let (_text, verdict) = valid_text(&git, &setup, &name, file, &goal)?;
+    let (_text, verdict) = valid_text(&git, &name, file, &goal)?;
     write!(out, "valid {name}: {}", verdict.outcome).ok();
     if let Some([must_fix, nice_to_fix, must_answer]) = verdict.counts {
         write!(
