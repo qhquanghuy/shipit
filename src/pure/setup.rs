@@ -37,10 +37,8 @@ pub(crate) const GATE_OPTIONAL: [&str; 2] = ["setup_files", "recheck"];
 pub(crate) const AGENTS_KEYS: [&str; 3] = ["max_fix_rounds", "order", "roles"];
 pub(crate) const AGENTS_OPTIONAL: [&str; 2] = ["other_vendors", "parallel"];
 const TIER_AGENTS_KEYS: [&str; 4] = ["max_fix_rounds", "effort_cap", "tiers", "roles"];
-pub(crate) const PACKS_KEYS: [&str; 3] = ["skill", "domain", "model"];
+pub(crate) const PACKS_KEYS: [&str; 1] = ["domain"];
 pub(crate) const PACKS_OPTIONAL: [&str; 1] = ["addons"];
-// `PACKS_KEYS` keeps its three names: they are the schema order that `check` prints.
-const PACKS_REQUIRED: [&str; 1] = ["domain"];
 pub(crate) const OWNER_KEYS: [&str; 2] = ["max_lines", "status_update_max_lines"];
 pub(crate) const OWNER_OPTIONAL: [&str; 2] = ["example_max_lines", "decisions"];
 const DEFAULT_EXAMPLE_LINES: u64 = 15;
@@ -264,9 +262,7 @@ struct TierRoles {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Packs {
-    pub(crate) skill: Option<NonEmpty>,
     pub(crate) domain: NonEmpty,
-    pub(crate) model: Option<NonEmpty>,
     pub(crate) addons: Vec<Addon>,
 }
 
@@ -866,22 +862,12 @@ fn parse_packs(value: &Value) -> Parsed<Packs> {
     let object = object_at(value, path)?;
     let mut problems = Problems::default();
     let known: Vec<&str> = PACKS_KEYS.iter().chain(&PACKS_OPTIONAL).copied().collect();
-    problems.add(shape(path, object, &PACKS_REQUIRED, &known));
-    let named = |key: &str| {
-        optional(object, key, |value| {
-            non_empty_value(value)
-                .ok_or_else(|| vec![Problem::new(format!("{path}.{key}"), NOT_EMPTY)])
-        })
-    };
-    let skill = problems.take(named("skill"));
+    problems.add(shape(path, object, &PACKS_KEYS, &known));
     let domain = problems.take(at(object, "domain", path, non_empty_value, NOT_EMPTY));
-    let model = problems.take(named("model"));
     let addons = problems.take(optional(object, "addons", parse_addons));
     problems.finish(|| {
         Some(Packs {
-            skill: skill?,
             domain: domain?,
-            model: model?,
             addons: addons?.unwrap_or_default(),
         })
     })
@@ -2227,7 +2213,8 @@ status_update_max_lines = 10"#;
             let setup = parse_setup(ranges().as_table().unwrap()).unwrap();
             let packs = serde_json::to_value(&setup.packs).unwrap();
             let keys: Vec<&str> = packs.as_object().unwrap().keys().map(String::as_str).collect();
-            prop_assert_eq!(keys, ["domain", "addons"]);
+            // serde_json's map is sorted by key.
+            prop_assert_eq!(keys, ["addons", "domain"]);
         }
 
         #[test]
@@ -2489,11 +2476,7 @@ agents = 4
             any::<bool>(),
             proptest::sample::subsequence(Addon::all(), 0..=Addon::all().len()).prop_shuffle(),
         );
-        let strings = (
-            proptest::option::of(arb_text()),
-            arb_text(),
-            proptest::option::of(arb_text()),
-        );
+        let strings = arb_text();
         let limits = (
             1_u64..50,
             0_u64..50,
@@ -2504,7 +2487,7 @@ agents = 4
         (scalars, strings, limits, arb_agents_parts(), optional_keys).prop_map(
             |(
                 (base, cap_value, fix_rounds, check, run, setup_files),
-                (skill, domain, model),
+                domain,
                 limits,
                 (order, other_vendors, roles),
                 (recheck, decisions, keep, addons),
@@ -2533,9 +2516,7 @@ agents = 4
                         },
                     },
                     packs: Packs {
-                        skill: skill.map(NonEmpty),
                         domain: NonEmpty(domain),
-                        model: model.map(NonEmpty),
                         addons,
                     },
                     owner: Owner {
@@ -2676,9 +2657,7 @@ agents = 4
             };
             remove(&mut value, &pointer);
             let optional = key == "stand_in"
-                || (key == "effort" && !path.contains("stand_in"))
-                || path == ".packs.skill"
-                || path == ".packs.model";
+                || (key == "effort" && !path.contains("stand_in"));
             let expected = if optional {
                 Vec::new()
             } else {

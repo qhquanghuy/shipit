@@ -82,7 +82,7 @@ pub(crate) fn test_check(given: Option<&TestCommand>, top_files: &[String]) -> O
     Some(format!("shipit coverage -- {command}"))
 }
 
-// `pack` is the model pack's `[agents]` table. The base and the check line are quoted as JSON
+// `pack` is the starting setup's `[agents]` table. The base and the check line are quoted as JSON
 // strings, which are TOML strings too.
 pub(crate) fn starting_setup(
     base: &BranchName,
@@ -121,9 +121,7 @@ pub(crate) fn starting_setup(
          \n\
          {pack}\n\
          [packs]\n\
-         skill = \"superpowers\"\n\
          domain = \"coding\"\n\
-         model = \"claude\"\n\
          {addons}\n\
          \n\
          [owner]\n\

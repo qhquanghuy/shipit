@@ -14,7 +14,7 @@ Status: early. Plain `shipit` lists the commands, one short line each, and `ship
 
 ## Start here
 
-1. Install the ShipIt plugin and the skill pack's plugin (`packs.skill`, Superpowers today): the commands are in `docs/claude-code.md`. Where Claude Code cannot write its settings file (on Nix, for one), load the plugin from its folder in each session with Claude Code's plugin folder option (`docs/claude-code.md`).
+1. Install the ShipIt plugin: the commands are in `docs/claude-code.md`. Where Claude Code cannot write its settings file (on Nix, for one), load the plugin from its folder in each session with Claude Code's plugin folder option (`docs/claude-code.md`).
 2. Adopt ShipIt in your project with `shipit init` (see "Adopt ShipIt in a project" below).
 3. Run the `shipit` skill. It shows where the project stands and names the skill to run next.
 
@@ -144,7 +144,7 @@ receipt shows it. CI's `--base` is the real gate.
 
 ### Changing the checks
 
-The whole setup, field by field (`gate.max_files`, `agents.order`, `packs.model`, …), is compared with the base branch's setup as it was where the slice
+The whole setup, field by field (`gate.max_files`, `agents.order`, `packs.domain`, …), is compared with the base branch's setup as it was where the slice
 forked from it. If the base branch's setup has changed since the fork, the check is refused with "merge or rebase" (a
 stale base is never mistaken for the slice's own change; a slice whose fields already equal the base tip's, as after a squash merge of its parent, is not refused). The slice's own change is refused, with one exception. If the
 slice's diff against the base touches only `.config/shipit.toml` and the files the base's `gate.setup_files` lists (the configs the check tools read, such as `deny.toml`), `check` runs the slice's new checks with its new `gate.max_files` and
