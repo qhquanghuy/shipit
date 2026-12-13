@@ -89,8 +89,8 @@ doctor_with() {
   [ "$(grep -cxF 'tools:' <<<"$output")" -eq 1 ]
   [ "$(grep -c '^missing tool: ' <<<"$output")" -eq 1 ]
   grep -qxF 'missing tool: Use what the project provides (for example its nix develop shell). If a tool is still missing, ask the owner; never install it globally.' <<<"$output"
-  ! grep -q '^machine notes' <<<"$output"
-  ! grep -q '^never:' <<<"$output"
+  [[ $'\n'$output != *$'\nmachine notes'* ]]
+  [[ $'\n'$output != *$'\nnever:'* ]]
   [[ $output != *"ask Ada"* ]]
 }
 

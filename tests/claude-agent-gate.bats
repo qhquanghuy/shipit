@@ -191,6 +191,10 @@ start_as() {
   [ "$status" -eq 0 ]
   [ "$(decision)" = deny ]
   [[ $(reason) == "ShipIt: the agent cannot start: "* ]]
+  run --separate-stderr bash -c 'cd "$1" && unset CLAUDE_PROJECT_DIR && exec "$2" claude-agent-gate <<<"not json"' _ "$REPO" "$SHIPIT_BIN"
+  [ "$status" -eq 0 ]
+  [ "$(decision)" = deny ]
+  [[ $(reason) == "ShipIt: the agent cannot start: "* ]]
   run_hook claude-agent-gate "not json"
   [ -z "$output" ]
 }
