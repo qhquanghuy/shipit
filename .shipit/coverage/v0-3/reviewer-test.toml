@@ -1,0 +1,3 @@
+[DW32]
+text = "A work reviewer may write a test of its own: it has the Write tool, writes only in its own worktree, runs the test with the project's test command and never commits it. Its role file and the three review templates say \"try a test of your own, then the project's program with an input of your own, then a search, before a trace\". Proof: the test that scans the role files and the forms for refused command forms, and tests/docs.bats on the wording. [22, 24]"
+tests = []
