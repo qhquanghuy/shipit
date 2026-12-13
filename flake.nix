@@ -355,6 +355,25 @@
                   expect "other slice" "$(run ../other)" b
                   expect "other slice's record" "$(record b)" "$wt/other"
                   expect "slice a's record after slice b's build" "$(record a)" "$wt/agent"
+                  # A slice whose worktrees and branch are gone leaves no build folder behind; another
+                  # slice's folder, a busy one and anything outside slice folders stay.
+                  mkdir -p .git/shipit-cargo/slice/g/e .git/shipit-cargo/keep
+                  touch .git/shipit-cargo/slice/g/e/.source .git/shipit-cargo/keep/file
+                  flock .git/shipit-cargo/slice/g/e/.lock sleep 3 &
+                  for _ in $(seq 100); do
+                    if ! flock --nonblock .git/shipit-cargo/slice/g/e/.lock true; then break; fi
+                    sleep 0.1
+                  done
+                  git worktree remove --force ../other
+                  git branch --quiet -D slice/g/b
+                  (cd ../maker && cargo --version >/dev/null)
+                  [ ! -e .git/shipit-cargo/slice/g/b ] || fail "slice b: its build folder outlives its branch"
+                  [ -e .git/shipit-cargo/slice/g/e/.source ] || fail "slice e: a busy folder was removed"
+                  [ -e .git/shipit-cargo/slice/g/a/.source ] || fail "slice a: the folder of an existing branch was removed"
+                  [ -e .git/shipit-cargo/keep/file ] || fail "a folder outside the slices was removed"
+                  wait
+                  (cd ../maker && cargo --version >/dev/null)
+                  [ ! -e .git/shipit-cargo/slice/g/e ] || fail "slice e: its build folder outlives its branch once free"
                   # The slice's lock is held for the whole build.
                   touch ../maker/slow
                   say ../maker a4
