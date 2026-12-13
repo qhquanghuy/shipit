@@ -5,7 +5,7 @@ use toml::{Table, Value};
 use crate::pure::block::toml_block;
 use crate::pure::coverage_map::parse_map;
 use crate::pure::finding::{
-    Class, Outcome as FindingOutcome, ResultKind, outcome_problems, parse_finding,
+    Class, Finding, Outcome as FindingOutcome, ResultKind, outcome_problems, parse_finding,
 };
 use crate::pure::goal::goal_items;
 use crate::pure::kinds::form;
@@ -105,8 +105,27 @@ pub(crate) struct Context<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Verdict {
     pub(crate) outcome: String,
-    // Must fix, nice to fix and must answer, for a kind that has findings.
-    pub(crate) counts: Option<[usize; 3]>,
+    // For a kind that has findings.
+    pub(crate) findings: Option<Vec<Finding>>,
+}
+
+impl Verdict {
+    // Must fix, nice to fix and must answer.
+    pub(crate) fn counts(&self) -> Option<[usize; 3]> {
+        self.findings.as_ref().map(|found| {
+            let count = |class: Class| {
+                found
+                    .iter()
+                    .filter(|finding| finding.class == class)
+                    .count()
+            };
+            [
+                count(Class::MustFix),
+                count(Class::NiceToFix),
+                count(Class::MustAnswer),
+            ]
+        })
+    }
 }
 
 pub(crate) struct Header {
@@ -513,7 +532,7 @@ fn judge(
     kind: ResultKind,
     outcome: &str,
     items: &[&str],
-) -> Result<[usize; 3], Vec<String>> {
+) -> Result<Vec<Finding>, Vec<String>> {
     let mut found = Vec::new();
     let mut refused = Vec::new();
     for (index, item) in items.iter().enumerate() {
@@ -531,20 +550,11 @@ fn judge(
         )]
     })?;
     let problems = outcome_problems(kind, result, &found);
-    if !problems.is_empty() {
-        return Err(problems);
+    if problems.is_empty() {
+        Ok(found)
+    } else {
+        Err(problems)
     }
-    let count = |class: Class| {
-        found
-            .iter()
-            .filter(|finding| finding.class == class)
-            .count()
-    };
-    Ok([
-        count(Class::MustFix),
-        count(Class::NiceToFix),
-        count(Class::MustAnswer),
-    ])
 }
 
 // A part is checked only when it appears once: a missing or doubled part is already a problem.
@@ -756,12 +766,12 @@ fn order_problems(spec: &Spec, found: &[Part<'_>]) -> Vec<String> {
     }
 }
 
-// The findings of the part the spec names, judged against the outcome: their counts, or the problems.
+// The findings of the part the spec names, judged against the outcome, or the problems.
 fn findings_verdict(
     spec: &Spec,
     outcome: &str,
     found: &[Part<'_>],
-) -> Result<Option<[usize; 3]>, Vec<String>> {
+) -> Result<Option<Vec<Finding>>, Vec<String>> {
     let Some((name, kind)) = spec.findings else {
         return Ok(None);
     };
@@ -822,8 +832,8 @@ pub(crate) fn validate(spec: &Spec, ctx: &Context<'_>, text: &str) -> Result<Ver
             ));
         }
     }
-    let counts = match findings_verdict(spec, &head.outcome, &found) {
-        Ok(counts) => counts,
+    let findings = match findings_verdict(spec, &head.outcome, &found) {
+        Ok(findings) => findings,
         Err(more) => {
             problems.extend(more);
             None
@@ -843,7 +853,7 @@ pub(crate) fn validate(spec: &Spec, ctx: &Context<'_>, text: &str) -> Result<Ver
     if problems.is_empty() {
         Ok(Verdict {
             outcome: head.outcome,
-            counts,
+            findings,
         })
     } else {
         Err(problems)
@@ -858,6 +868,7 @@ mod tests {
 
     use super::*;
     use crate::pure::kinds::KINDS;
+    use crate::pure::review::{ReceiptKind, form_result};
 
     type Bodies = Vec<(&'static str, Vec<String>)>;
 
@@ -1099,11 +1110,91 @@ mod tests {
         ]
     }
 
+    const RECEIPT_KINDS: [ReceiptKind; 4] = [
+        ReceiptKind::PlanReview,
+        ReceiptKind::InformedReview,
+        ReceiptKind::SecondOpinion,
+        ReceiptKind::TestDrive,
+    ];
+
+    // A finding line that the formats accept, and whether it blocks.
+    fn finding_line() -> impl Strategy<Value = (bool, String)> {
+        let blocking = prop::sample::select(vec![
+            "issue (blocking)",
+            "issue (blocking, shown)",
+            "issue (blocking, traced)",
+            "suggestion (blocking, security)",
+        ]);
+        let other = prop::sample::select(vec![
+            "nitpick",
+            "nitpick (shown)",
+            "question",
+            "suggestion (non-blocking)",
+            "issue (non-blocking, opinion)",
+        ]);
+        (any::<bool>(), blocking, other, "[a-z]{1,8}").prop_map(
+            |(blocks, blocking, other, body)| {
+                let head = if blocks { blocking } else { other };
+                (blocks, format!("{head}: x{body}"))
+            },
+        )
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        // The receipt reads the form with the checks of `shipit validate` and keeps its findings
+        // as the formats read them; a form of another kind is refused.
+        #[test]
+        fn a_valid_form_gives_its_outcome_and_its_findings_in_order(
+            which in 0..RECEIPT_KINDS.len(),
+            other in 1..RECEIPT_KINDS.len(),
+            outcome in 0_usize..3,
+            drawn in proptest::collection::vec(finding_line(), 0..5),
+            seed in any::<u64>(),
+        ) {
+            let kind = RECEIPT_KINDS.get(which).copied().expect("a kind");
+            let other = RECEIPT_KINDS.get((which + other) % RECEIPT_KINDS.len()).copied().expect("a kind");
+            let spec = spec_of(kind.name());
+            let shown = spec.outcomes.get(outcome % spec.outcomes.len()).expect("an outcome").name;
+            let must_fix = is_must_fix_result(shown);
+            let mut found: Vec<String> = drawn
+                .iter()
+                .filter(|(blocks, _)| must_fix || !blocks)
+                .map(|(_, line)| line.clone())
+                .collect();
+            if must_fix && !drawn.iter().any(|(blocks, _)| *blocks) {
+                found.push("issue (blocking): xlast".to_owned());
+            }
+            let mut parts = bodies(spec, shown, seed);
+            parts.retain(|(name, _)| *name != "Findings");
+            if !found.is_empty() {
+                let at = parts
+                    .iter()
+                    .position(|(part, _)| spec.last.first() == Some(part))
+                    .unwrap_or(parts.len());
+                parts.insert(at, ("Findings", found.iter().map(|line| format!("- {line}")).collect()));
+            }
+            let text = render(spec, shown, seed, &parts);
+            let expected: Vec<_> = found
+                .iter()
+                .enumerate()
+                .map(|(index, line)| parse_finding(index, line).expect("a finding"))
+                .collect();
+            let result = FindingOutcome::parse(shown).expect("a result");
+            prop_assert_eq!(form_result(kind, "out.md", &text), Ok((result, expected)), "{}", text);
+            let swapped = text.replacen(
+                &format!("kind = \"{}\"", kind.name()),
+                &format!("kind = \"{}\"", other.name()),
+                1,
+            );
+            let wrong = format!("header: kind is \"{}\", expected \"{}\"", other.name(), kind.name());
+            let got = form_result(kind, "out.md", &swapped);
+            prop_assert!(got.as_ref().is_err_and(|problems| problems.contains(&wrong)), "{:?}", got);
+        }
 
         #[test]
         fn generated_outputs_pass(kind in 0_usize..32, outcome in 0_usize..32, seed in any::<u64>()) {
@@ -1256,7 +1347,7 @@ mod tests {
                     prop_assert!(expected.is_empty(), "{:?}", expected);
                     let count = |class: Class| found.iter().filter(|f| f.class == class).count();
                     prop_assert_eq!(
-                        done.counts,
+                        done.counts(),
                         Some([count(Class::MustFix), count(Class::NiceToFix), count(Class::MustAnswer)])
                     );
                 }
@@ -1630,7 +1721,7 @@ mod tests {
         );
         let text = render(spec, "approve", 0, &parts);
         let done = validate(spec, &ctx(), &text).expect("valid");
-        assert_eq!(done.counts, Some([0, 1, 1]));
+        assert_eq!(done.counts(), Some([0, 1, 1]));
 
         let mut worse = bodies(spec, "approve", 0);
         let at = worse.len() - 3;

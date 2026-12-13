@@ -3,7 +3,9 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::commands::setup::load_setup_table;
+use crate::commands::validate::not_valid;
 use crate::edge::clock::now_utc;
+use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::hook_process::record_text;
 use crate::edge::records::{
@@ -22,18 +24,21 @@ use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::logbook::{Entry, line};
 use crate::pure::messages::{NOT_A_RESULT, say};
 use crate::pure::rank::{
-    AuthorRole, Basis, Worker, author_admitted, author_not_below, author_run_missing, rank_verdict,
-    role_notice, role_runs,
+    AuthorRole, Basis, Pick, Rank, Recorded, Worker, author_admitted, author_not_below, pick_run,
+    rank_verdict, recorded_of, recorded_worker, role_notice, role_runs,
 };
 use crate::pure::receipt::Oid;
-use crate::pure::review::{Receipt, ReceiptKind, Subject, receipt_time, tool};
+use crate::pure::review::{
+    Claimed, Receipt, ReceiptKind, Subject, form_result, receipt_time, tool,
+};
 use crate::pure::roadmap::{Element, Roadmap, SliceName};
 use crate::pure::setup::{HEAD, Setup};
+use crate::pure::text::plain;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> --author <w> --by <w> --result <r> [--finding <t>]… [--author-agent <id>] [--commit <c>] [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, after checking that the reviewer does not rank below the author under the base branch's setup.";
+pub(crate) const USAGE: &str = "usage: shipit receipt <plan-review|informed-review|second-opinion|test-drive> <slice|roadmap> (--from <file> | --result <r> [--finding <t>]…) [--author <w>] [--by <w>] [--author-agent <id>] [--commit <c>] [--goal <name>]";
+pub(crate) const SUMMARY: &str = "Records a review or test-drive receipt for the current version of a plan or of the work, with the result and the findings of the checked review file (--from) or typed (--result, --finding), after checking that the reviewer does not rank below the author under the base branch's setup.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written",
     "refused: rank rule (a reviewer below its author), the author's run, a receipt for this version exists, no check receipt for this content, or no changes against the base",
@@ -47,6 +52,7 @@ struct Args {
     author: Option<String>,
     author_agent: Option<String>,
     by: Option<String>,
+    from: Option<String>,
     result: Option<String>,
     commit: Option<String>,
     findings: Vec<String>,
@@ -66,6 +72,7 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
                 USAGE,
             )?,
             Some("--by") => once(&mut parsed.by, "--by", rest.next(), USAGE)?,
+            Some("--from") => once(&mut parsed.from, "--from", rest.next(), USAGE)?,
             Some("--result") => once(&mut parsed.result, "--result", rest.next(), USAGE)?,
             Some("--commit") => once(&mut parsed.commit, "--commit", rest.next(), USAGE)?,
             Some("--finding") => parsed
@@ -83,9 +90,9 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
 struct Request {
     kind: ReceiptKind,
     target: String,
-    author: Worker,
+    author: Option<Worker>,
     author_agent: Option<String>,
-    by: Worker,
+    by: Option<Worker>,
     outcome: Outcome,
     findings: Vec<Finding>,
     commit: Option<String>,
@@ -98,23 +105,15 @@ fn request(args: Args) -> Result<Request, Failure> {
     };
     let kind = ReceiptKind::parse(kind)
         .ok_or_else(|| Failure::usage(format!("unknown kind \"{kind}\"; {USAGE}")))?;
-    let result = args
-        .result
-        .as_deref()
-        .ok_or_else(|| Failure::usage(format!("--result is required; {USAGE}")))?;
-    let outcome = Outcome::parse(result)
-        .ok_or_else(|| Failure::usage(say(NOT_A_RESULT, &[("word", &result)])))?;
-    let findings = args
-        .findings
-        .iter()
-        .enumerate()
-        .map(|(index, text)| parse_finding(index, text))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(Failure::usage)?;
-    let problems = outcome_problems(kind.result_kind(), outcome, &findings);
-    if !problems.is_empty() {
-        return Err(Failure::usage(problems.join("\n")));
-    }
+    let (outcome, findings) = match (&args.from, &args.result) {
+        (Some(_), Some(_)) => Err(from_and_typed()),
+        (Some(_), None) if !args.findings.is_empty() => Err(from_and_typed()),
+        (Some(file), None) => from_file(kind, file),
+        (None, Some(result)) => typed(kind, result, &args.findings),
+        (None, None) => Err(Failure::usage(format!(
+            "--from or --result is required; {USAGE}"
+        ))),
+    }?;
     if args.commit.is_some() && kind == ReceiptKind::PlanReview {
         return Err(Failure::usage(format!(
             "--commit is for work, not a plan; {USAGE}"
@@ -128,14 +127,51 @@ fn request(args: Args) -> Result<Request, Failure> {
     Ok(Request {
         kind,
         target: target.clone(),
-        author: worker_flag("--author", args.author.as_deref(), USAGE)?,
+        author: typed_worker("--author", args.author.as_deref())?,
         author_agent: args.author_agent,
-        by: worker_flag("--by", args.by.as_deref(), USAGE)?,
+        by: typed_worker("--by", args.by.as_deref())?,
         outcome,
         findings,
         commit: args.commit,
         goal: args.goal,
     })
+}
+
+fn typed_worker(flag: &str, text: Option<&str>) -> Result<Option<Worker>, Failure> {
+    text.map(|text| worker_flag(flag, Some(text), USAGE))
+        .transpose()
+}
+
+fn from_and_typed() -> Failure {
+    Failure::usage(format!(
+        "--from takes the result and the findings from the file: give no --result or --finding; {USAGE}"
+    ))
+}
+
+// The checks of `shipit validate`, so a file it refuses gives no receipt.
+fn from_file(kind: ReceiptKind, file: &str) -> Result<(Outcome, Vec<Finding>), Failure> {
+    let text = read_text(Path::new(file))?;
+    form_result(kind, file, &text).map_err(|problems| not_valid(file, kind.name(), problems))
+}
+
+fn typed(
+    kind: ReceiptKind,
+    result: &str,
+    texts: &[String],
+) -> Result<(Outcome, Vec<Finding>), Failure> {
+    let outcome = Outcome::parse(result)
+        .ok_or_else(|| Failure::usage(say(NOT_A_RESULT, &[("word", &result)])))?;
+    let findings = texts
+        .iter()
+        .enumerate()
+        .map(|(index, text)| parse_finding(index, text))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Failure::usage)?;
+    let problems = outcome_problems(kind.result_kind(), outcome, &findings);
+    if !problems.is_empty() {
+        return Err(Failure::usage(problems.join("\n")));
+    }
+    Ok((outcome, findings))
 }
 
 // What a receipt is about: the slice it names (none for a roadmap), where it is kept, the key
@@ -262,6 +298,7 @@ fn log_receipt(
     store: &Path,
     goal: &GoalName,
     (request, target): (&Request, &Target),
+    (author, by): (&Worker, &Worker),
     (basis, time): (Basis, &str),
 ) -> Result<(), Failure> {
     let Some(slice) = &target.slice else {
@@ -274,22 +311,77 @@ fn log_receipt(
         commit: target.commit.as_ref().map(ToString::to_string),
         result: request.outcome.to_string(),
         findings: u64::try_from(request.findings.len()).unwrap_or(u64::MAX),
-        author: request.author.to_string(),
-        by: request.by.to_string(),
+        author: author.to_string(),
+        by: by.to_string(),
         rank: basis.to_string(),
     };
     let text = line(&entry, slice, time, &tool()).map_err(Failure::usage)?;
     append_line(&logbook_path(store, goal), &text)
 }
 
-// The record is read only after the rank rule passed. Work with no run of the author's role in it
-// (outside Claude Code, a session, a deleted record) keeps the `--author` claim.
-fn check_author_run(
+// One side of a receipt: the run of the record when there is one, else the typed flag, claimed.
+struct Side {
+    worker: Worker,
+    agent: Option<String>,
+    claimed: bool,
+}
+
+// A typed flag that disagrees with the record is no refusal: the record is used.
+fn side(
+    flag: &str,
+    typed: Option<&Worker>,
+    (run, role): (Option<Recorded>, &str),
+    err: &mut dyn Write,
+) -> Result<Side, Failure> {
+    let Some(run) = run else {
+        let worker = typed
+            .cloned()
+            .ok_or_else(|| Failure::usage(format!("{flag} is required; {USAGE}")))?;
+        return Ok(Side {
+            worker,
+            agent: None,
+            claimed: true,
+        });
+    };
+    let agent = plain(&run.agent);
+    let worker = recorded_worker(&run, typed).ok_or_else(|| {
+        Failure::usage(format!(
+            "{flag} needs an effort: the recorded run {agent} names none; {USAGE}"
+        ))
+    })?;
+    if let Some(typed) = typed.filter(|typed| **typed != worker) {
+        writeln!(
+            err,
+            "shipit: {flag} {typed} is not the recorded {role} run {agent} ({run}): the record is used"
+        )
+        .ok();
+    }
+    Ok(Side {
+        worker,
+        agent: Some(run.agent),
+        claimed: false,
+    })
+}
+
+const fn reviewer_role(kind: ReceiptKind) -> &'static str {
+    match kind {
+        ReceiptKind::PlanReview => "build_plan_reviewer",
+        ReceiptKind::InformedReview => "informed_review",
+        ReceiptKind::SecondOpinion => "second_opinion",
+        ReceiptKind::TestDrive => "tester",
+    }
+}
+
+// The author is the highest run of its role, the reviewer the newest run of the review's role, on
+// the slice (`roadmap` for a roadmap review). Outside Claude Code, or with a deleted record, there
+// is no run and the typed flags stand, claimed.
+fn workers(
     git: &Git,
     policy: &Setup,
     (request, goal): (&Request, &GoalName),
     (role, slice): (&str, Option<&SliceName>),
-) -> Result<(), Failure> {
+    err: &mut dyn Write,
+) -> Result<(Side, Side), Failure> {
     let log = record_text(git).map_err(Failure::usage)?;
     let goal = goal.to_string();
     let slice = slice.map_or_else(|| "roadmap".to_owned(), ToString::to_string);
@@ -299,19 +391,24 @@ fn check_author_run(
         role,
     };
     let runs = role_runs(&log, &of);
-    match &request.author_agent {
-        None if runs.is_empty() => Ok(()),
-        None => Err(author_run_missing(&of)),
+    let author_run = match &request.author_agent {
+        None => pick_run(policy, &runs, Pick::Highest),
         Some(agent) => {
-            author_admitted(
-                &request.author,
-                agent,
-                admitted_of(&log, agent).as_ref(),
-                &of,
-            )?;
-            author_not_below(policy, &request.author, &runs, &of)
+            let line = admitted_of(&log, agent);
+            author_admitted(request.author.as_ref(), agent, line.as_ref(), &of)?;
+            line.map(|line| recorded_of(agent, &line))
         }
-    }
+    };
+    let author = side("--author", request.author.as_ref(), (author_run, role), err)?;
+    author_not_below(policy, &author.worker, &runs, &of)?;
+    let reviewer = AuthorRole {
+        goal: &goal,
+        slice: &slice,
+        role: reviewer_role(request.kind),
+    };
+    let by_run = pick_run(policy, &role_runs(&log, &reviewer), Pick::Newest);
+    let by = side("--by", request.by.as_ref(), (by_run, reviewer.role), err)?;
+    Ok((author, by))
 }
 
 // An author who is not the setup's role is recorded, with a notice; the rank rule alone refuses.
@@ -339,6 +436,42 @@ fn print_no_level_notices(kind: ReceiptKind, findings: &[Finding], err: &mut dyn
         }
         ReceiptKind::PlanReview | ReceiptKind::TestDrive => {}
     }
+}
+
+// The `receipt written` line: the rank basis, and the sides typed with no run.
+fn print_written(
+    out: &mut dyn Write,
+    (kind, target): (ReceiptKind, &Target),
+    (author, by): (&Worker, &Worker),
+    (by_rank, basis): (&Rank, Basis),
+    claimed: Claimed,
+) {
+    let short = target.key.as_str().get(..12).unwrap_or(target.key.as_str());
+    let rank = match basis {
+        Basis::Above => format!("{by} above {author}"),
+        Basis::Same if kind == ReceiptKind::SecondOpinion => {
+            format!("{by} same rank as {author}, blind")
+        }
+        Basis::Same => format!("{by} same rank as {author}"),
+        // A reviewer with a place in the order leaves the author as the other vendor's model.
+        Basis::OtherVendor if by_rank.place.is_some() => {
+            format!("{by} independent of {author}, an author of another vendor")
+        }
+        Basis::OtherVendor => format!("{by} of another vendor, independent of {author}"),
+    };
+    let claims = claimed
+        .who()
+        .map_or_else(String::new, |who| format!(" (claimed: {who})"));
+    writeln!(
+        out,
+        "receipt written: {} for {} ({short}), {rank}{claims}",
+        kind.name(),
+        target
+            .slice
+            .as_ref()
+            .map_or_else(|| "roadmap".to_owned(), ToString::to_string),
+    )
+    .ok();
 }
 
 pub(crate) fn run(
@@ -371,18 +504,23 @@ pub(crate) fn run(
             &policy.agents.roles.maker,
         ),
     };
-    let (author_rank, by_rank, basis) = rank_verdict(&policy, &request.author, &request.by)?;
-    check_author_run(
+    let (author, by) = workers(
         &git,
         &policy,
         (&request, &goal),
         (role, target.slice.as_ref()),
+        err,
     )?;
-    let notice = role_notice(role, role_of, &request.author, &author_rank);
+    let (author_rank, by_rank, basis) = rank_verdict(&policy, &author.worker, &by.worker)?;
+    let notice = role_notice(role, role_of, &author.worker, &author_rank);
     print_notice(notice.as_deref(), err);
     let is_role = Some(notice.is_none());
     let is_planner = is_role.filter(|_| request.kind == ReceiptKind::PlanReview);
     let is_maker = is_role.filter(|_| request.kind != ReceiptKind::PlanReview);
+    let claimed = Claimed {
+        author: author.claimed,
+        by: by.claimed,
+    };
     let time = now_utc();
     let receipt = Receipt {
         kind: request.kind.name(),
@@ -391,10 +529,12 @@ pub(crate) fn run(
         slice: target.slice.as_ref(),
         subject: target.subject.clone(),
         author: &author_rank,
-        author_agent: request.author_agent.as_deref(),
+        author_agent: author.agent.as_deref(),
         author_is_maker: is_maker,
         author_is_planner: is_planner,
         by: &by_rank,
+        by_agent: by.agent.as_deref(),
+        claimed: claimed.words(),
         rank: basis,
         result: request.outcome,
         findings: &request.findings,
@@ -414,31 +554,21 @@ pub(crate) fn run(
         }
         Err(WriteNew::Cannot(failure)) => return Err(failure),
     }
-    log_receipt(&store, &goal, (&request, &target), (basis, &time))?;
+    log_receipt(
+        &store,
+        &goal,
+        (&request, &target),
+        (&author.worker, &by.worker),
+        (basis, &time),
+    )?;
     print_no_level_notices(request.kind, &request.findings, err);
-    let short = target.key.as_str().get(..12).unwrap_or(target.key.as_str());
-    let (by, author) = (&request.by, &request.author);
-    let rank = match basis {
-        Basis::Above => format!("{by} above {author}"),
-        Basis::Same if request.kind == ReceiptKind::SecondOpinion => {
-            format!("{by} same rank as {author}, blind")
-        }
-        Basis::Same => format!("{by} same rank as {author}"),
-        // A reviewer with a place in the order leaves the author as the other vendor's model.
-        Basis::OtherVendor if by_rank.place.is_some() => {
-            format!("{by} independent of {author}, an author of another vendor")
-        }
-        Basis::OtherVendor => format!("{by} of another vendor, independent of {author}"),
-    };
-    writeln!(
+    print_written(
         out,
-        "receipt written: {} for {} ({short}), {rank}",
-        request.kind.name(),
-        target
-            .slice
-            .as_ref()
-            .map_or_else(|| "roadmap".to_owned(), ToString::to_string),
-    )
-    .ok();
+        (request.kind, &target),
+        (&author.worker, &by.worker),
+        (&by_rank, basis),
+        claimed,
+    );
+    writeln!(out, "Next: shipit status").ok();
     Ok(())
 }

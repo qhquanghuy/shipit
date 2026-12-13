@@ -58,7 +58,7 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   | `shipit:model-scout` | `model_scout` |
   | `shipit:slice` | `planner` |
 
-  A work-reviewer's role is the lead's claim, written in the label, as the receipt's `--author` is.
+  A work-reviewer's role is the lead's claim, written in the label.
   Any other type (`general-purpose`, `Explore`) is no role: no check, no label, no record line; the
   agent cap counts it. The refusal names the role, its list and its default, with the values of the setup in `docs/setup.md` for `shipit:maker` (models `sonnet, opus`, default `sonnet:medium`):
   `ShipIt: start shipit:maker on a model of the setup's maker list (agents.roles.maker.models: sonnet, opus), or on the default (sonnet:medium), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text "owner model: maker <model>:<effort>".`
@@ -75,7 +75,9 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   - An isolated start whose prompt has no `shipit-branch:` line: `ShipIt: name the slice: add a line "shipit-branch: <branch>" to the prompt of shipit:maker.`
   - An isolated start whose line names a base branch or another revision, not a local slice branch: `ShipIt: "shipit-branch: <branch>" must name a local slice branch, not a base branch or another revision.`
 
-  A review of the work may name another `--author` than the setup's maker; `shipit receipt` records it, says so in the
+  `shipit receipt` takes the author's and the reviewer's model from the agent record; a side with no run takes its typed
+  `--author` or `--by`, and the receipt, `shipit status` and the pull request summary say claimed (docs/setup.md).
+  An author that is not a model of the setup's maker is recorded; `shipit receipt` says so in the
   receipt (`author_is_maker: false`, shown in `shipit status` as a claim) and prints this notice, where the role is the maker:
   `shipit: --author <author> is not the setup's <role> (models <models>)`
 

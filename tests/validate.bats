@@ -22,7 +22,8 @@ write_review() {
   run --separate-stderr "$SHIPIT_BIN" validate second-opinion ../out.md
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ "$output" = 'valid second-opinion: approve-after-fixes (1 must fix, 1 nice to fix, 1 must answer)' ]
+  [ "$output" = 'valid second-opinion: approve-after-fixes (1 must fix, 1 nice to fix, 1 must answer)
+Next: shipit receipt second-opinion <slice> --from ../out.md' ]
 }
 
 @test "validate: a review prints its result and the findings by class" {
@@ -31,7 +32,39 @@ write_review() {
   write_review review.md
   run --separate-stderr "$SHIPIT_BIN" validate second-opinion review.md
   [ "$status" -eq 0 ]
-  [ "$output" = 'valid second-opinion: approve-after-fixes (1 must fix, 1 nice to fix, 1 must answer)' ]
+  [ "$output" = 'valid second-opinion: approve-after-fixes (1 must fix, 1 nice to fix, 1 must answer)
+Next: shipit receipt second-opinion <slice> --from review.md' ]
+}
+
+@test "validate: a checked plan review or test drive names shipit receipt --from as the next step, and a merged review names none" {
+  repo=$(make_repo)
+  cd "$repo"
+  {
+    printf '## Form\n\n```toml\nkind = "plan-review"\noutcome = "approve"\ninput = "a build plan"\n```\n\n'
+    printf '## Summary\nIt holds.\n\n## Done-when\n- [covered] DW1: slice alpha\n\n'
+    printf '## Verified\n- none\n\n## Inferred\n- none\n\n## Unverifiable\n- none\n'
+  } >plan.md
+  run --separate-stderr "$SHIPIT_BIN" validate plan-review plan.md
+  [ "$status" -eq 0 ]
+  [ "${lines[1]}" = 'Next: shipit receipt plan-review <slice|roadmap> --from plan.md' ]
+  {
+    printf '## Form\n\n```toml\nkind = "test-drive"\noutcome = "pass"\ninput = "the built result"\n```\n\n'
+    printf '## Done-when\n- [pass] DW1: it ran\n\n## Exploration\nNothing else.\n\n'
+    printf '## Verified\n- none\n\n## Inferred\n- none\n\n## Unverifiable\n- none\n'
+  } >drive.md
+  run --separate-stderr "$SHIPIT_BIN" validate test-drive drive.md
+  [ "$status" -eq 0 ]
+  [ "${lines[1]}" = 'Next: shipit receipt test-drive <slice> --from drive.md' ]
+  {
+    printf '## Form\n\n```toml\nkind = "review"\noutcome = "approve"\ninput = "the change"\n```\n\n'
+    printf '## Summary\nIt holds.\n\n## Claim\nAdds a line.\n\n## Teach-back\n- [matches] a.txt: adds a line\n\n'
+    printf '## Reading path\n- none\n\n## Other files\n- none\n\n## Look here\n- a.txt:1: the only line\n\n'
+    printf '## Security\n- none found: no input\n\n## Performance\n- none found: no loop\n\n## Skipped\n- none\n\n'
+    printf '## Verified\n- none\n\n## Inferred\n- none\n\n## Unverifiable\n- none\n'
+  } >merged.md
+  run --separate-stderr "$SHIPIT_BIN" validate review merged.md
+  [ "$status" -eq 0 ]
+  [ "$output" = 'valid review: approve (0 must fix, 0 nice to fix, 0 must answer)' ]
 }
 
 @test "validate: an invalid output exits 1 and lists each problem" {

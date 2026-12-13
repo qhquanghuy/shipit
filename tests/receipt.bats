@@ -6,6 +6,21 @@ load slice-helpers
 
 PLAN=(--author opus:high --by fable:high --result approve)
 
+# write_second_opinion <file> <finding>…: a valid approve-after-fixes second opinion with these findings.
+write_second_opinion() {
+  local file=$1 finding
+  shift
+  {
+    printf '## Form\n\n```toml\nkind = "second-opinion"\noutcome = "approve-after-fixes"\ninput = "the change"\n```\n\n'
+    printf '## Summary\nA small change.\n\n## Security\n- none found: no input is read\n\n## Performance\n- not relevant: no loops\n\n'
+    printf '## Findings\n'
+    for finding in "$@"; do
+      printf -- '- %s\n' "$finding"
+    done
+    printf '\n## Verified\n- `cargo test`: passed\n\n## Inferred\n- none\n\n## Unverifiable\n- none\n'
+  } >"$file"
+}
+
 @test "receipt: a plan review keys the build plan's file hash and logs it" {
   make_slice_repo
   write_build_plan beta "the plan"
@@ -13,7 +28,7 @@ PLAN=(--author opus:high --by fable:high --result approve)
   key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
   rec plan-review beta "${PLAN[@]}"
   [ "$status" -eq 0 ]
-  [[ $output == "receipt written: plan-review for beta (${key:0:12}), fable:high above opus:high" ]]
+  [[ ${lines[0]} == "receipt written: plan-review for beta (${key:0:12}), fable:high above opus:high (claimed: author, reviewer)" ]]
   local file
   file="$(store)/receipts/plan-review/$key.json"
   [ "$(jq -r '[.kind, .version, .key, .slice, .subject.file, .rank, .result, .author_is_planner] | join(" ")' "$file")" = \
@@ -139,7 +154,7 @@ PLAN=(--author opus:high --by fable:high --result approve)
   git checkout -q slice/demo/beta
   rec plan-review beta --author opus:high --by gpt:high --result approve
   [ "$status" -eq 0 ]
-  [[ $output == "receipt written: plan-review for beta ("*"), gpt:high of another vendor, independent of opus:high" ]]
+  [[ ${lines[0]} == "receipt written: plan-review for beta ("*"), gpt:high of another vendor, independent of opus:high (claimed: author, reviewer)" ]]
   local key
   key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
   [ "$(jq -r .rank "$(store)/receipts/plan-review/$key.json")" = "other-vendor" ]
@@ -149,7 +164,7 @@ PLAN=(--author opus:high --by fable:high --result approve)
   write_build_plan beta "the plan, again"
   rec plan-review beta --author gpt:high --by haiku:low --result approve
   [ "$status" -eq 0 ]
-  [[ $output == "receipt written: plan-review for beta ("*"), haiku:low independent of gpt:high, an author of another vendor" ]]
+  [[ ${lines[0]} == "receipt written: plan-review for beta ("*"), haiku:low independent of gpt:high, an author of another vendor (claimed: author, reviewer)" ]]
 }
 
 @test "receipt: a finding or a result that the formats refuse exits 2 and writes nothing" {
@@ -168,6 +183,49 @@ PLAN=(--author opus:high --by fable:high --result approve)
 }
 
 
+@test "receipt: --from writes the file's result and findings, then names shipit status as the next step" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  local pid file
+  pid=$(patch_id_of slice/demo/beta)
+  write_second_opinion review.md "issue (blocking, shown): a test fails" "nitpick: a name"
+  rec second-opinion beta --from review.md --author sonnet:high --by opus:high
+  [ "$status" -eq 0 ]
+  [ "${lines[1]}" = "Next: shipit status" ]
+  file="$(store)/receipts/review/$pid/second-opinion.json"
+  [ "$(jq -r .result "$file")" = "approve-after-fixes" ]
+  [ "$(jq -c '[.findings[] | [.id, .class]]' "$file")" = '[["F1","must fix"],["F2","nice to fix"]]' ]
+}
+
+@test "receipt: a --from file that fails its form gives no receipt and writes nothing" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  local who=(--author sonnet:high --by opus:high)
+  write_second_opinion review.md "issue: no decoration"
+  rec second-opinion beta --from review.md "${who[@]}"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'shipit: review.md is not a valid second-opinion:
+  part "Findings" item 1: finding "issue: no decoration": issue and suggestion need (blocking) or (non-blocking)' ]
+  write_second_opinion review.md "issue (blocking, shown): a test fails"
+  sed -i 's/^kind = "second-opinion"$/kind = "informed-review"/' review.md
+  rec second-opinion beta --from review.md "${who[@]}"
+  [ "$status" -eq 1 ]
+  [[ $stderr == 'shipit: review.md is not a valid second-opinion:'*'header: kind is "informed-review", expected "second-opinion"'* ]]
+  rec second-opinion beta --from nowhere.md "${who[@]}"
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: no file at nowhere.md" ]
+  rec second-opinion beta --from review.md --result approve "${who[@]}"
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: --from takes the result and the findings from the file: give no --result or --finding; usage: shipit receipt "* ]]
+  rec second-opinion beta "${who[@]}"
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: --from or --result is required; usage: shipit receipt "* ]]
+  [ ! -e "$(store)/receipts/review" ]
+  [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
+}
+
 @test "receipt: a second opinion keys the patch id of the checked work" {
   make_slice_repo
   make_work slice/demo/beta 2
@@ -177,7 +235,7 @@ PLAN=(--author opus:high --by fable:high --result approve)
   rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
     --finding "issue (blocking, security): a problem" --finding "nitpick: a detail"
   [ "$status" -eq 0 ]
-  [[ $output == "receipt written: second-opinion for beta (${pid:0:12}), opus:high above sonnet:high" ]]
+  [[ ${lines[0]} == "receipt written: second-opinion for beta (${pid:0:12}), opus:high above sonnet:high (claimed: author, reviewer)" ]]
   file="$(store)/receipts/review/$pid/second-opinion.json"
   [ "$(jq -c '[.kind, .key, .slice, .rank, .result, .author_is_maker, .author.place, .by.place]' "$file")" = \
     "[\"second-opinion\",\"$pid\",\"beta\",\"above\",\"approve-after-fixes\",true,2,3]" ]
@@ -305,10 +363,10 @@ PLAN=(--author opus:high --by fable:high --result approve)
   pid=$(patch_id_of slice/demo/beta)
   rec informed-review beta --author opus:medium --by opus:high --result approve
   [ "$status" -eq 0 ]
-  [ "$output" = "receipt written: informed-review for beta (${pid:0:12}), opus:high same rank as opus:medium" ]
+  [ "${lines[0]}" = "receipt written: informed-review for beta (${pid:0:12}), opus:high same rank as opus:medium (claimed: author, reviewer)" ]
   rec second-opinion beta --author opus:medium --by opus:low --result approve
   [ "$status" -eq 0 ]
-  [ "$output" = "receipt written: second-opinion for beta (${pid:0:12}), opus:low same rank as opus:medium, blind" ]
+  [ "${lines[0]}" = "receipt written: second-opinion for beta (${pid:0:12}), opus:low same rank as opus:medium, blind (claimed: author, reviewer)" ]
   for kind in informed-review second-opinion; do
     [ "$(jq -r .rank "$(store)/receipts/review/$pid/$kind.json")" = "same" ]
   done
@@ -346,12 +404,9 @@ PLAN=(--author opus:high --by fable:high --result approve)
   local pid
   pid=$(patch_id_of slice/demo/beta)
   local review=(informed-review beta --author opus:medium --by opus:high --result approve)
-  rec informed-review beta --author opus:medium --by haiku:high --result approve
+  rec informed-review beta --by haiku:high --result approve
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: haiku:high ranks below its author opus:medium in the setup's order: use opus or a model above it" ]
-  rec "${review[@]}"
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: the agent record has maker runs of demo/beta: name the author's run with --author-agent <agent id>" ]
+  [ "$stderr" = "shipit: haiku:high ranks below its author sonnet:medium in the setup's order: use sonnet or a model above it" ]
   rec "${review[@]}" --author-agent r1
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: agent r1 is not a maker run of demo/beta in the agent record: name the author's run" ]
@@ -371,7 +426,7 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ "$stderr" = "shipit: --author sonnet:medium ranks below agent a2 (opus:medium), a maker run of demo/beta: name that run" ]
   rec "${review[@]}" --author-agent a2
   [ "$status" -eq 0 ]
-  [ "$(jq -r .author_agent "$(store)/receipts/review/$pid/informed-review.json")" = "a2" ]
+  [ "$(jq -c '[.author_agent, .claimed]' "$(store)/receipts/review/$pid/informed-review.json")" = '["a2",["by"]]' ]
   admitted_start c9 planner opus high beta
   write_build_plan beta "the plan"
   local key
@@ -381,10 +436,35 @@ PLAN=(--author opus:high --by fable:high --result approve)
   [ "$(jq -c 'has("author_agent")' "$(store)/receipts/plan-review/$key.json")" = "false" ]
   admitted_run p1 planner opus high roadmap
   rec plan-review roadmap --author opus:high --by fable:high --result approve
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: the agent record has planner runs of demo/roadmap: name the author's run with --author-agent <agent id>" ]
-  rec plan-review roadmap --author opus:high --by fable:high --result approve --author-agent p1
   [ "$status" -eq 0 ]
+  key=$(git hash-object --no-filters "$(store)/goals/demo/roadmap.v1.md")
+  [ "$(jq -r .author_agent "$(store)/receipts/plan-review/$key.json")" = "p1" ]
+}
+
+@test "receipt: the models come from the agent record, and a typed model with no run is written as claimed" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  admitted_run a1 maker sonnet medium beta
+  admitted_run r1 informed_review opus high beta
+  local pid file
+  pid=$(patch_id_of slice/demo/beta)
+  rec informed-review beta --result approve --by fable:high
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: --by fable:high is not the recorded informed_review run r1 (opus:high): the record is used" ]
+  [ "${lines[0]}" = "receipt written: informed-review for beta (${pid:0:12}), opus:high above sonnet:medium" ]
+  file="$(store)/receipts/review/$pid/informed-review.json"
+  [ "$(jq -c '[.author.model, .author.effort, .author_agent, .by.model, .by.effort, .by_agent, has("claimed")]' "$file")" = \
+    '["sonnet","medium","a1","opus","high","r1",false]' ]
+  [ "$(jq -r '[.author, .by] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "sonnet:medium opus:high" ]
+  write_second_opinion second.md "issue (blocking, shown): a test fails"
+  rec second-opinion beta --from second.md --by opus:high
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "receipt written: second-opinion for beta (${pid:0:12}), opus:high above sonnet:medium (claimed: reviewer)" ]
+  [ "$(jq -c .claimed "$(store)/receipts/review/$pid/second-opinion.json")" = '["by"]' ]
+  rec second-opinion beta --from second.md
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: --by is required; usage: shipit receipt "* ]]
 }
 
 @test "receipt: a long agent record is read once" {
@@ -416,7 +496,7 @@ PLAN=(--author opus:high --by fable:high --result approve)
   rec second-opinion beta --author opus:medium --by fable:high --result approve
   [ "$status" -eq 0 ]
   [ "$stderr" = "shipit: --author opus:medium is not the setup's maker (models sonnet)" ]
-  [ "$output" = "receipt written: second-opinion for beta (${pid:0:12}), fable:high above opus:medium" ]
+  [ "${lines[0]}" = "receipt written: second-opinion for beta (${pid:0:12}), fable:high above opus:medium (claimed: author, reviewer)" ]
   [ "$(jq -c '[.author_is_maker, .author.place, .author.effort, .by.place]' "$(store)/receipts/review/$pid/second-opinion.json")" = '[false,3,"medium",4]' ]
   rec informed-review beta --author haiku:medium --by opus:high --result approve
   [ "$status" -eq 0 ]

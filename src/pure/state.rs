@@ -11,7 +11,8 @@ use crate::pure::logbook::{Entry, Logged, closed};
 use crate::pure::rank::rank_verdict;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{
-    ReceiptKind, ReceiptView, Stored, TraceVerdict, Verdict, counts, latest_verdict, open_findings,
+    Claimed, ReceiptKind, ReceiptView, Stored, TraceVerdict, Verdict, counts, latest_verdict,
+    open_findings,
 };
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
 use crate::pure::roadmap::SliceName;
@@ -716,6 +717,9 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
             .claims
             .push(format!("{} author is not the setup's {role}", slot.kind));
     }
+    if let Some(who) = receipt.claimed.who() {
+        judged.claims.push(format!("{} claimed: {who}", slot.kind));
+    }
     judged
 }
 
@@ -1358,7 +1362,7 @@ pub(crate) fn sort_branches(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RoadmapReview {
     Missing,
-    Reviewed,
+    Reviewed(Claimed),
     NotApproved(Outcome),
     Below(String),
     NoRoadmap,
@@ -1376,7 +1380,7 @@ pub(crate) fn roadmap_review(
         return RoadmapReview::Below(failure.message);
     }
     match receipt.result {
-        Outcome::Approve | Outcome::ApproveAfterFixes => RoadmapReview::Reviewed,
+        Outcome::Approve | Outcome::ApproveAfterFixes => RoadmapReview::Reviewed(receipt.claimed),
         Outcome::Rework | Outcome::Pass | Outcome::Findings => {
             RoadmapReview::NotApproved(receipt.result)
         }
@@ -1406,7 +1410,10 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         RoadmapReview::Missing => format!(
             "goal {name}: roadmap needs a review (shipit receipt plan-review roadmap --goal {name})"
         ),
-        RoadmapReview::Reviewed => format!("goal {name}: roadmap reviewed"),
+        RoadmapReview::Reviewed(claimed) => match claimed.who() {
+            Some(who) => format!("goal {name}: roadmap reviewed (claimed: {who})"),
+            None => format!("goal {name}: roadmap reviewed"),
+        },
         RoadmapReview::NotApproved(result) => format!(
             "goal {name}: roadmap review says {result}: store a new roadmap version, then review it"
         ),
@@ -1567,6 +1574,7 @@ mod tests {
             author: parse_worker("sonnet:high").expect("a worker"),
             by: parse_worker("fable:high").expect("a worker"),
             not_the_role: None,
+            claimed: Claimed::default(),
             findings: Vec::new(),
         }
     }
@@ -2206,7 +2214,7 @@ mod tests {
                 total,
                 started_count(&one, 0) + started_count(&b.iter().collect::<Vec<_>>(), unknown)
             );
-            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed, flags: Vec::new(), views: a, unfinished: Vec::new() };
+            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed(Claimed::default()), flags: Vec::new(), views: a, unfinished: Vec::new() };
             let lines = render(&[&shown], &[], (total, 3), None);
             let wanted = format!("started: {total} of 3");
             prop_assert!(lines.first().is_some_and(|line| line.contains(&wanted)));
@@ -3096,7 +3104,7 @@ mod tests {
         );
         let shown = GoalView {
             goal: goal(),
-            roadmap: RoadmapReview::Reviewed,
+            roadmap: RoadmapReview::Reviewed(Claimed::default()),
             flags: Vec::new(),
             views: vec![seen],
             unfinished: vec![Open::NotShipped(name("beta"))],
@@ -3110,6 +3118,66 @@ mod tests {
             }),
             "{lines:?}"
         );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_claimed_model_shows_in_the_status_line(
+            slot in 0..4_usize,
+            author in any::<bool>(),
+            by in any::<bool>(),
+        ) {
+            let claimed = Claimed { author, by };
+            let mut facts = facts(&Given {
+                plan_file: true,
+                plan_ok: true,
+                made: true,
+                checked: true,
+                informed: true,
+                second: true,
+                drive: true,
+                test_drive: true,
+                shipped: false,
+                full: false,
+            });
+            let plan = facts.plan.as_mut().and_then(|plan| plan.review.as_mut());
+            let (kind, receipt) = match (slot, facts.work.as_mut()) {
+                (0, _) => ("plan-review", plan),
+                (1, Some(work)) => ("informed-review", work.informed.as_mut()),
+                (2, Some(work)) => ("second-opinion", work.second.as_mut()),
+                (_, Some(work)) => ("test-drive", work.drive.as_mut()),
+                (_, None) => ("none", None),
+            };
+            if let Some(receipt) = receipt {
+                receipt.claimed = claimed;
+            }
+            let shown = GoalView {
+                goal: goal(),
+                roadmap: roadmap_review(
+                    Some(&ReceiptView { claimed, ..counting("now") }),
+                    &setup_with(&[]),
+                    "now",
+                ),
+                flags: Vec::new(),
+                views: vec![judged(&facts, &[])],
+                unfinished: vec![Open::NotShipped(name("beta"))],
+            };
+            let lines = render(&[&shown], &[], (1, 3), None);
+            let line = lines.iter().find(|line| line.starts_with("demo/beta:")).cloned().unwrap_or_default();
+            let head = lines.get(1).cloned().unwrap_or_default();
+            if let Some(who) = claimed.who() {
+                prop_assert!(line.contains(&format!(" Claims: {kind} claimed: {who}.")), "{line}");
+                prop_assert_eq!(head, format!("goal demo: roadmap reviewed (claimed: {who})"));
+            } else {
+                prop_assert!(!line.contains("Claims:"), "{line}");
+                prop_assert_eq!(head, "goal demo: roadmap reviewed".to_owned());
+            }
+        }
     }
 
     #[test]
@@ -3209,7 +3277,7 @@ mod tests {
     fn a_goal_with_nothing_left_to_work_on_says_why_it_is_not_complete() {
         let stuck = GoalView {
             goal: goal(),
-            roadmap: RoadmapReview::Reviewed,
+            roadmap: RoadmapReview::Reviewed(Claimed::default()),
             flags: Vec::new(),
             views: vec![judged(
                 &facts(&Given {
@@ -3240,7 +3308,7 @@ mod tests {
     fn a_shipped_goal_names_the_lead_then_the_owner() {
         let done = GoalView {
             goal: goal(),
-            roadmap: RoadmapReview::Reviewed,
+            roadmap: RoadmapReview::Reviewed(Claimed::default()),
             flags: Vec::new(),
             views: vec![judged(
                 &facts(&Given {
@@ -3324,7 +3392,7 @@ mod tests {
                     "goal demo: roadmap review says rework: store a new roadmap version, then review it".to_owned(),
                 )
             } else {
-                (RoadmapReview::Reviewed, "goal demo: roadmap reviewed".to_owned())
+                (RoadmapReview::Reviewed(Claimed::default()), "goal demo: roadmap reviewed".to_owned())
             };
             prop_assert_eq!(&found, &expected);
             let shown = GoalView {

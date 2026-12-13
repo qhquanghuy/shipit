@@ -718,7 +718,7 @@ shared_file() {
   [ "$output" = "logged raise for alpha" ]
   [ "$(jq -c 'select(.event == "raise") | [.slice, .reason]' "$book")" = '["alpha","touches the agent gate"]' ]
   st
-  [ "$(the_line alpha)" = "demo/alpha: checked. Next: missing: second opinion. Review: full (raised: touches the agent gate). Started without shipit start." ]
+  [ "$(the_line alpha)" = "demo/alpha: checked. Next: missing: second opinion. Claims: plan-review claimed: author, reviewer; informed-review claimed: author, reviewer. Review: full (raised: touches the agent gate). Started without shipit start." ]
   "$SHIPIT_BIN" receipt second-opinion alpha --author sonnet:high --by opus:high --result approve >/dev/null
   st
   [[ $(the_line alpha) == "demo/alpha: ready to ship."* ]]

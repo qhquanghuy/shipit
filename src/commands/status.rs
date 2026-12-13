@@ -30,8 +30,8 @@ use crate::pure::logbook::{Entry, Event, Logged, closed};
 use crate::pure::metric::{history, outlier, read_record};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
-    ReceiptKind, Stored, Verdict, check_base, latest_verdict, open_findings, read_receipt,
-    stored_findings,
+    ReceiptKind, Stored, Verdict, check_base, claimed_of, latest_verdict, open_findings,
+    read_receipt, stored_findings,
 };
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
@@ -629,6 +629,7 @@ fn rows_of(reading: &Reading<'_>) -> Vec<Row> {
             by: by.clone(),
             author: author.clone(),
             not_the_role,
+            claimed: doc.as_ref().map(claimed_of).unwrap_or_default(),
             rank: rank.clone(),
             result: result.clone(),
             counts: doc
@@ -966,7 +967,7 @@ pub(crate) fn run(
                 .map(|goal| GoalJson {
                     goal: &goal.goal,
                     roadmap: RoadmapJson {
-                        reviewed: goal.roadmap == RoadmapReview::Reviewed,
+                        reviewed: matches!(goal.roadmap, RoadmapReview::Reviewed(_)),
                     },
                     open: goal.open(),
                     version_flags: &goal.flags,

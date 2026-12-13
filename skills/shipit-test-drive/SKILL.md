@@ -16,8 +16,8 @@ Runs the result from the session's own folder as `.shipit/drive/<slice>/<program
 Run each command alone in its own Bash call, from the folder you started in, in the form this text names. No `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc: a headless run refuses any part the permission list does not hold, and the Bash tool shows a failing command's exit code itself. Read files and search them with the Read, Grep and Glob tools, also outside the project, never with `cat`, `grep` or `ls`.
 Never: read the source, the build plan or the repository; edit anything outside the folder; install a tool globally; start an agent with the Agent tool (a driven session of an agent tool under test is not one).
 ## Outcomes
-- **pass**: every done-when item is `[pass]` and no finding is a must fix. Next: the lead records it with `shipit receipt test-drive <slice>`, then the slice goes on to the pull request.
-- **findings**: at least one must-fix finding. Next: a fix round; the lead records the receipt with each finding as `--finding`, then the slice is checked and reviewed again.
+- **pass**: every done-when item is `[pass]` and no finding is a must fix. Next: the lead records it with `shipit receipt test-drive <slice> --from <file>`, then the slice goes on to the pull request.
+- **findings**: at least one must-fix finding. Next: a fix round; the lead records the receipt with `shipit receipt test-drive <slice> --from <file>`, which takes each finding from the report, then the slice is checked and reviewed again.
 ## Steps
 1. Read the goal, the done-when and the docs in the folder. Stay in the folder. A file that is missing is a finding, never a reason to read the source.
 2. Use what the machine has. For a missing tool follow the `missing tool:` line of `shipit doctor`; never install globally.

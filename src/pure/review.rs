@@ -2,11 +2,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::pure::finding::{Class, Finding, Outcome, Proof, ResultKind};
+use crate::pure::kinds::kind;
 use crate::pure::logbook::{Entry, Logged};
 use crate::pure::rank::{Basis, Rank, Worker, rank_verdict};
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, Setup};
+use crate::pure::template::{self, Context};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReceiptKind {
@@ -44,6 +46,24 @@ impl ReceiptKind {
     }
 }
 
+// The result and the findings of a form, read with the checks of `shipit validate`.
+pub(crate) fn form_result(
+    receipt: ReceiptKind,
+    file: &str,
+    text: &str,
+) -> Result<(Outcome, Vec<Finding>), Vec<String>> {
+    let spec = kind(receipt.name())
+        .ok_or_else(|| vec![format!("no form of the kind {}", receipt.name())])?;
+    let verdict = template::validate(spec, &Context { file, goal: None }, text)?;
+    let outcome = Outcome::parse(&verdict.outcome).ok_or_else(|| {
+        vec![format!(
+            "header: outcome \"{}\" is not a review or test-drive result",
+            verdict.outcome
+        )]
+    })?;
+    Ok((outcome, verdict.findings.unwrap_or_default()))
+}
+
 pub(crate) fn tool() -> String {
     format!("shipit {}", env!("CARGO_PKG_VERSION"))
 }
@@ -78,11 +98,53 @@ pub(crate) struct Receipt<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) author_is_planner: Option<bool>,
     pub(crate) by: &'a Rank,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) by_agent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) claimed: Vec<&'static str>,
     pub(crate) rank: Basis,
     pub(crate) result: Outcome,
     pub(crate) findings: &'a [Finding],
     pub(crate) time: String,
     pub(crate) tool: String,
+}
+
+// A side typed with no run of its role in the agent record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Claimed {
+    pub(crate) author: bool,
+    pub(crate) by: bool,
+}
+
+impl Claimed {
+    fn sides(self, by: &'static str) -> Vec<&'static str> {
+        [(self.author, "author"), (self.by, by)]
+            .into_iter()
+            .filter_map(|(claimed, word)| claimed.then_some(word))
+            .collect()
+    }
+
+    pub(crate) fn words(self) -> Vec<&'static str> {
+        self.sides("by")
+    }
+
+    pub(crate) fn who(self) -> Option<String> {
+        let sides = self.sides("reviewer");
+        (!sides.is_empty()).then(|| sides.join(", "))
+    }
+}
+
+// A receipt written before the agent record names no `claimed` field: it claims nothing.
+pub(crate) fn claimed_of(doc: &Value) -> Claimed {
+    let words: Vec<&str> = doc
+        .get("claimed")
+        .and_then(Value::as_array)
+        .map(|words| words.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    Claimed {
+        author: words.contains(&"author"),
+        by: words.contains(&"by"),
+    }
 }
 
 // The time of a receipt file that already exists, for the refusal that names it.
@@ -243,6 +305,7 @@ pub(crate) struct ReceiptView {
     pub(crate) by: Worker,
     // The role the receipt says its `--author` is not: a claim that status shows.
     pub(crate) not_the_role: Option<&'static str>,
+    pub(crate) claimed: Claimed,
     pub(crate) findings: Vec<Stored>,
 }
 
@@ -274,6 +337,7 @@ pub(crate) fn read_receipt(docs: Option<&[Value]>) -> Option<ReceiptView> {
         author: worker_of(doc.get("author")?)?,
         by: worker_of(doc.get("by")?)?,
         not_the_role,
+        claimed: claimed_of(doc),
         findings: stored_findings(doc)?,
     })
 }
@@ -481,6 +545,7 @@ mod tests {
                 author: worker(author),
                 by: worker(by),
                 not_the_role: None,
+                claimed: Claimed::default(),
                 findings,
             };
             let policy = crate::pure::testing::setup_with(&[]);

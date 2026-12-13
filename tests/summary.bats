@@ -28,8 +28,8 @@ load slice-helpers
   [ "$(sed -n 1p <<<"$output")" = "### ShipIt: beta is checked" ]
   [[ $output == *$'Done-when (.shipit/coverage/demo/beta.toml):\n- demo:DW2 ✓ local (2 tests)\n'* ]]
   [[ $output == *"| check | $(git rev-parse 'HEAD^{tree}' | cut -c1-12) (current) | shipit | | | pass, size 1 files (cap 60), base main |"* ]]
-  [[ $output == *"| second-opinion | $key (current) | opus high | sonnet high | above | approve-after-fixes (must fix 2, nice to fix 1) |"* ]]
-  [[ $output == *"| informed-review | $key (current) | sonnet high | sonnet high | same rank as its author (sonnet) | approve (must answer 1) |"* ]]
+  [[ $output == *"| second-opinion | $key (current) | opus high (claimed) | sonnet high (claimed) | above | approve-after-fixes (must fix 2, nice to fix 1) |"* ]]
+  [[ $output == *"| informed-review | $key (current) | sonnet high (claimed) | sonnet high (claimed) | same rank as its author (sonnet) | approve (must answer 1) |"* ]]
   [[ $output == *"Open findings: must fix 0, must answer 0, nice to fix 1"* ]]
   [[ $output == *"Owner's model for one run: maker opus high (informed-review, second-opinion)"* ]]
   [[ $output == *$'\nReview level: light: one ranked review.\n'* ]]
@@ -37,6 +37,20 @@ load slice-helpers
   [[ $output == *$'Known issues:\n- second-opinion F1 (must fix), logged by sonnet:high: a problem. Reason: later\n- second-opinion F3 (must fix), disputed: a race. Dispute: the lock is held. Answered by opus:high: owner: not a bug\n\n'* ]]
   [[ $output == *$'Known issues (not fixed, nice to fix):\n- second-opinion F2: a detail'* ]]
   [[ $output == *$'Answers:\n- informed-review F1, answered by sonnet:high: because'* ]]
+}
+
+@test "summary: a typed model with no recorded run says claimed in the status line and the summary" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  admitted_run a1 maker sonnet high beta
+  rec informed-review beta --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  st
+  [[ $(the_line beta) == *" Claims: informed-review claimed: reviewer."* ]]
+  run --separate-stderr "$SHIPIT_BIN" status --summary beta
+  [ "$status" -eq 0 ]
+  [[ $output == *"| opus high (claimed) | sonnet high | above | approve |"* ]]
 }
 
 @test "summary: with gate.recheck = false in the base's setup the summary says checked locally, not rechecked" {
