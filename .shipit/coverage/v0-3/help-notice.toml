@@ -1,0 +1,7 @@
+[DW18]
+text = "Plain `shipit` prints one short line per command; `shipit help <command>` keeps the long text. Proof: bats. [18]"
+tests = []
+
+[DW23]
+text = "A `shipit` command that runs inside Claude Code, in a session the session record does not know, prints one notice: the plugin's hooks are not loaded, what is off, and how to load the plugin. `shipit doctor` reports the same. Nothing is refused. Proof: bats. [owner, 2026-12-12: B]"
+tests = []
