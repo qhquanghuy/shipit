@@ -55,12 +55,31 @@ pub(crate) fn choose_base(
         .or_else(|| unborn.and_then(BranchName::parse))
 }
 
-// Only a runner whose passed lines shipit coverage reads (libtest, nextest, TAP) and whose command is certain.
-pub(crate) fn test_check(top_files: &[String]) -> Option<&'static str> {
-    top_files
-        .iter()
-        .any(|name| name == "Cargo.toml")
-        .then_some("shipit coverage -- cargo test")
+// No control character: U+007F breaks a TOML string, and a line break would end the shell line,
+// so the rest would run outside shipit coverage.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TestCommand(String);
+
+impl TestCommand {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty() && !text.chars().any(char::is_control)).then(|| Self(text.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+// A given command wins. Else only a runner whose passed lines shipit coverage reads (libtest,
+// nextest, TAP) and whose command is certain.
+pub(crate) fn test_check(given: Option<&TestCommand>, top_files: &[String]) -> Option<String> {
+    let command = match given {
+        Some(command) => command.as_str(),
+        None if top_files.iter().any(|name| name == "Cargo.toml") => "cargo test",
+        None => return None,
+    };
+    Some(format!("shipit coverage -- {command}"))
 }
 
 // `pack` is the model pack's `[agents]` table. The base and the check line are quoted as JSON
@@ -224,6 +243,7 @@ mod tests {
     use super::*;
     use crate::pure::setup::{parse_setup, toml_table};
     use crate::pure::testing::name;
+    use crate::pure::tests_ran::is_coverage_line;
 
     fn base_name() -> impl Strategy<Value = BranchName> {
         "[a-zA-Z0-9\"\\\\/._é-]{1,12}"
@@ -257,7 +277,7 @@ mod tests {
             if cargo {
                 files.push("Cargo.toml".to_owned());
             }
-            let text = starting_setup(&base, pack(), test_check(&files), recheck);
+            let text = starting_setup(&base, pack(), test_check(None, &files).as_deref(), recheck);
             prop_assert!(text.contains("\nexample_max_lines = 15\n"));
             let setup = parsed(&text);
             prop_assert_eq!(setup.pointer("/gate/base"), Some(&json!(base.as_str())));
@@ -272,6 +292,37 @@ mod tests {
                 json!([])
             };
             prop_assert_eq!(setup.pointer("/gate/check"), Some(&wanted));
+        }
+
+        #[test]
+        fn a_test_command_is_one_line_of_text(
+            text in prop_oneof![
+                "\\PC{0,8}[\\p{Cc}\\s]{0,2}\\PC{0,8}",
+                any::<String>(),
+            ],
+        ) {
+            let trimmed = text.trim();
+            let ok = !trimmed.is_empty() && !trimmed.chars().any(char::is_control);
+            prop_assert_eq!(
+                TestCommand::parse(&text).map(|command| command.as_str().to_owned()),
+                ok.then(|| trimmed.to_owned())
+            );
+        }
+
+        #[test]
+        fn a_given_test_command_is_written_wrapped_in_coverage(
+            base in base_name(),
+            command in "[^\\p{Cc}]{1,40}".prop_filter_map("a test command", |text| TestCommand::parse(&text)),
+            cargo in any::<bool>(),
+            recheck in any::<bool>(),
+        ) {
+            let files = if cargo { vec!["Cargo.toml".to_owned()] } else { Vec::new() };
+            let line = test_check(Some(&command), &files);
+            prop_assert_eq!(line.clone(), Some(format!("shipit coverage -- {}", command.as_str())));
+            let line = line.unwrap_or_default();
+            prop_assert!(is_coverage_line(&line));
+            let setup = parsed(&starting_setup(&base, pack(), Some(&line), recheck));
+            prop_assert_eq!(setup.pointer("/gate/check"), Some(&json!([line])));
         }
 
         #[test]

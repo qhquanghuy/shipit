@@ -20,7 +20,7 @@ use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid};
 use crate::pure::rules::invalid;
 use crate::pure::setup::{CheckCommand, HEAD, SETUP_PATH, Setup, setup_label, toml_table};
 use crate::pure::size::size_verdict;
-use crate::pure::tests_ran::map_path;
+use crate::pure::tests_ran::{is_coverage_line, map_path};
 use crate::pure::text::{comma_list, plain};
 use crate::pure::work::{
     UNCOMMITTED, WorkChange, WorkFacts, change_verdict, dirty_paths, first_five, hidden_paths,
@@ -281,6 +281,18 @@ fn refuse_changed_work(git: &Git, command: &str, commit: &Oid, tree: &Oid) -> Re
     }
 }
 
+const NO_COVERAGE: &str = "notice: no check runs under shipit coverage, so no test of a done-when map is confirmed to have run; wrap the test run as \"shipit coverage -- <test command>\"";
+
+// An empty list gets the notice too: nothing there confirms a test ran.
+fn coverage_notice<'a>(check: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
+    let mut lines = check.into_iter();
+    if lines.any(is_coverage_line) {
+        None
+    } else {
+        Some(NO_COVERAGE)
+    }
+}
+
 // After every command the work must be as it was.
 fn run_commands(
     git: &Git,
@@ -372,6 +384,11 @@ pub(crate) fn run(
              changes",
             setup.gate.max_files.get()
         )));
+    }
+
+    // On stdout: it reports on the receipt, not a problem; the exit code stays.
+    if let Some(notice) = coverage_notice(setup.gate.check.iter().map(CheckCommand::as_str)) {
+        writeln!(out, "{notice}").ok();
     }
 
     let commit = head_commit(&git)?;
@@ -506,6 +523,24 @@ mod tests {
                 Err(failure) => failure.message,
             };
             prop_assert!(!shown.chars().any(char::is_control), "{}", shown.escape_default());
+        }
+
+        #[test]
+        fn the_coverage_notice_shows_iff_no_check_runs_under_coverage(
+            lines in prop::collection::vec(
+                prop_oneof![
+                    ("(/[a-z]{1,5}/)?", "[a-z ]{0,10}")
+                        .prop_map(|(dir, rest)| (format!("{dir}shipit coverage -- {rest}"), true)),
+                    Just(("cargo test".to_owned(), false)),
+                    Just(("shipit coverage x".to_owned(), false)),
+                ],
+                0..=5,
+            ),
+        ) {
+            let covered = lines.iter().any(|(_line, coverage)| *coverage);
+            let texts: Vec<&str> = lines.iter().map(|(line, _coverage)| line.as_str()).collect();
+            let expected = if covered { None } else { Some(NO_COVERAGE) };
+            prop_assert_eq!(coverage_notice(texts), expected);
         }
     }
 }

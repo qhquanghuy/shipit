@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use crate::pure::run_record::read_sessions;
+
 const JOINER: char = '·';
 
 // A letter or digit first, then letters, digits, `.`, `_` and `-`: no part can hold the joiner
@@ -55,6 +57,31 @@ pub(crate) fn project_of(common_dir: &Path) -> Option<String> {
     Some(name.strip_suffix(".git").unwrap_or(name).to_owned())
 }
 
+// One line: the notice is true in every session it shows in, so it names each way the hooks
+// can have missed the session and gives the one remedy that holds in all of them.
+pub(crate) const HOOKS_NOT_LOADED: &str = "notice: this Claude Code session is not in ShipIt's session record: the plugin's hooks are not loaded, or they did not see this session begin here (in another folder, before the setup file, or after /clear). Without the hooks the model check, the review gate, the agent cap, the agent record and the run records are off. Load the plugin (claude plugin install shipit@shipit, or claude --plugin-dir <ShipIt folder> where the settings file is read-only) and start a new session.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClaudeSession(String);
+
+// The `claude-*` commands run only from the plugin's hooks, so they are never told the hooks
+// are missing; deciding this first keeps every effect out of a hook call.
+pub(crate) fn session_to_check(
+    command: &str,
+    claudecode: Option<&str>,
+    id: Option<&str>,
+) -> Option<ClaudeSession> {
+    if command.starts_with("claude-") || claudecode != Some("1") {
+        return None;
+    }
+    id.filter(|id| !id.is_empty())
+        .map(|id| ClaudeSession(id.to_owned()))
+}
+
+pub(crate) fn hooks_notice(session: &ClaudeSession, record: &str) -> Option<&'static str> {
+    (!read_sessions(record).contains_key(&session.0)).then_some(HOOKS_NOT_LOADED)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -62,6 +89,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::run_record::{SessionLine, session_text};
 
     fn part() -> impl Strategy<Value = String> {
         "[a-zA-Z0-9][a-zA-Z0-9._-]{0,8}"
@@ -103,6 +131,50 @@ mod tests {
                 prop_assert!(parse_part(&text).is_err());
             }
             prop_assert!(parse_part("").is_err());
+        }
+
+        #[test]
+        fn a_session_is_checked_only_inside_claude_code_with_an_id_and_for_no_hook_command(
+            command in prop_oneof![
+                Just("claude-agent-count".to_owned()),
+                Just("claude-agent-gate".to_owned()),
+                "[a-z][a-z-]{0,10}",
+            ],
+            claudecode in proptest::option::of(prop_oneof!["1", ".{0,4}"]),
+            id in proptest::option::of(".{0,12}"),
+        ) {
+            let due = !command.starts_with("claude-")
+                && claudecode.as_deref() == Some("1")
+                && id.as_deref().is_some_and(|id| !id.is_empty());
+            let got = session_to_check(&command, claudecode.as_deref(), id.as_deref());
+            prop_assert_eq!(got.is_some(), due);
+            if due {
+                prop_assert_eq!(got, id.map(ClaudeSession));
+            }
+        }
+
+        #[test]
+        fn the_notice_is_due_iff_the_record_does_not_name_the_session(
+            ids in proptest::collection::vec("[a-z0-9-]{1,8}", 0..6),
+            junk in proptest::collection::vec(".{0,20}", 0..4),
+            id in "[a-z0-9-]{1,8}",
+        ) {
+            let mut record = String::new();
+            for known in &ids {
+                let line = SessionLine {
+                    session: known.clone(),
+                    transcript: PathBuf::from("/t"),
+                    branch: None,
+                    time: "2026-12-12T00:00:00Z".to_owned(),
+                };
+                record.push_str(&session_text(&line).unwrap_or_default());
+            }
+            for line in &junk {
+                record.push_str(&line.replace('\n', " "));
+                record.push('\n');
+            }
+            let expected = (!ids.contains(&id)).then_some(HOOKS_NOT_LOADED);
+            prop_assert_eq!(hooks_notice(&ClaudeSession(id), &record), expected);
         }
 
         #[test]
