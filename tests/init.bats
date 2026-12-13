@@ -96,6 +96,15 @@ foreign_hook() {
   [[ $output == *"add your other checks to check in .config/shipit.toml"* ]]
 }
 
+@test "init --test writes the test run wrapped in shipit coverage" {
+  new_repo
+  : >Cargo.toml
+  run "$SHIPIT_BIN" init --no-hook --test 'bats --tap "my tests"'
+  [ "$status" -eq 0 ]
+  grep -qF 'check = ["shipit coverage -- bats --tap \"my tests\""]' .config/shipit.toml
+  [[ $output == *"add your other checks to check in .config/shipit.toml (the test run is there, wrapped in shipit coverage)"* ]]
+}
+
 @test "init: the three adoption pull requests can be followed in order" {
   new_project
   run "$SHIPIT_BIN" init
