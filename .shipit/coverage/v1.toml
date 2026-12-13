@@ -51,10 +51,6 @@ tests = ["the_example_cap_is_accepted_iff_whole_at_least_1_and_is_not_bound_by_m
 text = "A script fails the build when a skill or pack uses a rejected term, a model name outside the model pack, or a harness name outside the harness files."
 tests = ["rejected_terms_are_found", "word_boundaries", "model_names_outside_the_model_pack_are_found", "harness_name_once", "every_embedded_file_is_clean", "lint: a finding exits 1 with path and line"]
 
-[DW13]
-text = "The Superpowers pack states every place where a ShipIt rule overrides a Superpowers default."
-tests = ["superpowers_pack_names_every_skill", "superpowers_pack_has_overrides", "every_skill_has_an_override", "every_override_cites_lines_that_exist", "the_places_the_proof_review_found_are_overridden", "the_fix_round_limit_follows_the_goal"]
-
 [DW16]
 text = "One real firectl slice goes through the whole flow, from roadmap to a pull request the owner ships. The pull request shows its receipts and its known issues."
 tests = ["summary: lists every receipt, known issue, done-when item and metric"]
