@@ -1,0 +1,8 @@
+[DW32]
+text = "A work reviewer may write a test of its own: it has the Write tool, writes only in its own worktree, runs the test with the project's test command and never commits it. Its role file and the three review templates say \"try a test of your own, then the project's program with an input of your own, then a search, before a trace\". Proof: the test that scans the role files and the forms for refused command forms, and tests/docs.bats on the wording. [22, 24]"
+tests = [
+  "an agent file holds a description, no model and no effort, and only the slice agent may start agents",
+  "skills: every role and skill that runs commands names the one form, and the file tools for reading and writing",
+  "claude skills: every command in a role file, a skill or a form is in the one form the permission list accepts",
+  "docs: the reviewer's role and the review forms give one order of proof and never a small script",
+]

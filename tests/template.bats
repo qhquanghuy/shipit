@@ -59,6 +59,5 @@ setup() {
     [[ $output == *'`shown`'* ]]
     [[ $output == *'`traced`'* ]]
     [[ $output == *'`opinion`'* ]]
-    [[ $output == *'try a test, then a small script, then a search or lint output'* ]]
   done
 }

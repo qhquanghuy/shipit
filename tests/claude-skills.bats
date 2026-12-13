@@ -75,13 +75,13 @@ forbidden_text() {
   [ "$output" = "" ]
 }
 
-@test "claude skills: every command in a role file or a skill is in the one form the permission list accepts" {
+@test "claude skills: every command in a role file, a skill or a form is in the one form the permission list accepts" {
   local doc=$SHIPIT_SRC/docs/claude-code.md copy=$BATS_TEST_TMPDIR/forms span want
   run form_refusals "$SHIPIT_SRC" "$doc"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
   mkdir -p "$copy/docs"
-  cp -r "$SHIPIT_SRC/skills" "$SHIPIT_SRC/agents" "$copy"/
+  cp -r "$SHIPIT_SRC/skills" "$SHIPIT_SRC/agents" "$SHIPIT_SRC/data" "$copy"/
   cp "$doc" "$copy/docs/"
   for span in 'cd .shipit/wt/<slice> && shipit check' 'git -C <path> log' 'for f in a b; do shipit validate x; done' \
     './test.sh; echo "exit $?"' 'W=/tmp/x' 'r() { ./test.sh; }' "cat > x.sh <<'EOF'" './test.sh | grep ok' \
@@ -90,6 +90,7 @@ forbidden_text() {
     printf '\n`%s`\n' "$span" >>"$copy/agents/tester.md"
   done
   printf '\n```\ncd /tmp\n```\n' >>"$copy/agents/scout.md"
+  printf '\n`%s`\n' './test.sh | grep ok' >>"$copy/data/templates/review.md"
   run form_refusals "$copy" "$copy/docs/claude-code.md"
   for want in 'agents/tester.md: cd: cd .shipit/wt/<slice> && shipit check' 'agents/tester.md: chain: cd .shipit/wt/<slice> && shipit check' \
     ': git -C: git -C <path> log' ': loop: for f in a b' ': variable: ./test.sh; echo "exit $?"' ': variable: W=/tmp/x' \
@@ -97,12 +98,12 @@ forbidden_text() {
     ": redirect: printf '%s' x > notes.md" ": heredoc: cat <<'EOF' > x.sh" ': heredoc: cat <<eof > x.sh' ': redirect: cat <<eof > x.sh' \
     ': redirect: cat <in.txt >out.txt' ': pipe: ./test.sh|grep ok' ': chain: ./test.sh;echo hi' \
     ': --force before the path: git worktree remove --force' ': wait: sleep 30' ': wait: tail -f /dev/null' \
-    'agents/scout.md: cd: cd /tmp'; do
+    'agents/scout.md: cd: cd /tmp' 'data/templates/review.md: pipe: ./test.sh | grep ok'; do
     [[ $output == *"$want"* ]] || { echo "not refused: $want"; return 1; }
   done
   [ "$status" -eq 0 ]
-  rm -rf "$copy/agents" "$copy/skills"
-  cp -r "$SHIPIT_SRC/skills" "$SHIPIT_SRC/agents" "$copy"/
+  rm -rf "$copy/agents" "$copy/skills" "$copy/data"
+  cp -r "$SHIPIT_SRC/skills" "$SHIPIT_SRC/agents" "$SHIPIT_SRC/data" "$copy"/
   for span in 'git worktree remove .claude/worktrees/agent-<id> --force' "printf '%s' '<path>' | sha256sum" "git log --format='%h > %s'" \
     'shipit log <slice> agree --kind <kind> --finding <Fn> --by <model>:<effort>' 'cd' '$' 'sleep'; do
     printf '\n`%s`\n' "$span" >>"$copy/agents/tester.md"
@@ -123,12 +124,13 @@ ask_prefixes() {
     grep -oE '`[^`]*`' | tr -d '`'
 }
 
-# command_spans <root>: one line "<file relative to root><TAB><span>" for each command in the role files
-# and the skills: an inline code span, or a line of a fenced block, that starts with a program word and a
+# command_spans <root>: one line "<file relative to root><TAB><span>" for each command in the role files,
+# the skills and the forms: an inline code span, or a line of a fenced block, that starts with a program word and a
 # space, with ./ or .shipit/drive/, with NAME=, or with name(). A one-word span is a mention, no command.
 command_spans() {
   local root=$1 file
-  for file in "$root"/agents/*.md "$root"/skills/*/SKILL.md; do
+  for file in "$root"/agents/*.md "$root"/skills/*/SKILL.md "$root"/data/templates/*.md; do
+    [[ -f $file ]] || continue
     awk -v rel="${file#"$root"/}" '
       function cmd(t) {
         return t ~ /^(shipit|git|gh|mkdir|cp|mktemp|printf|cd|echo|sleep|tail|sed|cat|grep|ls|head|chmod|rm|for|while|timeout|bash|sh|sha256sum|shasum) / \

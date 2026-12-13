@@ -618,7 +618,7 @@ check_plain_forms() {
 # The exact texts of the command forms; the tests hold the files to them word for word.
 ROLE_FORM='Run each command alone in its own Bash call, from the folder you started in, in the form this text names. No `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc: a headless run refuses any part the permission list does not hold, and the Bash tool shows a failing command'\''s exit code itself. Read files and search them with the Read, Grep and Glob tools, also outside the project, never with `cat`, `grep` or `ls`.'
 WRITE_FORM='Write and edit files with the Write and Edit tools, never with a command or `sed`.'
-NO_WRITE='You have no tool to write a file, and you write none with a command, not even `cp` or `mv`: your test is the project'\''s test command, and your small script is one command in the form above, such as the project'\''s program with an input of your own. Give the failing test as text in the finding, for the maker to write and commit first. A bug that only a new test can show is `traced`: give the steps and the test as text; that you cannot write the test is why no test of yours shows it.'
+OWN_TEST='Your test goes in a test file of your worktree, by a path inside it, and you change nothing else there; run it alone with the project'\''s test command, and never commit it. Build only to show a finding: never run `shipit check` or the whole suite, which the check has run; `shipit check` in your worktree rewrites the slice'\''s check receipt. Give your failing test as text in the finding, for the maker to write and commit first.'
 PROGRAM='Run the project'\''s program as `./<program> <args>`, as the permission list names it, never by an absolute path.'
 WAIT='A background agent'\''s result comes back by itself: wait for it, never with `sleep`, `tail` or the Monitor tool.'
 
@@ -639,7 +639,7 @@ check_role_forms() {
   for name in plan-reviewer work-reviewer slice maker; do
     grep -qF -- "$PROGRAM" "$root/agents/$name.md" || { echo "agents/$name.md: does not name the project's program"; bad=1; }
   done
-  grep -qF -- "$NO_WRITE" "$root/agents/work-reviewer.md" || { echo "agents/work-reviewer.md: does not say it has no file tool"; bad=1; }
+  grep -qF -- "$OWN_TEST" "$root/agents/work-reviewer.md" || { echo "agents/work-reviewer.md: does not say where its own test goes"; bad=1; }
   for name in "${SKILL_NAMES[@]}"; do
     grep -qF -- "$ROLE_FORM" "$(skill_file "$root" "$name")" || { echo "skills/$name/SKILL.md: does not name the one command form"; bad=1; }
   done
@@ -661,12 +661,12 @@ drop_text() {
   copy_plugin "$copy"
   drop_text "$copy/agents/scout.md" "$ROLE_FORM"
   drop_text "$copy/agents/slice.md" "$WRITE_FORM"
-  drop_text "$copy/agents/work-reviewer.md" "$NO_WRITE"
+  drop_text "$copy/agents/work-reviewer.md" "$OWN_TEST"
   run check_role_forms "$copy"
   [ "$status" -eq 1 ]
   [[ $output == *"agents/scout.md: does not name the one command form"* ]]
   [[ $output == *"agents/slice.md: does not name the file tools for writing"* ]]
-  [[ $output == *"agents/work-reviewer.md: does not say it has no file tool"* ]]
+  [[ $output == *"agents/work-reviewer.md: does not say where its own test goes"* ]]
 }
 
 # check_waits <root>: whoever starts an agent says how to wait for its result.
@@ -1166,8 +1166,8 @@ check_owner_moments() {
 @test "skills: a reviewer tries a test, a script, then a search before a trace" {
   local review=$SHIPIT_SRC/skills/shipit-review/SKILL.md reviewer=$SHIPIT_SRC/agents/work-reviewer.md steps phrase
   steps=$(section "$review" Steps)
-  for phrase in '`shown`' '`traced`' 'tries a test, then a small script, then a search' 'in its own worktree' \
-    'git switch --detach' "never in the slice's worktree" 'never a commit'; do
+  for phrase in '`shown`' '`traced`' "try a test of your own, then the project's program with an input of your own, then a search, before a trace" 'never runs `shipit check`' \
+    'in its own worktree' 'git switch --detach' "never in the slice's worktree" 'never a commit'; do
     grep -qF -- "$phrase" <<<"$steps"
   done
   for phrase in '`shown`' '`traced`' 'in its own worktree' 'git switch --detach' "never in the slice's worktree" 'never commit'; do

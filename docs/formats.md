@@ -345,9 +345,11 @@ proof level (`shown`, `traced` or `opinion`), or a perspective (any other word o
 
 | Level | What the reviewer gives | What it does |
 |---|---|---|
-| `shown` | a command that fails today (a test, then a small script, then a search or lint output), what it printed and what was expected | blocks as a must fix; the maker commits the failing test first, then the fix |
+| `shown` | a command that fails today, found in this order: try a test of your own, then the project's program with an input of your own, then a search, before a trace; what it printed and what was expected | blocks as a must fix; the maker commits the failing test first, then the fix |
 | `traced` | the steps from an input to the wrong result, each with its file and line, and why no test can show it | blocks; status asks the maker to agree or dispute it |
 | `opinion` | no steps | a question or nice to fix; never blocking, so never a fix round on its own: status asks the owner (`owner: answer <kind> <Fn>`) |
+
+A finding about a broken convention ends with `check: <the lint, type or test that would enforce it>` or `check: none, <why>`; when a check can enforce it, the fix adds that check. The tool does not read this part.
 
 A finding names at most one level. A finding with no level is kept without one and counts by its class, as before proof levels; `shipit receipt` names each blocking one of an informed review or a second opinion on stderr, as `shipit: <Fn> names no proof level: a blocking finding is shown or traced`, and still writes the receipt. A receipt written before proof levels reads the same way. The receipt keeps the level as `"proof"`, and `shipit format findings` prints it when the finding names one.
 
