@@ -1,0 +1,3 @@
+[DW8]
+text = "`[packs]` holds `domain` and `addons` only. The skill pack file and its citation tests are gone, the maker and the tester have no Skill tool, and `shipit init` still writes the starting `[agents]` values. Proof: a property test of the setup, and bats. [14]"
+tests = []
