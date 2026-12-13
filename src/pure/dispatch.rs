@@ -71,6 +71,7 @@ fn not_a_command_name(name: &str) -> Failure {
 // What a command says about itself: the compiler requires every command file to declare it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Described<'a> {
+    pub(crate) name: &'a str,
     pub(crate) usage: &'a str,
     pub(crate) summary: &'a str,
     pub(crate) exits: [&'a str; 4],
@@ -185,8 +186,9 @@ mod tests {
         assert_eq!(dispatch(&args, &[]), Err(not_a_name("a\u{fffd}")));
     }
 
-    fn described<'a>(usage: &'a str, summary: &'a str) -> Described<'a> {
+    fn described<'a>(name: &'a str, usage: &'a str, summary: &'a str) -> Described<'a> {
         Described {
+            name,
             usage,
             summary,
             exits: ["done", "", "bad", ""],
@@ -197,12 +199,12 @@ mod tests {
     #[test]
     fn usage_lists_each_command_with_its_summary() {
         let list = [
-            described("usage: shipit check [--base <name>]", "Checks."),
-            described("usage: shipit verify", "Verifies."),
+            described("check", "usage: shipit check [--base <name>]", "Checks."),
+            described("verify", "usage: shipit verify", "Verifies."),
         ];
         assert_eq!(
             usage(&list),
-            "usage: shipit <command> [args]\n\ncommands:\n  check [--base <name>]  Checks.\n  verify                 Verifies.\n\nshipit help <command> shows what a command needs and its exit codes.\nshipit --version prints the version.\n"
+            "usage: shipit <command> [args]\n\ncommands:\n  check   Checks.\n  verify  Verifies.\n\nshipit help <command> shows a command's whole text and its exit codes.\nshipit --version prints the version.\n"
         );
     }
 
@@ -210,13 +212,13 @@ mod tests {
     fn usage_without_names_says_none_yet() {
         assert_eq!(
             usage(&[]),
-            "usage: shipit <command> [args]\n\ncommands:\n  (none yet)\n\nshipit help <command> shows what a command needs and its exit codes.\nshipit --version prints the version.\n"
+            "usage: shipit <command> [args]\n\ncommands:\n  (none yet)\n\nshipit help <command> shows a command's whole text and its exit codes.\nshipit --version prints the version.\n"
         );
     }
 
     #[test]
     fn a_commands_help_says_its_setup_need_and_skips_unused_exit_codes() {
-        let mut command = described("usage: shipit check", "Checks.");
+        let mut command = described("check", "usage: shipit check", "Checks.");
         assert_eq!(
             command_help(&command),
             "usage: shipit check\nChecks.\n\nneeds a setup file: yes\nexit codes:\n  0  done\n  2  bad\n"
@@ -252,6 +254,57 @@ mod tests {
             );
             let args = vec![OsString::from(&name)];
             prop_assert_eq!(dispatch(&args, &[name.as_str()]), Err(not_a_name(&name)));
+        }
+
+        #[test]
+        fn a_listed_line_fits_80_columns_and_cuts_the_summary_at_a_word(
+            commands in proptest::collection::vec(
+                (
+                    "[a-z][a-z-]{0,13}",
+                    proptest::collection::vec(
+                        prop_oneof![
+                            9 => "[A-Za-z.,'()]{1,12}",
+                            1 => "[a-z]{70}",
+                        ],
+                        0..40,
+                    ),
+                ),
+                1..=6,
+            ),
+        ) {
+            let summaries: Vec<String> = commands.iter().map(|(_, words)| words.join(" ")).collect();
+            let list: Vec<Described<'_>> = commands
+                .iter()
+                .zip(&summaries)
+                .map(|((name, _), summary)| described(name, "usage: shipit x", summary))
+                .collect();
+            let width = commands.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+            let room = LINE.saturating_sub(4 + width);
+            let text = usage(&list);
+            let lines: Vec<&str> = text
+                .lines()
+                .skip_while(|line| *line != "commands:")
+                .skip(1)
+                .take(list.len())
+                .collect();
+            prop_assert_eq!(lines.len(), list.len());
+            for (line, command) in lines.iter().zip(&list) {
+                prop_assert!(line.chars().count() <= LINE, "{line}");
+                prop_assert!(line.starts_with(&format!("  {}", command.name)), "{line}");
+                let shown: String = line.chars().skip(4 + width).collect();
+                if command.summary.chars().count() <= room {
+                    prop_assert_eq!(shown.as_str(), command.summary);
+                } else {
+                    let cut = shown.strip_suffix("...");
+                    prop_assert!(cut.is_some(), "{shown}");
+                    let cut = cut.unwrap_or_default();
+                    let head: String = command.summary.chars().take(room - 3).collect();
+                    let rest = command.summary.strip_prefix(cut);
+                    prop_assert!(rest.is_some(), "{shown}");
+                    let at_space = rest.is_some_and(|rest| rest.starts_with(' '));
+                    prop_assert!(at_space || (!head.contains(' ') && cut == head), "{shown}");
+                }
+            }
         }
 
         #[test]

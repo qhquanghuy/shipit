@@ -16,17 +16,25 @@ load helpers
   [[ $output == *"shipit help"* ]]
 }
 
-@test "help and no arguments list check and verify with their summaries, not the hidden setup" {
+@test "plain shipit and shipit help list each visible command on one line of at most 80 characters, and help <command> keeps the whole text" {
   run_shipit help
   [ "$status" -eq 0 ]
-  local helped=$output
+  local helped=$output line
   run_shipit
   [ "$status" -eq 0 ]
   [ "$output" = "$helped" ]
-  grep -qE '^  check \[--base <name>\]  +Refuses a dirty tree' <<<"$output"
-  grep -qE '^  verify \[commit\]  +Says whether a valid check receipt exists' <<<"$output"
-  run ! grep -q 'usage: shipit setup' <<<"$helped"
+  while IFS= read -r line; do
+    (( ${#line} <= 80 )) || { echo "too long: $line"; return 1; }
+  done <<<"$helped"
+  grep -qE '^  check +Refuses a dirty tree' <<<"$helped"
+  grep -qE '^  verify +Says whether a valid check receipt exists' <<<"$helped"
   run ! grep -qE '^  setup' <<<"$helped"
+  run ! grep -qF -- '[--base' <<<"$helped"
+  run_shipit help check
+  [ "$status" -eq 0 ]
+  local summary
+  summary=$(sed -n 2p <<<"$output")
+  (( ${#summary} > 80 ))
 }
 
 @test "help <command> gives the usage, the setup need and the exit codes, for hidden commands too" {
