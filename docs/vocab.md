@@ -14,7 +14,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | roadmap | the ordered list of slices: contents, dependencies, parallel groups, which need a test drive | 0.2.0: A+D in parallel, then B, C |
 | slice | one piece complete end to end, under the cap, shippable alone; never a broken piece | one PR that leaves main releasable |
 | cap | size limit per slice; the domain pack says how size is measured | ≤ 60 changed files |
-| build plan | how one slice is made and how each part is checked | Superpowers plan naming tests and commands |
+| build plan | how one slice is made and how each part is checked | steps that name their tests and commands |
 | make | doing the slice | implementing on a branch |
 | check | a script, pass/fail, no judgement; also the phase | `scripts/check`: size, fmt, clippy, tests |
 | receipt | record of a check, review or test drive: who, on exactly which version, result | stamp keyed by git tree hash |
@@ -38,7 +38,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | setup | the project's one config file: cap, fix-round limit, model order and each role's models, packs | repo config file |
 | model order | `agents.order`: the models, lowest first; a model's rank is its place in it; effort is not part of rank | haiku, sonnet, opus, fable |
 | agent label | the description of an Agent call, `<goal>·<slice>·<role>·<model>:<effort>` | `shop·cart·maker·sonnet:high` |
-| pack | plug-in: skill pack (how phases are done), domain pack (what slice/cap/check/test drive mean, and the rules for the code), model pack (other LLMs). Rules beat pack defaults | Superpowers; coding; Claude |
+| pack | plug-in: the domain pack (what slice/cap/check/test drive mean, and the rules for the code). Rules beat pack defaults | coding |
 | add-on | an optional part of the domain pack, named in the setup, that adds rules for the work; off unless named | `functional`, `property-tests` |
 | logbook | append-only record per slice of what happened: events, known issues. A slice's state is computed from it and from the receipts; it is never written down as a status | shared file outside git history, removed when the goal is completed |
 

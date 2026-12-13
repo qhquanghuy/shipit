@@ -3,8 +3,7 @@
 A domain-free framework for agent work: roadmap, slices, receipts, independent review,
 test drive, ship.
 
-ShipIt is an interface over skill packs (such as Superpowers), not a how-to. It fixes the
-flow, the roles and the rules; packs decide how each phase is carried out.
+ShipIt is not a how-to: it fixes the flow, the roles and the rules, and its own skills carry each phase. Superpowers is optional; where its skills and ShipIt's differ, ShipIt's flow wins.
 
 ```
 goal → roadmap → build plan → make → check → review (light: informed review; full: + second opinion) + test drive → fix rounds → recheck → ship

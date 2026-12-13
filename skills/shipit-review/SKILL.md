@@ -10,7 +10,7 @@ Reviews one change in full and merges the result into one `review`. The owner, t
 - Its claim: the pull request's title and body, or the commit messages.
 - The owner's focus note: an argument that begins with `focus:`. Only the informed reviewer gets it.
 - When there are any: the goal, the done-when and the build plan, from the store (Store files).
-- The ranks: the setup (`agents.roles` and `agents.order`), or the model pack's starting setup (Ranks).
+- The ranks: the setup (`agents.roles` and `agents.order`), or the starting setup (`../../data/packs/model/`) (Ranks).
 ## Output
 One merged `review`: `shipit template review`, checked with `shipit validate review <file>`. Its agents fill `informed-review` at light; `explanation` (plain text), `informed-review` and `second-opinion` at full.
 ## Effects
@@ -58,7 +58,7 @@ Every reviewer starts with `isolation: "worktree"`: in a ShipIt project the agen
 | reviewer of case 4 (`shipit:work-reviewer`) | the default of `agents.roles.informed_review` |
 
 - Every agent start passes the model and effort of its role. Role files hold neither.
-- Outside a ShipIt project: the model pack's starting setup (`../../data/packs/model/`) gives each role's default.
+- Outside a ShipIt project: the starting setup (`../../data/packs/model/`) gives each role's default.
 ## Reading path
 Written by the informed reviewer, who knows the build plan; checked in step 7.
 - One flow for each entry point the change adds or alters (a hook event, an API handler, a command), headed `### Flow: <entry point>`.

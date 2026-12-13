@@ -1,4 +1,4 @@
-# The Claude model pack: which model does which job, and why.
+# The starting [agents] values that shipit init writes: which model does which job, and why.
 [agents]
 # A failed review is fixed at most this many times before the owner is asked.
 max_fix_rounds = 2
