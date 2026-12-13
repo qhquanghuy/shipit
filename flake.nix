@@ -386,6 +386,23 @@
                   wait
                   (cd ../maker && cargo --version >/dev/null)
                   [ ! -e .git/shipit-cargo/slice/g/e ] || fail "slice e: its build folder outlives its branch once free"
+                  # A branch with more than three parts is no slice: plain cargo, and no other slice's call takes its build.
+                  git worktree add --quiet -b slice/g/x/extra ../deep main
+                  expect "four-part branch" "$(run ../deep)" base
+                  (cd ../maker && cargo --version >/dev/null)
+                  [ -d ../deep/target/debug/build ] || [ -d .git/shipit-cargo/slice/g/x/extra/build ] || fail "four-part branch: another slice's call removed its build"
+                  # A symlinked goal folder: the sweep does not follow it out of the git folder.
+                  mkdir -p ../outside/victim
+                  ln -s "$wt/outside" .git/shipit-cargo/slice/link
+                  (cd ../maker && cargo --version >/dev/null)
+                  [ -d ../outside/victim ] || fail "the sweep followed a symlink out of the git folder"
+                  rm .git/shipit-cargo/slice/link
+                  # A folder the sweep cannot remove does not stop cargo.
+                  mkdir -p .git/shipit-cargo/slice/g/f/build/ro
+                  touch .git/shipit-cargo/slice/g/f/build/ro/file
+                  chmod a-w .git/shipit-cargo/slice/g/f/build/ro
+                  (cd ../maker && cargo --version >/dev/null 2>&1) || fail "a folder the sweep cannot remove stopped cargo"
+                  chmod u+w .git/shipit-cargo/slice/g/f/build/ro
                   # The slice's lock is held for the whole build.
                   touch ../maker/slow
                   say ../maker a4
