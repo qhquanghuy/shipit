@@ -1,0 +1,7 @@
+[DW29]
+text = "One adoption pull request: on a base with no setup file, a change that holds only the setup file, ShipIt's CI job and .claude/settings.json passes `shipit check` and the recheck; any other file is refused as today. Proof: a property test of the rule, and bats. [19]"
+tests = []
+
+[DW30]
+text = "`shipit init` writes .claude/settings.json with the permission list and never overwrites one. The README and init's next steps name one pull request. Proof: bats. [19]"
+tests = []
