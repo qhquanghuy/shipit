@@ -33,6 +33,7 @@ struct Command {
 impl Command {
     const fn described(&self) -> Described<'static> {
         Described {
+            name: self.name,
             usage: self.usage,
             summary: self.summary,
             exits: self.exits,

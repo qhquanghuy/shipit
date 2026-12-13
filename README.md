@@ -10,7 +10,7 @@ flow, the roles and the rules; packs decide how each phase is carried out.
 goal → roadmap → build plan → make → check → review (light: informed review; full: + second opinion) + test drive → fix rounds → recheck → ship
 ```
 
-Status: early. `shipit help` lists the commands, and `shipit help <command>` gives a command's usage and exit codes.
+Status: early. Plain `shipit` lists the commands, one short line each, and `shipit help <command>` gives a command's whole text: its usage, what it needs and its exit codes.
 
 ## Start here
 

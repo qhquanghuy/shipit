@@ -1,6 +1,6 @@
 [DW18]
 text = "Plain `shipit` prints one short line per command; `shipit help <command>` keeps the long text. Proof: bats. [18]"
-tests = []
+tests = ["plain shipit and shipit help list each visible command on one line of at most 80 characters, and help <command> keeps the whole text", "a_listed_line_fits_80_columns_and_cuts_the_summary_at_a_word"]
 
 [DW23]
 text = "A `shipit` command that runs inside Claude Code, in a session the session record does not know, prints one notice: the plugin's hooks are not loaded, what is off, and how to load the plugin. `shipit doctor` reports the same. Nothing is refused. Proof: bats. [owner, 2026-12-12: B]"

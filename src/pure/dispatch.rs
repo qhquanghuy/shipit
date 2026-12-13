@@ -78,13 +78,18 @@ pub(crate) struct Described<'a> {
     pub(crate) needs_setup: bool,
 }
 
-const USAGE_PREFIX: &str = "usage: shipit ";
+const LINE: usize = 80;
+const MORE: &str = "...";
 
-fn synopsis<'a>(command: &Described<'a>) -> &'a str {
-    command
-        .usage
-        .strip_prefix(USAGE_PREFIX)
-        .unwrap_or(command.usage)
+fn brief(summary: &str, room: usize) -> String {
+    if summary.chars().count() <= room {
+        return summary.to_owned();
+    }
+    let head: String = summary.chars().take(room.saturating_sub(3)).collect();
+    let cut = head
+        .rsplit_once(' ')
+        .map_or(head.as_str(), |(before, _)| before);
+    format!("{cut}{MORE}")
 }
 
 pub(crate) fn usage(visible: &[Described<'_>]) -> String {
@@ -94,13 +99,20 @@ pub(crate) fn usage(visible: &[Described<'_>]) -> String {
     }
     let width = visible
         .iter()
-        .map(|command| synopsis(command).len())
+        .map(|command| command.name.len())
         .max()
         .unwrap_or(0);
     for command in visible {
-        writeln!(text, "  {:<width$}  {}", synopsis(command), command.summary).ok();
+        let room = LINE.saturating_sub(4 + width);
+        writeln!(
+            text,
+            "  {:<width$}  {}",
+            command.name,
+            brief(command.summary, room)
+        )
+        .ok();
     }
-    text.push_str("\nshipit help <command> shows what a command needs and its exit codes.\n");
+    text.push_str("\nshipit help <command> shows a command's whole text and its exit codes.\n");
     text.push_str("shipit --version prints the version.\n");
     text
 }
