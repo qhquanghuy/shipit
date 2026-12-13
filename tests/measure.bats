@@ -313,3 +313,16 @@ unreadable_source() {
   SHIPIT_CHECK=x measure clones
   [ "$status" -eq 2 ]
 }
+
+@test "measure: every shipit measure word the coding pack names is one it takes" {
+  clone_repo
+  run "$SHIPIT_BIN" pack
+  [ "$status" -eq 0 ]
+  local words
+  words=$(printf '%s\n' "$output" | grep -o 'shipit measure [a-z-]*' | cut -d' ' -f3)
+  [ -n "$words" ]
+  local word
+  for word in $words; do
+    [ "$word" = clones ] || [ "$word" = merge-base ]
+  done
+}
