@@ -210,13 +210,11 @@ pub(crate) fn place_worktree_lines(
     let Some(limit) = limit else {
         return lines;
     };
-    let total = u64::try_from(lines.len()).unwrap_or(u64::MAX);
-    if total <= limit {
+    let keep = usize::try_from(limit.saturating_sub(1)).unwrap_or(0);
+    if u64::try_from(lines.len()).is_ok_and(|total| total <= limit) {
         return lines;
     }
-    let keep = usize::try_from(limit.saturating_sub(1)).unwrap_or(0);
-    let hidden = total - u64::try_from(keep).unwrap_or(0);
-    lines.truncate(keep);
+    let hidden = lines.split_off(keep).len();
     lines.push(format!("… {hidden} more: shipit status --all"));
     lines
 }
