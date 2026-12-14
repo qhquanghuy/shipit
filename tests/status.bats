@@ -507,3 +507,34 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   git branch -d worktree-agent-a1
   [ -z "$(git branch --list worktree-agent-a1)" ]
 }
+
+# ended_agent <id>: a worktree of agent <id> in the repo, and the run line of the agent that ended.
+ended_agent() {
+  git worktree add -q -b "worktree-agent-$1" ".claude/worktrees/agent-$1"
+  mkdir -p "$(store)/goals/demo"
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"'"$1"'","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+    >>"$(store)/goals/demo/runs.jsonl"
+}
+
+@test "status: a worktree Claude Code left locked is named with the command that forces its removal" {
+  make_slice_repo
+  local a1=.claude/worktrees/agent-a1
+  ended_agent a1
+  git worktree lock --reason "claude agent agent-a1 (pid 1)" "$a1"
+  st --all
+  [ "$status" -eq 0 ]
+  grep -qF "its agent ended: git worktree remove -f -f $a1, then git branch -d worktree-agent-a1" <<<"$output"
+  # the printed command, alone
+  git worktree remove -f -f "$a1"
+  [[ $(git worktree list --porcelain) != *agent-a1* ]]
+}
+
+@test "status: the worktree lines come right after the first line, so a line limit cuts the goal lines" {
+  make_slice_repo 'gate.check=[]' 'owner.status_update_max_lines=3'
+  ended_agent a1
+  st
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <<<"$output")" -eq 3 ]
+  [[ $(sed -n 2p <<<"$output") == "worktree .claude/worktrees/agent-a1, "* ]]
+  [[ $(sed -n 3p <<<"$output") == "… "*" more: shipit status --all" ]]
+}
