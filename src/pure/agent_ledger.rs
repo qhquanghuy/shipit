@@ -150,6 +150,12 @@ pub(crate) fn live(entries: &[Entry], now: i64) -> usize {
         .count()
 }
 
+// The calls whose start is still in flight; the gate and the worktree hook both read them.
+#[cfg_attr(not(test), expect(dead_code, reason = "red stand-in"))]
+pub(crate) fn live_calls(_entries: &[Entry], _now: i64) -> Vec<String> {
+    Vec::new()
+}
+
 pub(crate) fn admit(entries: &[Entry], now: i64, cap: u64) -> Result<(), String> {
     let running = live(entries, now);
     if u64::try_from(running).is_ok_and(|running| running < cap) {
@@ -450,6 +456,17 @@ fn parse_record(line: &str) -> Option<MakerRecord> {
 
 fn records(log: &str) -> Vec<MakerRecord> {
     log.lines().filter_map(parse_record).collect()
+}
+
+// The branches an isolated maker of this session is still starting: its start line is written
+// with its reservation, and a launch that failed has no start to wait for.
+#[cfg_attr(not(test), expect(dead_code, reason = "red stand-in"))]
+pub(crate) fn live_maker_branches(
+    _log: &str,
+    _session: &str,
+    _live_calls: &[String],
+) -> Vec<String> {
+    Vec::new()
 }
 
 // The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
@@ -771,6 +788,24 @@ mod tests {
             prop_assert!(on_start(&once, &agent, now + 1).is_empty());
             let running = once.iter().filter(|e| matches!(e, Entry::Running { agent_id, .. } if *agent_id == agent)).count();
             prop_assert_eq!(running, 1);
+        }
+
+        #[test]
+        fn the_live_calls_are_the_reservations_that_have_not_expired(
+            entries in proptest::collection::vec(entry(), 0..8).prop_map(unique),
+            now in 0_i64..1200,
+        ) {
+            let calls = live_calls(&entries, now);
+            let expected: Vec<String> = entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Reserved { tool_use_id, at } if now - at < 120 => Some(tool_use_id.clone()),
+                    Entry::Reserved { .. } | Entry::Running { .. } => None,
+                })
+                .collect();
+            prop_assert_eq!(&calls, &expected);
+            let running = entries.iter().filter(|entry| matches!(entry, Entry::Running { .. })).count();
+            prop_assert_eq!(live(&entries, now), running + calls.len());
         }
 
         #[test]
@@ -1259,6 +1294,32 @@ mod tests {
                 prop_assert_eq!(maker_slice(&log, &format!("ag{at}")), expected);
             }
             prop_assert_eq!(maker_slice(&log, "nobody"), MakerSlice::NoRecord);
+        }
+
+        #[test]
+        fn the_live_makers_are_the_unfailed_starts_of_live_calls_of_the_session(
+            records in proptest::collection::vec(small_record(), 0..12),
+            live in proptest::sample::subsequence(vec!["c1", "c2", "c3"], 0..=3),
+            session in proptest::sample::select(vec!["s1", "s2"]),
+        ) {
+            let live: Vec<String> = live.into_iter().map(str::to_owned).collect();
+            let failed = |call: &str| records.iter().any(|record| {
+                matches!(record, MakerRecord::Failed { session: s, call: c } if s == session && c == call)
+            });
+            let expected: Vec<String> = records
+                .iter()
+                .filter_map(|record| match record {
+                    MakerRecord::Start { session: s, call, branch }
+                        if s == session && live.contains(call) && !failed(call) => Some(branch.clone()),
+                    MakerRecord::Start { .. }
+                    | MakerRecord::Launched { .. }
+                    | MakerRecord::Maker { .. }
+                    | MakerRecord::Failed { .. }
+                    | MakerRecord::Admitted(_)
+                    | MakerRecord::Run { .. } => None,
+                })
+                .collect();
+            prop_assert_eq!(live_maker_branches(&log_of(&records), session, &live), expected);
         }
 
         #[test]
