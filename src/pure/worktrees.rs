@@ -60,8 +60,17 @@ pub(crate) fn slice_worktree(main_top: &Path, goal: &GoalName, slice: &SliceName
         .join(slice.to_string())
 }
 
-pub(crate) fn slice_of_worktree(_top: &Path) -> Option<(GoalName, SliceName)> {
-    None
+// The inverse of `slice_worktree`: `<folder>/.shipit/wt/<goal>/<slice>`.
+pub(crate) fn slice_of_worktree(top: &Path) -> Option<(GoalName, SliceName)> {
+    let slice = top.file_name()?.to_str()?;
+    let goal_folder = top.parent()?;
+    let goal = goal_folder.file_name()?.to_str()?;
+    let wt = goal_folder.parent()?;
+    let shipit = wt.parent()?;
+    if wt.file_name()? != "wt" || shipit.file_name()? != ".shipit" {
+        return None;
+    }
+    Some((GoalName::parse(goal)?, SliceName::parse(slice)?))
 }
 
 // The slice's folder decides first: a branch is held elsewhere only when the folder is not listed.
