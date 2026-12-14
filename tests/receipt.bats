@@ -518,7 +518,7 @@ write_second_opinion() {
   run "$SHIPIT_BIN" start alpha
   [ "$status" -eq 0 ]
   logged_start alpha rule
-  git checkout -q slice/demo/alpha
+  cd .shipit/wt/demo/alpha
   plain_commit a1
   check_here
   rec informed-review alpha --author sonnet:high --by opus:high --result approve

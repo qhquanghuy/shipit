@@ -10,6 +10,7 @@ use crate::edge::records::{
     append_line, exists, load_goals, logbook_path, metrics_path, read_logbook, store_dir, used_path,
 };
 use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
+use crate::edge::worktrees::ensure_slice_worktree;
 use crate::edge::write;
 use crate::pure::branch::slice_branch;
 use crate::pure::complete::{NameTraces, used_by};
@@ -24,6 +25,7 @@ use crate::pure::roadmap::{Element, SliceName, splits};
 use crate::pure::setup::HEAD;
 use crate::pure::state::{StartFacts, State, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
+use crate::pure::worktrees::{main_top, slice_worktree};
 
 // Anchored and ending in a slash: it never matches `.shipit/coverage/`.
 const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
@@ -31,7 +33,7 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, refused at the parallel cap, which counts all goals but the branches of completed goals; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it names and the worktrees of isolated agents stay out of git.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
     "refused: a split slice, build plan not ready, an earlier slice not shipped, the branch exists, or the cap is reached",
@@ -193,18 +195,25 @@ pub(crate) fn run(
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
     append_line(&logbook_path(&store, &goal), &text)?;
     // The main working copy holds the folder, whatever folder or worktree the start ran in.
-    let main_top = match (common.file_name(), common.parent()) {
-        (Some(name), Some(parent)) if name == ".git" => parent,
-        (Some(_) | None, Some(_) | None) => git.top(),
+    let worktree = slice_worktree(&main_top(&common, git.top()), &goal, &slice);
+    let told = match ensure_slice_worktree(&git, &worktree, &branch) {
+        Ok(path) => writeln!(
+            out,
+            "started {slice} on {branch}; its worktree: {} (open the slice session there; each \
+             isolated maker of the slice works there too)",
+            path.display()
+        ),
+        Err(failure) => {
+            writeln!(
+                err,
+                "shipit: could not make the slice's worktree: {}",
+                failure.message
+            )
+            .ok();
+            writeln!(out, "started {slice} on {branch}")
+        }
     };
-    let worktree = main_top.join(".shipit").join("wt").join(slice.to_string());
-    writeln!(
-        out,
-        "started {slice} on {branch}; for one session per slice make its working copy: git worktree add \
-         {} {branch}; an isolated maker needs none (it switches to {branch})",
-        worktree.display()
-    )
-    .ok();
+    told.ok();
     Ok(())
 }
 
