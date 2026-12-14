@@ -194,21 +194,24 @@ pub(crate) fn reviewer_not_isolated(input: &HookInput) -> bool {
 
 pub(crate) const MAKER: &str = "shipit:maker";
 
-#[cfg_attr(not(test), expect(dead_code, reason = "red stand-in"))]
-pub(crate) const MAKER_ALONE: &str = "ShipIt: start an isolated shipit:maker alone: another agent of this session is still starting, and the worktree hook could not tell them apart. Start it again when that agent is up (at most two minutes) (docs/claude-code.md, Parallel makers).";
+const MAKER_ALONE: &str = "ShipIt: start an isolated shipit:maker alone: another agent of this session is still starting, and the worktree hook could not tell them apart. Start it again when that agent is up (at most two minutes) (docs/claude-code.md, Parallel makers).";
 
-#[cfg_attr(not(test), expect(dead_code, reason = "red stand-in"))]
-pub(crate) const MAKER_STARTING: &str = "ShipIt: an isolated shipit:maker of this session is still starting; start this agent again when the maker is up (at most two minutes) (docs/claude-code.md, Parallel makers).";
+const MAKER_STARTING: &str = "ShipIt: an isolated shipit:maker of this session is still starting; start this agent again when the maker is up (at most two minutes) (docs/claude-code.md, Parallel makers).";
 
 // The worktree hook pairs its event with the one start in flight, so an isolated maker starts
-// alone and nothing starts beside a maker that is starting.
-#[cfg_attr(not(test), expect(dead_code, reason = "red stand-in"))]
+// alone and nothing starts beside a maker that is starting; the first rule wins when both hold.
 pub(crate) const fn start_turn(
-    _isolated_maker: bool,
-    _live: usize,
-    _maker_starting: bool,
+    isolated_maker: bool,
+    live: usize,
+    maker_starting: bool,
 ) -> Option<&'static str> {
-    None
+    if isolated_maker && live > 0 {
+        Some(MAKER_ALONE)
+    } else if maker_starting {
+        Some(MAKER_STARTING)
+    } else {
+        None
+    }
 }
 
 pub(crate) const NO_SLICE_FOLDER: &str = "ShipIt: start shipit:maker with isolation \"worktree\" and a line \"shipit-branch: <slice branch>\" in its prompt, or from a session opened in the slice's worktree (docs/claude-code.md, Parallel makers).";

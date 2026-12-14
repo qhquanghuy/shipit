@@ -14,23 +14,25 @@ use crate::edge::hook_process::{
 };
 use crate::edge::records::append_line;
 use crate::edge::slice_git::load_policy;
+use crate::edge::worktrees::list;
 use crate::pure::agent_ledger::{
-    Admitted, Change, Entry, MAKERS_LOG, MakerRecord, admit, admitted, branch_line, record_line,
-    seconds,
+    Admitted, Change, Entry, MAKERS_LOG, MakerRecord, admit, admitted, branch_line, live_calls,
+    live_maker_branches, record_line, seconds,
 };
 use crate::pure::base::BranchName;
-use crate::pure::branch::is_slice_branch;
+use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::claude_hook::{
     Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Place, REVIEWER_ISOLATION, Target,
     Verdict, agent_call, blind_review_unnamed, gate_role, isolated, label_context, label_of,
     label_role, owner_note_left, place_of, review_target, reviewer_not_isolated, role_list,
-    role_refusal, safe_field, start_verdict,
+    role_refusal, safe_field, start_turn, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
 use crate::pure::rank::effort_name;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, HEAD, SETUP_PATH, Setup};
+use crate::pure::worktrees::{main_top, maker_place, place_text, slice_worktree};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -233,9 +235,9 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
 
 // Without isolation a maker works in the session's folder, which must be a working copy on a
 // slice branch and not the main working copy;
-// the call's own `cwd` is not read: this Claude Code ignores it. With isolation it works in a
-// worktree of its own, and its prompt names the slice branch it switches to: that branch is the
-// Ok of an admitted isolated maker.
+// the call's own `cwd` is not read: this Claude Code ignores it. With isolation it works in its
+// slice's worktree, and its prompt names the slice branch: that branch is the Ok of an admitted
+// isolated maker. No other working copy may hold the branch, or the maker could not switch to it.
 fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<String>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
@@ -257,10 +259,22 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
         Err(why) => Err(deny(cannot_start(why))),
         Ok(None) => Err(deny(name_the_slice(MAKER))),
         Ok(Some(branch)) => {
-            if named_branch(git, branch, &base_names(git)).is_none() {
-                return Err(deny(not_a_slice_branch(branch)));
+            let place = named_branch(git, branch, &base_names(git))
+                .and_then(|_full| parse_slice_branch(branch))
+                .ok_or_else(|| deny(not_a_slice_branch(branch)))?;
+            let common = git
+                .common_dir()
+                .map_err(|failure| deny(cannot_start(failure.message)))?;
+            let slice_path = slice_worktree(&main_top(&common, git.top()), &place.0, &place.1);
+            let listed = list(git).map_err(|failure| deny(cannot_start(failure.message)))?;
+            match place_text(
+                &maker_place(&listed, branch, &slice_path),
+                branch,
+                &slice_path,
+            ) {
+                Some(text) => Err(deny(cannot_start(text))),
+                None => Ok(Some(branch.to_owned())),
             }
-            Ok(Some(branch.to_owned()))
         }
     }
 }
@@ -291,7 +305,12 @@ fn append_admitted(git: &Git, session: &str, call: &str, start: &Start) -> Resul
 // The text of the denial when the start is not admitted. A start on the owner's note counts the
 // notes again under the record's lock, which every session of the repository shares, and holds it
 // until its admitted line is written: two starts never share a note.
-fn admit_start(git: &Git, input: &HookInput, start: Option<&Start>) -> Result<(), String> {
+fn admit_start(
+    git: &Git,
+    input: &HookInput,
+    start: Option<&Start>,
+    maker_branch: Option<&str>,
+) -> Result<(), String> {
     let session = safe_field(input.session_id.as_deref(), "session_id").map_err(cannot_start)?;
     let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id").map_err(cannot_start)?;
     let cap = agent_cap(git).map_err(|failure| cannot_start(failure.message))?;
@@ -300,7 +319,15 @@ fn admit_start(git: &Git, input: &HookInput, start: Option<&Start>) -> Result<()
         .map_err(|why| format!("ShipIt cannot count the running agents: {why}."))?
         .ok_or_else(|| cannot_start("the ledger is missing"))?;
     let held = ledger.locked().map_err(cannot_start)?;
-    admit(&held.entries(), now, cap)?;
+    let entries = held.entries();
+    admit(&entries, now, cap)?;
+    let calls = live_calls(&entries, now);
+    // A record that cannot be read leaves no maker starting; the append that follows refuses.
+    let maker_starting = record_text(git)
+        .is_ok_and(|record| !live_maker_branches(&record, session, &calls).is_empty());
+    if let Some(text) = start_turn(maker_branch.is_some(), calls.len(), maker_starting) {
+        return Err(text.to_owned());
+    }
     let _record = match start.and_then(|start| Some((start, start.by_note.as_ref()?))) {
         None => None,
         Some((start, refusal)) => {
@@ -332,24 +359,25 @@ fn admit_start(git: &Git, input: &HookInput, start: Option<&Start>) -> Result<()
         held.apply(&[Change::Remove(reserved)]).ok();
         return Err(cannot_start(why));
     }
+    if let Some(branch) = maker_branch
+        && let Err(why) = append_start(git, session, call, branch)
+    {
+        held.apply(&[Change::Remove(reserved)]).ok();
+        return Err(cannot_start(why));
+    }
     Ok(())
 }
 
-// A record that cannot be written stops nothing: the maker's own check then finds its slice
-// unknown and stops.
-fn record_start(git: &Git, input: &HookInput, branch: &str) {
-    let write = || -> Result<(), String> {
-        let session = safe_field(input.session_id.as_deref(), "session_id")?;
-        let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id")?;
-        let common = git.common_dir().map_err(|failure| failure.message)?;
-        let line = record_line(&MakerRecord::Start {
-            session: session.to_owned(),
-            call: call.to_owned(),
-            branch: branch.to_owned(),
-        });
-        append_line(&common.join(MAKERS_LOG), &line).map_err(|failure| failure.message)
-    };
-    write().ok();
+// The start line is what the turn rule reads while the maker starts, so it is written with the
+// reservation, under the ledger's lock.
+fn append_start(git: &Git, session: &str, call: &str, branch: &str) -> Result<(), String> {
+    let common = git.common_dir().map_err(|failure| failure.message)?;
+    let line = record_line(&MakerRecord::Start {
+        session: session.to_owned(),
+        call: call.to_owned(),
+        branch: branch.to_owned(),
+    });
+    append_line(&common.join(MAKERS_LOG), &line).map_err(|failure| failure.message)
 }
 
 fn decide(input: &Result<HookInput, String>) -> Answer {
@@ -382,15 +410,10 @@ fn decide(input: &Result<HookInput, String>) -> Answer {
         Ok(branch) => branch,
         Err(answer) => return answer,
     };
-    match admit_start(&git, input, start.as_ref()) {
-        Ok(()) => {
-            if let Some(branch) = recorded {
-                record_start(&git, input, &branch);
-            }
-            start
-                .and_then(|start| start.told)
-                .map_or(Answer::Pass, Answer::Warn)
-        }
+    match admit_start(&git, input, start.as_ref(), recorded.as_deref()) {
+        Ok(()) => start
+            .and_then(|start| start.told)
+            .map_or(Answer::Pass, Answer::Warn),
         Err(text) => deny(text),
     }
 }

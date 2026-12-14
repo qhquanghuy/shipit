@@ -140,20 +140,29 @@ pub(crate) fn parse_entry(name: &str, text: &str) -> Option<Entry> {
     })
 }
 
+fn in_flight(at: i64, now: i64) -> bool {
+    now.saturating_sub(at) < RESERVATION_SECONDS
+}
+
 pub(crate) fn live(entries: &[Entry], now: i64) -> usize {
     entries
         .iter()
         .filter(|entry| match entry {
             Entry::Running { .. } => true,
-            Entry::Reserved { at, .. } => now.saturating_sub(*at) < RESERVATION_SECONDS,
+            Entry::Reserved { at, .. } => in_flight(*at, now),
         })
         .count()
 }
 
 // The calls whose start is still in flight; the gate and the worktree hook both read them.
-#[cfg_attr(not(test), expect(dead_code, reason = "red stand-in"))]
-pub(crate) fn live_calls(_entries: &[Entry], _now: i64) -> Vec<String> {
-    Vec::new()
+pub(crate) fn live_calls(entries: &[Entry], now: i64) -> Vec<String> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Reserved { tool_use_id, at } if in_flight(*at, now) => Some(tool_use_id.clone()),
+            Entry::Reserved { .. } | Entry::Running { .. } => None,
+        })
+        .collect()
 }
 
 pub(crate) fn admit(entries: &[Entry], now: i64, cap: u64) -> Result<(), String> {
@@ -460,13 +469,29 @@ fn records(log: &str) -> Vec<MakerRecord> {
 
 // The branches an isolated maker of this session is still starting: its start line is written
 // with its reservation, and a launch that failed has no start to wait for.
-#[cfg_attr(not(test), expect(dead_code, reason = "red stand-in"))]
-pub(crate) fn live_maker_branches(
-    _log: &str,
-    _session: &str,
-    _live_calls: &[String],
-) -> Vec<String> {
-    Vec::new()
+pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String]) -> Vec<String> {
+    let records = records(log);
+    let failed = |call: &str| {
+        records.iter().any(|record| {
+            matches!(record, MakerRecord::Failed { session: s, call: c } if s == session && c == call)
+        })
+    };
+    records
+        .iter()
+        .filter_map(|record| match record {
+            MakerRecord::Start {
+                session: s,
+                call,
+                branch,
+            } if s == session && live_calls.contains(call) && !failed(call) => Some(branch.clone()),
+            MakerRecord::Start { .. }
+            | MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. }
+            | MakerRecord::Admitted(_)
+            | MakerRecord::Run { .. } => None,
+        })
+        .collect()
 }
 
 // The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
