@@ -107,6 +107,52 @@ pub(crate) fn place_text(place: &MakerPlace, branch: &str, slice_path: &Path) ->
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Why {
+    AgentEnded(String),
+    SliceShipped(GoalName, SliceName),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Removable {
+    pub(crate) path: PathBuf,
+    pub(crate) why: Why,
+}
+
+pub(crate) fn removable(
+    list: &[Listed],
+    main_top: &Path,
+    ended_agents: &[String],
+    shipped: &[(GoalName, SliceName)],
+) -> Vec<Removable> {
+    if !list.is_empty() {
+        return Vec::new();
+    }
+    let agents = ended_agents.iter().map(|id| Removable {
+        path: main_top.join(id),
+        why: Why::AgentEnded(id.clone()),
+    });
+    let slices = shipped.iter().map(|(goal, slice)| Removable {
+        path: main_top.join(goal.to_string()),
+        why: Why::SliceShipped(goal.clone(), slice.clone()),
+    });
+    agents.chain(slices).collect()
+}
+
+pub(crate) fn size_text(_bytes: u64) -> String {
+    String::new()
+}
+
+pub(crate) fn removable_line(removable: &Removable, _base: Option<&Path>, size: u64) -> String {
+    let size = size_text(size);
+    match &removable.why {
+        Why::AgentEnded(id) => format!("{} {id} {size}", removable.path.display()),
+        Why::SliceShipped(goal, slice) => {
+            format!("{} {goal}/{slice} {size}", removable.path.display())
+        }
+    }
+}
+
 // The name becomes a folder and a branch name: plain segments only, so it cannot leave
 // `.claude/worktrees` or name a flag.
 pub(crate) fn agent_worktree(main_top: &Path, name: &str) -> Result<PathBuf, String> {
@@ -341,6 +387,234 @@ mod tests {
                 "the slice's worktree /r/.shipit/wt/g/a is listed but its folder is gone; run git worktree prune, then start again"
             )
         );
+    }
+
+    #[derive(Debug, Clone)]
+    enum Folder {
+        Agent(String, bool),
+        Slice(String, String, bool),
+        Elsewhere(String),
+        Main,
+    }
+
+    fn folder() -> impl Strategy<Value = Folder> {
+        let id = "[a-c]{1,2}";
+        let goal = "[ab]";
+        let slice = "[xy]";
+        prop_oneof![
+            (id, any::<bool>()).prop_map(|(id, prunable)| Folder::Agent(id, prunable)),
+            (goal, slice, any::<bool>())
+                .prop_map(|(goal, slice, prunable)| Folder::Slice(goal, slice, prunable)),
+            id.prop_map(Folder::Elsewhere),
+            Just(Folder::Main),
+        ]
+    }
+
+    // The entry git lists for a folder, and what it must be taken for.
+    fn entry(folder: &Folder) -> (Listed, Option<Removable>) {
+        let listed = |path: String, branch: String, prunable: bool| Listed {
+            path: PathBuf::from(path),
+            branch: Some(branch),
+            prunable,
+        };
+        match folder {
+            Folder::Agent(id, prunable) => {
+                let path = format!("/r/.claude/worktrees/agent-{id}");
+                let found = Removable {
+                    path: PathBuf::from(&path),
+                    why: Why::AgentEnded(id.clone()),
+                };
+                (
+                    listed(path, format!("worktree-agent-{id}"), *prunable),
+                    Some(found),
+                )
+            }
+            Folder::Slice(goal, slice, prunable) => {
+                let path = format!("/r/.shipit/wt/{goal}/{slice}");
+                let found = Removable {
+                    path: PathBuf::from(&path),
+                    why: Why::SliceShipped(
+                        GoalName::parse(goal).expect("a goal name"),
+                        SliceName::parse(slice).expect("a slice name"),
+                    ),
+                };
+                (
+                    listed(path, format!("slice/{goal}/{slice}"), *prunable),
+                    Some(found),
+                )
+            }
+            Folder::Elsewhere(id) => (
+                listed(
+                    format!("/o/.claude/worktrees/agent-{id}"),
+                    format!("worktree-agent-{id}"),
+                    false,
+                ),
+                None,
+            ),
+            Folder::Main => (listed("/r".to_owned(), "slice/a/x".to_owned(), false), None),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_removable_worktree_is_an_ended_agents_or_a_shipped_slices(
+            folders in proptest::collection::vec(folder(), 0..8),
+            ended in proptest::collection::vec("[a-c]{1,2}", 0..4),
+            shipped in proptest::collection::vec(("[ab]", "[xy]"), 0..4),
+        ) {
+            let shipped: Vec<(GoalName, SliceName)> = shipped
+                .iter()
+                .map(|(goal, slice)| {
+                    (
+                        GoalName::parse(goal).expect("a goal name"),
+                        SliceName::parse(slice).expect("a slice name"),
+                    )
+                })
+                .collect();
+            let (list, found): (Vec<Listed>, Vec<Option<Removable>>) =
+                folders.iter().map(entry).unzip();
+            let wanted: Vec<Removable> = list
+                .iter()
+                .zip(found)
+                .filter_map(|(listed, found)| {
+                    let found = found.filter(|_| !listed.prunable)?;
+                    let known = match &found.why {
+                        Why::AgentEnded(id) => ended.contains(id),
+                        Why::SliceShipped(goal, slice) => {
+                            shipped.contains(&(goal.clone(), slice.clone()))
+                        }
+                    };
+                    known.then_some(found)
+                })
+                .collect();
+            prop_assert_eq!(removable(&list, Path::new("/r"), &ended, &shipped), wanted);
+        }
+    }
+
+    #[test]
+    fn removable_examples_from_the_plan() {
+        let on = |path: &str, branch: &str| Listed {
+            path: PathBuf::from(path),
+            branch: Some(branch.to_owned()),
+            prunable: false,
+        };
+        let list = [
+            on("/r", "main"),
+            on("/r/.claude/worktrees/agent-a1", "worktree-agent-a1"),
+            on("/r/.claude/worktrees/agent-b2", "worktree-agent-b2"),
+            on("/r/.shipit/wt/w2/alpha", "slice/w2/alpha"),
+        ];
+        let shipped = [(
+            GoalName::parse("demo").expect("a goal name"),
+            SliceName::parse("alpha").expect("a slice name"),
+        )];
+        assert_eq!(
+            removable(&list, Path::new("/r"), &["a1".to_owned()], &shipped),
+            vec![Removable {
+                path: PathBuf::from("/r/.claude/worktrees/agent-a1"),
+                why: Why::AgentEnded("a1".to_owned()),
+            }]
+        );
+    }
+
+    #[test]
+    fn size_examples() {
+        for (bytes, text) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1_000, "1.0 kB"),
+            (2_000_000, "2.0 MB"),
+            (999_950, "999.9 kB"),
+            (1_234_000_000, "1.2 GB"),
+        ] {
+            assert_eq!(size_text(bytes), text);
+        }
+        assert!(size_text(u64::MAX).ends_with(" TB"));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_size_is_told_in_the_largest_unit_that_keeps_it_at_least_one(
+            bytes in (0_u32..64, any::<u64>()).prop_map(|(shift, bytes)| bytes >> shift),
+        ) {
+            let text = size_text(bytes);
+            if bytes < 1_000 {
+                prop_assert_eq!(text, format!("{bytes} B"));
+                return Ok(());
+            }
+            let (number, unit) = text.split_once(' ').expect("a number and a unit");
+            let (whole, tenth) = number.split_once('.').expect("one decimal");
+            let (whole, tenth): (u64, u64) = (
+                whole.parse().expect("a whole part"),
+                tenth.parse().expect("a tenth"),
+            );
+            let step: u64 = match unit {
+                "kB" => 1_000,
+                "MB" => 1_000_000,
+                "GB" => 1_000_000_000,
+                "TB" => 1_000_000_000_000,
+                other => return Err(TestCaseError::fail(format!("unit {other}"))),
+            };
+            prop_assert!(tenth < 10 && whole >= 1);
+            // The decimal is cut down: the told size never exceeds the real one by a tenth.
+            let told = (whole * 10 + tenth) * (step / 10);
+            prop_assert!(told <= bytes && bytes < told + step / 10);
+            // Largest unit: the next one up would tell less than 1.
+            prop_assert!(unit == "TB" || whole < 1_000);
+        }
+
+        #[test]
+        fn a_removable_line_is_relative_to_its_base_or_absolute(
+            top in "/main-[a-z]{3,6}",
+            id in "[a-z0-9]{1,4}",
+            goal in "[a-z][a-z0-9-]{0,8}",
+            slice in "[a-z][a-z0-9-]{0,8}",
+            of_slice in any::<bool>(),
+            size in any::<u64>(),
+        ) {
+            prop_assume!(slice != "roadmap");
+            let top = PathBuf::from(top);
+            let (path, why) = if of_slice {
+                let (goal, slice) = (
+                    GoalName::parse(&goal).expect("a goal name"),
+                    SliceName::parse(&slice).expect("a slice name"),
+                );
+                (
+                    slice_worktree(&top, &goal, &slice),
+                    Why::SliceShipped(goal, slice),
+                )
+            } else {
+                (
+                    top.join(".claude/worktrees").join(format!("agent-{id}")),
+                    Why::AgentEnded(id.clone()),
+                )
+            };
+            let found = Removable { path: path.clone(), why };
+            let relative = path.strip_prefix(&top).expect("under the top").display().to_string();
+            let named = if of_slice { format!("{goal}/{slice}") } else { format!("worktree-agent-{id}") };
+
+            let with_base = removable_line(&found, Some(&top), size);
+            prop_assert!(with_base.contains(&format!("worktree {relative}, ")), "{}", with_base);
+            prop_assert!(with_base.contains(&format!("remove {relative} --force")), "{}", with_base);
+            prop_assert!(!with_base.contains(&top.display().to_string()), "{}", with_base);
+            prop_assert!(with_base.contains(&named), "{}", with_base);
+
+            let without = removable_line(&found, None, size);
+            let absolute = path.display().to_string();
+            prop_assert!(without.contains(&format!("worktree {absolute}, ")), "{}", without);
+            prop_assert!(without.contains(&format!("remove {absolute} --force")), "{}", without);
+            prop_assert!(without.contains(&named), "{}", without);
+        }
     }
 
     fn segment() -> impl Strategy<Value = String> {

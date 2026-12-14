@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the size walk and the folder status runs in are the file system and the environment"
+)]
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +19,15 @@ pub(crate) fn list(git: &Git) -> Result<Vec<Listed>, Failure> {
     ])
     .map(|bytes| parse_list(&bytes))
     .map_err(|_why| Failure::no("cannot list the worktrees (git worktree list failed)"))
+}
+
+pub(crate) fn size(_path: &Path) -> u64 {
+    0
+}
+
+// `Git::output` always runs git in the top, so the folder status runs in comes from here.
+pub(crate) fn here() -> Option<PathBuf> {
+    std::env::current_dir().ok()
 }
 
 // The branch and the folder are the ones Claude Code makes for an agent of its own.
@@ -65,5 +79,30 @@ pub(crate) fn ensure_slice_worktree(
         MakerPlace::HeldElsewhere(_) | MakerPlace::SliceOnOther | MakerPlace::Gone => Err(
             Failure::no(place_text(&place, branch, path).unwrap_or_default()),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use crate::edge::testing::scratch;
+
+    use super::*;
+
+    #[test]
+    fn a_size_counts_every_file_below_the_folder_and_follows_no_link() {
+        let outside = scratch("size-outside");
+        let big = outside.join("big");
+        fs::write(&big, [0_u8; 1000]).expect("a file");
+        let dir = scratch("size-inside");
+        fs::create_dir_all(dir.join("a/b")).expect("folders");
+        fs::write(dir.join("a/ten"), [0_u8; 10]).expect("a file");
+        fs::write(dir.join("a/b/twenty"), [0_u8; 20]).expect("a file");
+        symlink(&big, dir.join("link")).expect("a link");
+        symlink(&outside, dir.join("a/folder-link")).expect("a link");
+
+        assert_eq!(size(&dir), 30);
     }
 }

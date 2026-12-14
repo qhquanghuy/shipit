@@ -484,3 +484,26 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   st --goal demo
   [ "$status" -eq 0 ]
 }
+
+@test "status: names each worktree of an ended agent with its size and the command that removes it" {
+  make_slice_repo
+  local a1=.claude/worktrees/agent-a1 bytes size line
+  git worktree add -q -b worktree-agent-a1 "$a1"
+  git worktree add -q -b worktree-agent-b2 .claude/worktrees/agent-b2
+  head -c 2000000 /dev/zero >"$a1/big.bin"
+  mkdir -p "$(store)/goals/demo"
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+    >>"$(store)/goals/demo/runs.jsonl"
+  bytes=$(find "$a1" -type f -printf '%s\n' | awk '{ sum += $1 } END { print sum }')
+  size=$(awk -v bytes="$bytes" 'BEGIN { printf "%d.%d MB", bytes / 1000000, (bytes % 1000000) / 100000 }')
+  st --all
+  [ "$status" -eq 0 ]
+  line="worktree $a1, $size, its agent ended: git worktree remove $a1 --force, then git branch -d worktree-agent-a1"
+  grep -qxF "$line" <<<"$output"
+  [[ $output != *agent-b2* ]]
+  # the printed commands, each alone
+  git worktree remove "$a1" --force
+  [[ $(git worktree list --porcelain) != *agent-a1* ]]
+  git branch -d worktree-agent-a1
+  [ -z "$(git branch --list worktree-agent-a1)" ]
+}
