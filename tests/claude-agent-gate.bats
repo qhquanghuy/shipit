@@ -546,6 +546,20 @@ starts() {
   [ "$(starts)" = slice/v1/x ]
 }
 
+@test "agent gate: a second isolated maker of a slice is refused while the first still runs" {
+  git checkout -q main
+  isolated_maker m1 slice/v1/x
+  admitted
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$REPO" \
+    '{hook_event_name: "PostToolUse", cwd: $cwd, tool_name: "Agent", tool_use_id: "m1", tool_input: {subagent_type: "shipit:maker", isolation: "worktree", prompt: "shipit-branch: slice/v1/x"}, tool_response: {agentId: "a1"}}')")"
+  up a1
+  isolated_maker m2 slice/v1/x
+  [ "$(decision)" = deny ]
+  down a1
+  isolated_maker m2 slice/v1/x
+  admitted
+}
+
 # worktree_hook <session> <name> [folder]: a WorktreeCreate event run from the folder (default: the
 # repo); the hook gives no JSON, so the status, the path in $output and $stderr are read as they come.
 worktree_hook() {
@@ -565,6 +579,7 @@ worktree_hook() {
   [ "$output" = "$REPO/.shipit/wt/v1/x" ]
   [ "$(git -C "$output" branch --show-current)" = slice/v1/x ]
   up a1
+  down a1
   isolated_maker m2 slice/v1/x
   admitted
   worktree_hook s1 agent-a2
