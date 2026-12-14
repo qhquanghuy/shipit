@@ -72,11 +72,17 @@ STUB
   cd "$folder"
   while IFS= read -r arg; do
     run --separate-stderr "$SHIPIT_BIN" "$arg" <<<"{}"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
     [[ $stderr != *"unknown command"* ]]
+    if [[ $arg == claude-worktree-create ]]; then
+      # It must give a path or fail: an event with no folder is a usage error.
+      [ "$status" -eq 2 ]
+      [[ $stderr == *"usage: shipit claude-worktree-create (the hook input is read from stdin)"* ]]
+    else
+      [ "$status" -eq 0 ]
+      [ -z "$output" ]
+    fi
   done < <(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u)
-  [ "$(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u | wc -l)" -eq 2 ]
+  [ "$(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u | wc -l)" -eq 3 ]
 }
 
 @test "the install gate is no command: shipit help does not list it and shipit refuses it as unknown" {
@@ -131,6 +137,29 @@ STUB
   run --separate-stderr "$COPY/bin/shipit" check
   [ "$status" -eq 2 ]
   [[ $stderr == "ShipIt: the shipit tool is not built for this plugin yet"* ]]
+}
+
+@test "launcher without a build: the worktree hook makes the default worktree" {
+  plugin_copy
+  local repo event
+  repo=$(shipit_repo)
+  event=$(jq -cn --arg cwd "$repo" '{hook_event_name: "WorktreeCreate", cwd: $cwd, name: "agent-a1"}')
+  # shellcheck disable=SC2016 # the script is for the inner bash, which expands it
+  run --separate-stderr bash -c 'cd "$1" && exec "$2" claude-worktree-create <<<"$3"' _ "$repo" "$COPY/bin/shipit" "$event"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$repo/.claude/worktrees/agent-a1" ]
+  [ "$(git -C "$output" branch --show-current)" = worktree-agent-a1 ]
+  # No name: nothing printed, as every other hook without a build; a name that is not plain is refused.
+  # shellcheck disable=SC2016
+  run --separate-stderr bash -c 'cd "$1" && exec "$2" claude-worktree-create <<<"$3"' _ "$repo" "$COPY/bin/shipit" "{\"cwd\":\"$repo\"}"
+  [ "$status" -eq 0 ]
+  [ -z "$output$stderr" ]
+  event=$(jq -cn --arg cwd "$repo" '{hook_event_name: "WorktreeCreate", cwd: $cwd, name: "../x"}')
+  # shellcheck disable=SC2016
+  run --separate-stderr bash -c 'cd "$1" && exec "$2" claude-worktree-create <<<"$3"' _ "$repo" "$COPY/bin/shipit" "$event"
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ ! -e "$repo/.claude/x" ]
 }
 
 @test "shipit-build with a stub nix builds once, outside a ShipIt project too" {
@@ -301,7 +330,9 @@ post_tool_use_ok() {
   [ "$status" -ne 0 ]
   # No other event: PermissionRequest and UserPromptSubmit can refuse or block, and have no hook; PostToolUse
   # runs only the agent count, on Agent|Task, and never blocks.
-  [ "$(jq -c '.hooks | keys' "$hooks")" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
+  [ "$(jq -c '.hooks | keys' "$hooks")" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop","WorktreeCreate"]' ]
+  # WorktreeCreate decides no tool and refuses nothing; a failure fails only the start it could not place.
+  jq -e '.hooks.WorktreeCreate == [{hooks: [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/bin/shipit", args: ["claude-worktree-create"], timeout: 120, onFailure: "continue"}]}]' "$hooks"
   post_tool_use_ok "$hooks"
   jq '.hooks.PostToolUse[0].hooks[0].args = ["claude-form-gate"]' "$hooks" >"$broken"
   run post_tool_use_ok "$broken"
@@ -315,7 +346,7 @@ post_tool_use_ok() {
   jq '.hooks.PreToolUse += [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
   [ "$(hook_table "$broken")" != '[["Agent|Task",["claude-agent-gate"]]]' ]
   jq '.hooks.PermissionRequest = [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
-  [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop"]' ]
+  [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop","WorktreeCreate"]' ]
 }
 
 @test "the install gate and the machine notes are gone: no source file and no text names them" {

@@ -546,6 +546,62 @@ starts() {
   [ "$(starts)" = slice/v1/x ]
 }
 
+# worktree_hook <session> <name> [folder]: a WorktreeCreate event run from the folder (default: the
+# repo); the hook gives no JSON, so the status, the path in $output and $stderr are read as they come.
+worktree_hook() {
+  local event
+  event=$(hook_input "$(jq -cn --arg cwd "${3:-$REPO}" --arg session "$1" --arg name "$2" \
+    '{hook_event_name: "WorktreeCreate", cwd: $cwd, session_id: $session, name: $name}')")
+  # shellcheck disable=SC2016 # the script is for the inner bash, which expands it
+  run --separate-stderr bash -c 'cd "$1" && exec "$2" claude-worktree-create' _ "${3:-$REPO}" "$SHIPIT_BIN" <<<"$event"
+}
+
+@test "worktree hook: an isolated maker lands in its slice's worktree, every time" {
+  git checkout -q main
+  isolated_maker m1 slice/v1/x
+  admitted
+  worktree_hook s1 agent-a1
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO/.shipit/wt/v1/x" ]
+  [ "$(git -C "$output" branch --show-current)" = slice/v1/x ]
+  up a1
+  isolated_maker m2 slice/v1/x
+  admitted
+  worktree_hook s1 agent-a2
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO/.shipit/wt/v1/x" ]
+  [ "$(git worktree list --porcelain | grep -c "^worktree $REPO/.shipit/wt/v1/x\$")" -eq 1 ]
+}
+
+@test "worktree hook: any other agent gets the worktree Claude Code would make" {
+  local plain="$BATS_TEST_TMPDIR/plain"
+  git checkout -q main
+  worktree_hook s1 agent-r1
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO/.claude/worktrees/agent-r1" ]
+  [ "$(git -C "$output" branch --show-current)" = worktree-agent-r1 ]
+  git worktree add -q "$REPO/.shipit/wt/v1/x" slice/v1/x
+  worktree_hook s1 agent-r2 "$REPO/.shipit/wt/v1/x"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO/.claude/worktrees/agent-r2" ]
+  git init -q -b main "$plain"
+  git -C "$plain" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+  worktree_hook s1 agent-r3 "$plain"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$plain/.claude/worktrees/agent-r3" ]
+}
+
+@test "worktree hook: a slice worktree on another branch fails the start and says why" {
+  git checkout -q main
+  isolated_maker m1 slice/v1/x
+  admitted
+  git worktree add -q -b other "$REPO/.shipit/wt/v1/x"
+  worktree_hook s1 agent-a1
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [[ $stderr == *"the slice's worktree $REPO/.shipit/wt/v1/x is not on slice/v1/x; switch it back to slice/v1/x there"* ]]
+}
+
 # A commit from before the setup file: the repository is still the project's.
 old_commit() {
   git commit-tree -m old "$(git hash-object -t tree /dev/null)"

@@ -107,6 +107,18 @@ pub(crate) fn place_text(place: &MakerPlace, branch: &str, slice_path: &Path) ->
     }
 }
 
+// Red stand-in: no name is plain.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "red: used by the worktree hook in the next commit"
+    )
+)]
+pub(crate) fn agent_worktree(_main_top: &Path, name: &str) -> Result<PathBuf, String> {
+    Err(format!("the worktree name \"{name}\" is not a plain name"))
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -324,5 +336,58 @@ mod tests {
                 "the slice's worktree /r/.shipit/wt/g/a is listed but its folder is gone; run git worktree prune, then start again"
             )
         );
+    }
+
+    fn segment() -> impl Strategy<Value = String> {
+        "[A-Za-z0-9_-][A-Za-z0-9._-]{0,15}"
+    }
+
+    fn refusal(name: &str) -> Result<PathBuf, String> {
+        Err(format!("the worktree name \"{name}\" is not a plain name"))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn an_agent_worktree_name_is_plain_or_refused(
+            segments in proptest::collection::vec(segment(), 1..4),
+            bad in proptest::sample::select(vec!["", ".", "..", ".hidden", "a b", "a:b", "é", "a\\b", "a\nb"]),
+            at in 0_usize..4,
+        ) {
+            let top = Path::new("/r");
+            let name = segments.join("/");
+            prop_assert_eq!(
+                agent_worktree(top, &name),
+                Ok(PathBuf::from(format!("/r/.claude/worktrees/{name}")))
+            );
+            let mut spoiled = segments.clone();
+            spoiled.insert(at.min(segments.len()), bad.to_owned());
+            let spoiled = spoiled.join("/");
+            prop_assert_eq!(agent_worktree(top, &spoiled), refusal(&spoiled));
+        }
+    }
+
+    #[test]
+    fn an_agent_worktree_name_examples_and_the_length_limit() {
+        let top = Path::new("/r");
+        assert_eq!(
+            agent_worktree(top, "agent-a1"),
+            Ok(PathBuf::from("/r/.claude/worktrees/agent-a1"))
+        );
+        assert_eq!(
+            agent_worktree(top, "feature/auth"),
+            Ok(PathBuf::from("/r/.claude/worktrees/feature/auth"))
+        );
+        for name in ["../x", ".x", "a//b", "", "a/", "/a"] {
+            assert_eq!(agent_worktree(top, name), refusal(name), "{name:?}");
+        }
+        let longest = "a".repeat(200);
+        assert!(agent_worktree(top, &longest).is_ok());
+        let too_long = "a".repeat(201);
+        assert_eq!(agent_worktree(top, &too_long), refusal(&too_long));
     }
 }

@@ -28,6 +28,7 @@ pub(crate) struct HookInput {
     pub(crate) background_subagents: Option<usize>,
     pub(crate) transcript_path: Option<PathBuf>,
     pub(crate) agent_transcript_path: Option<PathBuf>,
+    pub(crate) name: Option<String>,
 }
 
 // Only the folder is required: every other field is read by the event that needs it, so a
@@ -67,6 +68,7 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
             }),
         transcript_path: text("transcript_path").map(PathBuf::from),
         agent_transcript_path: text("agent_transcript_path").map(PathBuf::from),
+        name: text("name"),
     })
 }
 
@@ -211,6 +213,38 @@ pub(crate) const fn start_turn(
         Some(MAKER_STARTING)
     } else {
         None
+    }
+}
+
+// Red stand-in: always the default worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "red: used by the worktree hook in the next commit"
+    )
+)]
+pub(crate) enum HookPlace {
+    Default,
+    Slice(String),
+    Unclear,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "red: used by the worktree hook in the next commit"
+    )
+)]
+pub(crate) fn hook_place(_subagent: bool, makers: &[String], live: usize) -> HookPlace {
+    if live == usize::MAX {
+        makers.first().map_or(HookPlace::Unclear, |branch| {
+            HookPlace::Slice(branch.clone())
+        })
+    } else {
+        HookPlace::Default
     }
 }
 
@@ -515,6 +549,7 @@ mod tests {
             background_subagents: None,
             transcript_path: None,
             agent_transcript_path: None,
+            name: None,
         }
     }
 
@@ -556,6 +591,22 @@ mod tests {
                 prop_assert_eq!(verdict, Some(MAKER_STARTING));
             } else {
                 prop_assert_eq!(verdict, None);
+            }
+        }
+
+        #[test]
+        fn a_worktree_event_goes_to_the_one_starting_maker_or_to_a_new_worktree(
+            subagent in any::<bool>(),
+            makers in proptest::collection::vec("slice/[a-z]{1,4}/[a-z]{1,4}", 0..4),
+            live in 0_usize..5,
+        ) {
+            let place = hook_place(subagent, &makers, live);
+            if !subagent || makers.is_empty() {
+                prop_assert_eq!(place, HookPlace::Default);
+            } else if let ([only], 1) = (makers.as_slice(), live) {
+                prop_assert_eq!(place, HookPlace::Slice(only.clone()));
+            } else {
+                prop_assert_eq!(place, HookPlace::Unclear);
             }
         }
 
@@ -904,6 +955,9 @@ mod tests {
         assert_eq!(minimal.session_id, None);
         assert_eq!(minimal.background_subagents, None);
         assert_eq!(minimal.launched_agent, None);
+        assert_eq!(minimal.name, None);
+        let named = parse_input(br#"{"cwd":"/r","name":"agent-a1"}"#).expect("reads");
+        assert_eq!(named.name.as_deref(), Some("agent-a1"));
         for (response, agent) in [
             (r#"{"agentId":"a1"}"#, Some("a1")),
             (r#"{"agentId":7}"#, None),
