@@ -4,6 +4,7 @@
 )]
 
 use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::edge::git::Git;
@@ -21,8 +22,29 @@ pub(crate) fn list(git: &Git) -> Result<Vec<Listed>, Failure> {
     .map_err(|_why| Failure::no("cannot list the worktrees (git worktree list failed)"))
 }
 
-pub(crate) fn size(_path: &Path) -> u64 {
-    0
+// Links are not followed and an unreadable entry counts for nothing: the size only tells how
+// much a removal frees.
+pub(crate) fn size(path: &Path) -> u64 {
+    let mut total = 0_u64;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_file()
+                && let Ok(meta) = entry.metadata()
+            {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
 }
 
 // `Git::output` always runs git in the top, so the folder status runs in comes from here.
@@ -84,7 +106,6 @@ pub(crate) fn ensure_slice_worktree(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::os::unix::fs::symlink;
 
     use crate::edge::testing::scratch;

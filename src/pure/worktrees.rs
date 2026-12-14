@@ -2,6 +2,8 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 
+use crate::pure::agent_ledger::agent_of_worktree;
+use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
 
@@ -119,37 +121,67 @@ pub(crate) struct Removable {
     pub(crate) why: Why,
 }
 
+// Only a folder git still has: a prunable entry is for `git worktree prune`. A slice worktree is
+// told by its own branch, so one made under the older folder layout is found too.
 pub(crate) fn removable(
     list: &[Listed],
     main_top: &Path,
     ended_agents: &[String],
     shipped: &[(GoalName, SliceName)],
 ) -> Vec<Removable> {
-    if !list.is_empty() {
-        return Vec::new();
-    }
-    let agents = ended_agents.iter().map(|id| Removable {
-        path: main_top.join(id),
-        why: Why::AgentEnded(id.clone()),
-    });
-    let slices = shipped.iter().map(|(goal, slice)| Removable {
-        path: main_top.join(goal.to_string()),
-        why: Why::SliceShipped(goal.clone(), slice.clone()),
-    });
-    agents.chain(slices).collect()
+    let agents = main_top.join(".claude").join("worktrees");
+    let slices = main_top.join(".shipit").join("wt");
+    list.iter()
+        .filter(|entry| !entry.prunable)
+        .filter_map(|entry| {
+            let ended = agent_of_worktree(&entry.path).filter(|id| {
+                entry.path == agents.join(format!("agent-{id}")) && ended_agents.contains(id)
+            });
+            if let Some(id) = ended {
+                return Some(Removable {
+                    path: entry.path.clone(),
+                    why: Why::AgentEnded(id),
+                });
+            }
+            let (goal, slice) = parse_slice_branch(entry.branch.as_deref()?)?;
+            (entry.path.starts_with(&slices) && shipped.contains(&(goal.clone(), slice.clone())))
+                .then(|| Removable {
+                    path: entry.path.clone(),
+                    why: Why::SliceShipped(goal, slice),
+                })
+        })
+        .collect()
 }
 
-pub(crate) fn size_text(_bytes: u64) -> String {
-    String::new()
+const UNITS: [(&str, u64); 4] = [
+    ("kB", 1_000),
+    ("MB", 1_000_000),
+    ("GB", 1_000_000_000),
+    ("TB", 1_000_000_000_000),
+];
+
+// The decimal is cut down, not rounded, so a size never reads as the next unit's 1.0.
+pub(crate) fn size_text(bytes: u64) -> String {
+    let Some((unit, step)) = UNITS.iter().rev().find(|(_, step)| bytes >= *step) else {
+        return format!("{bytes} B");
+    };
+    let tenths = bytes / (step / 10);
+    format!("{}.{} {unit}", tenths / 10, tenths % 10)
 }
 
-pub(crate) fn removable_line(removable: &Removable, _base: Option<&Path>, size: u64) -> String {
+pub(crate) fn removable_line(removable: &Removable, base: Option<&Path>, size: u64) -> String {
+    let path = base
+        .and_then(|base| removable.path.strip_prefix(base).ok())
+        .unwrap_or(&removable.path)
+        .display();
     let size = size_text(size);
     match &removable.why {
-        Why::AgentEnded(id) => format!("{} {id} {size}", removable.path.display()),
-        Why::SliceShipped(goal, slice) => {
-            format!("{} {goal}/{slice} {size}", removable.path.display())
-        }
+        Why::AgentEnded(id) => format!(
+            "worktree {path}, {size}, its agent ended: git worktree remove {path} --force, then git branch -d worktree-agent-{id}"
+        ),
+        Why::SliceShipped(goal, slice) => format!(
+            "worktree {path}, {size}, slice {goal}/{slice} shipped: git worktree remove {path} --force"
+        ),
     }
 }
 
