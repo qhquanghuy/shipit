@@ -66,7 +66,7 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
   A role with a risky choice writes it in the parenthesis: `(agents.roles.<role>.models: <models>; risky: <model>:<effort>)`. A work-reviewer whose label names neither
   `informed_review` nor `second_opinion` gets one more sentence: `For the blind review, write second_opinion as the role in the label.`
 
-  A refused start writes nothing: no ledger entry and no record line.
+  A refused start leaves no ledger entry and writes no record line, except that the `admitted` line stays when the maker's `start` line after it cannot be written (both go to the same file, so the file must fail between the two appends).
 
   A maker starts in one of two places. Started with `isolation: "worktree"`, it works in the slice's worktree
   (`.shipit/wt/<goal>/<slice>`), which the worktree hook hands to it, and its prompt has a line `shipit-branch: <local slice branch>` (Parallel makers). Started
@@ -84,6 +84,8 @@ as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` fold
     Any other start is refused while an isolated maker of the session is still starting (its SubagentStart has not come):
     `ShipIt: an isolated shipit:maker of this session is still starting; start this agent again when the maker is up (at most two minutes) (docs/claude-code.md, Parallel makers).`
     When both rules hold the first text is given. A reservation left by a call that another hook refused expires after 120 seconds, which is why the texts say two minutes.
+  - A running maker. Every maker of a slice works in the slice's one worktree, so an isolated maker is refused while an earlier isolated maker of the same slice branch is launched and has not ended: its `start` line in the record has a `launched` line of the same call, and its agent is still in the session's ledger (until its SubagentStop). The turn rule is judged first. A maker of another slice is not held, and neither is a maker of the same slice in another session (Limits of The WorktreeCreate hook):
+    `ShipIt: a maker of <branch> is still running in the slice's worktree; start the next maker of this slice when it has ended (docs/claude-code.md, Parallel makers).`
 
   `shipit receipt` takes the author's and the reviewer's model from the agent record; a side with no run takes its typed
   `--author` or `--by`, and the receipt, `shipit status` and the pull request summary say claimed (docs/setup.md).
@@ -165,10 +167,10 @@ only a nudge. Names with a middle dot must be quoted in a typed `@` mention.
 One lead session runs the makers of several slices at once. A slice has one worktree, at `.shipit/wt/<goal>/<slice>` under the top of the main working copy: `shipit start` makes it, and the worktree hook hands it to each isolated maker of the slice (The WorktreeCreate hook). A git hook checks the commits made there against the slice branch.
 
 1. The lead runs `shipit start` for each slice; it makes the slice's worktree and names it. The lead makes no other worktree for a slice: git refuses a branch that two worktrees hold, so no other working copy may hold the slice branch (the gate refuses an isolated maker while one does).
-2. The lead starts each maker with `isolation: "worktree"`, `run_in_background: true` and a first prompt line `shipit-branch: slice/<goal>/<slice>`, one maker start per message: the gate refuses a start beside another start of the session (The gates, the turn rule).
+2. The lead starts each maker with `isolation: "worktree"`, `run_in_background: true` and a first prompt line `shipit-branch: slice/<goal>/<slice>`, one maker start per message: the gate refuses a start beside another start of the session (The gates, the turn rule), and a maker of a slice whose earlier maker still runs (The gates, a running maker).
 3. The maker runs `git switch slice/<goal>/<slice>`, which checks that it landed in the slice's worktree (git refuses a branch another worktree holds), then `shipit pre-commit`. If git refuses, the maker reports and stops. If `shipit pre-commit` prints a line that starts `shipit: not checked`, the maker waits a few seconds, runs it once more (a launch is recorded a moment after the agent is up), and reports and stops if the line comes again.
 4. The maker's last step runs `shipit check` in its worktree.
-5. No worktree is freed between makers: the next maker of the slice lands in the same worktree. `shipit status` names the worktree of each ended agent and of each shipped slice, with its size and the command that removes it.
+5. No worktree is freed between makers: the next maker of the slice, started when the one before has ended, lands in the same worktree. `shipit status` names the worktree of each ended agent and of each shipped slice, with its size and the command that removes it, in lines right under its first line, before the goal lines.
 
 Never resume an isolated maker or a work reviewer: start a new one. Where a resumed agent works is not certain: on Claude Code 2.1.327 a resumed maker worked in the session's folder, outside its worktree, where the commit hook does not hold it to its branch; on 2.1.332 a resumed reviewer whose worktree still existed worked in that worktree.
 
@@ -221,7 +223,7 @@ When `shipit claude-agent-count` sees a launched maker start again outside its o
 
 `shipit claude-worktree-create` runs on Claude Code's WorktreeCreate event and replaces Claude Code's own worktree making for every isolated agent, for a session Claude Code starts in a worktree of its own, and for the EnterWorktree tool, with the same path and branch as Claude Code gives. It reads one event from stdin and prints the path of the worktree as the only line of stdout. It decides no tool and refuses nothing: when it prints no path, Claude Code fails that one start (the hook table has `onFailure` `continue`, as every hook but the gate).
 
-- **The slice's worktree.** The event names a subagent (its `name` starts with `agent-`), exactly one isolated `shipit:maker` of the session is starting (its `start` line in the record has no `failed` line, and its reservation is live), and no other start of the session is live: the path is `<top>/.shipit/wt/<goal>/<slice>`, where `<top>` is the top of the main working copy. It is made with `git worktree add <path> <branch>` when it is not there, and a second maker of the slice gets the same path. A record that cannot be read gives no maker: the maker lands in a default worktree, and its `git switch` is the fail-safe.
+- **The slice's worktree.** The event names a subagent (its `name` starts with `agent-`), exactly one isolated `shipit:maker` of the session is starting (its `start` line in the record has no `failed` line, and its reservation is live), and no other start of the session is live: the path is `<top>/.shipit/wt/<goal>/<slice>`, where `<top>` is the top of the main working copy. It is made with `git worktree add <path> <branch>` when it is not there, and a later maker of the slice gets the same path, once the earlier one has ended (the gate refuses it before: The gates, a running maker). A record that cannot be read gives no maker: the maker lands in a default worktree, and its `git switch` is the fail-safe.
 - **Any other worktree.** The path is `<top>/.claude/worktrees/<name>` on a new branch `worktree-<name>` from `HEAD` (`git worktree add -b worktree-<name> <path> HEAD`), always under the main working copy, also from a slice session, so `shipit status` finds it. A name is plain when it is 1 to 200 bytes of segments of letters, digits, `.`, `_` and `-` separated by `/`, no segment empty, `.` or `..`, and none starting with `.`; else `the worktree name "<name>" is not a plain name`. The same holds outside a ShipIt project, with no ledger of the session, and with `CLAUDE_PLUGIN_DATA` unset.
 
 Failures go to stderr with exit 1, and that one start fails:
@@ -233,7 +235,7 @@ Failures go to stderr with exit 1, and that one start fails:
 - `cannot make the worktree <path> (git worktree add <path> <branch> failed)`, and for another agent `cannot make the worktree <path> (git worktree add -b worktree-<name> <path> HEAD failed)`
 - `<branch> is not a slice branch; no worktree is made`
 
-An event with no `name`, an argument, or a `cwd` outside git is a usage failure (exit 2): `usage: shipit claude-worktree-create (the hook input is read from stdin)`.
+An event with no `name`, or an argument, is a usage failure (exit 2): `usage: shipit claude-worktree-create (the hook input is read from stdin)`. A `cwd` outside git is exit 2 too, with `shipit: not inside a git repository; run shipit from inside the project`.
 
 Until the build exists, the launcher `bin/shipit` makes the default worktree of any other agent with git alone (it reads `name` and `cwd` from the event, takes no jq) and prints its path; it does not hand out the slice's worktree, so a maker started before the build lands in a default worktree and stops at `git switch`. With no `name` it exits 0 and prints nothing, as every hook without a build.
 
@@ -242,7 +244,12 @@ Until the build exists, the launcher `bin/shipit` makes the default worktree of 
 - Claude Code removes no subagent or workflow worktree the hook made, and deletes no `worktree-<name>` branch, also in projects that are not ShipIt projects (the plugin's hook table acts in every project that loads the plugin). A worktree session's exit and ExitWorktree still remove theirs. `shipit status` names only the worktrees of agents that left a run line.
 - After `shipit complete` the goal leaves the store, so the worktree of its shipped slice is no longer named, and `git branch -d slice/<goal>/<slice>` is refused while that worktree holds the branch.
 - The printed `git branch -d worktree-agent-<id>` is refused when that branch is not merged into the current one (an agent started from a slice session, before the merge).
-- The pairing of an event with its maker rests on one starting maker per session; it was measured for one foreground subagent on Claude Code 2.1.332, and not for background makers or resumes.
+- The pairing of an event with its maker rests on one starting maker per session; it was measured on Claude Code 2.1.332 for one foreground subagent and for a background isolated agent (two runs, the same order: PreToolUse, WorktreeCreate, then PostToolUse and SubagentStart), and not for resumes.
+- A lost pairing with no slice worktree gives the maker a default worktree: a SubagentStart with no reservation of its own takes the maker's (the oldest live one), and when the slice's worktree is not there the maker's `git switch` to its slice branch succeeds, so the slice has two worktrees. The next maker of the slice is then refused with the first text of the place refusals (the branch is checked out elsewhere).
+- `shipit status` names the worktree of a shipped slice only: that of a split or abandoned slice is never named, and `git branch -d slice/<goal>/<slice>` is refused while it holds the branch; the owner removes it with `git worktree remove`.
+- The default worktree is made from `HEAD` of the session's folder; which commit Claude Code bases its own worktrees on is not measured.
+- The running-maker rule reads the session's ledger: two sessions that start makers of one slice are not told apart, and git does not stop the second.
+- A worktree that Claude Code left locked is named with `git worktree remove -f -f <path>` (git needs force twice for a locked one), in place of `--force` after the path.
 - The permission list has no rule for `.shipit/wt`: the command that removes a shipped slice's worktree is for the owner.
 
 ## Skills
