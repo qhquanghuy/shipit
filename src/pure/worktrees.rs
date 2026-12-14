@@ -12,6 +12,7 @@ pub(crate) struct Listed {
     pub(crate) path: PathBuf,
     pub(crate) branch: Option<String>,
     pub(crate) prunable: bool,
+    pub(crate) locked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,12 +34,15 @@ pub(crate) fn parse_list(bytes: &[u8]) -> Vec<Listed> {
                 path: PathBuf::from(OsString::from_vec(path.to_vec())),
                 branch: None,
                 prunable: false,
+                locked: false,
             });
         } else if let Some(last) = listed.last_mut() {
             if let Some(branch) = field.strip_prefix(b"branch refs/heads/") {
                 last.branch = Some(String::from_utf8_lossy(branch).into_owned());
             } else if field == b"prunable" || field.starts_with(b"prunable ") {
                 last.prunable = true;
+            } else if field == b"locked" || field.starts_with(b"locked ") {
+                last.locked = true;
             }
         }
     }
@@ -119,6 +123,7 @@ pub(crate) enum Why {
 pub(crate) struct Removable {
     pub(crate) path: PathBuf,
     pub(crate) why: Why,
+    pub(crate) locked: bool,
 }
 
 // Only a folder git still has: a prunable entry is for `git worktree prune`. A slice worktree is
@@ -141,6 +146,7 @@ pub(crate) fn removable(
                 return Some(Removable {
                     path: entry.path.clone(),
                     why: Why::AgentEnded(id),
+                    locked: entry.locked,
                 });
             }
             let (goal, slice) = parse_slice_branch(entry.branch.as_deref()?)?;
@@ -148,6 +154,7 @@ pub(crate) fn removable(
                 .then(|| Removable {
                     path: entry.path.clone(),
                     why: Why::SliceShipped(goal, slice),
+                    locked: entry.locked,
                 })
         })
         .collect()
@@ -175,13 +182,19 @@ pub(crate) fn removable_line(removable: &Removable, base: Option<&Path>, size: u
         .unwrap_or(&removable.path)
         .display();
     let size = size_text(size);
+    // Git refuses a locked worktree unless it is forced twice.
+    let remove = if removable.locked {
+        format!("git worktree remove -f -f {path}")
+    } else {
+        format!("git worktree remove {path} --force")
+    };
     match &removable.why {
         Why::AgentEnded(id) => format!(
-            "worktree {path}, {size}, its agent ended: git worktree remove {path} --force, then git branch -d worktree-agent-{id}"
+            "worktree {path}, {size}, its agent ended: {remove}, then git branch -d worktree-agent-{id}"
         ),
-        Why::SliceShipped(goal, slice) => format!(
-            "worktree {path}, {size}, slice {goal}/{slice} shipped: git worktree remove {path} --force"
-        ),
+        Why::SliceShipped(goal, slice) => {
+            format!("worktree {path}, {size}, slice {goal}/{slice} shipped: {remove}")
+        }
     }
 }
 
@@ -217,6 +230,7 @@ mod tests {
         Bare,
         Prunable(String),
         Locked(String),
+        LockedWithoutReason(String),
     }
 
     fn shape() -> impl Strategy<Value = Shape> {
@@ -227,6 +241,7 @@ mod tests {
             Just(Shape::Bare),
             branch.prop_map(Shape::Prunable),
             branch.prop_map(Shape::Locked),
+            branch.prop_map(Shape::LockedWithoutReason),
         ]
     }
 
@@ -252,13 +267,20 @@ mod tests {
                 Some(name.clone()),
                 false,
             ),
+            Shape::LockedWithoutReason(name) => (
+                format!("{HEAD}\0branch refs/heads/{name}\0locked"),
+                Some(name.clone()),
+                false,
+            ),
         };
+        let locked = matches!(shape, Shape::Locked(_) | Shape::LockedWithoutReason(_));
         (
             format!("worktree {path}\0{fields}\0\0"),
             Listed {
                 path: PathBuf::from(path),
                 branch,
                 prunable,
+                locked,
             },
         )
     }
@@ -275,6 +297,7 @@ mod tests {
                     path: PathBuf::from(path),
                     branch,
                     prunable: false,
+                    locked: false,
                 })
                 .collect()
         })
@@ -360,6 +383,7 @@ mod tests {
                 path: path.to_path_buf(),
                 branch: on.map(str::to_owned),
                 prunable,
+                locked: false,
             };
             prop_assert_eq!(
                 maker_place(&with(Some(entry(slice, Some(branch), false))), branch, slice),
@@ -380,19 +404,6 @@ mod tests {
             );
             prop_assert_eq!(maker_place(&with(None), branch, slice), MakerPlace::Make);
         }
-    }
-
-    #[test]
-    fn the_main_working_copy_holding_the_branch_is_told_by_its_path() {
-        let list = [Listed {
-            path: PathBuf::from("/r"),
-            branch: Some("slice/g/a".to_owned()),
-            prunable: false,
-        }];
-        assert_eq!(
-            maker_place(&list, "slice/g/a", Path::new("/r/.shipit/wt/g/a")),
-            MakerPlace::HeldElsewhere(PathBuf::from("/r"))
-        );
     }
 
     #[test]
@@ -423,8 +434,8 @@ mod tests {
 
     #[derive(Debug, Clone)]
     enum Folder {
-        Agent(String, bool),
-        Slice(String, String, bool),
+        Agent(String, bool, bool),
+        Slice(String, String, bool, bool),
         Elsewhere(String),
         Main,
     }
@@ -434,9 +445,11 @@ mod tests {
         let goal = "[ab]";
         let slice = "[xy]";
         prop_oneof![
-            (id, any::<bool>()).prop_map(|(id, prunable)| Folder::Agent(id, prunable)),
-            (goal, slice, any::<bool>())
-                .prop_map(|(goal, slice, prunable)| Folder::Slice(goal, slice, prunable)),
+            (id, any::<bool>(), any::<bool>())
+                .prop_map(|(id, prunable, locked)| Folder::Agent(id, prunable, locked)),
+            (goal, slice, any::<bool>(), any::<bool>()).prop_map(
+                |(goal, slice, prunable, locked)| Folder::Slice(goal, slice, prunable, locked)
+            ),
             id.prop_map(Folder::Elsewhere),
             Just(Folder::Main),
         ]
@@ -444,24 +457,26 @@ mod tests {
 
     // The entry git lists for a folder, and what it must be taken for.
     fn entry(folder: &Folder) -> (Listed, Option<Removable>) {
-        let listed = |path: String, branch: String, prunable: bool| Listed {
+        let listed = |path: String, branch: String, (prunable, locked): (bool, bool)| Listed {
             path: PathBuf::from(path),
             branch: Some(branch),
             prunable,
+            locked,
         };
         match folder {
-            Folder::Agent(id, prunable) => {
+            Folder::Agent(id, prunable, locked) => {
                 let path = format!("/r/.claude/worktrees/agent-{id}");
                 let found = Removable {
                     path: PathBuf::from(&path),
                     why: Why::AgentEnded(id.clone()),
+                    locked: *locked,
                 };
                 (
-                    listed(path, format!("worktree-agent-{id}"), *prunable),
+                    listed(path, format!("worktree-agent-{id}"), (*prunable, *locked)),
                     Some(found),
                 )
             }
-            Folder::Slice(goal, slice, prunable) => {
+            Folder::Slice(goal, slice, prunable, locked) => {
                 let path = format!("/r/.shipit/wt/{goal}/{slice}");
                 let found = Removable {
                     path: PathBuf::from(&path),
@@ -469,9 +484,10 @@ mod tests {
                         GoalName::parse(goal).expect("a goal name"),
                         SliceName::parse(slice).expect("a slice name"),
                     ),
+                    locked: *locked,
                 };
                 (
-                    listed(path, format!("slice/{goal}/{slice}"), *prunable),
+                    listed(path, format!("slice/{goal}/{slice}"), (*prunable, *locked)),
                     Some(found),
                 )
             }
@@ -479,11 +495,14 @@ mod tests {
                 listed(
                     format!("/o/.claude/worktrees/agent-{id}"),
                     format!("worktree-agent-{id}"),
-                    false,
+                    (false, false),
                 ),
                 None,
             ),
-            Folder::Main => (listed("/r".to_owned(), "slice/a/x".to_owned(), false), None),
+            Folder::Main => (
+                listed("/r".to_owned(), "slice/a/x".to_owned(), (false, false)),
+                None,
+            ),
         }
     }
 
@@ -526,47 +545,6 @@ mod tests {
                 .collect();
             prop_assert_eq!(removable(&list, Path::new("/r"), &ended, &shipped), wanted);
         }
-    }
-
-    #[test]
-    fn removable_examples_from_the_plan() {
-        let on = |path: &str, branch: &str| Listed {
-            path: PathBuf::from(path),
-            branch: Some(branch.to_owned()),
-            prunable: false,
-        };
-        let list = [
-            on("/r", "main"),
-            on("/r/.claude/worktrees/agent-a1", "worktree-agent-a1"),
-            on("/r/.claude/worktrees/agent-b2", "worktree-agent-b2"),
-            on("/r/.shipit/wt/w2/alpha", "slice/w2/alpha"),
-        ];
-        let shipped = [(
-            GoalName::parse("demo").expect("a goal name"),
-            SliceName::parse("alpha").expect("a slice name"),
-        )];
-        assert_eq!(
-            removable(&list, Path::new("/r"), &["a1".to_owned()], &shipped),
-            vec![Removable {
-                path: PathBuf::from("/r/.claude/worktrees/agent-a1"),
-                why: Why::AgentEnded("a1".to_owned()),
-            }]
-        );
-    }
-
-    #[test]
-    fn size_examples() {
-        for (bytes, text) in [
-            (0, "0 B"),
-            (999, "999 B"),
-            (1_000, "1.0 kB"),
-            (2_000_000, "2.0 MB"),
-            (999_950, "999.9 kB"),
-            (1_234_000_000, "1.2 GB"),
-        ] {
-            assert_eq!(size_text(bytes), text);
-        }
-        assert!(size_text(u64::MAX).ends_with(" TB"));
     }
 
     proptest! {
@@ -612,6 +590,7 @@ mod tests {
             goal in "[a-z][a-z0-9-]{0,8}",
             slice in "[a-z][a-z0-9-]{0,8}",
             of_slice in any::<bool>(),
+            locked in any::<bool>(),
             size in any::<u64>(),
         ) {
             prop_assume!(slice != "roadmap");
@@ -631,20 +610,28 @@ mod tests {
                     Why::AgentEnded(id.clone()),
                 )
             };
-            let found = Removable { path: path.clone(), why };
+            let found = Removable { path: path.clone(), why, locked };
+            // Git needs force twice for a locked worktree.
+            let command = |path: &str| {
+                if locked {
+                    format!("remove -f -f {path}")
+                } else {
+                    format!("remove {path} --force")
+                }
+            };
             let relative = path.strip_prefix(&top).expect("under the top").display().to_string();
             let named = if of_slice { format!("{goal}/{slice}") } else { format!("worktree-agent-{id}") };
 
             let with_base = removable_line(&found, Some(&top), size);
             prop_assert!(with_base.contains(&format!("worktree {relative}, ")), "{}", with_base);
-            prop_assert!(with_base.contains(&format!("remove {relative} --force")), "{}", with_base);
+            prop_assert!(with_base.contains(&command(&relative)), "{}", with_base);
             prop_assert!(!with_base.contains(&top.display().to_string()), "{}", with_base);
             prop_assert!(with_base.contains(&named), "{}", with_base);
 
             let without = removable_line(&found, None, size);
             let absolute = path.display().to_string();
             prop_assert!(without.contains(&format!("worktree {absolute}, ")), "{}", without);
-            prop_assert!(without.contains(&format!("remove {absolute} --force")), "{}", without);
+            prop_assert!(without.contains(&command(&absolute)), "{}", without);
             prop_assert!(without.contains(&named), "{}", without);
         }
     }

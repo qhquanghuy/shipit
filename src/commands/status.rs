@@ -58,7 +58,7 @@ pub(crate) use crate::edge::records::newest_goal_items;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -977,7 +977,7 @@ pub(crate) fn run(
         .iter()
         .filter(|goal| args.goal.as_ref().is_none_or(|wanted| *wanted == goal.goal))
         .collect();
-    let mut others: Vec<String> = unknown
+    let others: Vec<String> = unknown
         .iter()
         .filter(|item| args.goal.as_ref().is_none_or(|wanted| *wanted == item.goal))
         .map(Unknown::line)
@@ -1013,9 +1013,18 @@ pub(crate) fn run(
         writeln!(out, "{text}").ok();
         return Ok(());
     }
-    others.extend(worktree_lines(&git, &common, &shown));
+    // The worktree lines are the ones to act on, so they sit under the first line and outside
+    // the cut: render gets what is left of the limit.
+    let worktrees = worktree_lines(&git, &common, &shown);
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
-    for line in render(&shown, &others, (started, cap), limit) {
+    let left = limit.map(|max| {
+        max.saturating_sub(u64::try_from(worktrees.len()).unwrap_or(u64::MAX))
+            .max(2)
+    });
+    let mut lines = render(&shown, &others, (started, cap), left);
+    let first = lines.len().min(1);
+    lines.splice(first..first, worktrees);
+    for line in lines {
         writeln!(out, "{line}").ok();
     }
     Ok(())
