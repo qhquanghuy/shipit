@@ -31,7 +31,7 @@ sh_start() {
   plan_ready alpha
   sh_start alpha
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; for one session per slice make its working copy: git worktree add $(git rev-parse --show-toplevel)/.shipit/wt/alpha slice/demo/alpha; an isolated maker needs none (it switches to slice/demo/alpha)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $(git rev-parse --show-toplevel)/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
   [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
   [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntests = []' ]
   [ -z "$(git config --get branch.slice/demo/alpha.remote || true)" ]
@@ -39,6 +39,32 @@ sh_start() {
   st
   [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha. Claims: plan-review claimed: author, reviewer." ]]
   [[ $output == *"started: 1 of 3"* ]]
+}
+
+@test "start: makes the slice's worktree on its branch and names it" {
+  make_slice_repo
+  plan_ready alpha
+  top=$(git rev-parse --show-toplevel)
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$stderr" = "" ]
+  git worktree list --porcelain | grep -qxF "worktree $top/.shipit/wt/demo/alpha"
+  [ "$(git -C .shipit/wt/demo/alpha symbolic-ref HEAD)" = refs/heads/slice/demo/alpha ]
+  [ "$(git symbolic-ref --short HEAD)" = main ]
+}
+
+@test "start: a stale folder at the worktree path warns and the start stands" {
+  make_slice_repo
+  plan_ready alpha
+  top=$(git rev-parse --show-toplevel)
+  mkdir -p .shipit/wt/demo/alpha
+  printf 'x\n' >.shipit/wt/demo/alpha/stale
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "started alpha on slice/demo/alpha" ]
+  [ "$stderr" = "shipit: could not make the slice's worktree: cannot make the worktree $top/.shipit/wt/demo/alpha (git worktree add $top/.shipit/wt/demo/alpha slice/demo/alpha failed)" ]
+  [ -n "$(git branch --list slice/demo/alpha)" ]
 }
 
 @test "start: the map skeleton carries each item's line from the newest goal, committed without a checkout" {
@@ -210,9 +236,8 @@ sh_start() {
   common=$(git rev-parse --path-format=absolute --git-common-dir)
   [ "$(grep -cxF '/.shipit/wt/' "$common/info/exclude")" -eq 1 ]
   [ "$(grep -cxF '/.claude/worktrees/' "$common/info/exclude")" -eq 1 ]
-  git worktree add -q .shipit/wt/alpha slice/demo/alpha
   [ -z "$(git status --porcelain --ignore-submodules=none)" ]
-  run bash -c 'cd .shipit/wt/alpha && "$SHIPIT_BIN" start gamma'
+  run bash -c 'cd .shipit/wt/demo/alpha && "$SHIPIT_BIN" start gamma'
   [ "$status" -eq 0 ]
   [ "$(grep -cxF '/.shipit/wt/' "$common/info/exclude")" -eq 1 ]
   [ "$(grep -cxF '/.claude/worktrees/' "$common/info/exclude")" -eq 1 ]
@@ -232,11 +257,10 @@ sh_start() {
   mkdir -p sub/deeper
   run --separate-stderr bash -c 'cd sub/deeper && "$SHIPIT_BIN" start alpha'
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; for one session per slice make its working copy: git worktree add $top/.shipit/wt/alpha slice/demo/alpha; an isolated maker needs none (it switches to slice/demo/alpha)" ]
-  git worktree add -q "$top/.shipit/wt/alpha" slice/demo/alpha
-  run --separate-stderr bash -c 'cd .shipit/wt/alpha && "$SHIPIT_BIN" start gamma'
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  run --separate-stderr bash -c 'cd .shipit/wt/demo/alpha && "$SHIPIT_BIN" start gamma'
   [ "$status" -eq 0 ]
-  [ "$output" = "started gamma on slice/demo/gamma; for one session per slice make its working copy: git worktree add $top/.shipit/wt/gamma slice/demo/gamma; an isolated maker needs none (it switches to slice/demo/gamma)" ]
+  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
 }
 
 @test "start: the skeleton commit keeps every file already under .shipit" {
@@ -321,7 +345,7 @@ WRAP
   plan_ready alpha
   sh_start alpha
   [ "$status" -eq 0 ]
-  git checkout -q slice/demo/alpha
+  cd .shipit/wt/demo/alpha
   write_setup "$(fixture_with 'gate.check=[]' 'gate.max_files=61')"
   run --separate-stderr "$SHIPIT_BIN" check
   [ "$status" -eq 0 ]

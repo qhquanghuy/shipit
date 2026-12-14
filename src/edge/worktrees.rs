@@ -1,0 +1,129 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the size walk and the folder status runs in are the file system and the environment"
+)]
+
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::edge::git::Git;
+use crate::pure::failure::Failure;
+use crate::pure::worktrees::{Listed, MakerPlace, maker_place, parse_list, place_text};
+
+pub(crate) fn list(git: &Git) -> Result<Vec<Listed>, Failure> {
+    git.output(&[
+        OsStr::new("worktree"),
+        OsStr::new("list"),
+        OsStr::new("--porcelain"),
+        OsStr::new("-z"),
+    ])
+    .map(|bytes| parse_list(&bytes))
+    .map_err(|_why| Failure::no("cannot list the worktrees (git worktree list failed)"))
+}
+
+// Links are not followed and an unreadable entry counts for nothing: the size only tells how
+// much a removal frees.
+pub(crate) fn size(path: &Path) -> u64 {
+    let mut total = 0_u64;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_file()
+                && let Ok(meta) = entry.metadata()
+            {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+// `Git::output` always runs git in the top, so the folder status runs in comes from here.
+pub(crate) fn here() -> Option<PathBuf> {
+    std::env::current_dir().ok()
+}
+
+// The branch and the folder are the ones Claude Code makes for an agent of its own.
+pub(crate) fn add_agent_worktree(git: &Git, path: &Path, name: &str) -> Result<PathBuf, Failure> {
+    let branch = format!("worktree-{name}");
+    git.output(&[
+        OsStr::new("worktree"),
+        OsStr::new("add"),
+        OsStr::new("-b"),
+        OsStr::new(&branch),
+        path.as_os_str(),
+        OsStr::new("HEAD"),
+    ])
+    .map(|_bytes| path.to_path_buf())
+    .map_err(|_why| {
+        Failure::no(format!(
+            "cannot make the worktree {} (git worktree add -b {branch} {} HEAD failed)",
+            path.display(),
+            path.display()
+        ))
+    })
+}
+
+// The folder git makes is only ever the slice's own: a branch held elsewhere or a folder on
+// another branch is told, never moved.
+pub(crate) fn ensure_slice_worktree(
+    git: &Git,
+    path: &Path,
+    branch: &str,
+) -> Result<PathBuf, Failure> {
+    let place = maker_place(&list(git)?, branch, path);
+    match &place {
+        MakerPlace::Ready => Ok(path.to_path_buf()),
+        MakerPlace::Make => git
+            .output(&[
+                OsStr::new("worktree"),
+                OsStr::new("add"),
+                path.as_os_str(),
+                OsStr::new(branch),
+            ])
+            .map(|_bytes| path.to_path_buf())
+            .map_err(|_why| {
+                Failure::no(format!(
+                    "cannot make the worktree {} (git worktree add {} {branch} failed)",
+                    path.display(),
+                    path.display()
+                ))
+            }),
+        MakerPlace::HeldElsewhere(_) | MakerPlace::SliceOnOther | MakerPlace::Gone => Err(
+            Failure::no(place_text(&place, branch, path).unwrap_or_default()),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use crate::edge::testing::scratch;
+
+    use super::*;
+
+    #[test]
+    fn a_size_counts_every_file_below_the_folder_and_follows_no_link() {
+        let outside = scratch("size-outside");
+        let big = outside.join("big");
+        fs::write(&big, [0_u8; 1000]).expect("a file");
+        let dir = scratch("size-inside");
+        fs::create_dir_all(dir.join("a/b")).expect("folders");
+        fs::write(dir.join("a/ten"), [0_u8; 10]).expect("a file");
+        fs::write(dir.join("a/b/twenty"), [0_u8; 20]).expect("a file");
+        symlink(&big, dir.join("link")).expect("a link");
+        symlink(&outside, dir.join("a/folder-link")).expect("a link");
+
+        assert_eq!(size(&dir), 30);
+    }
+}

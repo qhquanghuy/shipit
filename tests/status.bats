@@ -484,3 +484,75 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   st --goal demo
   [ "$status" -eq 0 ]
 }
+
+@test "status: names each worktree of an ended agent with its size and the command that removes it" {
+  make_slice_repo
+  local a1=.claude/worktrees/agent-a1 bytes size line
+  git worktree add -q -b worktree-agent-a1 "$a1"
+  git worktree add -q -b worktree-agent-b2 .claude/worktrees/agent-b2
+  head -c 2000000 /dev/zero >"$a1/big.bin"
+  mkdir -p "$(store)/goals/demo"
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+    >>"$(store)/goals/demo/runs.jsonl"
+  bytes=$(find "$a1" -type f -printf '%s\n' | awk '{ sum += $1 } END { print sum }')
+  size=$(awk -v bytes="$bytes" 'BEGIN { printf "%d.%d MB", bytes / 1000000, (bytes % 1000000) / 100000 }')
+  st --all
+  [ "$status" -eq 0 ]
+  line="worktree $a1, $size, its agent ended: git worktree remove $a1 --force, then git branch -d worktree-agent-a1"
+  grep -qxF "$line" <<<"$output"
+  [[ $output != *agent-b2* ]]
+  # the printed commands, each alone
+  git worktree remove "$a1" --force
+  [[ $(git worktree list --porcelain) != *agent-a1* ]]
+  git branch -d worktree-agent-a1
+  [ -z "$(git branch --list worktree-agent-a1)" ]
+}
+
+# ended_agent <id>: a worktree of agent <id> in the repo, and the run line of the agent that ended.
+ended_agent() {
+  git worktree add -q -b "worktree-agent-$1" ".claude/worktrees/agent-$1"
+  mkdir -p "$(store)/goals/demo"
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"'"$1"'","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+    >>"$(store)/goals/demo/runs.jsonl"
+}
+
+@test "status: a worktree Claude Code left locked is named with the command that forces its removal" {
+  make_slice_repo
+  local a1=.claude/worktrees/agent-a1
+  ended_agent a1
+  git worktree lock --reason "claude agent agent-a1 (pid 1)" "$a1"
+  st --all
+  [ "$status" -eq 0 ]
+  grep -qF "its agent ended: git worktree remove $a1 -f -f, then git branch -d worktree-agent-a1" <<<"$output"
+  # the printed command, alone
+  git worktree remove "$a1" -f -f
+  [[ $(git worktree list --porcelain) != *agent-a1* ]]
+}
+
+@test "status: the worktree lines come right after the first line, so a line limit cuts the goal lines" {
+  make_slice_repo 'gate.check=[]' 'owner.status_update_max_lines=3'
+  ended_agent a1
+  st
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <<<"$output")" -eq 3 ]
+  [[ $(sed -n 2p <<<"$output") == "worktree .claude/worktrees/agent-a1, "* ]]
+  [[ $(sed -n 3p <<<"$output") == "… "*" more: shipit status --all" ]]
+}
+
+@test "status: worktree lines count toward the line limit" {
+  make_slice_repo 'gate.check=[]' 'owner.status_update_max_lines=3'
+  ended_agent a1
+  ended_agent a2
+  ended_agent a3
+  st
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <<<"$output")" -le 3 ]
+  [[ $(sed -n 2p <<<"$output") == "worktree .claude/worktrees/agent-a"* ]]
+}
+
+@test "status: a limit of one line prints one line" {
+  make_slice_repo 'gate.check=[]' 'owner.status_update_max_lines=1'
+  st
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <<<"$output")" -eq 1 ]
+}

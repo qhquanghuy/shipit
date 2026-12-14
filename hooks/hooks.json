@@ -107,6 +107,19 @@
         ]
       }
     ],
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/shipit",
+            "args": ["claude-worktree-create"],
+            "timeout": 120,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [

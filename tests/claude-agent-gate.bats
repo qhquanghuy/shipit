@@ -74,6 +74,32 @@ start_as() {
   run_hook claude-agent-gate "$(agent_input "$2" "$3" "$4" "${5:-}" | jq -c --arg id "$1" '.tool_use_id = $id')"
 }
 
+# up <agent_id>, down <agent_id>: the agent of the last admitted start is up (its reservation
+# becomes the agent), or has ended.
+up() {
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$REPO" --arg agent "$1" \
+    '{hook_event_name: "SubagentStart", cwd: $cwd, agent_id: $agent}')")"
+  [ -z "$output" ]
+}
+
+down() {
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$REPO" --arg agent "$1" \
+    '{hook_event_name: "SubagentStop", cwd: $cwd, agent_id: $agent}')")"
+  [ -z "$output" ]
+}
+
+# isolated_maker <tool_use_id> <slice branch>: the gate on an isolated maker for that branch.
+isolated_maker() {
+  start_as "$1" "$REPO" shipit:maker "shipit-branch: $2" '{"model":"sonnet","effort":"high","isolation":"worktree"}'
+}
+
+# starts: the branches of the start lines of the record, in order.
+starts() {
+  local log
+  log="$(common)/shipit-makers.jsonl"
+  [ ! -e "$log" ] || jq -r 'select(.event == "start") | .branch' "$log"
+}
+
 @test "work-reviewer with a receipt passes" {
   receipt
   agent shipit:work-reviewer $'shipit-branch: slice/v1/x\nReview it.'
@@ -335,7 +361,7 @@ start_as() {
 }
 
 @test "agent gate: the owner's model for one run admits one start, logged first as a note" {
-  local wt="$BATS_TEST_TMPDIR/wt" opus='{"model":"opus","effort":"low"}' refused
+  local wt="$REPO/.shipit/wt/v1/w" opus='{"model":"opus","effort":"low"}' refused
   refused='ShipIt: start shipit:maker on a model of the setup'"'"'s maker list (agents.roles.maker.models: sonnet), or on the default (sonnet:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text "owner model: maker <model>:<effort>".'
   git checkout -q main
   git worktree add -q -b slice/v1/w "$wt"
@@ -347,6 +373,7 @@ start_as() {
   note w "owner model: maker opus:high"
   start_as t1 "$wt" shipit:maker "Make it." "$opus"
   admitted
+  up a1
   [ "$(record | jq -r .owner_model)" = true ]
   start_as t2 "$wt" shipit:maker "Make it." "$opus"
   [ "$(decision)" = deny ]
@@ -357,6 +384,7 @@ start_as() {
   note w "owner model: maker opus:high"
   start_as t3 "$wt" shipit:maker "Make it." "$opus"
   admitted
+  up a3
   start_as t4 "$wt" shipit:maker "Make it." "$opus"
   [ "$(decision)" = deny ]
   [ "$(record | wc -l)" -eq 2 ]
@@ -396,16 +424,23 @@ start_as() {
 @test "agent gate: a wrong label is told to the lead, never refused" {
   local isolated='"model":"sonnet","effort":"high","isolation":"worktree"'
   receipt
+  git checkout -q main
   told() {
     jq -e '.hookSpecificOutput | has("permissionDecision") or has("updatedInput") | not' <<<"$output" >/dev/null
     [ "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$output")" = "$1" ]
   }
-  start_as t1 "$REPO" shipit:maker "shipit-branch: slice/v1/x" "{$isolated}"
+  start_as m1 "$REPO" shipit:maker "shipit-branch: slice/v1/x" "{$isolated}"
   told "ShipIt: this agent's label is v1·x·maker·sonnet:high; give it as the description of the Agent call next time."
-  start_as t1 "$REPO" shipit:maker "shipit-branch: slice/v1/x" "{$isolated, \"description\": \"v1·x·maker·sonnet:high\"}"
+  up am1
+  down am1
+  start_as m2 "$REPO" shipit:maker "shipit-branch: slice/v1/x" "{$isolated, \"description\": \"v1·x·maker·sonnet:high\"}"
   [ -z "$output" ]
-  start_as t1 "$REPO" shipit:maker "shipit-branch: slice/v1/x" '{"model":"sonnet","isolation":"worktree"}'
+  up am2
+  down am2
+  start_as m3 "$REPO" shipit:maker "shipit-branch: slice/v1/x" '{"model":"sonnet","isolation":"worktree"}'
   told "ShipIt: this agent's label is v1·x·maker·sonnet; give it as the description of the Agent call next time."
+  up am3
+  down am3
   local prompt=$'shipit-branch: slice/v1/x\nReview it.'
   start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree"}'
   told "ShipIt: this agent's label is v1·x·informed_review·opus:high; give it as the description of the Agent call next time. For the blind review, write second_opinion as the role in the label."
@@ -438,6 +473,149 @@ start_as() {
   [ "$(decision)" = deny ]
   [ "$(reason)" = "ShipIt: the agent cannot start: cannot append to $log." ]
   [ ! -e "$CLAUDE_PLUGIN_DATA/agents/s1/r-t9" ]
+}
+
+@test "agent gate: an isolated maker starts alone, and no agent starts beside it while it is starting" {
+  local alone beside
+  alone='ShipIt: start an isolated shipit:maker alone: another agent of this session is still starting, and the worktree hook could not tell them apart. Start it again when that agent is up (at most two minutes) (docs/claude-code.md, Parallel makers).'
+  beside='ShipIt: an isolated shipit:maker of this session is still starting; start this agent again when the maker is up (at most two minutes) (docs/claude-code.md, Parallel makers).'
+  git branch slice/v1/y
+  git checkout -q main
+  isolated_maker m1 slice/v1/x
+  admitted
+  isolated_maker m2 slice/v1/y
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$alone" ]
+  start_as g1 "$REPO" general-purpose "Look."
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$beside" ]
+  up a1
+  isolated_maker m2 slice/v1/y
+  admitted
+  start_as g1 "$REPO" general-purpose "Look."
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$beside" ]
+  up a2
+  start_as g1 "$REPO" general-purpose "Look."
+  [ -z "$output" ]
+  [ "$(starts)" = $'slice/v1/x\nslice/v1/y' ]
+}
+
+@test "agent gate: a maker started at once with other agents of its session starts alone" {
+  local go="$BATS_TEST_TMPDIR/go" i admitted_count=0 maker_in=false
+  git checkout -q main
+  write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nagents = 100'
+  agent_input "$REPO" shipit:maker "shipit-branch: slice/v1/x" '{"model":"sonnet","effort":"high","isolation":"worktree"}' |
+    jq -c '.tool_use_id = "m1"' >"$BATS_TEST_TMPDIR/in.0"
+  for i in 1 2 3 4; do
+    agent_input "$REPO" general-purpose "Look." '{"isolation":"worktree"}' |
+      jq -c --arg id "g$i" '.tool_use_id = $id' >"$BATS_TEST_TMPDIR/in.$i"
+  done
+  for i in 0 1 2 3 4; do
+    (
+      until [[ -e $go ]]; do :; done
+      cd "$REPO" && "$SHIPIT_BIN" claude-agent-gate <"$BATS_TEST_TMPDIR/in.$i" >"$BATS_TEST_TMPDIR/out.$i"
+    ) &
+  done
+  sleep 0.5
+  touch "$go"
+  wait
+  for i in 0 1 2 3 4; do
+    if ! jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$BATS_TEST_TMPDIR/out.$i" >/dev/null 2>&1; then
+      admitted_count=$((admitted_count + 1))
+      [[ $i -ne 0 ]] || maker_in=true
+    fi
+  done
+  if [[ $maker_in == true ]]; then
+    [ "$admitted_count" -eq 1 ]
+    [ "$(starts | wc -l)" -eq 1 ]
+  else
+    [ -z "$(starts)" ]
+  fi
+}
+
+@test "agent gate: an isolated maker is refused while another working copy holds its slice branch" {
+  [ "$(git -C "$REPO" branch --show-current)" = slice/v1/x ]
+  isolated_maker m1 slice/v1/x
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "ShipIt: the agent cannot start: slice/v1/x is checked out in $REPO; a maker works only in the slice's worktree $REPO/.shipit/wt/v1/x: switch that working copy to another branch first." ]
+  [ -z "$(starts)" ]
+  git checkout -q main
+  isolated_maker m1 slice/v1/x
+  admitted
+  [ "$(starts)" = slice/v1/x ]
+}
+
+@test "agent gate: a second isolated maker of a slice is refused while the first still runs" {
+  git checkout -q main
+  isolated_maker m1 slice/v1/x
+  admitted
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$REPO" \
+    '{hook_event_name: "PostToolUse", cwd: $cwd, tool_name: "Agent", tool_use_id: "m1", tool_input: {subagent_type: "shipit:maker", isolation: "worktree", prompt: "shipit-branch: slice/v1/x"}, tool_response: {agentId: "a1"}}')")"
+  up a1
+  isolated_maker m2 slice/v1/x
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "ShipIt: a maker of slice/v1/x is still running in the slice's worktree; start the next maker of this slice when it has ended (docs/claude-code.md, Parallel makers)." ]
+  down a1
+  isolated_maker m2 slice/v1/x
+  admitted
+}
+
+# worktree_hook <session> <name> [folder]: a WorktreeCreate event run from the folder (default: the
+# repo); the hook gives no JSON, so the status, the path in $output and $stderr are read as they come.
+worktree_hook() {
+  local event
+  event=$(hook_input "$(jq -cn --arg cwd "${3:-$REPO}" --arg session "$1" --arg name "$2" \
+    '{hook_event_name: "WorktreeCreate", cwd: $cwd, session_id: $session, name: $name}')")
+  # shellcheck disable=SC2016 # the script is for the inner bash, which expands it
+  run --separate-stderr bash -c 'cd "$1" && exec "$2" claude-worktree-create' _ "${3:-$REPO}" "$SHIPIT_BIN" <<<"$event"
+}
+
+@test "worktree hook: an isolated maker lands in its slice's worktree, every time" {
+  git checkout -q main
+  isolated_maker m1 slice/v1/x
+  admitted
+  worktree_hook s1 agent-a1
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO/.shipit/wt/v1/x" ]
+  [ "$(git -C "$output" branch --show-current)" = slice/v1/x ]
+  up a1
+  down a1
+  isolated_maker m2 slice/v1/x
+  admitted
+  worktree_hook s1 agent-a2
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO/.shipit/wt/v1/x" ]
+  [ "$(git worktree list --porcelain | grep -c "^worktree $REPO/.shipit/wt/v1/x\$")" -eq 1 ]
+}
+
+@test "worktree hook: any other agent gets the worktree Claude Code would make" {
+  local plain="$BATS_TEST_TMPDIR/plain"
+  git checkout -q main
+  worktree_hook s1 agent-r1
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO/.claude/worktrees/agent-r1" ]
+  [ "$(git -C "$output" branch --show-current)" = worktree-agent-r1 ]
+  git worktree add -q "$REPO/.shipit/wt/v1/x" slice/v1/x
+  worktree_hook s1 agent-r2 "$REPO/.shipit/wt/v1/x"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO/.claude/worktrees/agent-r2" ]
+  git init -q -b main "$plain"
+  git -C "$plain" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+  worktree_hook s1 agent-r3 "$plain"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$plain/.claude/worktrees/agent-r3" ]
+}
+
+@test "worktree hook: a slice worktree on another branch fails the start and says why" {
+  git checkout -q main
+  isolated_maker m1 slice/v1/x
+  admitted
+  git worktree add -q -b other "$REPO/.shipit/wt/v1/x"
+  worktree_hook s1 agent-a1
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [[ $stderr == *"the slice's worktree $REPO/.shipit/wt/v1/x is not on slice/v1/x; switch it back to slice/v1/x there"* ]]
 }
 
 # A commit from before the setup file: the repository is still the project's.

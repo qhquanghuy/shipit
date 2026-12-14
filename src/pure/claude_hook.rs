@@ -28,6 +28,7 @@ pub(crate) struct HookInput {
     pub(crate) background_subagents: Option<usize>,
     pub(crate) transcript_path: Option<PathBuf>,
     pub(crate) agent_transcript_path: Option<PathBuf>,
+    pub(crate) name: Option<String>,
 }
 
 // Only the folder is required: every other field is read by the event that needs it, so a
@@ -67,6 +68,7 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
             }),
         transcript_path: text("transcript_path").map(PathBuf::from),
         agent_transcript_path: text("agent_transcript_path").map(PathBuf::from),
+        name: text("name"),
     })
 }
 
@@ -193,6 +195,53 @@ pub(crate) fn reviewer_not_isolated(input: &HookInput) -> bool {
 }
 
 pub(crate) const MAKER: &str = "shipit:maker";
+
+const MAKER_ALONE: &str = "ShipIt: start an isolated shipit:maker alone: another agent of this session is still starting, and the worktree hook could not tell them apart. Start it again when that agent is up (at most two minutes) (docs/claude-code.md, Parallel makers).";
+
+const MAKER_STARTING: &str = "ShipIt: an isolated shipit:maker of this session is still starting; start this agent again when the maker is up (at most two minutes) (docs/claude-code.md, Parallel makers).";
+
+// The worktree hook pairs its event with the one start in flight, so an isolated maker starts
+// alone and nothing starts beside a maker that is starting; the first rule wins when both hold.
+pub(crate) const fn start_turn(
+    isolated_maker: bool,
+    live: usize,
+    maker_starting: bool,
+) -> Option<&'static str> {
+    if isolated_maker && live > 0 {
+        Some(MAKER_ALONE)
+    } else if maker_starting {
+        Some(MAKER_STARTING)
+    } else {
+        None
+    }
+}
+
+// Every maker of a slice works in the slice's one worktree, so a branch with a maker still
+// running takes no second one.
+pub(crate) fn maker_running(branch: &str, running: &[String]) -> Option<String> {
+    running.iter().any(|busy| busy == branch).then(|| {
+        format!(
+            "ShipIt: a maker of {branch} is still running in the slice's worktree; start the next maker of this slice when it has ended (docs/claude-code.md, Parallel makers)."
+        )
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HookPlace {
+    Default,
+    Slice(String),
+    Unclear,
+}
+
+// Only the one start in flight can be paired with the event, and only a subagent's event is
+// one: an EnterWorktree call or a session in a worktree of its own never gets a slice's worktree.
+pub(crate) fn hook_place(subagent: bool, makers: &[String], live: usize) -> HookPlace {
+    match (subagent, makers) {
+        (false, _) | (true, []) => HookPlace::Default,
+        (true, [only]) if live == 1 => HookPlace::Slice(only.clone()),
+        (true, _) => HookPlace::Unclear,
+    }
+}
 
 pub(crate) const NO_SLICE_FOLDER: &str = "ShipIt: start shipit:maker with isolation \"worktree\" and a line \"shipit-branch: <slice branch>\" in its prompt, or from a session opened in the slice's worktree (docs/claude-code.md, Parallel makers).";
 
@@ -495,6 +544,7 @@ mod tests {
             background_subagents: None,
             transcript_path: None,
             agent_transcript_path: None,
+            name: None,
         }
     }
 
@@ -522,6 +572,58 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn an_isolated_maker_starts_alone_and_nothing_starts_beside_it(
+            isolated_maker in any::<bool>(),
+            live in 0_usize..5,
+            maker_starting in any::<bool>(),
+        ) {
+            let verdict = start_turn(isolated_maker, live, maker_starting);
+            // An isolated maker waits for every live start; any other start only for a maker.
+            let admitted = if isolated_maker { live == 0 && !maker_starting } else { !maker_starting };
+            prop_assert_eq!(verdict.is_none(), admitted);
+            if let Some(text) = verdict {
+                prop_assert!(text == MAKER_ALONE || text == MAKER_STARTING);
+                // The first text is the isolated maker's, whenever a start is live beside it.
+                prop_assert_eq!(text == MAKER_ALONE, isolated_maker && live > 0);
+            }
+        }
+
+        #[test]
+        fn a_maker_is_refused_only_while_a_maker_of_its_branch_runs(
+            branch in "slice/[a-z]{1,2}/[a-z]{1,2}",
+            running in proptest::collection::vec("slice/[a-z]{1,2}/[a-z]{1,2}", 0..4),
+        ) {
+            let text = maker_running(&branch, &running);
+            prop_assert_eq!(text.is_some(), running.contains(&branch));
+            if let Some(text) = text {
+                let wanted = format!("a maker of {branch} is still running");
+                prop_assert!(text.contains(&wanted));
+            }
+        }
+
+        #[test]
+        fn a_worktree_event_goes_to_the_one_starting_maker_or_to_a_new_worktree(
+            subagent in any::<bool>(),
+            makers in proptest::collection::vec("slice/[a-z]{1,4}/[a-z]{1,4}", 0..4),
+            live in 0_usize..5,
+        ) {
+            let place = hook_place(subagent, &makers, live);
+            // The slice's worktree is for a subagent with one starting maker and one live start.
+            prop_assert_eq!(
+                matches!(place, HookPlace::Slice(_)),
+                subagent && makers.len() == 1 && live == 1
+            );
+            if let HookPlace::Slice(branch) = &place {
+                prop_assert_eq!(Some(branch), makers.first());
+            }
+            // Doubt arises only for a subagent beside a starting maker.
+            prop_assert_eq!(
+                place == HookPlace::Unclear,
+                subagent && !makers.is_empty() && !(makers.len() == 1 && live == 1)
+            );
+        }
 
         #[test]
         fn only_a_missing_or_non_string_cwd_or_non_json_is_refused(
@@ -868,6 +970,9 @@ mod tests {
         assert_eq!(minimal.session_id, None);
         assert_eq!(minimal.background_subagents, None);
         assert_eq!(minimal.launched_agent, None);
+        assert_eq!(minimal.name, None);
+        let named = parse_input(br#"{"cwd":"/r","name":"agent-a1"}"#).expect("reads");
+        assert_eq!(named.name.as_deref(), Some("agent-a1"));
         for (response, agent) in [
             (r#"{"agentId":"a1"}"#, Some("a1")),
             (r#"{"agentId":7}"#, None),

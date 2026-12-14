@@ -8,8 +8,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::claude_hook::BRANCH_LINE;
 use crate::pure::hooks::{GitHook, already_installed};
+use crate::pure::worktrees::slice_of_worktree;
 
 // A start that never became an agent (another hook may refuse the call) stops counting after
 // this long.
@@ -138,14 +140,29 @@ pub(crate) fn parse_entry(name: &str, text: &str) -> Option<Entry> {
     })
 }
 
+fn in_flight(at: i64, now: i64) -> bool {
+    now.saturating_sub(at) < RESERVATION_SECONDS
+}
+
 pub(crate) fn live(entries: &[Entry], now: i64) -> usize {
     entries
         .iter()
         .filter(|entry| match entry {
             Entry::Running { .. } => true,
-            Entry::Reserved { at, .. } => now.saturating_sub(*at) < RESERVATION_SECONDS,
+            Entry::Reserved { at, .. } => in_flight(*at, now),
         })
         .count()
+}
+
+// The calls whose start is still in flight; the gate and the worktree hook both read them.
+pub(crate) fn live_calls(entries: &[Entry], now: i64) -> Vec<String> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Reserved { tool_use_id, at } if in_flight(*at, now) => Some(tool_use_id.clone()),
+            Entry::Reserved { .. } | Entry::Running { .. } => None,
+        })
+        .collect()
 }
 
 pub(crate) fn admit(entries: &[Entry], now: i64, cap: u64) -> Result<(), String> {
@@ -450,6 +467,65 @@ fn records(log: &str) -> Vec<MakerRecord> {
     log.lines().filter_map(parse_record).collect()
 }
 
+// The branches an isolated maker of this session is still starting: its start line is written
+// with its reservation, and a launch that failed has no start to wait for.
+pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String]) -> Vec<String> {
+    let records = records(log);
+    let failed = |call: &str| {
+        records.iter().any(|record| {
+            matches!(record, MakerRecord::Failed { session: s, call: c } if s == session && c == call)
+        })
+    };
+    records
+        .iter()
+        .filter_map(|record| match record {
+            MakerRecord::Start {
+                session: s,
+                call,
+                branch,
+            } if s == session && live_calls.contains(call) && !failed(call) => Some(branch.clone()),
+            MakerRecord::Start { .. }
+            | MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. }
+            | MakerRecord::Admitted(_)
+            | MakerRecord::Run { .. } => None,
+        })
+        .collect()
+}
+
+// The branches of the makers that were launched and have not ended: the launch line of a call
+// pairs its start line with the agent, and the ledger keeps the agent until its stop.
+pub(crate) fn running_maker_branches(log: &str, entries: &[Entry]) -> Vec<String> {
+    let records = records(log);
+    let up = |agent: &str| {
+        entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Running { agent_id, .. } if agent_id == agent))
+    };
+    records
+        .iter()
+        .filter_map(|record| match record {
+            MakerRecord::Start {
+                session,
+                call,
+                branch,
+            } => records
+                .iter()
+                .any(|other| {
+                    matches!(other, MakerRecord::Launched { session: s, call: c, agent }
+                        if s == session && c == call && up(agent))
+                })
+                .then(|| branch.clone()),
+            MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. }
+            | MakerRecord::Admitted(_)
+            | MakerRecord::Run { .. } => None,
+        })
+        .collect()
+}
+
 // The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
 // first word after the colon, a trailing full stop dropped. Two different names, or an empty one,
 // are refused in the review gate's own words.
@@ -538,11 +614,22 @@ pub(crate) fn maker_slice(log: &str, agent: &str) -> MakerSlice {
 }
 
 // A SubagentStart of an agent the log knows as a launched isolated maker, outside its own
-// worktree: a resume. A maker with no launch line may be one that never had a worktree of its own.
+// worktree and outside the worktree of its slice: a resume. A maker with no launch line may be one
+// that never had a worktree of its own.
 pub(crate) fn resumed_away(log: &str, agent: &str, cwd: &Path) -> bool {
     records(log).iter().any(
         |record| matches!(record, MakerRecord::Launched { agent: launched, .. } if launched == agent),
     ) && agent_of_worktree(cwd).as_deref() != Some(agent)
+        && !in_slice_worktree(log, agent, cwd)
+}
+
+// Only a known slice counts: the launch line comes before or after the start, never both missing.
+fn in_slice_worktree(log: &str, agent: &str, cwd: &Path) -> bool {
+    let here = slice_of_worktree(cwd);
+    match maker_slice(log, agent) {
+        MakerSlice::Known(branch) => here.is_some() && parse_slice_branch(&branch) == here,
+        MakerSlice::NoRecord | MakerSlice::Unknown => false,
+    }
 }
 
 // A start that no launch or failure has claimed: a foreground maker, whose launch is told only
@@ -595,9 +682,18 @@ fn unpaired(branch: &str) -> String {
     )
 }
 
-// The only refusal is a known maker's worktree on a branch that is not its slice's; every doubt
-// passes, silent or with a warning. A detached HEAD is a rebase stop or an amend, no switch away.
+// The refusals are a slice's worktree, or a known maker's worktree, on a branch that is not the
+// slice's; every doubt passes, silent or with a warning. A detached HEAD is a rebase stop or an
+// amend, no switch away. A slice's worktree needs no record: its path names its branch.
 pub(crate) fn commit_verdict(top: &Path, branch: Option<&str>, log: Option<&str>) -> CommitVerdict {
+    if let Some((goal, slice)) = slice_of_worktree(top) {
+        let wanted = slice_branch(&goal, &slice);
+        return match branch {
+            Some(named) if named == wanted => CommitVerdict::Pass,
+            Some(_other) => CommitVerdict::Refuse(refusal(&wanted)),
+            None => CommitVerdict::Warn(detached(&wanted)),
+        };
+    }
     let (Some(agent), Some(log)) = (agent_of_worktree(top), log) else {
         return CommitVerdict::Pass;
     };
@@ -653,7 +749,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::pure::branch::slice_branch as branch_of;
+    use crate::pure::goal::GoalName;
     use crate::pure::hooks::COMMIT_LINE;
+    use crate::pure::roadmap::SliceName;
+    use crate::pure::worktrees::slice_worktree;
 
     // 0000-01-01T00:00:00Z and 9999-12-31T23:59:59Z.
     const FIRST: i64 = -62_167_219_200;
@@ -745,6 +845,24 @@ mod tests {
             prop_assert!(on_start(&once, &agent, now + 1).is_empty());
             let running = once.iter().filter(|e| matches!(e, Entry::Running { agent_id, .. } if *agent_id == agent)).count();
             prop_assert_eq!(running, 1);
+        }
+
+        #[test]
+        fn the_live_calls_are_the_reservations_that_have_not_expired(
+            entries in proptest::collection::vec(entry(), 0..8).prop_map(unique),
+            now in 0_i64..1200,
+        ) {
+            let calls = live_calls(&entries, now);
+            let expected: Vec<String> = entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Reserved { tool_use_id, at } if now - at < 120 => Some(tool_use_id.clone()),
+                    Entry::Reserved { .. } | Entry::Running { .. } => None,
+                })
+                .collect();
+            prop_assert_eq!(&calls, &expected);
+            let running = entries.iter().filter(|entry| matches!(entry, Entry::Running { .. })).count();
+            prop_assert_eq!(live(&entries, now), running + calls.len());
         }
 
         #[test]
@@ -1236,6 +1354,91 @@ mod tests {
         }
 
         #[test]
+        fn the_live_makers_are_the_unfailed_starts_of_live_calls_of_the_session(
+            calls in proptest::collection::vec(
+                (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()),
+                0..6,
+            ),
+        ) {
+            let mut records = Vec::new();
+            let mut live = Vec::new();
+            let mut expected = Vec::new();
+            for (at, (mine, is_live, failed, failed_elsewhere, noise)) in calls.iter().enumerate() {
+                let call = format!("c{at}");
+                let branch = format!("slice/g/s{at}");
+                let (owner, other) = if *mine { ("s1", "s2") } else { ("s2", "s1") };
+                records.push(MakerRecord::Start {
+                    session: owner.to_owned(),
+                    call: call.clone(),
+                    branch: branch.clone(),
+                });
+                if *noise {
+                    records.push(admitted_of_call(owner, &call, None));
+                    records.push(MakerRecord::Launched {
+                        session: owner.to_owned(),
+                        call: call.clone(),
+                        agent: format!("ag{at}"),
+                    });
+                }
+                if *failed {
+                    records.push(MakerRecord::Failed { session: owner.to_owned(), call: call.clone() });
+                }
+                if *failed_elsewhere {
+                    records.push(MakerRecord::Failed { session: other.to_owned(), call: call.clone() });
+                }
+                if *is_live {
+                    live.push(call);
+                }
+                if *mine && *is_live && !*failed {
+                    expected.push(branch);
+                }
+            }
+            prop_assert_eq!(live_maker_branches(&log_of(&records), "s1", &live), expected);
+        }
+
+        #[test]
+        fn a_running_maker_is_a_start_whose_launched_agent_is_in_the_ledger(
+            calls in proptest::collection::vec(
+                (any::<bool>(), any::<bool>(), any::<bool>()),
+                0..6,
+            ),
+        ) {
+            let mut records = Vec::new();
+            let mut entries = vec![Entry::Reserved { tool_use_id: "c0".to_owned(), at: 0 }];
+            let mut expected = Vec::new();
+            for (at, (launched, up, launched_elsewhere)) in calls.iter().enumerate() {
+                let (call, agent) = (format!("c{at}"), format!("a{at}"));
+                let branch = format!("slice/g/s{at}");
+                records.push(MakerRecord::Start {
+                    session: "s1".to_owned(),
+                    call: call.clone(),
+                    branch: branch.clone(),
+                });
+                if *launched {
+                    records.push(MakerRecord::Launched {
+                        session: "s1".to_owned(),
+                        call: call.clone(),
+                        agent: agent.clone(),
+                    });
+                }
+                if *launched_elsewhere {
+                    records.push(MakerRecord::Launched {
+                        session: "s2".to_owned(),
+                        call: call.clone(),
+                        agent: agent.clone(),
+                    });
+                }
+                if *up {
+                    entries.push(Entry::Running { agent_id: agent, at: 0 });
+                }
+                if *launched && *up {
+                    expected.push(branch);
+                }
+            }
+            prop_assert_eq!(running_maker_branches(&log_of(&records), &entries), expected);
+        }
+
+        #[test]
         fn an_agent_worktree_is_read_from_its_path(
             parent in "(/[a-z]{1,6}){1,3}",
             id in "[a-zA-Z0-9_-]{1,20}",
@@ -1266,6 +1469,64 @@ mod tests {
             prop_assert!(!resumed_away(&log_of(&made), &id, Path::new(&parent)));
             prop_assert!(!resumed_away("", &id, Path::new(&parent)));
             prop_assert!(!resumed_away(&log_of(&launched), "nobody", Path::new(&parent)));
+        }
+
+        #[test]
+        fn a_maker_in_its_slice_worktree_is_not_resumed_away(
+            main in "(/[a-z]{1,6}){1,3}",
+            goal in "[a-z][a-z0-9-]{0,8}",
+            slice in "[a-z][a-z0-9-]{0,8}",
+            other in "[a-z][a-z0-9-]{0,8}",
+            id in "[a-zA-Z0-9_-]{1,20}",
+        ) {
+            prop_assume!(slice != "roadmap" && other != "roadmap" && other != slice);
+            let goal = GoalName::parse(&goal).expect("a goal name");
+            let (slice, other) = (
+                SliceName::parse(&slice).expect("a slice name"),
+                SliceName::parse(&other).expect("a slice name"),
+            );
+            let main = Path::new(&main);
+            let launched = [
+                MakerRecord::Start { session: "s".to_owned(), call: "c".to_owned(), branch: branch_of(&goal, &slice) },
+                MakerRecord::Launched { session: "s".to_owned(), call: "c".to_owned(), agent: id.clone() },
+            ];
+            let log = log_of(&launched);
+            prop_assert!(!resumed_away(&log, &id, &slice_worktree(main, &goal, &slice)));
+            prop_assert!(resumed_away(&log, &id, &slice_worktree(main, &goal, &other)));
+            prop_assert!(resumed_away(&log, &id, main));
+            // without its start the maker's slice is not known, so no slice worktree is its own
+            let unpaired = log_of(&launched[1..]);
+            prop_assert!(resumed_away(&unpaired, &id, &slice_worktree(main, &goal, &slice)));
+        }
+
+        #[test]
+        fn a_commit_in_a_slice_worktree_is_held_to_its_slice_branch(
+            main in "(/[a-z]{1,6}){1,3}",
+            goal in "[a-z][a-z0-9-]{0,8}",
+            other_goal in "[a-z][a-z0-9-]{0,8}",
+            slice in "[a-z][a-z0-9-]{0,8}",
+            records in proptest::option::of(proptest::collection::vec(small_record(), 0..8)),
+        ) {
+            prop_assume!(slice != "roadmap" && other_goal != goal);
+            let (goal, other_goal) = (
+                GoalName::parse(&goal).expect("a goal name"),
+                GoalName::parse(&other_goal).expect("a goal name"),
+            );
+            let slice = SliceName::parse(&slice).expect("a slice name");
+            let top = slice_worktree(Path::new(&main), &goal, &slice);
+            let wanted = branch_of(&goal, &slice);
+            let log = records.as_deref().map(log_of);
+            prop_assert_eq!(commit_verdict(&top, Some(&wanted), log.as_deref()), CommitVerdict::Pass);
+            for off in [branch_of(&other_goal, &slice), "main".to_owned(), "slice/x".to_owned()] {
+                prop_assert_eq!(
+                    commit_verdict(&top, Some(&off), log.as_deref()),
+                    CommitVerdict::Refuse(refusal(&wanted))
+                );
+            }
+            prop_assert_eq!(
+                commit_verdict(&top, None, log.as_deref()),
+                CommitVerdict::Warn(detached(&wanted))
+            );
         }
 
         #[test]

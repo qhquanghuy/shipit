@@ -7,17 +7,19 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::commands::setup::load_setup_table;
+use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, kept_metrics,
     load_goals, metric_records, metrics_path, newest_roadmap, read_history, receipt_doc,
-    receipt_path, store_dir, used_path,
+    receipt_path, runs_path, store_dir, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
     map_paths_at, merge_base, slice_branches, tip_of,
 };
 use crate::edge::store::{check_receipt_path, read_json, versions};
+use crate::edge::worktrees::{here, list as list_worktrees, size};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::coverage_map::parse_map_file;
@@ -35,10 +37,11 @@ use crate::pure::review::{
 };
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
+use crate::pure::run_record::read_runs;
 use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::state::{
-    Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, Unknown, View,
-    Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
+    Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
+    View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
     started_count, view,
 };
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
@@ -48,13 +51,14 @@ use crate::pure::summary::{
     summary_md,
 };
 use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
+use crate::pure::worktrees::{main_top, place_worktree_lines, removable, removable_line};
 
 pub(crate) use crate::edge::records::newest_goal_items;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -526,6 +530,32 @@ pub(crate) fn judge_goals(
     Ok(goals)
 }
 
+// A worktree that cannot be listed adds no line and refuses nothing.
+fn worktree_lines(git: &Git, common: &Path, shown: &[&GoalView]) -> Vec<String> {
+    let Ok(listed) = list_worktrees(git) else {
+        return Vec::new();
+    };
+    let store = store_dir(common);
+    let ended: Vec<String> = shown
+        .iter()
+        .flat_map(|goal| read_runs(&read_text(&runs_path(&store, &goal.goal)).unwrap_or_default()))
+        .filter_map(|run| run.agent)
+        .collect();
+    let shipped: Vec<(GoalName, SliceName)> = shown
+        .iter()
+        .flat_map(|goal| goal.views.iter())
+        .filter(|view| view.state == State::Shipped)
+        .map(|view| (view.goal.clone(), view.name.clone()))
+        .collect();
+    let top = main_top(common, git.top());
+    // Relative paths only where the permission list's form fits: status run at the top.
+    let base = here().filter(|folder| *folder == top);
+    removable(&listed, &top, &ended, &shipped)
+        .iter()
+        .map(|found| removable_line(found, base.as_deref(), size(&found.path)))
+        .collect()
+}
+
 pub(crate) fn stray_branches(
     git: &Git,
     store: &Path,
@@ -983,8 +1013,16 @@ pub(crate) fn run(
         writeln!(out, "{text}").ok();
         return Ok(());
     }
+    // The worktree lines are the ones to act on, so they sit under the first line; the one cut
+    // is made after they are placed.
+    let worktrees = worktree_lines(&git, &common, &shown);
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
-    for line in render(&shown, &others, (started, cap), limit) {
+    let lines = place_worktree_lines(
+        render(&shown, &others, (started, cap), None),
+        worktrees,
+        limit,
+    );
+    for line in lines {
         writeln!(out, "{line}").ok();
     }
     Ok(())

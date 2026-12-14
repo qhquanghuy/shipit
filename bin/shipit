@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the shipit tool built for this plugin folder (scripts/shipit-build). Without a build, the
-# agent gate of a ShipIt project blocks with the fix (exit 2); every other hook allows.
+# agent gate of a ShipIt project blocks with the fix (exit 2), the worktree hook makes the
+# default worktree, and every other hook allows.
 root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 exe=$root/target/plugin/shipit/bin/shipit
 if [[ -x $exe ]]; then
@@ -11,8 +12,34 @@ in_project() {
   top=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || return 1
   [[ -e $top/.config/shipit.toml ]] || git -C "$top" cat-file -e HEAD:.config/shipit.toml 2>/dev/null
 }
+# The worktree Claude Code would make, so an isolated agent starts before the build exists. The
+# event is read with bash only (the plugin needs Nix, git and bash); no name or folder: no path.
+default_worktree() {
+  local input name cwd common top path
+  local name_re='"name"[[:space:]]*:[[:space:]]*"([^"]*)"'
+  local cwd_re='"cwd"[[:space:]]*:[[:space:]]*"([^"\]*)"'
+  IFS= read -r -d '' input || true
+  [[ $input =~ $name_re ]] || return 0
+  name=${BASH_REMATCH[1]}
+  [[ $input =~ $cwd_re ]] || return 0
+  cwd=${BASH_REMATCH[1]}
+  if [[ ! $name =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ || $name == .* || $name == */.* || ${#name} -gt 200 ]]; then
+    printf 'ShipIt: the worktree name "%s" is not a plain name\n' "$name" >&2
+    return 1
+  fi
+  common=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  if [[ $common == */.git ]]; then
+    top=${common%/.git}
+  else
+    top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || return 1
+  fi
+  path=$top/.claude/worktrees/$name
+  git -C "$cwd" worktree add -b "worktree-$name" "$path" HEAD >&2 || return 1
+  printf '%s\n' "$path"
+}
 case ${1:-} in
   claude-agent-gate) in_project || exit 0 ;;
+  claude-worktree-create) default_worktree; exit $? ;;
   claude-*) exit 0 ;;
 esac
 printf "ShipIt: the shipit tool is not built for this plugin yet (%s). Start a new session, or run: nix build '%s#default' --out-link '%s/target/plugin/shipit'\n" "$exe" "$root" "$root" >&2

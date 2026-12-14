@@ -177,7 +177,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Only the maker edits and commits slice work; a lead agent never does, so a receipt names who made it. This binds agents, not the owner's own session.**
   The rule is part of the process. No tool checks it.
   - Ruled out: the lead taking over a maker's work.
-- **Two makers run in parallel, each in its own worktree, and a git hook refuses a commit off the maker's slice branch.**
+- **Two makers run in parallel, each in its slice's worktree, and a git hook refuses a commit there off the slice branch.**
   0.1.0 ran slices only one session at a time.
   - Replaced: one slice at a time in the lead's session.
 
