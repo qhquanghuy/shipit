@@ -216,6 +216,16 @@ pub(crate) const fn start_turn(
     }
 }
 
+// Every maker of a slice works in the slice's one worktree, so a branch with a maker still
+// running takes no second one.
+pub(crate) fn maker_running(branch: &str, running: &[String]) -> Option<String> {
+    running.iter().any(|busy| busy == branch).then(|| {
+        format!(
+            "ShipIt: a maker of {branch} is still running in the slice's worktree; start the next maker of this slice when it has ended (docs/claude-code.md, Parallel makers)."
+        )
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HookPlace {
     Default,
@@ -570,12 +580,26 @@ mod tests {
             maker_starting in any::<bool>(),
         ) {
             let verdict = start_turn(isolated_maker, live, maker_starting);
-            if isolated_maker && live > 0 {
-                prop_assert_eq!(verdict, Some(MAKER_ALONE));
-            } else if maker_starting {
-                prop_assert_eq!(verdict, Some(MAKER_STARTING));
-            } else {
-                prop_assert_eq!(verdict, None);
+            // An isolated maker waits for every live start; any other start only for a maker.
+            let admitted = if isolated_maker { live == 0 && !maker_starting } else { !maker_starting };
+            prop_assert_eq!(verdict.is_none(), admitted);
+            if let Some(text) = verdict {
+                prop_assert!(text == MAKER_ALONE || text == MAKER_STARTING);
+                // The first text is the isolated maker's, whenever a start is live beside it.
+                prop_assert_eq!(text == MAKER_ALONE, isolated_maker && live > 0);
+            }
+        }
+
+        #[test]
+        fn a_maker_is_refused_only_while_a_maker_of_its_branch_runs(
+            branch in "slice/[a-z]{1,2}/[a-z]{1,2}",
+            running in proptest::collection::vec("slice/[a-z]{1,2}/[a-z]{1,2}", 0..4),
+        ) {
+            let text = maker_running(&branch, &running);
+            prop_assert_eq!(text.is_some(), running.contains(&branch));
+            if let Some(text) = text {
+                let wanted = format!("a maker of {branch} is still running");
+                prop_assert!(text.contains(&wanted));
             }
         }
 
@@ -586,13 +610,19 @@ mod tests {
             live in 0_usize..5,
         ) {
             let place = hook_place(subagent, &makers, live);
-            if !subagent || makers.is_empty() {
-                prop_assert_eq!(place, HookPlace::Default);
-            } else if let ([only], 1) = (makers.as_slice(), live) {
-                prop_assert_eq!(place, HookPlace::Slice(only.clone()));
-            } else {
-                prop_assert_eq!(place, HookPlace::Unclear);
+            // The slice's worktree is for a subagent with one starting maker and one live start.
+            prop_assert_eq!(
+                matches!(place, HookPlace::Slice(_)),
+                subagent && makers.len() == 1 && live == 1
+            );
+            if let HookPlace::Slice(branch) = &place {
+                prop_assert_eq!(Some(branch), makers.first());
             }
+            // Doubt arises only for a subagent beside a starting maker.
+            prop_assert_eq!(
+                place == HookPlace::Unclear,
+                subagent && !makers.is_empty() && !(makers.len() == 1 && live == 1)
+            );
         }
 
         #[test]

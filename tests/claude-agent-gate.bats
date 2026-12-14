@@ -555,6 +555,7 @@ starts() {
   up a1
   isolated_maker m2 slice/v1/x
   [ "$(decision)" = deny ]
+  [ "$(reason)" = "ShipIt: a maker of slice/v1/x is still running in the slice's worktree; start the next maker of this slice when it has ended (docs/claude-code.md, Parallel makers)." ]
   down a1
   isolated_maker m2 slice/v1/x
   admitted

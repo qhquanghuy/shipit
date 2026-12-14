@@ -494,6 +494,38 @@ pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String
         .collect()
 }
 
+// The branches of the makers that were launched and have not ended: the launch line of a call
+// pairs its start line with the agent, and the ledger keeps the agent until its stop.
+pub(crate) fn running_maker_branches(log: &str, entries: &[Entry]) -> Vec<String> {
+    let records = records(log);
+    let up = |agent: &str| {
+        entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Running { agent_id, .. } if agent_id == agent))
+    };
+    records
+        .iter()
+        .filter_map(|record| match record {
+            MakerRecord::Start {
+                session,
+                call,
+                branch,
+            } => records
+                .iter()
+                .any(|other| {
+                    matches!(other, MakerRecord::Launched { session: s, call: c, agent }
+                        if s == session && c == call && up(agent))
+                })
+                .then(|| branch.clone()),
+            MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. }
+            | MakerRecord::Admitted(_)
+            | MakerRecord::Run { .. } => None,
+        })
+        .collect()
+}
+
 // The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
 // first word after the colon, a trailing full stop dropped. Two different names, or an empty one,
 // are refused in the review gate's own words.
@@ -1323,28 +1355,79 @@ mod tests {
 
         #[test]
         fn the_live_makers_are_the_unfailed_starts_of_live_calls_of_the_session(
-            records in proptest::collection::vec(small_record(), 0..12),
-            live in proptest::sample::subsequence(vec!["c1", "c2", "c3"], 0..=3),
-            session in proptest::sample::select(vec!["s1", "s2"]),
+            calls in proptest::collection::vec(
+                (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()),
+                0..6,
+            ),
         ) {
-            let live: Vec<String> = live.into_iter().map(str::to_owned).collect();
-            let failed = |call: &str| records.iter().any(|record| {
-                matches!(record, MakerRecord::Failed { session: s, call: c } if s == session && c == call)
-            });
-            let expected: Vec<String> = records
-                .iter()
-                .filter_map(|record| match record {
-                    MakerRecord::Start { session: s, call, branch }
-                        if s == session && live.contains(call) && !failed(call) => Some(branch.clone()),
-                    MakerRecord::Start { .. }
-                    | MakerRecord::Launched { .. }
-                    | MakerRecord::Maker { .. }
-                    | MakerRecord::Failed { .. }
-                    | MakerRecord::Admitted(_)
-                    | MakerRecord::Run { .. } => None,
-                })
-                .collect();
-            prop_assert_eq!(live_maker_branches(&log_of(&records), session, &live), expected);
+            let mut records = Vec::new();
+            let mut live = Vec::new();
+            let mut expected = Vec::new();
+            for (at, (mine, is_live, failed, failed_elsewhere)) in calls.iter().enumerate() {
+                let call = format!("c{at}");
+                let branch = format!("slice/g/s{at}");
+                let (owner, other) = if *mine { ("s1", "s2") } else { ("s2", "s1") };
+                records.push(MakerRecord::Start {
+                    session: owner.to_owned(),
+                    call: call.clone(),
+                    branch: branch.clone(),
+                });
+                if *failed {
+                    records.push(MakerRecord::Failed { session: owner.to_owned(), call: call.clone() });
+                }
+                if *failed_elsewhere {
+                    records.push(MakerRecord::Failed { session: other.to_owned(), call: call.clone() });
+                }
+                if *is_live {
+                    live.push(call);
+                }
+                if *mine && *is_live && !*failed {
+                    expected.push(branch);
+                }
+            }
+            prop_assert_eq!(live_maker_branches(&log_of(&records), "s1", &live), expected);
+        }
+
+        #[test]
+        fn a_running_maker_is_a_start_whose_launched_agent_is_in_the_ledger(
+            calls in proptest::collection::vec(
+                (any::<bool>(), any::<bool>(), any::<bool>()),
+                0..6,
+            ),
+        ) {
+            let mut records = Vec::new();
+            let mut entries = vec![Entry::Reserved { tool_use_id: "c0".to_owned(), at: 0 }];
+            let mut expected = Vec::new();
+            for (at, (launched, up, launched_elsewhere)) in calls.iter().enumerate() {
+                let (call, agent) = (format!("c{at}"), format!("a{at}"));
+                let branch = format!("slice/g/s{at}");
+                records.push(MakerRecord::Start {
+                    session: "s1".to_owned(),
+                    call: call.clone(),
+                    branch: branch.clone(),
+                });
+                if *launched {
+                    records.push(MakerRecord::Launched {
+                        session: "s1".to_owned(),
+                        call: call.clone(),
+                        agent: agent.clone(),
+                    });
+                }
+                if *launched_elsewhere {
+                    records.push(MakerRecord::Launched {
+                        session: "s2".to_owned(),
+                        call: call.clone(),
+                        agent: agent.clone(),
+                    });
+                }
+                if *up {
+                    entries.push(Entry::Running { agent_id: agent, at: 0 });
+                }
+                if *launched && *up {
+                    expected.push(branch);
+                }
+            }
+            prop_assert_eq!(running_maker_branches(&log_of(&records), &entries), expected);
         }
 
         #[test]

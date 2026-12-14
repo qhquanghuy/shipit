@@ -17,15 +17,15 @@ use crate::edge::slice_git::load_policy;
 use crate::edge::worktrees::list;
 use crate::pure::agent_ledger::{
     Admitted, Change, Entry, MAKERS_LOG, MakerRecord, admit, admitted, branch_line, live_calls,
-    live_maker_branches, record_line, seconds,
+    live_maker_branches, record_line, running_maker_branches, seconds,
 };
 use crate::pure::base::BranchName;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::claude_hook::{
     Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Place, REVIEWER_ISOLATION, Target,
     Verdict, agent_call, blind_review_unnamed, gate_role, isolated, label_context, label_of,
-    label_role, owner_note_left, place_of, review_target, reviewer_not_isolated, role_list,
-    role_refusal, safe_field, start_turn, start_verdict,
+    label_role, maker_running, owner_note_left, place_of, review_target, reviewer_not_isolated,
+    role_list, role_refusal, safe_field, start_turn, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
@@ -322,11 +322,17 @@ fn admit_start(
     let entries = held.entries();
     admit(&entries, now, cap)?;
     let calls = live_calls(&entries, now);
-    // A record that cannot be read leaves no maker starting; the append that follows refuses.
-    let maker_starting = record_text(git)
-        .is_ok_and(|record| !live_maker_branches(&record, session, &calls).is_empty());
+    // A record that cannot be read leaves no maker starting or running; the append that follows
+    // refuses.
+    let record = record_text(git).unwrap_or_default();
+    let maker_starting = !live_maker_branches(&record, session, &calls).is_empty();
     if let Some(text) = start_turn(maker_branch.is_some(), calls.len(), maker_starting) {
         return Err(text.to_owned());
+    }
+    if let Some(text) = maker_branch
+        .and_then(|branch| maker_running(branch, &running_maker_branches(&record, &entries)))
+    {
+        return Err(text);
     }
     let _record = match start.and_then(|start| Some((start, start.by_note.as_ref()?))) {
         None => None,
