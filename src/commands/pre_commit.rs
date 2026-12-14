@@ -13,7 +13,7 @@ use crate::pure::hooks::committed_configs;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str = "usage: shipit pre-commit (git runs it from the pre-commit hook)";
-pub(crate) const SUMMARY: &str = "Run by git's pre-commit hook: refuses a commit in a ShipIt maker's isolated worktree that is not on that maker's slice branch, and passes every other commit; where the maker's slice is not known, or its HEAD is detached, it warns and passes; in an agent worktree whose pre-commit hook file has no shipit line, it warns too.";
+pub(crate) const SUMMARY: &str = "Run by git's pre-commit hook: refuses a commit in a ShipIt maker's isolated worktree that is not on that maker's slice branch, or in a slice's worktree that is not on that slice's branch, and passes every other commit; where the maker's slice is not known, or its HEAD is detached, it warns and passes; in an agent worktree whose pre-commit hook file has no shipit line, it warns too.";
 pub(crate) const EXITS: [&str; 4] = [
     "commit allowed (a warning may be printed)",
     "commit refused: a maker's worktree off its slice branch",

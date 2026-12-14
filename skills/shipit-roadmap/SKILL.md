@@ -38,7 +38,7 @@ Never: write code, commit, push, or begin a slice (`shipit-slice` does that, aft
 ## How slices run
 The lead offers three ways at the third decision point, recommends exactly one and says why; the owner picks. The decision point names the waves.
 
-With isolation "worktree" the Agent tool starts a maker in a new worktree of its own; it switches to its slice branch first, and the commit hook refuses its commits on any other branch (`docs/claude-code.md`, Parallel makers). For such a slice the lead makes no worktree: git refuses a branch checked out in two worktrees. For one session per slice, the worktree comes from `shipit-slice` step 2, after the build plan is in the store, and the owner opens a new session in it then.
+The slice's worktree is made when the slice starts (`shipit-slice` step 2), and with isolation "worktree" the Agent tool starts each maker of the slice there (the worktree hook hands it over); the maker switches to its slice branch first, and the commit hook refuses its commits on any other branch (`docs/claude-code.md`, Parallel makers). The lead makes no other worktree for a slice: git refuses a branch checked out in two worktrees. For one session per slice, the worktree comes from `shipit-slice` step 2, after the build plan is in the store, and the owner opens a new session in it then.
 
 | Way | Who runs `shipit-slice` | Recommended when |
 |---|---|---|
