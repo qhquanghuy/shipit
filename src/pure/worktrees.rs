@@ -60,6 +60,10 @@ pub(crate) fn slice_worktree(main_top: &Path, goal: &GoalName, slice: &SliceName
         .join(slice.to_string())
 }
 
+pub(crate) fn slice_of_worktree(_top: &Path) -> Option<(GoalName, SliceName)> {
+    None
+}
+
 // The slice's folder decides first: a branch is held elsewhere only when the folder is not listed.
 pub(crate) fn maker_place(list: &[Listed], branch: &str, slice_path: &Path) -> MakerPlace {
     match list.iter().find(|entry| entry.path == slice_path) {
@@ -209,6 +213,30 @@ mod tests {
             prop_assert_eq!(folder(&main_top(&common, Path::new(&top))), under(&main));
             let common = PathBuf::from(&main).join(&bare);
             prop_assert_eq!(folder(&main_top(&common, Path::new(&top))), under(&top));
+        }
+
+        #[test]
+        fn a_slice_worktree_reads_back_its_goal_and_slice_and_no_other_folder_does(
+            main in "/[a-z]{1,5}(/[a-z]{1,5}){0,3}",
+            goal in "[a-z][a-z0-9-]{0,8}",
+            slice in "[a-z][a-z0-9-]{0,8}",
+        ) {
+            prop_assume!(slice != "roadmap");
+            let goal = GoalName::parse(&goal).expect("a goal name");
+            let slice = SliceName::parse(&slice).expect("a slice name");
+            let top = slice_worktree(Path::new(&main), &goal, &slice);
+            prop_assert_eq!(slice_of_worktree(&top), Some((goal.clone(), slice.clone())));
+            let (goal, slice) = (goal.to_string(), slice.to_string());
+            for other in [
+                format!("{main}/.shipit/wt/{goal}"),
+                format!("{main}/.shipit/wt/{goal}/{slice}/extra"),
+                format!("{main}/.shipit/work/{goal}/{slice}"),
+                format!("{main}/shipit/wt/{goal}/{slice}"),
+                format!("{main}/.claude/worktrees/agent-{slice}"),
+                format!("{main}/.shipit/wt/{goal}/Roadmap-{slice}"),
+            ] {
+                prop_assert_eq!(slice_of_worktree(Path::new(&other)), None, "{}", other);
+            }
         }
 
         #[test]

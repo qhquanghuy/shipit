@@ -8,8 +8,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::claude_hook::BRANCH_LINE;
 use crate::pure::hooks::{GitHook, already_installed};
+use crate::pure::worktrees::slice_of_worktree;
 
 // A start that never became an agent (another hook may refuse the call) stops counting after
 // this long.
@@ -538,11 +540,22 @@ pub(crate) fn maker_slice(log: &str, agent: &str) -> MakerSlice {
 }
 
 // A SubagentStart of an agent the log knows as a launched isolated maker, outside its own
-// worktree: a resume. A maker with no launch line may be one that never had a worktree of its own.
+// worktree and outside the worktree of its slice: a resume. A maker with no launch line may be one
+// that never had a worktree of its own.
 pub(crate) fn resumed_away(log: &str, agent: &str, cwd: &Path) -> bool {
     records(log).iter().any(
         |record| matches!(record, MakerRecord::Launched { agent: launched, .. } if launched == agent),
     ) && agent_of_worktree(cwd).as_deref() != Some(agent)
+        && !in_slice_worktree(log, agent, cwd)
+}
+
+// Only a known slice counts: the launch line comes before or after the start, never both missing.
+fn in_slice_worktree(log: &str, agent: &str, cwd: &Path) -> bool {
+    let here = slice_of_worktree(cwd);
+    match maker_slice(log, agent) {
+        MakerSlice::Known(branch) => here.is_some() && parse_slice_branch(&branch) == here,
+        MakerSlice::NoRecord | MakerSlice::Unknown => false,
+    }
 }
 
 // A start that no launch or failure has claimed: a foreground maker, whose launch is told only
@@ -595,9 +608,18 @@ fn unpaired(branch: &str) -> String {
     )
 }
 
-// The only refusal is a known maker's worktree on a branch that is not its slice's; every doubt
-// passes, silent or with a warning. A detached HEAD is a rebase stop or an amend, no switch away.
+// The refusals are a slice's worktree, or a known maker's worktree, on a branch that is not the
+// slice's; every doubt passes, silent or with a warning. A detached HEAD is a rebase stop or an
+// amend, no switch away. A slice's worktree needs no record: its path names its branch.
 pub(crate) fn commit_verdict(top: &Path, branch: Option<&str>, log: Option<&str>) -> CommitVerdict {
+    if let Some((goal, slice)) = slice_of_worktree(top) {
+        let wanted = slice_branch(&goal, &slice);
+        return match branch {
+            Some(named) if named == wanted => CommitVerdict::Pass,
+            Some(_other) => CommitVerdict::Refuse(refusal(&wanted)),
+            None => CommitVerdict::Warn(detached(&wanted)),
+        };
+    }
     let (Some(agent), Some(log)) = (agent_of_worktree(top), log) else {
         return CommitVerdict::Pass;
     };
@@ -653,7 +675,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::pure::branch::slice_branch as branch_of;
+    use crate::pure::goal::GoalName;
     use crate::pure::hooks::COMMIT_LINE;
+    use crate::pure::roadmap::SliceName;
+    use crate::pure::worktrees::slice_worktree;
 
     // 0000-01-01T00:00:00Z and 9999-12-31T23:59:59Z.
     const FIRST: i64 = -62_167_219_200;
@@ -1266,6 +1292,64 @@ mod tests {
             prop_assert!(!resumed_away(&log_of(&made), &id, Path::new(&parent)));
             prop_assert!(!resumed_away("", &id, Path::new(&parent)));
             prop_assert!(!resumed_away(&log_of(&launched), "nobody", Path::new(&parent)));
+        }
+
+        #[test]
+        fn a_maker_in_its_slice_worktree_is_not_resumed_away(
+            main in "(/[a-z]{1,6}){1,3}",
+            goal in "[a-z][a-z0-9-]{0,8}",
+            slice in "[a-z][a-z0-9-]{0,8}",
+            other in "[a-z][a-z0-9-]{0,8}",
+            id in "[a-zA-Z0-9_-]{1,20}",
+        ) {
+            prop_assume!(slice != "roadmap" && other != "roadmap" && other != slice);
+            let goal = GoalName::parse(&goal).expect("a goal name");
+            let (slice, other) = (
+                SliceName::parse(&slice).expect("a slice name"),
+                SliceName::parse(&other).expect("a slice name"),
+            );
+            let main = Path::new(&main);
+            let launched = [
+                MakerRecord::Start { session: "s".to_owned(), call: "c".to_owned(), branch: branch_of(&goal, &slice) },
+                MakerRecord::Launched { session: "s".to_owned(), call: "c".to_owned(), agent: id.clone() },
+            ];
+            let log = log_of(&launched);
+            prop_assert!(!resumed_away(&log, &id, &slice_worktree(main, &goal, &slice)));
+            prop_assert!(resumed_away(&log, &id, &slice_worktree(main, &goal, &other)));
+            prop_assert!(resumed_away(&log, &id, main));
+            // without its start the maker's slice is not known, so no slice worktree is its own
+            let unpaired = log_of(&launched[1..]);
+            prop_assert!(resumed_away(&unpaired, &id, &slice_worktree(main, &goal, &slice)));
+        }
+
+        #[test]
+        fn a_commit_in_a_slice_worktree_is_held_to_its_slice_branch(
+            main in "(/[a-z]{1,6}){1,3}",
+            goal in "[a-z][a-z0-9-]{0,8}",
+            other_goal in "[a-z][a-z0-9-]{0,8}",
+            slice in "[a-z][a-z0-9-]{0,8}",
+            records in proptest::option::of(proptest::collection::vec(small_record(), 0..8)),
+        ) {
+            prop_assume!(slice != "roadmap" && other_goal != goal);
+            let (goal, other_goal) = (
+                GoalName::parse(&goal).expect("a goal name"),
+                GoalName::parse(&other_goal).expect("a goal name"),
+            );
+            let slice = SliceName::parse(&slice).expect("a slice name");
+            let top = slice_worktree(Path::new(&main), &goal, &slice);
+            let wanted = branch_of(&goal, &slice);
+            let log = records.as_deref().map(log_of);
+            prop_assert_eq!(commit_verdict(&top, Some(&wanted), log.as_deref()), CommitVerdict::Pass);
+            for off in [branch_of(&other_goal, &slice), "main".to_owned(), "slice/x".to_owned()] {
+                prop_assert_eq!(
+                    commit_verdict(&top, Some(&off), log.as_deref()),
+                    CommitVerdict::Refuse(refusal(&wanted))
+                );
+            }
+            prop_assert_eq!(
+                commit_verdict(&top, None, log.as_deref()),
+                CommitVerdict::Warn(detached(&wanted))
+            );
         }
 
         #[test]
