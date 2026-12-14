@@ -16,6 +16,27 @@ pub(crate) fn list(git: &Git) -> Result<Vec<Listed>, Failure> {
     .map_err(|_why| Failure::no("cannot list the worktrees (git worktree list failed)"))
 }
 
+// The branch and the folder are the ones Claude Code makes for an agent of its own.
+pub(crate) fn add_agent_worktree(git: &Git, path: &Path, name: &str) -> Result<PathBuf, Failure> {
+    let branch = format!("worktree-{name}");
+    git.output(&[
+        OsStr::new("worktree"),
+        OsStr::new("add"),
+        OsStr::new("-b"),
+        OsStr::new(&branch),
+        path.as_os_str(),
+        OsStr::new("HEAD"),
+    ])
+    .map(|_bytes| path.to_path_buf())
+    .map_err(|_why| {
+        Failure::no(format!(
+            "cannot make the worktree {} (git worktree add -b {branch} {} HEAD failed)",
+            path.display(),
+            path.display()
+        ))
+    })
+}
+
 // The folder git makes is only ever the slice's own: a branch held elsewhere or a folder on
 // another branch is told, never moved.
 pub(crate) fn ensure_slice_worktree(

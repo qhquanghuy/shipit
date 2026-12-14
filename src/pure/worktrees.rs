@@ -107,16 +107,21 @@ pub(crate) fn place_text(place: &MakerPlace, branch: &str, slice_path: &Path) ->
     }
 }
 
-// Red stand-in: no name is plain.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "red: used by the worktree hook in the next commit"
-    )
-)]
-pub(crate) fn agent_worktree(_main_top: &Path, name: &str) -> Result<PathBuf, String> {
-    Err(format!("the worktree name \"{name}\" is not a plain name"))
+// The name becomes a folder and a branch name: plain segments only, so it cannot leave
+// `.claude/worktrees` or name a flag.
+pub(crate) fn agent_worktree(main_top: &Path, name: &str) -> Result<PathBuf, String> {
+    let plain_segment = |segment: &str| {
+        !segment.starts_with('.')
+            && !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    };
+    if (1..=200).contains(&name.len()) && name.split('/').all(plain_segment) {
+        Ok(main_top.join(".claude").join("worktrees").join(name))
+    } else {
+        Err(format!("the worktree name \"{name}\" is not a plain name"))
+    }
 }
 
 #[cfg(test)]

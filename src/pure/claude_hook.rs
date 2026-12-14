@@ -216,35 +216,20 @@ pub(crate) const fn start_turn(
     }
 }
 
-// Red stand-in: always the default worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "red: used by the worktree hook in the next commit"
-    )
-)]
 pub(crate) enum HookPlace {
     Default,
     Slice(String),
     Unclear,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "red: used by the worktree hook in the next commit"
-    )
-)]
-pub(crate) fn hook_place(_subagent: bool, makers: &[String], live: usize) -> HookPlace {
-    if live == usize::MAX {
-        makers.first().map_or(HookPlace::Unclear, |branch| {
-            HookPlace::Slice(branch.clone())
-        })
-    } else {
-        HookPlace::Default
+// Only the one start in flight can be paired with the event, and only a subagent's event is
+// one: an EnterWorktree call or a session in a worktree of its own never gets a slice's worktree.
+pub(crate) fn hook_place(subagent: bool, makers: &[String], live: usize) -> HookPlace {
+    match (subagent, makers) {
+        (false, _) | (true, []) => HookPlace::Default,
+        (true, [only]) if live == 1 => HookPlace::Slice(only.clone()),
+        (true, _) => HookPlace::Unclear,
     }
 }
 
