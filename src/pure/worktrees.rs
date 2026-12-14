@@ -1,8 +1,5 @@
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "stand-in until the code commit")
-)]
-
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::pure::goal::GoalName;
@@ -24,24 +21,77 @@ pub(crate) enum MakerPlace {
     Gone,
 }
 
-pub(crate) fn parse_list(_bytes: &[u8]) -> Vec<Listed> {
-    Vec::new()
+// `git worktree list --porcelain -z`: one NUL-ended field per attribute, an entry opening with
+// its `worktree` field; any path, newline included, reads back as written.
+pub(crate) fn parse_list(bytes: &[u8]) -> Vec<Listed> {
+    let mut listed: Vec<Listed> = Vec::new();
+    for field in bytes.split(|byte| *byte == 0) {
+        if let Some(path) = field.strip_prefix(b"worktree ") {
+            listed.push(Listed {
+                path: PathBuf::from(OsString::from_vec(path.to_vec())),
+                branch: None,
+                prunable: false,
+            });
+        } else if let Some(last) = listed.last_mut() {
+            if let Some(branch) = field.strip_prefix(b"branch refs/heads/") {
+                last.branch = Some(String::from_utf8_lossy(branch).into_owned());
+            } else if field == b"prunable" || field.starts_with(b"prunable ") {
+                last.prunable = true;
+            }
+        }
+    }
+    listed
 }
 
-pub(crate) fn main_top(_common: &Path, top: &Path) -> PathBuf {
-    top.to_path_buf()
+// A common dir that is not `<folder>/.git` (a bare repository) has no main working copy, so the
+// folder the command runs in stands for it.
+pub(crate) fn main_top(common: &Path, top: &Path) -> PathBuf {
+    match (common.file_name(), common.parent()) {
+        (Some(name), Some(parent)) if name == ".git" => parent.to_path_buf(),
+        (Some(_) | None, Some(_) | None) => top.to_path_buf(),
+    }
 }
 
-pub(crate) fn slice_worktree(main_top: &Path, _goal: &GoalName, slice: &SliceName) -> PathBuf {
-    main_top.join(".shipit").join("wt").join(slice.to_string())
+pub(crate) fn slice_worktree(main_top: &Path, goal: &GoalName, slice: &SliceName) -> PathBuf {
+    main_top
+        .join(".shipit")
+        .join("wt")
+        .join(goal.to_string())
+        .join(slice.to_string())
 }
 
-pub(crate) fn maker_place(_list: &[Listed], _branch: &str, _slice_path: &Path) -> MakerPlace {
-    MakerPlace::Make
+// The slice's folder decides first: a branch is held elsewhere only when the folder is not listed.
+pub(crate) fn maker_place(list: &[Listed], branch: &str, slice_path: &Path) -> MakerPlace {
+    match list.iter().find(|entry| entry.path == slice_path) {
+        Some(entry) if entry.branch.as_deref() != Some(branch) => MakerPlace::SliceOnOther,
+        Some(entry) if entry.prunable => MakerPlace::Gone,
+        Some(_) => MakerPlace::Ready,
+        None => list
+            .iter()
+            .find(|entry| entry.branch.as_deref() == Some(branch))
+            .map_or(MakerPlace::Make, |holder| {
+                MakerPlace::HeldElsewhere(holder.path.clone())
+            }),
+    }
 }
 
-pub(crate) fn place_text(_place: &MakerPlace, _branch: &str, _slice_path: &Path) -> Option<String> {
-    None
+pub(crate) fn place_text(place: &MakerPlace, branch: &str, slice_path: &Path) -> Option<String> {
+    let slice = slice_path.display();
+    match place {
+        MakerPlace::Ready | MakerPlace::Make => None,
+        MakerPlace::HeldElsewhere(holder) => Some(format!(
+            "{branch} is checked out in {}; a maker works only in the slice's worktree {slice}: \
+             switch that working copy to another branch first",
+            holder.display()
+        )),
+        MakerPlace::SliceOnOther => Some(format!(
+            "the slice's worktree {slice} is not on {branch}; switch it back to {branch} there"
+        )),
+        MakerPlace::Gone => Some(format!(
+            "the slice's worktree {slice} is listed but its folder is gone; run git worktree \
+             prune, then start again"
+        )),
+    }
 }
 
 #[cfg(test)]

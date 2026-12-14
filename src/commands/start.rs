@@ -100,6 +100,33 @@ fn skeleton_of(meets: &[QualifiedDoneWhen], items: &[(DoneWhen, String)]) -> Cov
     }
 }
 
+// The start stands whether or not git could make the folder; each failure text says what to do.
+fn tell_started(
+    git: &Git,
+    (slice, branch): (&SliceName, &str),
+    worktree: &Path,
+    (out, err): (&mut dyn Write, &mut dyn Write),
+) {
+    let told = match ensure_slice_worktree(git, worktree, branch) {
+        Ok(path) => writeln!(
+            out,
+            "started {slice} on {branch}; its worktree: {} (open the slice session there; each \
+             isolated maker of the slice works there too)",
+            path.display()
+        ),
+        Err(failure) => {
+            writeln!(
+                err,
+                "shipit: could not make the slice's worktree: {}",
+                failure.message
+            )
+            .ok();
+            writeln!(out, "started {slice} on {branch}")
+        }
+    };
+    told.ok();
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -196,24 +223,7 @@ pub(crate) fn run(
     append_line(&logbook_path(&store, &goal), &text)?;
     // The main working copy holds the folder, whatever folder or worktree the start ran in.
     let worktree = slice_worktree(&main_top(&common, git.top()), &goal, &slice);
-    let told = match ensure_slice_worktree(&git, &worktree, &branch) {
-        Ok(path) => writeln!(
-            out,
-            "started {slice} on {branch}; its worktree: {} (open the slice session there; each \
-             isolated maker of the slice works there too)",
-            path.display()
-        ),
-        Err(failure) => {
-            writeln!(
-                err,
-                "shipit: could not make the slice's worktree: {}",
-                failure.message
-            )
-            .ok();
-            writeln!(out, "started {slice} on {branch}")
-        }
-    };
-    told.ok();
+    tell_started(&git, (&slice, &branch), &worktree, (out, err));
     Ok(())
 }
 
