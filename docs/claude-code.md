@@ -235,7 +235,7 @@ Failures go to stderr with exit 1, and that one start fails:
 - `cannot make the worktree <path> (git worktree add <path> <branch> failed)`, and for another agent `cannot make the worktree <path> (git worktree add -b worktree-<name> <path> HEAD failed)`
 - `<branch> is not a slice branch; no worktree is made`
 
-An event with no `name`, or an argument, is a usage failure (exit 2): `usage: shipit claude-worktree-create (the hook input is read from stdin)`. A `cwd` outside git is exit 2 too, with `shipit: not inside a git repository; run shipit from inside the project`.
+An event with no `name`, or an argument, is a usage failure (exit 2): `usage: shipit claude-worktree-create (the hook input is read from stdin)`. A `cwd` outside git is exit 2 too, with the line `shipit: not inside a git repository` and what to do about it.
 
 Until the build exists, the launcher `bin/shipit` makes the default worktree of any other agent with git alone (it reads `name` and `cwd` from the event, takes no jq) and prints its path; it does not hand out the slice's worktree, so a maker started before the build lands in a default worktree and stops at `git switch`. With no `name` it exits 0 and prints nothing, as every hook without a build.
 
