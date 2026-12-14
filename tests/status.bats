@@ -523,9 +523,9 @@ ended_agent() {
   git worktree lock --reason "claude agent agent-a1 (pid 1)" "$a1"
   st --all
   [ "$status" -eq 0 ]
-  grep -qF "its agent ended: git worktree remove -f -f $a1, then git branch -d worktree-agent-a1" <<<"$output"
+  grep -qF "its agent ended: git worktree remove $a1 -f -f, then git branch -d worktree-agent-a1" <<<"$output"
   # the printed command, alone
-  git worktree remove -f -f "$a1"
+  git worktree remove "$a1" -f -f
   [[ $(git worktree list --porcelain) != *agent-a1* ]]
 }
 
@@ -537,4 +537,22 @@ ended_agent() {
   [ "$(wc -l <<<"$output")" -eq 3 ]
   [[ $(sed -n 2p <<<"$output") == "worktree .claude/worktrees/agent-a1, "* ]]
   [[ $(sed -n 3p <<<"$output") == "… "*" more: shipit status --all" ]]
+}
+
+@test "status: worktree lines count toward the line limit" {
+  make_slice_repo 'gate.check=[]' 'owner.status_update_max_lines=3'
+  ended_agent a1
+  ended_agent a2
+  ended_agent a3
+  st
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <<<"$output")" -le 3 ]
+  [[ $(sed -n 2p <<<"$output") == "worktree .claude/worktrees/agent-a"* ]]
+}
+
+@test "status: a limit of one line prints one line" {
+  make_slice_repo 'gate.check=[]' 'owner.status_update_max_lines=1'
+  st
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <<<"$output")" -eq 1 ]
 }
