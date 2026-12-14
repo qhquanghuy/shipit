@@ -249,7 +249,9 @@ Until the build exists, the launcher `bin/shipit` makes the default worktree of 
 - `shipit status` names the worktree of a shipped slice only: that of a split or abandoned slice is never named, and `git branch -d slice/<goal>/<slice>` is refused while it holds the branch; the owner removes it with `git worktree remove`.
 - The default worktree is made from `HEAD` of the session's folder; which commit Claude Code bases its own worktrees on is not measured.
 - The running-maker rule reads the session's ledger: two sessions that start makers of one slice are not told apart, and git does not stop the second.
-- A worktree that Claude Code left locked is named with `git worktree remove -f -f <path>` (git needs force twice for a locked one), in place of `--force` after the path.
+- The running-maker rule does not see a foreground maker: its `launched` line comes when the call ends, after the agent. The lead cannot start another maker in that time, except in the same message, where the turn rule holds.
+- A worktree that Claude Code left locked is named with `git worktree remove <path> -f -f` (git needs force twice for a locked one; the force after the path fits the permission rule `Bash(git worktree remove .claude/worktrees/*)`), in place of `--force`.
+- A resumed agent's worktree is locked and has a run line, so `shipit status` may name it while it runs again: check that no agent runs there before removing a locked worktree.
 - The permission list has no rule for `.shipit/wt`: the command that removes a shipped slice's worktree is for the owner.
 
 ## Skills
