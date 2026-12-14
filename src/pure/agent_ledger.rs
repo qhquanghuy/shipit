@@ -1356,14 +1356,14 @@ mod tests {
         #[test]
         fn the_live_makers_are_the_unfailed_starts_of_live_calls_of_the_session(
             calls in proptest::collection::vec(
-                (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()),
+                (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()),
                 0..6,
             ),
         ) {
             let mut records = Vec::new();
             let mut live = Vec::new();
             let mut expected = Vec::new();
-            for (at, (mine, is_live, failed, failed_elsewhere)) in calls.iter().enumerate() {
+            for (at, (mine, is_live, failed, failed_elsewhere, noise)) in calls.iter().enumerate() {
                 let call = format!("c{at}");
                 let branch = format!("slice/g/s{at}");
                 let (owner, other) = if *mine { ("s1", "s2") } else { ("s2", "s1") };
@@ -1372,6 +1372,14 @@ mod tests {
                     call: call.clone(),
                     branch: branch.clone(),
                 });
+                if *noise {
+                    records.push(admitted_of_call(owner, &call, None));
+                    records.push(MakerRecord::Launched {
+                        session: owner.to_owned(),
+                        call: call.clone(),
+                        agent: format!("ag{at}"),
+                    });
+                }
                 if *failed {
                     records.push(MakerRecord::Failed { session: owner.to_owned(), call: call.clone() });
                 }

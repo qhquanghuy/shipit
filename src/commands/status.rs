@@ -51,7 +51,7 @@ use crate::pure::summary::{
     summary_md,
 };
 use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
-use crate::pure::worktrees::{main_top, removable, removable_line};
+use crate::pure::worktrees::{main_top, place_worktree_lines, removable, removable_line};
 
 pub(crate) use crate::edge::records::newest_goal_items;
 
@@ -1013,17 +1013,15 @@ pub(crate) fn run(
         writeln!(out, "{text}").ok();
         return Ok(());
     }
-    // The worktree lines are the ones to act on, so they sit under the first line and outside
-    // the cut: render gets what is left of the limit.
+    // The worktree lines are the ones to act on, so they sit under the first line; the one cut
+    // is made after they are placed.
     let worktrees = worktree_lines(&git, &common, &shown);
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
-    let left = limit.map(|max| {
-        max.saturating_sub(u64::try_from(worktrees.len()).unwrap_or(u64::MAX))
-            .max(2)
-    });
-    let mut lines = render(&shown, &others, (started, cap), left);
-    let first = lines.len().min(1);
-    lines.splice(first..first, worktrees);
+    let lines = place_worktree_lines(
+        render(&shown, &others, (started, cap), None),
+        worktrees,
+        limit,
+    );
     for line in lines {
         writeln!(out, "{line}").ok();
     }

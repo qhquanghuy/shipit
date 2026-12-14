@@ -184,7 +184,7 @@ pub(crate) fn removable_line(removable: &Removable, base: Option<&Path>, size: u
     let size = size_text(size);
     // Git refuses a locked worktree unless it is forced twice.
     let remove = if removable.locked {
-        format!("git worktree remove -f -f {path}")
+        format!("git worktree remove {path} -f -f")
     } else {
         format!("git worktree remove {path} --force")
     };
@@ -196,6 +196,29 @@ pub(crate) fn removable_line(removable: &Removable, base: Option<&Path>, size: u
             format!("worktree {path}, {size}, slice {goal}/{slice} shipped: {remove}")
         }
     }
+}
+
+// The worktree lines sit under the first line and share the one cut with the rest, so the
+// limit holds whatever their number; the cut line counts them too.
+pub(crate) fn place_worktree_lines(
+    mut lines: Vec<String>,
+    worktrees: Vec<String>,
+    limit: Option<u64>,
+) -> Vec<String> {
+    let first = lines.len().min(1);
+    lines.splice(first..first, worktrees);
+    let Some(limit) = limit else {
+        return lines;
+    };
+    let total = u64::try_from(lines.len()).unwrap_or(u64::MAX);
+    if total <= limit {
+        return lines;
+    }
+    let keep = usize::try_from(limit.saturating_sub(1)).unwrap_or(0);
+    let hidden = total - u64::try_from(keep).unwrap_or(0);
+    lines.truncate(keep);
+    lines.push(format!("… {hidden} more: shipit status --all"));
+    lines
 }
 
 // The name becomes a folder and a branch name: plain segments only, so it cannot leave
@@ -614,7 +637,7 @@ mod tests {
             // Git needs force twice for a locked worktree.
             let command = |path: &str| {
                 if locked {
-                    format!("remove -f -f {path}")
+                    format!("remove {path} -f -f")
                 } else {
                     format!("remove {path} --force")
                 }
@@ -633,6 +656,37 @@ mod tests {
             prop_assert!(without.contains(&format!("worktree {absolute}, ")), "{}", without);
             prop_assert!(without.contains(&command(&absolute)), "{}", without);
             prop_assert!(without.contains(&named), "{}", without);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_output_never_has_more_lines_than_the_limit_whatever_the_worktree_lines(
+            lines in proptest::collection::vec("[a-z]{1,6}", 0..8),
+            worktrees in proptest::collection::vec("w[a-z]{1,6}", 0..12),
+            limit in proptest::option::of(1_u64..14),
+        ) {
+            let out = place_worktree_lines(lines.clone(), worktrees.clone(), limit);
+            if let Some(limit) = limit {
+                prop_assert!(u64::try_from(out.len()).expect("a count") <= limit, "{:?}", out);
+            }
+            let mut whole = lines.clone();
+            let first = whole.len().min(1);
+            whole.splice(first..first, worktrees);
+            let fits = limit.is_none_or(|limit| u64::try_from(whole.len()).expect("a count") <= limit);
+            if fits {
+                prop_assert_eq!(out, whole);
+            } else {
+                let (cut, kept) = out.split_last().expect("a cut line");
+                prop_assert_eq!(kept, &whole[..kept.len()]);
+                let hidden = whole.len() - kept.len();
+                prop_assert_eq!(cut, &format!("… {hidden} more: shipit status --all"));
+            }
         }
     }
 
