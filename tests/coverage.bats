@@ -40,10 +40,10 @@ doc_test_lines() {
   [ "$(grep -c . <<<"$counted")" -ge 5 ]
   [ "$(grep -c . <<<"$refused")" -ge 1 ]
   bare_repo 'cat lines.txt'
-  git checkout -q -b slice/v1/x
   { cut -f1 <<<"$counted"; cut -f1 <<<"$refused"; } >lines.txt
   git add lines.txt
   git commit -q -m "example lines"
+  git checkout -q -b slice/v1/x
   commit_map v1 x "DW1 = [$(cut -f2 <<<"$counted" | jq -R . | paste -sd, -)]"
   run_check
   [ "$status" -eq 0 ]

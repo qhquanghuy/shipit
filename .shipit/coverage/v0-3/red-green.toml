@@ -1,3 +1,12 @@
 [DW35]
 text = "Red, then green: `shipit check` runs each test that the slice's map names at the commit that added it and at the tip. A test that passes at its first commit gives no receipt, and the message names the test and the item. Red means the test compiles, runs and fails; a build error is not red (owner, 2026-12-12: the code under test exists as an empty or \"not implemented\" body, so the test compiles and is red). Proof: bats (test and code in one commit: refused; a test commit that does not build: refused; the test first, failing, then the code: a receipt). [24]"
-tests = []
+tests = [
+  "a_failed_test_is_read_from_its_libtest_nextest_or_tap_line_and_from_no_other_line",
+  "the_commit_that_added_a_test_is_the_first_that_raises_the_count_of_its_name",
+  "a_named_test_is_red_only_when_it_failed_and_did_not_pass_at_the_commit_that_added_it",
+  "red-green: a test committed together with its code gives no receipt and names the test and the item",
+  "red-green: a test whose first commit does not build gives no receipt",
+  "red-green: a test committed failing, then its code, gives a receipt and leaves no copy behind",
+  "red-green: a test older than the slice is not run at an older commit",
+  "red-green: shipit recheck skips the red runs and writes no check receipt",
+]

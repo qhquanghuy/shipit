@@ -22,7 +22,7 @@ pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str =
     "usage: shipit recheck --base <name> --branch <name> [--summary <file>]";
-pub(crate) const SUMMARY: &str = "What the CI Action runs: on a slice/* branch the full shipit check from the start, on any other branch only the base's check commands; it trusts no receipt and writes the report to the file.";
+pub(crate) const SUMMARY: &str = "What the CI Action runs: on a slice/* branch shipit check from the start, without the runs of each named test at the commit that added it and with no check receipt, on any other branch only the base's check commands; it trusts no receipt and writes the report to the file.";
 pub(crate) const EXITS: [&str; 4] = [
     "checks passed",
     "a check failed or the change is over the cap",
@@ -206,7 +206,7 @@ pub(crate) fn run(
         writeln!(out, "{line}").ok();
     }
     let result = match report.mode {
-        Mode::Slice => crate::commands::check::run(
+        Mode::Slice => crate::commands::check::rerun(
             &[OsString::from("--base"), OsString::from(args.base.as_str())],
             out,
             err,

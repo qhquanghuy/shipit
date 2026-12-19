@@ -71,6 +71,7 @@ run_check() {
   local short
   short=$(git rev-parse --short HEAD)
   : >build.txt
+  git add build.txt
   step "the code" "done.txt=sums two numbers"
   commit_map demo beta 'DW2 = ["sums two numbers"]'
   run_check

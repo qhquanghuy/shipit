@@ -1,11 +1,3 @@
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "red-green: check.rs calls this module from step 2"
-    )
-)]
-
 use std::collections::BTreeSet;
 
 use crate::pure::goal::QualifiedDoneWhen;
@@ -33,6 +25,14 @@ pub(crate) struct RedRun {
     pub(crate) commit: Oid,
     pub(crate) short: String,
     pub(crate) output: String,
+}
+
+// Whether a check runs the red runs and may write a receipt (shipit check), or skips them and
+// writes none (shipit recheck).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RedRuns {
+    Run,
+    Skip,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
