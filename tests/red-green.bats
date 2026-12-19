@@ -139,3 +139,7 @@ run_check() {
   [[ $output != *"red-green: running"* ]]
   [ ! -e "$(store)/receipts/check" ]
 }
+
+@test "red-green: the plan reviewer asks for each test's failing commit and its stub" {
+  grep -qF 'for each test the commit that adds it failing and the stub that lets that commit build,' "$SHIPIT_SRC/agents/plan-reviewer.md"
+}
