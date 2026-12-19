@@ -149,6 +149,13 @@ mod tests {
             let wanted = if sum <= u128::from(limit) { NextMaker::Same } else { NextMaker::New };
             prop_assert_eq!(next_maker(Some(&size), limit), wanted);
             prop_assert_eq!(next_maker(None, limit), NextMaker::New);
+            // The boundary is stated in every case, not only when the draw lands on it.
+            if let Ok(at) = u64::try_from(sum) {
+                prop_assert_eq!(next_maker(Some(&size), at), NextMaker::Same);
+                if let Some(below) = at.checked_sub(1) {
+                    prop_assert_eq!(next_maker(Some(&size), below), NextMaker::New);
+                }
+            }
         }
     }
 
