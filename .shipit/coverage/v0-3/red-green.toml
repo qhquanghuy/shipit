@@ -1,0 +1,3 @@
+[DW35]
+text = "Red, then green: `shipit check` runs each test that the slice's map names at the commit that added it and at the tip. A test that passes at its first commit gives no receipt, and the message names the test and the item. Red means the test compiles, runs and fails; a build error is not red (owner, 2026-12-12: the code under test exists as an empty or \"not implemented\" body, so the test compiles and is red). Proof: bats (test and code in one commit: refused; a test commit that does not build: refused; the test first, failing, then the code: a receipt). [24]"
+tests = []
