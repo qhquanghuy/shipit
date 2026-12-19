@@ -35,7 +35,7 @@ const DEFAULT_LIGHT_FILES: u64 = 10;
 pub(crate) const GATE_KEYS: [&str; 4] = ["base", "max_files", "check", "environment"];
 pub(crate) const GATE_OPTIONAL: [&str; 2] = ["setup_files", "recheck"];
 pub(crate) const AGENTS_KEYS: [&str; 3] = ["max_fix_rounds", "order", "roles"];
-pub(crate) const AGENTS_OPTIONAL: [&str; 2] = ["other_vendors", "parallel"];
+pub(crate) const AGENTS_OPTIONAL: [&str; 3] = ["other_vendors", "parallel", "maker_context_limit"];
 const TIER_AGENTS_KEYS: [&str; 4] = ["max_fix_rounds", "effort_cap", "tiers", "roles"];
 pub(crate) const PACKS_KEYS: [&str; 1] = ["domain"];
 pub(crate) const PACKS_OPTIONAL: [&str; 1] = ["addons"];
@@ -45,6 +45,7 @@ const DEFAULT_EXAMPLE_LINES: u64 = 15;
 const PARALLEL_OPTIONAL: [&str; 2] = ["slices", "agents"];
 const DEFAULT_SLICES: u64 = 3;
 const DEFAULT_AGENTS: u64 = 4;
+const DEFAULT_MAKER_CONTEXT: u64 = 300_000;
 const TIER_ROLE_NAMES: [&str; 5] = ["scout", "planner", "maker", "tester", "reader"];
 const ROLE_NAMES: [&str; 11] = [
     "lead",
@@ -186,6 +187,10 @@ impl LightFiles {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct ContextLimit(u64);
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Review {
     pub(crate) full_paths: Vec<RiskPath>,
@@ -291,6 +296,7 @@ pub(crate) struct Agents {
     pub(crate) other_vendors: Vec<Model>,
     pub(crate) roles: Roles,
     pub(crate) parallel: Parallel,
+    pub(crate) maker_context_limit: ContextLimit,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -1054,6 +1060,9 @@ fn parse_order_agents(object: &Table) -> Parsed<Agents> {
         parse_order_roles(value, order.as_ref())
     }));
     let parallel = problems.take(optional(object, "parallel", parse_parallel));
+    let maker_context_limit = problems.take(optional(object, "maker_context_limit", |value| {
+        at_least_one(value, ".agents.maker_context_limit", ContextLimit)
+    }));
     problems.finish(|| {
         Some(Agents {
             max_fix_rounds: max_fix_rounds?,
@@ -1061,6 +1070,8 @@ fn parse_order_agents(object: &Table) -> Parsed<Agents> {
             other_vendors: other_vendors?.unwrap_or_default(),
             roles: roles?,
             parallel: parallel?.unwrap_or_default(),
+            maker_context_limit: maker_context_limit?
+                .unwrap_or(ContextLimit(DEFAULT_MAKER_CONTEXT)),
         })
     })
 }
@@ -1110,6 +1121,7 @@ fn parse_tier_agents(object: &Table) -> Parsed<Agents> {
             other_vendors: Vec::new(),
             roles,
             parallel: parallel?.unwrap_or_default(),
+            maker_context_limit: ContextLimit(DEFAULT_MAKER_CONTEXT),
         })
     })
 }
@@ -2177,7 +2189,7 @@ status_update_max_lines = 10"#;
                 "model_scout": role(planner),
             },
             "parallel": {"slices": 3, "agents": 4},
-            "maker_context_limit": 300000,
+            "maker_context_limit": 300_000,
         })
     }
 
@@ -2516,6 +2528,7 @@ agents = 4
                             slices: SliceCap(slices),
                             agents: AgentCap(agents),
                         },
+                        maker_context_limit: ContextLimit(DEFAULT_MAKER_CONTEXT),
                     },
                     packs: Packs {
                         domain: NonEmpty(domain),
