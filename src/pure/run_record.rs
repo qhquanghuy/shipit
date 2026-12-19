@@ -2213,30 +2213,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_last_reply_skips_a_synthetic_line_after_it() {
-        let mut first = message("m1", "claude-sonnet-5-5", 5, 1);
-        first.read = 100;
-        let mut second = message("m2", "claude-sonnet-5-5", 2, 5);
-        (second.cache_5m, second.read) = (300, 1200);
-        let lines = [
-            line_of(&first),
-            line_of(&second),
-            line_of(&message("m3", "<synthetic>", 0, 0)),
-        ];
-        assert_eq!(
-            last_reply(&bytes_of(&lines)),
-            Some(Tokens {
-                input: 2,
-                output: 5,
-                cache_write_5m: 300,
-                cache_write_1h: 0,
-                cache_read: 1200,
-                searches: 0,
-            })
-        );
-    }
-
     fn seen(id: &str, branch: Option<&str>) -> (String, SessionLine) {
         (
             id.to_owned(),

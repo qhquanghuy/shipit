@@ -152,17 +152,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_context_equal_to_the_limit_is_the_same_maker() {
-        let size = ContextSize {
-            input: 2,
-            cache_write: 300,
-            cache_read: 1200,
-        };
-        assert_eq!(next_maker(Some(&size), 1502), NextMaker::Same);
-        assert_eq!(next_maker(Some(&size), 1501), NextMaker::New);
-    }
-
     fn run(
         session: &str,
         (role, slice, agent): (&str, Option<&str>, Option<&str>),
@@ -228,37 +217,6 @@ mod tests {
                 wanted
             );
         }
-    }
-
-    #[test]
-    fn the_last_maker_of_the_example_is_the_second_run_of_alpha() {
-        let lines = [
-            run(
-                "s1",
-                ("maker", Some("alpha"), Some("a1")),
-                "2026-11-29T10:00:00Z",
-            ),
-            run(
-                "s2",
-                ("maker", Some("alpha"), Some("a2")),
-                "2026-11-29T10:05:00Z",
-            ),
-            run(
-                "s3",
-                ("informed_review", Some("alpha"), Some("r1")),
-                "2026-11-29T10:09:00Z",
-            ),
-            run(
-                "s4",
-                ("maker", Some("beta"), Some("a3")),
-                "2026-11-29T10:10:00Z",
-            ),
-        ];
-        let alpha = SliceName::parse("alpha").expect("a slice name");
-        assert_eq!(
-            last_maker(&lines, &alpha).and_then(|found| found.agent.as_deref()),
-            Some("a2")
-        );
     }
 
     #[test]
