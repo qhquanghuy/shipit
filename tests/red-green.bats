@@ -187,4 +187,18 @@ run_check() {
   commit_map demo beta 'DW2 = ["sums two numbers"]'
   run_check
   [ -e "$outside/victim/file" ]
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"$common/shipit-red is not a real folder"* ]]
+}
+
+@test "red-green: a test committed with its code on another branch and merged into the slice gives no receipt" {
+  red_repo
+  git checkout -q -b side
+  step "test and code" "tests.txt=sums two numbers" "done.txt=sums two numbers"
+  git checkout -q slice/demo/beta
+  git merge -q --no-ff --no-edit side
+  commit_map demo beta 'DW2 = ["sums two numbers"]'
+  run_check
+  [ "$status" -eq 1 ]
+  [ ! -e "$(store)/receipts/check" ]
 }
