@@ -16,7 +16,8 @@ use crate::pure::receipt::Oid;
 use crate::pure::red_green::CommitKind;
 
 // The fork is the first parent of the slice's first commit: after the base is merged in, the merge
-// base is the base's tip, which the slice's older commits never saw.
+// base is the base's tip, which the slice's older commits never saw. A merge reads as the base's
+// only when every parent it brings is in the base; a merge of another branch is the slice's work.
 pub(crate) fn slice_commits(
     git: &Git,
     merge_base: &Oid,
@@ -44,7 +45,12 @@ pub(crate) fn slice_commits(
         if commits.is_empty() {
             fork = parents.first().cloned();
         }
-        let kind = if parents.len() > 1 {
+        let brought = parents.get(1..).unwrap_or_default();
+        let kind = if !brought.is_empty()
+            && brought
+                .iter()
+                .all(|parent| git.is_ancestor(parent, merge_base))
+        {
             CommitKind::Merge
         } else {
             CommitKind::Plain
@@ -190,7 +196,10 @@ pub(crate) fn run_at(
     fs::create_dir_all(&red).map_err(|_why| cannot_copy())?;
     // A symlink here would lead the sweep to remove folders outside the git folder.
     if !is_real_folder(&red) {
-        return Err(cannot_copy());
+        return Err(Failure::usage(format!(
+            "cannot make a copy of {short} for its red run: {} is not a real folder",
+            red.display()
+        )));
     }
     let lock = File::create(&lock_path).map_err(|_why| cannot_copy())?;
     lock.lock().map_err(|_why| cannot_copy())?;

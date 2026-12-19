@@ -202,3 +202,16 @@ run_check() {
   [ "$status" -eq 1 ]
   [ ! -e "$(store)/receipts/check" ]
 }
+
+@test "red-green: a test main adds, brought by a merge, is older and is not run" {
+  red_repo
+  step "code" "code.txt=some code"
+  git checkout -q main
+  step "main adds a test" "tests.txt=main adds" "done.txt=main adds"
+  git checkout -q slice/demo/beta
+  git merge -q --no-edit main
+  commit_map demo beta 'DW2 = ["main adds"]'
+  run_check
+  [ "$status" -eq 0 ]
+  [[ $output == *"older than the slice, not run: main adds"* ]]
+}

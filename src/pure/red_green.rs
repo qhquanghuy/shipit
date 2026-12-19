@@ -311,25 +311,25 @@ mod tests {
 
         #[test]
         fn the_commit_that_added_a_test_is_the_first_that_raises_the_count_of_its_name(
-            at_merge_base in 0u64..4,
+            at_fork in 0u64..4,
             drops in proptest::collection::vec(0u64..2, 0..4),
             rise in 1u64..3,
             tail in proptest::collection::vec(0u64..5, 0..3),
         ) {
-            let mut before = at_merge_base;
+            let mut before = at_fork;
             let mut flat = Vec::new();
             for (index, drop) in drops.iter().enumerate() {
                 before = before.saturating_sub(*drop);
                 flat.push((commit(index), before, CommitKind::Plain));
             }
-            let kept = if at_merge_base > 0 { Origin::Older } else { Origin::Unknown };
-            prop_assert_eq!(origin(at_merge_base, &flat), kept);
+            let kept = if at_fork > 0 { Origin::Older } else { Origin::Unknown };
+            prop_assert_eq!(origin(at_fork, &flat), kept);
             let mut counts = flat.clone();
             counts.push((commit(flat.len()), before + rise, CommitKind::Plain));
             for (offset, count) in tail.iter().enumerate() {
                 counts.push((commit(flat.len() + 1 + offset), *count, CommitKind::Plain));
             }
-            prop_assert_eq!(origin(at_merge_base, &counts), Origin::AddedAt(commit(flat.len())));
+            prop_assert_eq!(origin(at_fork, &counts), Origin::AddedAt(commit(flat.len())));
 
             let (c1, c2, c3) = (commit(1), commit(2), commit(3));
             prop_assert_eq!(
@@ -350,7 +350,7 @@ mod tests {
         fn a_merge_commit_moves_the_count_but_never_adds_a_test(
             at_fork in 0u64..3,
             drops in proptest::collection::vec(0u64..2, 0..3),
-            rise in 1u64..3,
+            rise in 0u64..3,
             tail in proptest::collection::vec(0u64..2, 0..3),
             added in any::<bool>(),
         ) {
@@ -369,6 +369,8 @@ mod tests {
             if added {
                 counts.push((commit(counts.len()), before + 1, CommitKind::Plain));
                 prop_assert_eq!(origin(at_fork, &counts), Origin::AddedAt(commit(counts.len() - 1)));
+            } else if at_fork == 0 && rise == 0 {
+                prop_assert_eq!(origin(at_fork, &counts), Origin::Unknown);
             } else {
                 prop_assert_eq!(origin(at_fork, &counts), Origin::Older);
             }
