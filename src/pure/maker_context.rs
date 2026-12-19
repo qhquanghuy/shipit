@@ -60,27 +60,50 @@ impl MakerView {
 
 impl fmt::Display for MakerView {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} {:?} {:?} {}",
-            self.agent,
-            self.next,
-            self.size.map(|size| size.total()),
-            self.limit
-        )
+        match &self.size {
+            Some(size) => {
+                let word = match self.next {
+                    NextMaker::Same => "same",
+                    NextMaker::New => "new",
+                };
+                write!(
+                    f,
+                    "Maker: {word} (context {} tokens, limit {}: input {}, cache write {}, cache read {})",
+                    size.total(),
+                    self.limit,
+                    size.input,
+                    size.cache_write,
+                    size.cache_read
+                )
+            }
+            None => write!(
+                f,
+                "Maker: new (the context of agent {} could not be read)",
+                self.agent
+            ),
+        }
     }
 }
 
-pub(crate) fn next_maker(_size: Option<&ContextSize>, limit: u64) -> NextMaker {
-    if limit == 0 {
-        NextMaker::Same
-    } else {
-        NextMaker::New
+pub(crate) fn next_maker(size: Option<&ContextSize>, limit: u64) -> NextMaker {
+    match size {
+        Some(size) if size.total() <= limit => NextMaker::Same,
+        Some(_) | None => NextMaker::New,
     }
 }
 
-pub(crate) fn last_maker<'a>(_runs: &'a [RunLine], _slice: &SliceName) -> Option<&'a RunLine> {
-    None
+// The newest maker run of the slice that names an agent; on the same time the later line, as
+// `newest` does.
+pub(crate) fn last_maker<'a>(runs: &'a [RunLine], slice: &SliceName) -> Option<&'a RunLine> {
+    runs.iter()
+        .filter(|run| {
+            run.role == "maker"
+                && run.agent.is_some()
+                && run.slice.as_deref().and_then(SliceName::parse).as_ref() == Some(slice)
+        })
+        .fold(None, |held: Option<&RunLine>, run| {
+            held.filter(|older| older.time > run.time).or(Some(run))
+        })
 }
 
 #[cfg(test)]

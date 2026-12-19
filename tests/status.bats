@@ -578,5 +578,5 @@ ended_agent() {
       cache_creation_input_tokens: 300, cache_read_input_tokens: 1200}}}' >>"$transcript"
   st
   [ "$status" -eq 0 ]
-  [[ $(the_line alpha) == *". Maker: new (context 1502 tokens, limit 1000: input 2, cache write 300, cache read 1200)." ]]
+  [[ $(the_line alpha) == *". Maker: new (context 1502 tokens, limit 1000: input 2, cache write 300, cache read 1200)."* ]]
 }

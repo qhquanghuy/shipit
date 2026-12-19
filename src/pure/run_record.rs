@@ -890,8 +890,21 @@ pub(crate) fn newest(runs: &[RunLine]) -> Vec<RunLine> {
 // The counts of the last counted message of an agent's own file; a synthetic message, a line
 // that cannot be read and a line of another type are skipped, so a message written as several
 // lines gives the counts of its last line.
-pub(crate) fn last_reply(_transcript: &[u8]) -> Option<Tokens> {
-    None
+pub(crate) fn last_reply(transcript: &[u8]) -> Option<Tokens> {
+    transcript
+        .split(|byte| *byte == b'\n')
+        .rev()
+        .filter_map(|raw| std::str::from_utf8(raw).ok())
+        .find_map(|line| {
+            let head = serde_json::from_str::<Head>(line).ok()?;
+            if head.kind.as_deref() != Some("assistant") {
+                return None;
+            }
+            match read_message(line) {
+                Read::Counted(_id, turn) => Some(turn.tokens),
+                Read::Synthetic | Read::Unread => None,
+            }
+        })
 }
 
 // The newest line of each session; a line that cannot be read is skipped.

@@ -1460,6 +1460,9 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         .filter(|view| view.state != State::Shipped)
     {
         let mut notes = String::new();
+        if let Some(maker) = &view.maker {
+            write!(notes, " {}.", plain(&maker.to_string())).ok();
+        }
         if !view.open.is_empty() {
             write!(notes, " Open: {}.", view.open.listed()).ok();
         }
@@ -1491,9 +1494,6 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         }
         if view.without_start {
             notes.push_str(" Started without shipit start.");
-        }
-        if view.maker.is_some() {
-            notes.push_str(" (maker note not written yet).");
         }
         let dot = if notes.is_empty() { "" } else { "." };
         lines.push(format!(
