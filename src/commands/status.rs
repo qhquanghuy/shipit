@@ -1017,11 +1017,7 @@ pub(crate) fn run(
     // is made after they are placed.
     let worktrees = worktree_lines(&git, &common, &shown);
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
-    let lines = place_worktree_lines(
-        render(&shown, &others, (started, cap), None),
-        worktrees,
-        limit,
-    );
+    let lines = place_worktree_lines(render(&shown, &others, (started, cap)), worktrees, limit);
     for line in lines {
         writeln!(out, "{line}").ok();
     }
