@@ -65,6 +65,11 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A bug fix starts with a test that reproduces the bug, committed failing before the fix.**
   The test fails before the fix and passes after it, so the fix is what cured the bug.
   - Ruled out: a fix with its test added after.
+- **A named test must fail before its code: `shipit check` runs each test of the slice's map at the commit that added it, and refuses one that passes there or does not fail.**
+  Red means the test compiles, runs and fails; a build error is not red. The commit that added a test is the first commit of the slice that raises how often its name (the part after its last `::`) occurs as a whole word in the files outside `.shipit/coverage/`; a name the merge base holds that no commit of the slice raises is an older test and is not run again; a name no file writes (a generated name) cannot get a receipt, and a renamed test is a new name. The run is the command of each coverage line, in a copy of the commit inside the git folder, removed after the run, and a copy a stopped check left is removed by the next run; its output is read for the failed lines of libtest, nextest and TAP, with no Nix log prefix read away. `shipit recheck` (CI) does not run it and writes no check receipt, so a local recheck cannot give a receipt for a test never seen red: red, then green is a guardrail of the local `shipit check`, like every receipt, and CI does not repeat it. In ShipIt's own setup bats runs only when `cargo test` passes, so a commit that adds a bats test must have passing Rust tests; clippy runs only at the tip, so a stub's unused parameters start with `_` and an item nothing calls yet carries `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]` until the commit that calls it. A test committed with its code is repaired before the push by committing again in order (a soft reset to the merge base, then the tests with their stubs, then the code); after the push, with no forced push, by renaming the test and committing it failing with the code under test stubbed again, then the code.
+  - Ruled out: a scratch worktree for the run, which `shipit status` would list and docs/vocab.md says ShipIt does not make. The copy sits inside the main working copy, so a tool that reads parent folders (a cargo config, a toolchain file) can see the working copy's files.
+  - Ruled out: the runs in CI, where each pull request of a later slice would pay, in each job, a cold build and a run of the test command for each commit that added a named test.
+  - Ruled out for now: a record of the runs in the store, so each `shipit check` runs them again.
 - **A test drive has its own folder inside the project, `.shipit/drive/<slice>`, apart from the drafts folder, and the tester runs the result there as `.shipit/drive/<slice>/<program>`.** (lead's call)
   A folder inside the project is one the session may read, write and run commands in with no `--add-dir`, and one rule of the permission list allows the run. Apart from the drafts, the tester sees only the built result, its docs and sample data, never the build plan.
   - Replaced: a folder under /tmp, outside the project, which needs `--add-dir` and rules of its own.
@@ -232,8 +237,8 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Claude Code first.**
   Rules are enforced by real hooks. Other harnesses wait.
   - Ruled out: many harnesses from day one. Where hooks are missing, rules would become instructions.
-- **A setup of an older version still reads, and ShipIt prints the lines that replace its old tables; it never rewrites the setup file.**
-  A change to the setup is a committed change that the owner reads in the diff. A 0.2.0 setup that still has the `skill` or `model` key of `[packs]` is refused, and the owner deletes the two lines.
+- **Every 0.2.0 setup has the `skill` and `model` keys of `[packs]`; they are refused, and the owner deletes the two lines.**
+  A change to the setup is a committed change that the owner reads in the diff; ShipIt never rewrites the setup file.
   - Ruled out: rewriting the owner's setup file.
 - **The tool is written in Rust and built with Nix.**
   Types and the compiler enforce more: newtypes, exhaustive matches, no panics, every warning an error. It is one binary, with no jq and no bash version at run time.

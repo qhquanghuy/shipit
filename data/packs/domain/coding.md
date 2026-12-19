@@ -26,6 +26,10 @@ The size of a slice is the number of files it changes against the base branch, c
 
 A bug fix starts with a test that reproduces the bug, committed failing before the fix; the build plan names that test.
 
+## Red, then green
+
+A test the build plan names is committed failing before its code, and `shipit check` runs it at that commit: red means the test compiles, runs and fails, and a build error is not red. In that commit the code under test is a stub, a body that returns a neutral value or a not-implemented body, so that the test compiles. Where every warning is an error, a stub's unused parameters start with `_`, and an item nothing calls yet carries an expectation of the dead-code lint for builds without tests until the commit that calls it (in Rust, `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]`). The recheck does not run it and writes no check receipt: it is a guardrail of the local `shipit check`, which CI does not repeat.
+
 ## Check commands
 
 The check is the list `gate.check` of the setup, run by `shipit check`. For code it holds:

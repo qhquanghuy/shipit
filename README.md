@@ -103,6 +103,7 @@ Needs git 2.39 or newer, and bash (only to run the check commands) on the `PATH`
 The receipt is a JSON file in the git common directory, keyed by the commit's tree, so every working copy sees it.
 After each command the work must be as it was (commit, tree, `git status`, no hidden-edit flags); a command that changes it fails the check, naming the command, and no receipt is written.
 A change over the cap also fails and writes no receipt.
+On a slice branch whose done-when map names tests, `shipit check` then runs each of them at the commit of the slice that added it, in a copy of that commit, and refuses one that passes there or does not fail (a build error is not red); no receipt is written.
 
 `shipit verify` exits 0 if the current commit (or the one given) has a valid receipt, 1 if not. It needs no setup file:
 a receipt is valid for a tree and nothing else. With no argument it also needs a clean working tree and no hidden-edit flags.
@@ -193,7 +194,7 @@ The v1 limit, plainly: coverage proves that a mapped test exists and ran, not wh
 `.shipit/coverage/` holds, for each done-when item, the tests that prove it: one file per slice while a goal runs and one `<goal>.toml` once the plain pull request with the fold that `shipit complete` stages is merged. When CI fails on a test named there, write its new name there if it was renamed, or name the test that now proves the item if it was removed.
 
 **CI.** `shipit recheck --base <base> --branch <branch>` is what the action runs, and it trusts no receipt. On a `slice/*` branch it
-runs the full `shipit check`: the size cap, the comparison of the setup with the base's, and the checks. On any other branch it runs only
+runs `shipit check` from the start: the size cap, the comparison of the setup with the base's, and the checks, but not the runs of each named test at the commit that added it, and it writes no check receipt; those runs are a guardrail of the local `shipit check` that CI does not repeat. On any other branch it runs only
 the base branch's check commands, never the pull request's own. The job summary reports changes to the setup and to the CI job.
 
 **Machine facts.** `shipit doctor` shows the system, the common tools, the setup's health and one line about installs: use
