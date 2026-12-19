@@ -21,7 +21,7 @@ use crate::pure::failure::Failure;
 use crate::pure::goal::QualifiedDoneWhen;
 use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid};
 use crate::pure::red_green::{
-    Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
+    CommitKind, Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
 };
 use crate::pure::rules::invalid;
 use crate::pure::setup::{CheckCommand, HEAD, SETUP_PATH, Setup, setup_label, toml_table};
@@ -372,9 +372,15 @@ fn red_green(
     for (id, item) in &map.items {
         for test in &item.tests {
             let word = searched(test);
-            let counts: Vec<(Oid, u64)> = commits
+            let counts: Vec<(Oid, u64, CommitKind)> = commits
                 .iter()
-                .map(|commit| (commit.clone(), word_count(git, commit, word)))
+                .map(|commit| {
+                    (
+                        commit.clone(),
+                        word_count(git, commit, word),
+                        CommitKind::Plain,
+                    )
+                })
                 .collect();
             named.push(Named {
                 item: QualifiedDoneWhen::of(place.goal(), *id),

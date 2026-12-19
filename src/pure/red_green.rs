@@ -12,6 +12,19 @@ pub(crate) enum Origin {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommitKind {
+    Plain,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "red-green: the commits of the slice say their merges in the fix"
+        )
+    )]
+    Merge,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Named {
     pub(crate) item: QualifiedDoneWhen,
@@ -109,9 +122,9 @@ pub(crate) fn searched(name: &str) -> &str {
 }
 
 // A rise, not a first appearance: a second test of an older name is added where its count rises.
-pub(crate) fn origin(at_merge_base: u64, counts: &[(Oid, u64)]) -> Origin {
+pub(crate) fn origin(at_merge_base: u64, counts: &[(Oid, u64, CommitKind)]) -> Origin {
     let mut before = at_merge_base;
-    for (commit, count) in counts {
+    for (commit, count, _kind) in counts {
         if *count > before {
             return Origin::AddedAt(commit.clone());
         }
@@ -309,30 +322,58 @@ mod tests {
             let mut flat = Vec::new();
             for (index, drop) in drops.iter().enumerate() {
                 before = before.saturating_sub(*drop);
-                flat.push((commit(index), before));
+                flat.push((commit(index), before, CommitKind::Plain));
             }
             let kept = if at_merge_base > 0 { Origin::Older } else { Origin::Unknown };
             prop_assert_eq!(origin(at_merge_base, &flat), kept);
             let mut counts = flat.clone();
-            counts.push((commit(flat.len()), before + rise));
+            counts.push((commit(flat.len()), before + rise, CommitKind::Plain));
             for (offset, count) in tail.iter().enumerate() {
-                counts.push((commit(flat.len() + 1 + offset), *count));
+                counts.push((commit(flat.len() + 1 + offset), *count, CommitKind::Plain));
             }
             prop_assert_eq!(origin(at_merge_base, &counts), Origin::AddedAt(commit(flat.len())));
 
             let (c1, c2, c3) = (commit(1), commit(2), commit(3));
             prop_assert_eq!(
-                origin(0, &[(c1.clone(), 0), (c2.clone(), 1), (c3.clone(), 2)]),
+                origin(0, &[(c1.clone(), 0, CommitKind::Plain), (c2.clone(), 1, CommitKind::Plain), (c3.clone(), 2, CommitKind::Plain)]),
                 Origin::AddedAt(c2.clone())
             );
-            prop_assert_eq!(origin(1, &[(c1.clone(), 1), (c2.clone(), 2)]), Origin::AddedAt(c2.clone()));
+            prop_assert_eq!(origin(1, &[(c1.clone(), 1, CommitKind::Plain), (c2.clone(), 2, CommitKind::Plain)]), Origin::AddedAt(c2.clone()));
             prop_assert_eq!(
-                origin(1, &[(c1.clone(), 1), (c2, 0), (c3.clone(), 1)]),
+                origin(1, &[(c1.clone(), 1, CommitKind::Plain), (c2, 0, CommitKind::Plain), (c3.clone(), 1, CommitKind::Plain)]),
                 Origin::AddedAt(c3)
             );
-            prop_assert_eq!(origin(2, &[(c1.clone(), 2)]), Origin::Older);
-            prop_assert_eq!(origin(0, &[(c1, 0)]), Origin::Unknown);
+            prop_assert_eq!(origin(2, &[(c1.clone(), 2, CommitKind::Plain)]), Origin::Older);
+            prop_assert_eq!(origin(0, &[(c1, 0, CommitKind::Plain)]), Origin::Unknown);
             prop_assert_eq!(origin(0, &[]), Origin::Unknown);
+        }
+
+        #[test]
+        fn a_merge_commit_moves_the_count_but_never_adds_a_test(
+            at_fork in 0u64..3,
+            drops in proptest::collection::vec(0u64..2, 0..3),
+            rise in 1u64..3,
+            tail in proptest::collection::vec(0u64..2, 0..3),
+            added in any::<bool>(),
+        ) {
+            let mut before = at_fork;
+            let mut counts = Vec::new();
+            for drop in &drops {
+                before = before.saturating_sub(*drop);
+                counts.push((commit(counts.len()), before, CommitKind::Plain));
+            }
+            before += rise;
+            counts.push((commit(counts.len()), before, CommitKind::Merge));
+            for drop in &tail {
+                before = before.saturating_sub(*drop);
+                counts.push((commit(counts.len()), before, CommitKind::Plain));
+            }
+            if added {
+                counts.push((commit(counts.len()), before + 1, CommitKind::Plain));
+                prop_assert_eq!(origin(at_fork, &counts), Origin::AddedAt(commit(counts.len() - 1)));
+            } else {
+                prop_assert_eq!(origin(at_fork, &counts), Origin::Older);
+            }
         }
 
         #[test]

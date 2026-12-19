@@ -143,3 +143,48 @@ run_check() {
 @test "red-green: the plan reviewer asks for each test's failing commit and its stub" {
   grep -qF 'for each test the commit that adds it failing and the stub that lets that commit build,' "$SHIPIT_SRC/agents/plan-reviewer.md"
 }
+
+@test "red-green: a test committed failing, then its code, keeps its receipt after main gains its name and is merged in" {
+  red_repo
+  step "the test" "tests.txt=sums two numbers"
+  step "the code" "done.txt=sums two numbers"
+  git checkout -q main
+  step "another mention" "notes.txt=sums two numbers"
+  git checkout -q slice/demo/beta
+  git merge -q --no-edit main
+  commit_map demo beta 'DW2 = ["sums two numbers"]'
+  run_check
+  [ "$status" -eq 0 ]
+}
+
+@test "red-green: a test older than the slice stays older after main drops a mention of its name and is merged in" {
+  red_repo
+  git checkout -q main
+  step "a mention" "notes.txt=keeps the old"
+  git checkout -q slice/demo/beta
+  git reset -q --hard main
+  step "code" "code.txt=some code"
+  git checkout -q main
+  git rm -q notes.txt
+  git commit -q -m "drop the mention"
+  git checkout -q slice/demo/beta
+  git merge -q --no-edit main
+  commit_map demo beta 'DW2 = ["keeps the old"]'
+  run_check
+  [ "$status" -eq 0 ]
+}
+
+@test "red-green: a shipit-red folder that is a symlink is not swept" {
+  red_repo
+  local common outside
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  outside=$BATS_TEST_TMPDIR/outside
+  mkdir -p "$outside/victim"
+  touch "$outside/victim/file"
+  ln -s "$outside" "$common/shipit-red"
+  step "the test" "tests.txt=sums two numbers"
+  step "the code" "done.txt=sums two numbers"
+  commit_map demo beta 'DW2 = ["sums two numbers"]'
+  run_check
+  [ -e "$outside/victim/file" ]
+}
