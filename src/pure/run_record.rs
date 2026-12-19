@@ -2196,7 +2196,14 @@ mod tests {
                     }
                     1 => lines.push(line_of(&message(&id, "<synthetic>", *input, *output))),
                     2 => lines.push(user_line(1_000_000)),
-                    _ => lines.push(bad_line(*bad)),
+                    _ => {
+                        lines.push(bad_line(*bad));
+                        // A torn line is skipped; an assistant line that cannot be counted
+                        // leaves no reply, not an older one.
+                        if *bad != 0 {
+                            wanted = None;
+                        }
+                    }
                 }
             }
             prop_assert_eq!(last_reply(&bytes_of(&lines)), wanted);
