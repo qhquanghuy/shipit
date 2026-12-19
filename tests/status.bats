@@ -556,3 +556,27 @@ ended_agent() {
   [ "$status" -eq 0 ]
   [ "$(wc -l <<<"$output")" -eq 1 ]
 }
+
+@test "status: says whether the slice's last maker goes on, with the context of its last reply" {
+  make_slice_repo
+  sed -i '/^max_fix_rounds = /a maker_context_limit = 1000' .config/shipit.toml
+  git commit -qam limit
+  plan_ready alpha
+  make_work slice/demo/alpha 1
+  local dir="$BATS_TEST_TMPDIR/t"
+  mkdir -p "$(store)/goals/demo" "$dir/s1/subagents"
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+    >>"$(store)/goals/demo/runs.jsonl"
+  printf '%s\n' '{"session":"s1","transcript":"'"$dir"'/s1.jsonl","branch":null,"time":"2026-11-29T10:00:00Z"}' \
+    >>"$(store)/sessions.jsonl"
+  local transcript="$dir/s1/subagents/agent-a1.jsonl"
+  jq -cn '{type: "assistant", timestamp: "2026-11-29T10:01:00.000Z",
+    message: {id: "m1", model: "claude-sonnet-5-5", usage: {input_tokens: 5, output_tokens: 1,
+      cache_creation_input_tokens: 0, cache_read_input_tokens: 100}}}' >"$transcript"
+  jq -cn '{type: "assistant", timestamp: "2026-11-29T10:01:30.000Z",
+    message: {id: "m2", model: "claude-sonnet-5-5", usage: {input_tokens: 2, output_tokens: 5,
+      cache_creation_input_tokens: 300, cache_read_input_tokens: 1200}}}' >>"$transcript"
+  st
+  [ "$status" -eq 0 ]
+  [[ $(the_line alpha) == *". Maker: new (context 1502 tokens, limit 1000: input 2, cache write 300, cache read 1200)."* ]]
+}

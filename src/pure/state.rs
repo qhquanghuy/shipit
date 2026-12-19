@@ -8,6 +8,7 @@ use crate::pure::complete::not_complete_text;
 use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::logbook::{Entry, Logged, closed};
+use crate::pure::maker_context::{MakerContext, MakerView};
 use crate::pure::rank::rank_verdict;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{
@@ -234,6 +235,8 @@ pub(crate) struct Facts {
     // both empty for a proof step and for a slice that is not split.
     pub(crate) parts: Vec<SliceName>,
     pub(crate) unnamed: Vec<QualifiedDoneWhen>,
+    // The slice's last maker, measured; none while the slice has no maker run or is shipped.
+    pub(crate) maker: Option<MakerContext>,
 }
 
 #[derive(Debug, Serialize)]
@@ -262,6 +265,8 @@ pub(crate) struct View {
     // Only an unshipped slice has a review level; a proof step has no review.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) review: Option<Risk>,
+    #[serde(skip)]
+    pub(crate) maker: Option<MakerView>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -964,6 +969,14 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .entries
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
+    // Only in the states where a maker may run next.
+    let maker = facts
+        .maker
+        .as_ref()
+        .filter(|_| {
+            started && matches!(state, State::BuildPlanReady | State::Made | State::Checked)
+        })
+        .map(|context| MakerView::of(context, policy.setup.agents.maker_context_limit.get()));
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
         (Kind::Proof, _) => wait_for(facts, policy).unwrap_or_else(|| {
@@ -1036,6 +1049,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         items,
         unconfirmed,
         review,
+        maker,
     }
 }
 
@@ -1075,6 +1089,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
         items: Vec::new(),
         unconfirmed: Vec::new(),
         review: None,
+        maker: None,
     }
 }
 
@@ -1445,6 +1460,9 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         .filter(|view| view.state != State::Shipped)
     {
         let mut notes = String::new();
+        if let Some(maker) = &view.maker {
+            write!(notes, " {}.", plain(&maker.to_string())).ok();
+        }
         if !view.open.is_empty() {
             write!(notes, " Open: {}.", view.open.listed()).ok();
         }
@@ -1512,12 +1530,10 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     }
 }
 
-// The lines of `shipit status`; `limit` is `owner.status_update_max_lines`, None for `--all`.
 pub(crate) fn render(
     shown: &[&GoalView],
     others: &[String],
     (started, cap): (u64, u64),
-    limit: Option<u64>,
 ) -> Vec<String> {
     let open = shown
         .iter()
@@ -1527,17 +1543,6 @@ pub(crate) fn render(
         goal_lines(goal, &mut lines);
     }
     lines.extend(others.iter().cloned());
-    let Some(limit) = limit else {
-        return lines;
-    };
-    let total = u64::try_from(lines.len()).unwrap_or(u64::MAX);
-    if total <= limit {
-        return lines;
-    }
-    let keep = usize::try_from(limit.saturating_sub(1)).unwrap_or(0);
-    let hidden = total - u64::try_from(keep).unwrap_or(0);
-    lines.truncate(keep);
-    lines.push(format!("… {hidden} more: shipit status --all"));
     lines
 }
 
@@ -1550,6 +1555,7 @@ mod tests {
     use toml::Value;
 
     use super::*;
+    use crate::pure::maker_context::ContextSize;
     use crate::pure::rank::parse_worker;
     use crate::pure::review::{ReceiptKind, TraceVerdict};
     use crate::pure::testing::setup_with;
@@ -1675,6 +1681,7 @@ mod tests {
             owns: Vec::new(),
             parts: Vec::new(),
             unnamed: Vec::new(),
+            maker: None,
         }
     }
 
@@ -2217,6 +2224,7 @@ mod tests {
                         items: Vec::new(),
                         unconfirmed: Vec::new(),
                         review: None,
+                        maker: None,
                     })
                     .collect()
             };
@@ -2229,7 +2237,7 @@ mod tests {
                 started_count(&one, 0) + started_count(&b.iter().collect::<Vec<_>>(), unknown)
             );
             let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed(Claimed::default()), flags: Vec::new(), views: a, unfinished: Vec::new() };
-            let lines = render(&[&shown], &[], (total, 3), None);
+            let lines = render(&[&shown], &[], (total, 3));
             let wanted = format!("started: {total} of 3");
             prop_assert!(lines.first().is_some_and(|line| line.contains(&wanted)));
         }
@@ -2275,6 +2283,7 @@ mod tests {
                 items: Vec::new(),
                 unconfirmed: Vec::new(),
                 review: None,
+                maker: None,
             };
             let before = [name("alpha")];
             let waits: Vec<&SliceName> = if waiting { before.iter().collect() } else { Vec::new() };
@@ -2301,29 +2310,6 @@ mod tests {
                 None
             };
             prop_assert_eq!(said, wanted);
-        }
-
-        #[test]
-        fn the_output_stays_within_the_limit(count in 0..12_usize, limit in 1..8_u64) {
-            let views: Vec<View> = (0..count)
-                .map(|_| judged(&facts(&Given {
-                    plan_file: false, plan_ok: false, made: false, checked: false,
-                    informed: false, second: false, drive: false, test_drive: false, shipped: false, full: false,
-                }), &[]))
-                .collect();
-            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Missing, flags: Vec::new(), views, unfinished: Vec::new() };
-            let full = render(&[&shown], &[], (0, 3), None);
-            let cut = render(&[&shown], &[], (0, 3), Some(limit));
-            let wanted = usize::try_from(limit).unwrap_or(usize::MAX);
-            if full.len() <= wanted {
-                prop_assert_eq!(&cut, &full);
-            } else {
-                prop_assert_eq!(cut.len(), wanted);
-                let keep = wanted - 1;
-                prop_assert_eq!(cut.get(..keep), full.get(..keep));
-                let hidden = full.len() - keep;
-                prop_assert_eq!(cut.last(), Some(&format!("… {hidden} more: shipit status --all")));
-            }
         }
     }
 
@@ -3163,7 +3149,7 @@ mod tests {
             views: vec![seen],
             unfinished: vec![Open::NotShipped(name("beta"))],
         };
-        let lines = render(&[&shown], &[], (1, 3), None);
+        let lines = render(&[&shown], &[], (1, 3));
         assert!(
             lines.iter().any(|line| {
                 line.ends_with(
@@ -3221,7 +3207,7 @@ mod tests {
                 views: vec![judged(&facts, &[])],
                 unfinished: vec![Open::NotShipped(name("beta"))],
             };
-            let lines = render(&[&shown], &[], (1, 3), None);
+            let lines = render(&[&shown], &[], (1, 3));
             let line = lines.iter().find(|line| line.starts_with("demo/beta:")).cloned().unwrap_or_default();
             let head = lines.get(1).cloned().unwrap_or_default();
             if let Some(who) = claimed.who() {
@@ -3303,7 +3289,7 @@ mod tests {
         ];
         let line = "demo/beta: made. Next: run shipit check on slice/demo/beta. Open: must fix 1, nice to fix 2. Changed: goal v1 -> v3 since start: DW2 reworded, DW3 removed.";
         assert_eq!(
-            render(&[&shown], &[], (1, 3), None),
+            render(&[&shown], &[], (1, 3)),
             [
                 head[0].to_owned(),
                 head[1].to_owned(),
@@ -3317,7 +3303,7 @@ mod tests {
             view.review = Some(estimate(&setup_with(&[]), &owns, &[]));
         }
         assert_eq!(
-            render(&[&shown], &[], (1, 3), None),
+            render(&[&shown], &[], (1, 3)),
             [
                 head[0].to_owned(),
                 head[1].to_owned(),
@@ -3351,10 +3337,85 @@ mod tests {
             unfinished: vec![Open::NotShipped(name("x")), Open::NotShipped(name("y"))],
         };
         assert_eq!(
-            render(&[&stuck], &[], (0, 3), None)
-                .last()
-                .map(String::as_str),
+            render(&[&stuck], &[], (0, 3)).last().map(String::as_str),
             Some("goal demo is not complete: x, y not shipped")
+        );
+    }
+
+    fn lines_of(view: View) -> Vec<String> {
+        let shown = GoalView {
+            goal: goal(),
+            roadmap: RoadmapReview::Reviewed(Claimed::default()),
+            flags: Vec::new(),
+            views: vec![view],
+            unfinished: vec![Open::NotShipped(name("beta"))],
+        };
+        render(&[&shown], &[], (0, 3))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_maker_note_shows_only_while_a_maker_may_run_next(
+            given in given(),
+            context in proptest::option::of(proptest::option::of((0_u64..1000, 0_u64..1000, 0_u64..1000))),
+        ) {
+            let mut facts = facts(&given);
+            facts.maker = context.map(|size| MakerContext {
+                agent: "a1".to_owned(),
+                size: size.map(|(input, cache_write, cache_read)| ContextSize {
+                    input,
+                    cache_write,
+                    cache_read,
+                }),
+            });
+            let seen = judged(&facts, &[]);
+            let may_run = seen.started
+                && matches!(seen.state, State::BuildPlanReady | State::Made | State::Checked);
+            prop_assert_eq!(seen.maker.is_some(), context.is_some() && may_run);
+            if seen.maker.is_some() {
+                let wanted = format!("Next: {}. Maker: ", seen.next);
+                let lines = lines_of(seen);
+                prop_assert!(
+                    lines.iter().any(|line| line.starts_with("demo/beta: ") && line.contains(&wanted)),
+                    "{lines:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_made_slice_with_a_context_within_the_default_limit_says_same() {
+        let mut facts = facts(&Given {
+            plan_file: true,
+            plan_ok: true,
+            made: true,
+            checked: false,
+            informed: false,
+            second: false,
+            drive: false,
+            test_drive: false,
+            shipped: false,
+            full: false,
+        });
+        facts.maker = Some(MakerContext {
+            agent: "a1".to_owned(),
+            size: Some(ContextSize {
+                input: 2,
+                cache_write: 300,
+                cache_read: 1200,
+            }),
+        });
+        let lines = lines_of(judged(&facts, &[]));
+        assert!(
+            lines.iter().any(|line| line.contains(
+                "Next: run shipit check on slice/demo/beta. Maker: same (context 1502 tokens, limit 300000: "
+            )),
+            "{lines:?}"
         );
     }
 
@@ -3382,9 +3443,7 @@ mod tests {
             unfinished: Vec::new(),
         };
         assert_eq!(
-            render(&[&done], &[], (0, 3), None)
-                .last()
-                .map(String::as_str),
+            render(&[&done], &[], (0, 3)).last().map(String::as_str),
             Some(
                 "goal demo is shipped. Next: lead: shipit complete demo (a dry run); owner: shipit complete demo --confirm"
             )
@@ -3456,7 +3515,7 @@ mod tests {
                 views: Vec::new(),
                 unfinished: Vec::new(),
             };
-            let lines = render(&[&shown], &[], (0, 3), None);
+            let lines = render(&[&shown], &[], (0, 3));
             prop_assert_eq!(lines.get(1), Some(&head));
         }
 

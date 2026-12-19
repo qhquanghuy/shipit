@@ -887,6 +887,29 @@ pub(crate) fn newest(runs: &[RunLine]) -> Vec<RunLine> {
     held.into_values().cloned().collect()
 }
 
+// The counts of the last assistant message of an agent's own file; a synthetic message, a torn
+// line and a line of another type are skipped, so a message written as several lines gives the
+// counts of its last line. A newest message that cannot be counted gives none: an older reply
+// would understate the context.
+pub(crate) fn last_reply(transcript: &[u8]) -> Option<Tokens> {
+    transcript
+        .split(|byte| *byte == b'\n')
+        .rev()
+        .filter_map(|raw| std::str::from_utf8(raw).ok())
+        .find_map(|line| {
+            let head = serde_json::from_str::<Head>(line).ok()?;
+            if head.kind.as_deref() != Some("assistant") {
+                return None;
+            }
+            match read_message(line) {
+                Read::Counted(_id, turn) => Some(Some(turn.tokens)),
+                Read::Unread => Some(None),
+                Read::Synthetic => None,
+            }
+        })
+        .flatten()
+}
+
 // The newest line of each session; a line that cannot be read is skipped.
 pub(crate) fn read_sessions(text: &str) -> BTreeMap<String, SessionLine> {
     let mut seen: BTreeMap<String, SessionLine> = BTreeMap::new();
@@ -2136,6 +2159,58 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(None, 0), (Some("a1".to_owned()), 20)]
         );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_last_reply_is_the_last_counted_message_of_the_transcript(
+            sent in proptest::collection::vec(
+                (
+                    0_u8..4,
+                    (0_u32..1_000_000, 0_u32..1_000_000, 0_u32..1_000_000, 0_u32..1_000_000),
+                    0_u8..7,
+                ),
+                0..12,
+            ),
+        ) {
+            let mut lines = Vec::new();
+            let mut wanted = None;
+            for (at, (kind, (input, output, written, read), bad)) in sent.iter().enumerate() {
+                // Ids repeat, so some messages are written twice.
+                let id = format!("m{}", at % 3);
+                match kind {
+                    0 => {
+                        let mut next = message(&id, "claude-sonnet-5-5", *input, *output);
+                        (next.cache_5m, next.read) = (*written, *read);
+                        lines.push(line_of(&next));
+                        wanted = Some(Tokens {
+                            input: u64::from(*input),
+                            output: u64::from(*output),
+                            cache_write_5m: u64::from(*written),
+                            cache_write_1h: 0,
+                            cache_read: u64::from(*read),
+                            searches: 0,
+                        });
+                    }
+                    1 => lines.push(line_of(&message(&id, "<synthetic>", *input, *output))),
+                    2 => lines.push(user_line(1_000_000)),
+                    _ => {
+                        lines.push(bad_line(*bad));
+                        // A torn line is skipped; an assistant line that cannot be counted
+                        // leaves no reply, not an older one.
+                        if *bad != 0 {
+                            wanted = None;
+                        }
+                    }
+                }
+            }
+            prop_assert_eq!(last_reply(&bytes_of(&lines)), wanted);
+        }
     }
 
     fn seen(id: &str, branch: Option<&str>) -> (String, SessionLine) {
