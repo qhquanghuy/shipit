@@ -15,13 +15,6 @@ pub(crate) enum Origin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommitKind {
     Plain,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "red-green: the commits of the slice say their merges in the fix"
-        )
-    )]
     Merge,
 }
 
@@ -122,15 +115,20 @@ pub(crate) fn searched(name: &str) -> &str {
 }
 
 // A rise, not a first appearance: a second test of an older name is added where its count rises.
-pub(crate) fn origin(at_merge_base: u64, counts: &[(Oid, u64, CommitKind)]) -> Origin {
-    let mut before = at_merge_base;
-    for (commit, count, _kind) in counts {
-        if *count > before {
-            return Origin::AddedAt(commit.clone());
+// A merge brings the base's work: it moves the count but never adds a test, and a name it brings is
+// older than the slice.
+pub(crate) fn origin(at_fork: u64, counts: &[(Oid, u64, CommitKind)]) -> Origin {
+    let mut before = at_fork;
+    let mut brought = at_fork > 0;
+    for (commit, count, kind) in counts {
+        match kind {
+            CommitKind::Plain if *count > before => return Origin::AddedAt(commit.clone()),
+            CommitKind::Plain => {}
+            CommitKind::Merge => brought = brought || *count > 0,
         }
         before = *count;
     }
-    if at_merge_base > 0 {
+    if brought {
         Origin::Older
     } else {
         Origin::Unknown

@@ -367,26 +367,20 @@ fn red_green(
     let Some((_, map)) = maps.iter().find(|(at, _)| *at == place) else {
         return Ok(());
     };
-    let commits = slice_commits(git, merge_base)?;
+    let (fork, commits) = slice_commits(git, merge_base)?;
     let mut named = Vec::new();
     for (id, item) in &map.items {
         for test in &item.tests {
             let word = searched(test);
             let counts: Vec<(Oid, u64, CommitKind)> = commits
                 .iter()
-                .map(|commit| {
-                    (
-                        commit.clone(),
-                        word_count(git, commit, word),
-                        CommitKind::Plain,
-                    )
-                })
+                .map(|(commit, kind)| (commit.clone(), word_count(git, commit, word), *kind))
                 .collect();
             named.push(Named {
                 item: QualifiedDoneWhen::of(place.goal(), *id),
                 text: item.text.clone(),
                 test: test.clone(),
-                origin: origin(word_count(git, merge_base, word), &counts),
+                origin: origin(word_count(git, &fork, word), &counts),
             });
         }
     }

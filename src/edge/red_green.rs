@@ -13,23 +13,45 @@ use crate::edge::git::Git;
 use crate::edge::run::run_words;
 use crate::pure::failure::Failure;
 use crate::pure::receipt::Oid;
+use crate::pure::red_green::CommitKind;
 
-pub(crate) fn slice_commits(git: &Git, merge_base: &Oid) -> Result<Vec<Oid>, Failure> {
+// The fork is the first parent of the slice's first commit: after the base is merged in, the merge
+// base is the base's tip, which the slice's older commits never saw.
+pub(crate) fn slice_commits(
+    git: &Git,
+    merge_base: &Oid,
+) -> Result<(Oid, Vec<(Oid, CommitKind)>), Failure> {
     let cannot = || Failure::usage("cannot list the commits of the slice");
     let range = format!("{merge_base}..HEAD");
     let args = [
         "rev-list",
         "--reverse",
         "--first-parent",
+        "--parents",
         "--end-of-options",
         &range,
     ]
     .map(OsStr::new);
     let bytes = git.output(&args).map_err(|_why| cannot())?;
-    String::from_utf8_lossy(&bytes)
-        .lines()
-        .map(|line| Oid::parse(line).ok_or_else(cannot))
-        .collect()
+    let mut fork = None;
+    let mut commits = Vec::new();
+    for line in String::from_utf8_lossy(&bytes).lines() {
+        let mut words = line.split(' ');
+        let commit = words.next().and_then(Oid::parse).ok_or_else(cannot)?;
+        let parents = words
+            .map(|word| Oid::parse(word).ok_or_else(cannot))
+            .collect::<Result<Vec<Oid>, Failure>>()?;
+        if commits.is_empty() {
+            fork = parents.first().cloned();
+        }
+        let kind = if parents.len() > 1 {
+            CommitKind::Merge
+        } else {
+            CommitKind::Plain
+        };
+        commits.push((commit, kind));
+    }
+    Ok((fork.unwrap_or_else(|| merge_base.clone()), commits))
 }
 
 // git grep exits 1 when nothing matches, which reads as no occurrence; a path may hold ':'.
@@ -166,6 +188,10 @@ pub(crate) fn run_at(
     let folder = red.join(format!("{commit}-{}", std::process::id()));
     let lock_path = lock_of(&folder);
     fs::create_dir_all(&red).map_err(|_why| cannot_copy())?;
+    // A symlink here would lead the sweep to remove folders outside the git folder.
+    if !is_real_folder(&red) {
+        return Err(cannot_copy());
+    }
     let lock = File::create(&lock_path).map_err(|_why| cannot_copy())?;
     lock.lock().map_err(|_why| cannot_copy())?;
     sweep(&red, &folder);
