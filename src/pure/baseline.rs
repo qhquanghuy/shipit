@@ -253,7 +253,7 @@ mod tests {
     // top; `zzz` is a top-level table with no keys. `packs.aaa` sorts before `packs.addons`, so
     // the test fails unless `schema_of` lists the optional keys of `packs`; the two 0.2.0 keys
     // are outside the schema now, so they come by name after it.
-    const PATHS: [&str; 29] = [
+    const PATHS: [&str; 30] = [
         "version",
         "gate.base",
         "gate.max_files",
@@ -267,6 +267,7 @@ mod tests {
         "agents.roles",
         "agents.other_vendors",
         "agents.parallel",
+        "agents.maker_context_limit",
         "agents.effort_cap",
         "agents.tiers",
         "packs.domain",

@@ -1540,6 +1540,7 @@ status_update_max_lines = 10"#;
         );
         put(&mut expected, "/agents/parallel/slices", int(3));
         put(&mut expected, "/agents/parallel/agents", int(4));
+        put(&mut expected, "/agents/maker_context_limit", int(300_000));
         put(&mut expected, "/owner/example_max_lines", int(15));
         put(&mut expected, "/packs/addons", Value::Array(Vec::new()));
         put(&mut expected, "/gate/setup_files", Value::Array(Vec::new()));
@@ -2176,6 +2177,7 @@ status_update_max_lines = 10"#;
                 "model_scout": role(planner),
             },
             "parallel": {"slices": 3, "agents": 4},
+            "maker_context_limit": 300000,
         })
     }
 
@@ -2938,6 +2940,34 @@ agents = 4
                 vec![".owner.example_max_lines: must be an integer of at least 1".to_owned()]
             };
             prop_assert_eq!(lines_of(&value), expected);
+        }
+
+        #[test]
+        fn the_maker_context_limit_is_accepted_iff_whole_at_least_1_and_defaults_to_300000(
+            limit in proptest::option::of(
+                prop_oneof![integer().prop_map(int), proptest::sample::select(kinds())],
+            ),
+        ) {
+            let mut value = ranges();
+            if let Some(limit) = &limit {
+                put(&mut value, "/agents/maker_context_limit", limit.clone());
+            }
+            let accepted = limit.as_ref().is_none_or(|n| whole(n).is_some_and(|n| n >= 1));
+            let expected = if accepted {
+                Vec::new()
+            } else {
+                vec![".agents.maker_context_limit: must be an integer of at least 1".to_owned()]
+            };
+            prop_assert_eq!(lines_of(&value), expected);
+            if accepted {
+                let setup = parse_setup(value.as_table().unwrap()).unwrap();
+                let json = serde_json::to_value(&setup).unwrap();
+                let want = limit.as_ref().and_then(whole).unwrap_or(300_000);
+                prop_assert_eq!(
+                    json.pointer("/agents/maker_context_limit").and_then(serde_json::Value::as_u64),
+                    Some(want)
+                );
+            }
         }
 
         #[test]
