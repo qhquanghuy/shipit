@@ -191,6 +191,12 @@ impl LightFiles {
 #[serde(transparent)]
 pub(crate) struct ContextLimit(u64);
 
+impl ContextLimit {
+    pub(crate) const fn get(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Review {
     pub(crate) full_paths: Vec<RiskPath>,

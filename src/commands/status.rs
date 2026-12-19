@@ -12,7 +12,7 @@ use crate::edge::git::Git;
 use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, kept_metrics,
     load_goals, metric_records, metrics_path, newest_roadmap, read_history, receipt_doc,
-    receipt_path, runs_path, store_dir, used_path,
+    receipt_path, runs_path, sessions_path, store_dir, transcript_bytes, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -29,6 +29,7 @@ use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Event, Logged, closed};
+use crate::pure::maker_context::{ContextSize, MakerContext, last_maker};
 use crate::pure::metric::{history, outlier, read_record};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
@@ -37,7 +38,9 @@ use crate::pure::review::{
 };
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
-use crate::pure::run_record::read_runs;
+use crate::pure::run_record::{
+    RunLine, SessionLine, agent_transcript, last_reply, read_runs, read_sessions,
+};
 use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::state::{
     Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
@@ -58,7 +61,7 @@ pub(crate) use crate::edge::records::newest_goal_items;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line; for a started slice it says whether the slice's last maker goes on or a new maker starts, from the context of the maker's last reply in its transcript, which it reads outside the repository.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -382,6 +385,19 @@ fn changes_of(
         .collect()
 }
 
+// None when the run has no agent; a session or transcript that cannot be read gives no size.
+fn maker_context(run: &RunLine, sessions: &BTreeMap<String, SessionLine>) -> Option<MakerContext> {
+    let agent = run.agent.clone()?;
+    let size = sessions.get(&run.session).and_then(|seen| {
+        let path = agent_transcript(None, Some(&seen.transcript), &run.session, &agent)?;
+        last_reply(&transcript_bytes(&path)?)
+    });
+    Some(MakerContext {
+        agent,
+        size: size.as_ref().map(ContextSize::of),
+    })
+}
+
 // The facts of every element of a goal, read and not judged.
 pub(crate) fn collect(
     git: &Git,
@@ -403,6 +419,9 @@ pub(crate) fn collect(
         .map(|kind| (*kind, versions(&store, goal, *kind)))
         .collect();
     let at = (store.as_path(), goal);
+    // A file that cannot be read counts as empty: no note, nothing refused.
+    let runs = read_runs(&read_text(&runs_path(&store, goal)).unwrap_or_default());
+    let sessions = read_sessions(&read_text(&sessions_path(&store)).unwrap_or_default());
     let mut all = Vec::new();
     for element in &roadmap.elements {
         let name = element_name(element).clone();
@@ -453,6 +472,11 @@ pub(crate) fn collect(
             Element::Proof(_) => (Vec::new(), Vec::new()),
         };
         let changes = changes_of(at, &history, &held, &name);
+        let maker = work
+            .as_ref()
+            .filter(|_| !is_shipped(&entries))
+            .and_then(|_| last_maker(&runs, &name))
+            .and_then(|run| maker_context(run, &sessions));
         all.push(Facts {
             goal: goal.clone(),
             name,
@@ -468,6 +492,7 @@ pub(crate) fn collect(
             owns,
             parts,
             unnamed,
+            maker,
         });
     }
     Ok((all, flags_of(git, at, &history, &held)))

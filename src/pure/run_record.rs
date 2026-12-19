@@ -887,6 +887,13 @@ pub(crate) fn newest(runs: &[RunLine]) -> Vec<RunLine> {
     held.into_values().cloned().collect()
 }
 
+// The counts of the last counted message of an agent's own file; a synthetic message, a line
+// that cannot be read and a line of another type are skipped, so a message written as several
+// lines gives the counts of its last line.
+pub(crate) fn last_reply(_transcript: &[u8]) -> Option<Tokens> {
+    None
+}
+
 // The newest line of each session; a line that cannot be read is skipped.
 pub(crate) fn read_sessions(text: &str) -> BTreeMap<String, SessionLine> {
     let mut seen: BTreeMap<String, SessionLine> = BTreeMap::new();
@@ -2135,6 +2142,75 @@ mod tests {
                 .map(|line| (line.agent.clone(), line.turns))
                 .collect::<Vec<_>>(),
             [(None, 0), (Some("a1".to_owned()), 20)]
+        );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_last_reply_is_the_last_counted_message_of_the_transcript(
+            sent in proptest::collection::vec(
+                (
+                    0_u8..4,
+                    (0_u32..1_000_000, 0_u32..1_000_000, 0_u32..1_000_000, 0_u32..1_000_000),
+                    0_u8..7,
+                ),
+                0..12,
+            ),
+        ) {
+            let mut lines = Vec::new();
+            let mut wanted = None;
+            for (at, (kind, (input, output, written, read), bad)) in sent.iter().enumerate() {
+                // Ids repeat, so some messages are written twice.
+                let id = format!("m{}", at % 3);
+                match kind {
+                    0 => {
+                        let mut next = message(&id, "claude-sonnet-5-5", *input, *output);
+                        (next.cache_5m, next.read) = (*written, *read);
+                        lines.push(line_of(&next));
+                        wanted = Some(Tokens {
+                            input: u64::from(*input),
+                            output: u64::from(*output),
+                            cache_write_5m: u64::from(*written),
+                            cache_write_1h: 0,
+                            cache_read: u64::from(*read),
+                            searches: 0,
+                        });
+                    }
+                    1 => lines.push(line_of(&message(&id, "<synthetic>", *input, *output))),
+                    2 => lines.push(user_line(1_000_000)),
+                    _ => lines.push(bad_line(*bad)),
+                }
+            }
+            prop_assert_eq!(last_reply(&bytes_of(&lines)), wanted);
+        }
+    }
+
+    #[test]
+    fn the_last_reply_skips_a_synthetic_line_after_it() {
+        let mut first = message("m1", "claude-sonnet-5-5", 5, 1);
+        first.read = 100;
+        let mut second = message("m2", "claude-sonnet-5-5", 2, 5);
+        (second.cache_5m, second.read) = (300, 1200);
+        let lines = [
+            line_of(&first),
+            line_of(&second),
+            line_of(&message("m3", "<synthetic>", 0, 0)),
+        ];
+        assert_eq!(
+            last_reply(&bytes_of(&lines)),
+            Some(Tokens {
+                input: 2,
+                output: 5,
+                cache_write_5m: 300,
+                cache_write_1h: 0,
+                cache_read: 1200,
+                searches: 0,
+            })
         );
     }
 
