@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 
 use crate::pure::goal::QualifiedDoneWhen;
 use crate::pure::receipt::Oid;
+use crate::pure::tests_ran::{Found, find, is_coverage_line, passed_tests};
+use crate::pure::text::{comma_list, plain};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Origin {
@@ -41,37 +43,152 @@ pub(crate) struct Tally {
 }
 
 impl Tally {
-    pub(crate) fn lines(&self, _label: &str) -> Vec<String> {
-        Vec::new()
+    pub(crate) fn lines(&self, label: &str) -> Vec<String> {
+        let head = format!(
+            "red-green {label}: {} of {} named tests failed at the commit that added them; {} older than the slice",
+            self.red,
+            self.named,
+            self.older.len()
+        );
+        if self.older.is_empty() {
+            return vec![head];
+        }
+        let older = format!(
+            "red-green {label}: older than the slice, not run: {}",
+            comma_list(self.older.iter().map(|name| plain(name)))
+        );
+        vec![head, older]
     }
 }
 
-pub(crate) fn test_command(_line: &str) -> Option<&str> {
-    None
+fn after_word(text: &str) -> &str {
+    text.trim_start()
+        .split_once(char::is_whitespace)
+        .map_or("", |(_, rest)| rest)
 }
 
-pub(crate) fn failed_tests(_output: &str) -> BTreeSet<String> {
-    BTreeSet::new()
+// The words are split as is_coverage_line splits them, so the two agree on every line.
+pub(crate) fn test_command(line: &str) -> Option<&str> {
+    is_coverage_line(line).then(|| after_word(after_word(after_word(line))).trim_start())
 }
 
-pub(crate) fn searched(_name: &str) -> &str {
-    ""
+// tests_ran keeps its own skip reader private, and it must not change in this slice.
+fn skipped(rest: &str) -> bool {
+    let lower = rest.to_ascii_lowercase();
+    lower.contains("# skip") || lower.contains("# todo")
 }
 
-pub(crate) fn origin(_at_merge_base: u64, _counts: &[(Oid, u64)]) -> Origin {
-    Origin::Unknown
+fn failed_name(line: &str) -> Option<&str> {
+    let line = line.trim();
+    if let Some(rest) = line.strip_prefix("test ") {
+        return rest.strip_suffix(" ... FAILED");
+    }
+    if let Some(rest) = line.strip_prefix("FAIL ") {
+        return rest.split_whitespace().last();
+    }
+    let rest = line.strip_prefix("not ok ")?;
+    let (number, name) = rest.split_once(' ')?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let name = name.strip_prefix("- ").unwrap_or(name);
+    (!skipped(name)).then_some(name)
 }
 
-pub(crate) fn runs(_named: &[Named]) -> Vec<(Oid, Vec<&Named>)> {
-    Vec::new()
+// No Nix log prefix is read away: the red run is the wrapped command itself.
+pub(crate) fn failed_tests(output: &str) -> BTreeSet<String> {
+    output
+        .lines()
+        .filter_map(failed_name)
+        .map(str::to_owned)
+        .collect()
 }
 
-pub(crate) fn verdict(_named: &[Named], _runs: &[RedRun]) -> Result<Tally, Vec<String>> {
-    Ok(Tally {
-        red: 0,
-        older: Vec::new(),
-        named: 0,
-    })
+pub(crate) fn searched(name: &str) -> &str {
+    name.rsplit_once("::").map_or(name, |(_, last)| last)
+}
+
+// A rise, not a first appearance: a second test of an older name is added where its count rises.
+pub(crate) fn origin(at_merge_base: u64, counts: &[(Oid, u64)]) -> Origin {
+    let mut before = at_merge_base;
+    for (commit, count) in counts {
+        if *count > before {
+            return Origin::AddedAt(commit.clone());
+        }
+        before = *count;
+    }
+    if at_merge_base > 0 {
+        Origin::Older
+    } else {
+        Origin::Unknown
+    }
+}
+
+pub(crate) fn runs(named: &[Named]) -> Vec<(Oid, Vec<&Named>)> {
+    let mut groups: Vec<(Oid, Vec<&Named>)> = Vec::new();
+    for test in named {
+        match &test.origin {
+            Origin::AddedAt(commit) => match groups.iter_mut().find(|(at, _)| at == commit) {
+                Some((_, tests)) => tests.push(test),
+                None => groups.push((commit.clone(), vec![test])),
+            },
+            Origin::Older | Origin::Unknown => {}
+        }
+    }
+    groups
+}
+
+// A passed line wins over a failed one, and no line is not red.
+fn is_red(test: &str, output: &str) -> Option<bool> {
+    if find(test, &passed_tests(output)) == Found::Ran {
+        return Some(false);
+    }
+    (find(test, &failed_tests(output)) == Found::Ran).then_some(true)
+}
+
+pub(crate) fn verdict(named: &[Named], runs: &[RedRun]) -> Result<Tally, Vec<String>> {
+    let mut problems = Vec::new();
+    let mut red = 0;
+    let mut older = Vec::new();
+    for test in named {
+        let text = test
+            .text
+            .as_deref()
+            .map(|text| format!(" \"{}\"", plain(text)))
+            .unwrap_or_default();
+        let head = format!("red-green: {}{text}: {}", test.item, plain(&test.test));
+        match &test.origin {
+            Origin::Older => older.push(test.test.clone()),
+            Origin::Unknown => problems.push(format!(
+                "{head}: no commit of the slice adds this name to a file outside .shipit/coverage/, so the commit that added it is unknown; name the test as its source writes it"
+            )),
+            Origin::AddedAt(commit) => {
+                let run = runs.iter().find(|run| run.commit == *commit);
+                let short = run.map_or_else(
+                    || commit.as_str().chars().take(7).collect(),
+                    |run| run.short.clone(),
+                );
+                match run.and_then(|run| is_red(&test.test, &run.output)) {
+                    Some(true) => red += 1,
+                    Some(false) => problems.push(format!(
+                        "{head} passed at {short}, the commit that added it; commit the test failing before its code"
+                    )),
+                    None => problems.push(format!(
+                        "{head} did not fail at {short}, the commit that added it (a build error is not red); in that commit give the code under test a stub, so that the test compiles and fails"
+                    )),
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(Tally {
+            red,
+            older,
+            named: named.len(),
+        })
+    } else {
+        Err(problems)
+    }
 }
 
 #[cfg(test)]
@@ -79,8 +196,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::tests_ran::is_coverage_line;
-    use crate::pure::text::{comma_list, plain};
 
     fn commit(index: usize) -> Oid {
         Oid::parse(&format!("{index:040x}")).expect("40 hex digits")
@@ -90,11 +205,11 @@ mod tests {
         commit(index).as_str().chars().take(7).collect()
     }
 
-    fn named(n: u64, text: Option<&str>, test: &str, origin: Origin) -> Named {
+    fn named(n: u64, line: Option<&str>, name: &str, origin: Origin) -> Named {
         Named {
             item: QualifiedDoneWhen::parse(&format!("demo:DW{n}")).expect("a qualified id"),
-            text: text.map(str::to_owned),
-            test: test.to_owned(),
+            text: line.map(str::to_owned),
+            test: name.to_owned(),
             origin,
         }
     }
@@ -292,19 +407,23 @@ mod tests {
             let red_runs: Vec<RedRun> = (0..3)
                 .filter(|at| has_run(*at))
                 .map(|at| {
-                    let mut output = String::new();
-                    for (test, (kind, added, shown, ..)) in tests.iter().zip(&drawn) {
-                        if *kind < 2 || *added != at {
-                            continue;
-                        }
-                        let name = &test.test;
-                        match shown {
-                            Printed::Failed => output.push_str(&format!("test t::{name} ... FAILED\n")),
-                            Printed::Passed => output.push_str(&format!("test t::{name} ... ok\n")),
-                            Printed::Both => output.push_str(&format!("test t::{name} ... FAILED\ntest t::{name} ... ok\n")),
-                            Printed::Nothing => {}
-                        }
-                    }
+                    let output: String = tests
+                        .iter()
+                        .zip(&drawn)
+                        .filter(|(_, (kind, added, ..))| *kind >= 2 && *added == at)
+                        .map(|(test, (_, _, shown, ..))| {
+                            let name = &test.test;
+                            match shown {
+                                Printed::Failed => format!("test t::{name} ... FAILED\n"),
+                                Printed::Passed => format!("test t::{name} ... ok\n"),
+                                Printed::Both => {
+                                    format!("test t::{name} ... FAILED\ntest t::{name} ... ok\n")
+                                }
+                                Printed::Nothing => String::new(),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .concat();
                     RedRun { commit: commit(at), short: format!("r{at}"), output }
                 })
                 .collect();
