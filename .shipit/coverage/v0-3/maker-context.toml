@@ -1,0 +1,3 @@
+[DW25]
+text = "Before each step: when the slice's last maker has a context of at most the limit in the setup (a token number, default 300,000), the same maker goes on; above it, the step starts a new maker. `shipit status` says which, with the measured size: input, cache write and cache read of the maker's last reply, read from its transcript. Proof: a property test of the rule; proof step: the status lines of a v0-3 slice made after this ships. [25] Open, not confirmed by the owner: whether a fix round always starts a new maker."
+tests = []
