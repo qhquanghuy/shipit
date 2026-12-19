@@ -306,7 +306,8 @@ STUB
   [[ $output != *"✘ Found"*"problems"*"Validating"* ]]
   [ "$(grep -c '❯ version:\|❯ plugins\[0\] plugin.json → version:' <<<"$output")" -eq 2 ]
   [ "$(grep -c '❯ root: CLAUDE.md at the plugin root' <<<"$output")" -eq 1 ]
-  [ "$(grep -c 'Found [0-9]* warning:' <<<"$output")" -eq 3 ]
+  [ "$(grep -c 'Found [0-9]* warning:' <<<"$output")" -eq 4 ]
+  [ "$(grep -c '❯ bin: claude.ai refuses a plugin with files in its bin/ folder' <<<"$output")" -eq 1 ]
   grep -q 'agents: shipit:work-reviewer' <<<"$output"
 }
 
