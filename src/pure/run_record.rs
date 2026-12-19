@@ -887,9 +887,10 @@ pub(crate) fn newest(runs: &[RunLine]) -> Vec<RunLine> {
     held.into_values().cloned().collect()
 }
 
-// The counts of the last counted message of an agent's own file; a synthetic message, a line
-// that cannot be read and a line of another type are skipped, so a message written as several
-// lines gives the counts of its last line.
+// The counts of the last assistant message of an agent's own file; a synthetic message, a torn
+// line and a line of another type are skipped, so a message written as several lines gives the
+// counts of its last line. A newest message that cannot be counted gives none: an older reply
+// would understate the context.
 pub(crate) fn last_reply(transcript: &[u8]) -> Option<Tokens> {
     transcript
         .split(|byte| *byte == b'\n')
@@ -901,10 +902,12 @@ pub(crate) fn last_reply(transcript: &[u8]) -> Option<Tokens> {
                 return None;
             }
             match read_message(line) {
-                Read::Counted(_id, turn) => Some(turn.tokens),
-                Read::Synthetic | Read::Unread => None,
+                Read::Counted(_id, turn) => Some(Some(turn.tokens)),
+                Read::Unread => Some(None),
+                Read::Synthetic => None,
             }
         })
+        .flatten()
 }
 
 // The newest line of each session; a line that cannot be read is skipped.
