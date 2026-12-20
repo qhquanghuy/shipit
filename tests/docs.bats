@@ -55,8 +55,8 @@ check_docs() {
   others=$(grep -v '/docs/goal\.md$' <<<"$files" || true)
   full_help=$(for name in $("$SHIPIT_BIN" help | awk '/^commands:$/ { on = 1; next } /^$/ { on = 0 } on && /^  [a-z]/ { print $1 }'); do "$SHIPIT_BIN" help "$name" | head -n 2; done)
   src=$(source_text)
-  # agents.tiers and agents.effort_cap are keys of the 0.1.0 shape, which still reads;
-  # docs/upgrade.md and docs/setup.md name them.
+  # agents.tiers and agents.effort_cap are keys of the 0.1.0 shape; docs/upgrade.md and
+  # docs/setup.md name them to say they are refused.
   paths=$(setup_paths; printf '%s\n' agents.tiers agents.effort_cap)
 
   # shellcheck disable=SC2086
