@@ -1,3 +1,0 @@
-[DW33]
-text = "docs/decisions.md holds the three owed records, docs/vocab.md defines \"scratch worktree\", and no doc says an OS sandbox comes. Proof: tests/docs.bats. [23, 24]"
-tests = ["docs: docs/decisions.md exists and each entry has what, why and what it ruled out", "docs: the owed records are in the decisions file and the vocabulary", "docs: no doc says a sandbox comes, and the write gap stays named"]

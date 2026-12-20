@@ -1,9 +1,0 @@
-[DW3]
-text = "`shipit template` lists 7 kinds. The five forms decision-point, scout-report, model-advice, explanation and known-issue are refused as unknown kinds, and stay as plain text in the skills. The logbook entry `known-issue` stays. Proof: bats. [11]"
-tests = [
-  "template: without a kind it lists the kinds",
-  "template: the five plain forms are unknown kinds",
-  "validate: the five plain forms are unknown kinds",
-  "skills: no text runs the tool on a plain form, and each plain form names its parts",
-  "log: a known issue names a finding of the current version's receipt",
-]

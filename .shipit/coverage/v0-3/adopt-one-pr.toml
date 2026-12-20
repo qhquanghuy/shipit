@@ -1,7 +1,0 @@
-[DW29]
-text = "One adoption pull request: on a base with no setup file, a change that holds only the setup file, ShipIt's CI job and .claude/settings.json passes `shipit check` and the recheck; any other file is refused as today. Proof: a property test of the rule, and bats. [19]"
-tests = ["an_adoption_change_holds_only_the_setup_file_the_ci_job_and_the_permission_list", "an_adoption_change_needs_no_map", "a base without a setup file: the adopting line and its warning", "init: one adoption pull request can be followed, with the permission list init wrote", "a slice cannot name a branch with no setup file to skip every comparison"]
-
-[DW30]
-text = "`shipit init` writes .claude/settings.json with the permission list and never overwrites one. The README and init's next steps name one pull request. Proof: bats. [19]"
-tests = ["the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "init_plan_refuses_before_any_step", "the_next_lines_name_one_adoption_pull_request", "init: one adoption pull request can be followed, with the permission list init wrote", "init: an existing .claude/settings.json is kept", "docs: adoption is one pull request, its permission list written by init"]

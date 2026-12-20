@@ -1,7 +1,0 @@
-[DW1]
-text = "The install gate is gone: `shipit help` does not list `claude-install-gate`, hooks/hooks.json has no hook on Bash or Monitor, and shell_words.rs, install_gate.rs and machine_notes.rs do not exist. Proof: bats, and a repo test. [10]"
-tests = ["the hook table holds only the agent gate before a tool runs, and no hook on an event that can refuse", "the install gate is no command: shipit help does not list it and shipit refuses it as unknown", "the install gate and the machine notes are gone: no source file and no text names them"]
-
-[DW2]
-text = "`shipit doctor` prints the machine facts, the setup health and one line about installs. It prints no machine notes. `shipit init` changes nothing under the home folder. Proof: bats with a fresh home. [10]"
-tests = ["doctor prints the machine facts, the setup health and one line about installs, and no machine notes even when a notes file exists", "init leaves a fresh home as it was and names no machine notes"]

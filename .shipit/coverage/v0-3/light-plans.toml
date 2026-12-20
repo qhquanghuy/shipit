@@ -1,7 +1,0 @@
-[DW11]
-text = "`shipit start` accepts a light slice whose build plan has no plan-review receipt. A full slice is still refused with today's line. Proof: a property test, and one bats test. [15]"
-tests = ["a_build_plan_review_is_owed_only_at_the_full_estimate", "start: a light slice starts without a plan review, and a full one is refused"]
-
-[DW12]
-text = "A goal with one slice runs with no roadmap, and the owner gets no question on how the slices run. Proof: bats, and a text test on the roadmap skill. [15]"
-tests = ["a_goal_with_no_roadmap_is_one_slice_named_after_it", "start: a goal with no roadmap starts its one slice, named after the goal", "status: a goal with no roadmap shows its one slice and hides no other goal", "skills: a goal of one slice has no roadmap and no question on how the slices run"]
