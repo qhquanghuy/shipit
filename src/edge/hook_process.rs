@@ -14,7 +14,6 @@ use crate::edge::input::read_stdin;
 use crate::edge::records::{read_logbook, store_dir};
 use crate::edge::setup_file::load_setup_table;
 use crate::pure::agent_ledger::MAKERS_LOG;
-use crate::pure::branch::is_slice_branch;
 use crate::pure::claude_hook::{Answer, HookInput, answer_json, parse_input};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
@@ -36,23 +35,6 @@ pub(crate) fn project_dir() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_PROJECT_DIR")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
-}
-
-// A folder is the main working copy when its own git dir is the common dir; a linked worktree has
-// its own git dir under the common one. Where git cannot say, the folder counts as main, so the
-// gate refuses.
-pub(crate) fn is_main_working_copy(git: &Git) -> bool {
-    let args = [
-        OsStr::new("rev-parse"),
-        OsStr::new("--path-format=absolute"),
-        OsStr::new("--absolute-git-dir"),
-        OsStr::new("--git-common-dir"),
-    ];
-    git.output(&args).map_or(true, |bytes| {
-        let text = String::from_utf8_lossy(&bytes);
-        let mut lines = text.lines();
-        lines.next() == lines.next()
-    })
 }
 
 // The store folder of a project, made when a session starts in it.
@@ -205,17 +187,6 @@ pub(crate) fn gate_folder(input: &Result<HookInput, String>) -> Option<Git> {
         },
     };
     shipit_project(&git).then_some(git)
-}
-
-// The folder when it is a working copy of a ShipIt project on a slice branch: the work of a slice.
-fn is_slice_working_copy(git: &Git) -> bool {
-    git.current_branch()
-        .is_some_and(|branch| is_slice_branch(&branch))
-}
-
-pub(crate) fn on_slice_branch(dir: &Path) -> Option<Git> {
-    let git = Git::at(dir).ok().filter(shipit_project)?;
-    is_slice_working_copy(&git).then_some(git)
 }
 
 // The texts of the notes of one slice's logbook; a goal with no logbook has none.

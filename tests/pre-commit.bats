@@ -24,10 +24,10 @@ maker_call() {
   agent_input "$REPO" shipit:maker "shipit-branch: $2" "$MAKER_CALL" | jq -c --arg id "$1" '.tool_use_id = $id'
 }
 
-# start_maker <tool_use_id> <branch>: the agent gate admits the call, which records its start.
+# start_maker <tool_use_id> <branch>: the start line of an isolated maker. The gate no longer admits
+# one, so a record from before it is written as it was.
 start_maker() {
-  run_hook claude-agent-gate "$(maker_call "$1" "$2")" "$REPO"
-  [ "$(decision)" != deny ]
+  jq -cn --arg call "$1" --arg branch "$2" '{event: "start", session: "s1", call: $call, branch: $branch}' >>"$(makers_log)"
 }
 
 # launched <tool_use_id> <agent_id> <branch>: the call returns at once with the agent's id.
