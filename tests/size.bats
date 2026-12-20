@@ -4,10 +4,10 @@ bats_require_minimum_version 1.5.0
 load helpers
 
 # The size of the production Rust (src/**/*.rs, test code left out) has a limit, so that code does
-# not grow by habit. The limit is about 3% above the size after the cut of the run metrics.
+# not grow by habit. The limit is about 3% above the size after the cut of the isolated-maker code.
 # To raise it, change LIMIT in its own commit and give the reason in the commit message: the owner
 # decides, never the tool that wants the lines.
-LIMIT=28000
+LIMIT=27770
 
 # production_lines_of <file>: the lines of a file that are not test code. A file that starts with
 # #![cfg(test)] has none. Of an item marked #[cfg(test)] nothing counts: a block (a module) up to

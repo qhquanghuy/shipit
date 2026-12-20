@@ -270,24 +270,6 @@ pub(crate) fn is_lefthook_local(name: &str) -> bool {
     name.starts_with("lefthook-local.") || name.starts_with(".lefthook-local.")
 }
 
-// lefthook merges the `-local` twin over the main config; a team may commit it.
-pub(crate) fn lefthook_local_config(main: &str) -> String {
-    main.split_once("lefthook").map_or_else(
-        || main.to_owned(),
-        |(before, after)| format!("{before}lefthook-local{after}"),
-    )
-}
-
-pub(crate) fn committed_configs() -> Vec<String> {
-    std::iter::once(PRE_COMMIT_MAIN.to_owned())
-        .chain(
-            LEFTHOOK_MAIN
-                .iter()
-                .flat_map(|main| [(*main).to_owned(), lefthook_local_config(main)]),
-        )
-        .collect()
-}
-
 // A top-level key of the hook in any spelling: bare or quoted, with a comment or a flow mapping
 // after the colon. A second one would make lefthook refuse the whole file.
 pub(crate) fn has_hook_key(hook: GitHook, text: &str) -> bool {
@@ -527,7 +509,7 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
             file,
             ..
         } if matches!(step, HookStep::Write { .. }) => vec![format!(
-            "commit it: {file} is new, and an agent's worktree has it only once it is committed"
+            "commit it: {file} is new, and a slice's worktree has it only once it is committed"
         )],
         Manager::HooksPath { .. } | Manager::PreCommit | Manager::Plain { .. } => Vec::new(),
         Manager::Lefthook { local, ignored, .. } => {
@@ -975,16 +957,6 @@ mod tests {
         }
 
         #[test]
-        fn each_lefthook_config_has_its_local_twin(at in 0..LEFTHOOK_MAIN.len()) {
-            let main = LEFTHOOK_MAIN.get(at).copied().unwrap_or_default();
-            let twin = lefthook_local_config(main);
-            let file_name = twin.rsplit('/').next().unwrap_or_default();
-            prop_assert!(is_lefthook_local(file_name));
-            prop_assert_ne!(twin.as_str(), main);
-            prop_assert!(committed_configs().contains(&twin));
-        }
-
-        #[test]
         fn lefthook_local_name_follows_the_main_name(at in 0..LEFTHOOK_MAIN.len()) {
             let main = LEFTHOOK_MAIN.get(at).copied().unwrap_or_default();
             let expected = match main {
@@ -993,6 +965,7 @@ mod tests {
                 _ => None,
             };
             prop_assert_eq!(lefthook_local_name(main), expected);
+            prop_assert!(expected.is_none_or(is_lefthook_local));
             let top_files = vec![main.to_owned()];
             let plain = HookFacts {
                 file: "f",

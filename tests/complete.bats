@@ -700,7 +700,6 @@ a_maker_record() {
   jq -cn --arg s "$1" --arg c "$2" --arg g "$3" --arg a "$4" '
     {event: "admitted", session: $s, call: $c, role: "maker", model: "sonnet", label: "x", goal: $g, owner_model: false, time: "2026-11-21T10:00:00Z"},
     {event: "start", session: $s, call: $c, branch: ("slice/" + $g + "/alpha")},
-    {event: "launched", session: $s, call: $c, agent: $a},
     {event: "run", session: $s, call: $c, agent: $a}' >>"$file"
   jq -cn --arg s "$1" '{session: $s, transcript: "/nowhere", branch: null, time: "2026-11-21T10:00:00Z"}' >>"$(store)/sessions.jsonl"
 }
@@ -726,7 +725,7 @@ a_maker_record() {
   [[ $output == *"kept, it has changes: worktree "*"/.shipit/wt/demo/beta"*"git worktree remove "*"/.shipit/wt/demo/beta --force"* ]]
   [[ $output == *"deleted branch slice/demo/alpha"* ]]
   [[ $output == *"removed drafts .shipit/td/demo"* ]]
-  [[ $output == *"removed 4 lines of goal demo from "*"/shipit-makers.jsonl"* ]]
+  [[ $output == *"removed 3 lines of goal demo from "*"/shipit-makers.jsonl"* ]]
   [[ $output == *"removed 1 line of goal demo from "*"/sessions.jsonl"* ]]
   [[ $output != *"worktree-agent-bb22"* && $output != *"slice/w2"* ]]
   [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 3 ]
