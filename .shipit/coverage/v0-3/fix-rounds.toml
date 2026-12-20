@@ -1,7 +1,0 @@
-[DW16]
-text = "Past the fix-round limit, `shipit status` names the reviewer who raised each open must-fix finding. Its \"may wait\", with a reason, makes a known issue; its \"no\" shows as an owner decision point. No code and no text says the lead rules. Proof: a property test, and a repo test over skills and docs. [16]"
-tests = [
-  "past_the_fix_round_limit_each_open_must_fix_names_its_reviewer",
-  "log: a reviewer's no-wait sends its finding to the owner",
-  "docs: no skill or doc says the lead rules",
-]

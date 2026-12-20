@@ -1,0 +1,120 @@
+# The done-when items of goal v0-3, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.
+# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).
+# The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit
+goal = "v0-3: ShipIt 0.3.0 gives the same proof with less. A project adopts it in one pull request. The tool, not the lead, names each next step. Nothing in it guards anything but the proof. A named test must fail before the code and pass after it."
+
+[DW1]
+text = "The install gate is gone: `shipit help` does not list `claude-install-gate`, hooks/hooks.json has no hook on Bash or Monitor, and shell_words.rs, install_gate.rs and machine_notes.rs do not exist. Proof: bats, and a repo test. [10]"
+tests = ["the hook table holds only the agent gate before a tool runs, and no hook on an event that can refuse", "the install gate is no command: shipit help does not list it and shipit refuses it as unknown", "the install gate and the machine notes are gone: no source file and no text names them"]
+
+[DW2]
+text = "`shipit doctor` prints the machine facts, the setup health and one line about installs. It prints no machine notes. `shipit init` changes nothing under the home folder. Proof: bats with a fresh home. [10]"
+tests = ["doctor prints the machine facts, the setup health and one line about installs, and no machine notes even when a notes file exists", "init leaves a fresh home as it was and names no machine notes"]
+
+[DW3]
+text = "`shipit template` lists 7 kinds. The five forms decision-point, scout-report, model-advice, explanation and known-issue are refused as unknown kinds, and stay as plain text in the skills. The logbook entry `known-issue` stays. Proof: bats. [11]"
+tests = ["template: without a kind it lists the kinds", "template: the five plain forms are unknown kinds", "validate: the five plain forms are unknown kinds", "skills: no text runs the tool on a plain form, and each plain form names its parts", "log: a known issue names a finding of the current version's receipt"]
+
+[DW4]
+text = "`shipit receipt <kind> <slice> --from <file>` takes the result and the findings from the checked review file. A file that fails its form gives no receipt. Proof: a property test, and bats for the refusal. [11]"
+tests = ["a_valid_form_gives_its_outcome_and_its_findings_in_order", "receipt: a --from file that fails its form gives no receipt and writes nothing", "receipt: --from writes the file's result and findings, then names shipit status as the next step"]
+
+[DW5]
+text = "`shipit measure` has `clones` and `merge-base` only, and lizard is named in no file. Proof: bats, and `nix flake check`. [13]"
+tests = ["measure: an unknown word is a usage error", "measure: the removed complexity tool is named in no file"]
+
+[DW6]
+text = "No price table and no dollars: no record, metric or message holds a dollar value, and a message in fast mode counts its tokens like any other. Proof: a property test, and bats on `shipit metric --runs`. [14a]"
+tests = ["a_message_at_another_speed_tier_or_region_counts_its_tokens_like_any_other", "a_run_line_keeps_tokens_per_model_and_kind_and_no_dollars", "the_run_metrics_name_each_model_and_kind_and_never_one_sum", "a_kept_file_drops_the_retired_run_names", "metric: --runs reads a completed goal from its kept file", "metric: --runs prints each slice's tokens per model and kind, models and findings per proof level"]
+
+[DW7]
+text = "Run records and `shipit metric --runs` show tokens per model and per kind, never one sum. Proof: a property test, and bats. [14a]"
+tests = ["a_run_line_keeps_tokens_per_model_and_kind_and_no_dollars", "the_run_metrics_name_each_model_and_kind_and_never_one_sum", "each_turn_goes_to_its_slice_branch_or_is_shared_among_the_slices_open_then", "metric: --runs prints each slice's tokens per model and kind, models and findings per proof level", "agent count: a role agent's run is recorded from its transcript in runs.jsonl"]
+
+[DW8]
+text = "`[packs]` holds `domain` and `addons` only. The skill pack file and its citation tests are gone, the maker and the tester have no Skill tool, and `shipit init` still writes the starting `[agents]` values. Proof: a property test of the setup, and bats. [14]"
+tests = ["the_packs_table_holds_domain_and_addons_only", "starting_setup_parses_for_any_base", "the_pack_values_reach_the_setup", "init in a new repository with no commits writes the starting setup and the hook", "setup: a setup that names packs.skill or packs.model gives exit 2 and one unknown key line each", "pack: no skill, role file, embedded file or the README names packs.skill, packs.model, a skill pack or a model pack, and the README says ShipIt's flow wins", "an agent file holds a description, no model and no effort, and only the slice agent may start agents"]
+
+[DW9]
+text = "A setup in the 0.1.0 shape gives exit 2 and one line that sends the user to ShipIt 0.2.0 and docs/upgrade.md. `shipit setup` prints no upgrade notice. A version 1 review receipt still reads. Proof: bats, and the existing receipt tests unchanged. [20]"
+tests = ["setup: a 0.1.0 setup gives exit 2 and one line that sends the user to ShipIt 0.2.0 and docs/upgrade.md", "status: a 0.1.0 setup on the base branch gives exit 2 and the same one line", "a_0_1_0_setup_gets_one_line_that_sends_the_user_to_shipit_0_2_0", "setup: a setup in the model-order shape is printed as compact JSON with no notice", "a_version_1_receipt_reads_by_its_model"]
+
+[DW10]
+text = "The roadmap skill and the docs offer three ways to run slices and do not name the Claude Code workflow. Proof: the run-modes test in tests/skills.bats, set to three. [20]"
+tests = ["skills: the lead offers three ways to run slices, recommends exactly one, and the owner picks"]
+
+[DW11]
+text = "`shipit start` accepts a light slice whose build plan has no plan-review receipt. A full slice is still refused with today's line. Proof: a property test, and one bats test. [15]"
+tests = ["a_build_plan_review_is_owed_only_at_the_full_estimate", "start: a light slice starts without a plan review, and a full one is refused"]
+
+[DW12]
+text = "A goal with one slice runs with no roadmap, and the owner gets no question on how the slices run. Proof: bats, and a text test on the roadmap skill. [15]"
+tests = ["a_goal_with_no_roadmap_is_one_slice_named_after_it", "start: a goal with no roadmap starts its one slice, named after the goal", "status: a goal with no roadmap shows its one slice and hides no other goal", "skills: a goal of one slice has no roadmap and no question on how the slices run"]
+
+[DW15]
+text = "After a review file is checked, the tool prints the next step, `shipit receipt ... --from <file>`; after the receipt it prints `shipit status`. Proof: bats on the exact lines. [16]"
+tests = ["validate: a review prints its result and the findings by class", "validate: a checked plan review or test drive names shipit receipt --from as the next step, and a merged review names none", "receipt: --from writes the file's result and findings, then names shipit status as the next step"]
+
+[DW16]
+text = "Past the fix-round limit, `shipit status` names the reviewer who raised each open must-fix finding. Its \"may wait\", with a reason, makes a known issue; its \"no\" shows as an owner decision point. No code and no text says the lead rules. Proof: a property test, and a repo test over skills and docs. [16]"
+tests = ["past_the_fix_round_limit_each_open_must_fix_names_its_reviewer", "log: a reviewer's no-wait sends its finding to the owner", "docs: no skill or doc says the lead rules"]
+
+[DW17]
+text = "With no build, in a ShipIt project, the agent gate refuses agent starts and prints the build command. Outside a ShipIt project it allows. The plugin texts name no removed gate. Proof: bats. [17]"
+tests = ["launcher without a build: the agent gate of a ShipIt project blocks, the rest allow", "the plugin texts name no removed gate"]
+
+[DW18]
+text = "Plain `shipit` prints one short line per command; `shipit help <command>` keeps the long text. Proof: bats. [18]"
+tests = ["plain shipit and shipit help list each visible command on one line of at most 80 characters, and help <command> keeps the whole text", "a_listed_line_fits_80_columns_and_cuts_the_summary_at_a_word"]
+
+[DW19]
+text = "The slice branches of a completed goal, local or on origin, do not count against the cap. They give one status line that names `git fetch --prune` and the local branches to delete. Proof: a property test, and bats where `shipit start` passes. [18]"
+tests = ["a_completed_goals_branches_never_count_and_give_one_line", "start: the branches of a completed goal do not count against the cap and give one status line"]
+
+[DW20]
+text = "A status line names the next step in a few words and never repeats a proof step's \"how\" text. Proof: a property test. [18]"
+tests = ["a_proof_step_line_names_the_next_step_in_a_few_words"]
+
+[DW21]
+text = "`shipit receipt` takes the author's and the reviewer's model from the agent record when a run is recorded. With no recorded run a typed model is accepted, and the receipt, `shipit status` and the pull request summary say \"claimed\". Proof: bats with a seeded record, and a property test. [21]"
+tests = ["the_author_is_the_highest_run_and_the_reviewer_the_newest", "receipt: the models come from the agent record, and a typed model with no run is written as claimed", "a_claimed_model_shows_in_the_status_line", "a_claimed_worker_reads_claimed_in_its_row", "summary: a typed model with no recorded run says claimed in the status line and the summary"]
+
+[DW23]
+text = "A `shipit` command that runs inside Claude Code, in a session the session record does not know, prints one notice: the plugin's hooks are not loaded, what is off, and how to load the plugin. `shipit doctor` reports the same. Nothing is refused. Proof: bats. [owner, 2026-12-12: B]"
+tests = ["inside Claude Code a command in a session the session record does not know prints one notice and still runs, doctor too", "no notice in a session the record knows, outside a ShipIt project, or for help and the version", "the_notice_is_due_iff_the_record_does_not_name_the_session", "a_session_is_checked_only_inside_claude_code_with_an_id_and_for_no_hook_command"]
+
+[DW25]
+text = "Before each step: when the slice's last maker has a context of at most the limit in the setup (a token number, default 300,000), the same maker goes on; above it, the step starts a new maker. `shipit status` says which, with the measured size: input, cache write and cache read of the maker's last reply, read from its transcript. Proof: a property test of the rule; proof step: the status lines of a v0-3 slice made after this ships. [25] Open, not confirmed by the owner: whether a fix round always starts a new maker."
+tests = ["the_same_maker_goes_on_iff_its_context_is_within_the_limit", "the_last_reply_is_the_last_counted_message_of_the_transcript", "the_maker_context_limit_is_accepted_iff_whole_at_least_1_and_defaults_to_300000", "the_maker_note_shows_only_while_a_maker_may_run_next", "status: says whether the slice's last maker goes on, with the context of its last reply"]
+
+[DW27]
+text = "`shipit status` shows the worktrees of ended agents with their size and the command that removes them. Proof: bats. [25, confirmed by the owner 2026-12-12]"
+tests = ["a_removable_worktree_is_an_ended_agents_or_a_shipped_slices", "a_size_is_told_in_the_largest_unit_that_keeps_it_at_least_one", "status: names each worktree of an ended agent with its size and the command that removes it"]
+
+[DW28]
+text = "`shipit init --test \"<command>\"` writes the test run wrapped in `shipit coverage`, and `shipit check` prints a notice when no check runs under `shipit coverage`. Proof: property tests, and bats. [19]"
+tests = ["a_given_test_command_is_written_wrapped_in_coverage", "init --test writes the test run wrapped in shipit coverage", "the_coverage_notice_shows_iff_no_check_runs_under_coverage", "check: a notice when no check runs under shipit coverage, and the check still passes"]
+
+[DW29]
+text = "One adoption pull request: on a base with no setup file, a change that holds only the setup file, ShipIt's CI job and .claude/settings.json passes `shipit check` and the recheck; any other file is refused as today. Proof: a property test of the rule, and bats. [19]"
+tests = ["an_adoption_change_holds_only_the_setup_file_the_ci_job_and_the_permission_list", "an_adoption_change_needs_no_map", "a base without a setup file: the adopting line and its warning", "init: one adoption pull request can be followed, with the permission list init wrote", "a slice cannot name a branch with no setup file to skip every comparison"]
+
+[DW30]
+text = "`shipit init` writes .claude/settings.json with the permission list and never overwrites one. The README and init's next steps name one pull request. Proof: bats. [19]"
+tests = ["the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "init_plan_refuses_before_any_step", "the_next_lines_name_one_adoption_pull_request", "init: one adoption pull request can be followed, with the permission list init wrote", "init: an existing .claude/settings.json is kept", "docs: adoption is one pull request, its permission list written by init"]
+
+[DW31]
+text = "When a slice is ready to ship and not pushed, `shipit status` names the push command. The permission list holds `git push -u origin adopt/*`, and no text says \"the owner pushes\". Proof: a property test, and bats. [22]"
+tests = ["a_ready_slice_names_the_push_command_until_it_is_pushed", "status: a ready slice names the push command until its branch is pushed", "docs: the permission list is what a newcomer needs, and no broader", "the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "docs: no text says the owner pushes"]
+
+[DW32]
+text = "A work reviewer may write a test of its own: it has the Write tool, writes only in its own worktree, runs the test with the project's test command and never commits it. Its role file and the three review templates say \"try a test of your own, then the project's program with an input of your own, then a search, before a trace\". Proof: the test that scans the role files and the forms for refused command forms, and tests/docs.bats on the wording. [22, 24]"
+tests = ["an agent file holds a description, no model and no effort, and only the slice agent may start agents", "skills: every role and skill that runs commands names the one form, and the file tools for reading and writing", "claude skills: every command in a role file, a skill or a form is in the one form the permission list accepts", "docs: the reviewer's role and the review forms give one order of proof and never a small script"]
+
+[DW33]
+text = "docs/decisions.md holds the three owed records, docs/vocab.md defines \"scratch worktree\", and no doc says an OS sandbox comes. Proof: tests/docs.bats. [23, 24]"
+tests = ["docs: docs/decisions.md exists and each entry has what, why and what it ruled out", "docs: the owed records are in the decisions file and the vocabulary", "docs: no doc says a sandbox comes, and the write gap stays named"]
+
+[DW35]
+text = "Red, then green: `shipit check` runs each test that the slice's map names at the commit that added it and at the tip. A test that passes at its first commit gives no receipt, and the message names the test and the item. Red means the test compiles, runs and fails; a build error is not red (owner, 2026-12-12: the code under test exists as an empty or \"not implemented\" body, so the test compiles and is red). Proof: bats (test and code in one commit: refused; a test commit that does not build: refused; the test first, failing, then the code: a receipt). [24]"
+tests = ["a_failed_test_is_read_from_its_libtest_nextest_or_tap_line_and_from_no_other_line", "the_commit_that_added_a_test_is_the_first_that_raises_the_count_of_its_name", "a_named_test_is_red_only_when_it_failed_and_did_not_pass_at_the_commit_that_added_it", "red-green: a test committed together with its code gives no receipt and names the test and the item", "red-green: a test whose first commit does not build gives no receipt", "red-green: a test committed failing, then its code, gives a receipt and leaves no copy behind", "red-green: a test older than the slice is not run at an older commit", "red-green: shipit recheck skips the red runs and writes no check receipt"]
