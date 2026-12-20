@@ -669,3 +669,23 @@ FOLDED
   [ "$status" -eq 0 ]
   [[ $output == *"Folds: 1 coverage map into .shipit/coverage/demo.toml."* ]]
 }
+
+@test "complete: a fix of an id open in two rounds is refused until a note names the receipt" {
+  make_slice_repo
+  fake_gh
+  local slice
+  for slice in alpha beta gamma proof; do ship_entry "$slice"; done
+  a_texts_receipt informed-review 1 "the four-part branch loses its folder"
+  a_texts_receipt informed-review 2 "a detail that may wait"
+  log_issue alpha informed-review 1 F1
+  log_issue alpha informed-review 2 F1
+  lg alpha fixed --kind informed-review --finding F1 --by opus:high --text "fixed in the next commit"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: informed-review F1 is an open known issue at 2 receipts ($(printf '%040d' 1), $(printf '%040d' 2)): log the one fixed as a note, fixed: informed-review F1 at <key> by <w>: <where>" ]
+  log_note alpha "fixed: informed-review F1 at $(printf '%040d' 1) by opus:high: fixed in the next commit"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *"GitHub issues to create (1; 0 joined, 1 fixed): demo/alpha: informed-review F1: a detail that may wait. Deletes"* ]]
+  lg alpha fixed --kind informed-review --finding F1 --by opus:high --text "fixed too"
+  [ "$status" -eq 0 ]
+}
