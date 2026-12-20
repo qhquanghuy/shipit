@@ -131,10 +131,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Every question to the owner is a decision point: a label, What, Context, Recommendation and Next; an example block does not count toward the short limit.**
   The owner may be working on several things at once and may not be a native English speaker. A concrete example helps the owner decide.
   - Ruled out: questions that rely on earlier messages.
-- **At the start of a goal the lead offers how slices run, with a recommendation, and the owner picks.**
-  There are three ways: same session, subagents, and one session per slice. The owner picks how much to watch: one slice at a time, a wave at once, or one slice in a session of its own.
-  - Ruled out: one fixed way for every goal.
-  - Replaced: a fourth way, a script the lead writes that runs the makers; it was never tried with ShipIt, so it was never recommended.
+- **The lead runs the slices of a wave together as subagents; a single slice is a wave of one.**
+  The owner no longer picks how slices run: the choice cost a decision point, and a session of the owner's own for each slice was too manual.
+  - Ruled out: one session per slice, and a choice of ways at the start of a goal.
+  - Replaced: a script the lead writes that runs the makers; it was never tried with ShipIt.
 - **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
   With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
   - Ruled out: rebasing or force-pushing a reviewed branch.

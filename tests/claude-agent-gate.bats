@@ -99,7 +99,7 @@ slice_wt() {
 # maker <tool_use_id> <slice> [<json-object>]: the gate on a maker for that slice, started in the
 # session's folder.
 maker() {
-  start_as "$1" "$REPO" shipit:maker "shipit-branch: slice/v1/$2" "${3:-{\"model\":\"sonnet\",\"effort\":\"high\"\}}"
+  start_as "$1" "$REPO" shipit:maker $'shipit-branch: slice/v1/'"$2"$'\ncd .shipit/wt/v1/'"$2" "${3:-{\"model\":\"sonnet\",\"effort\":\"high\"\}}"
 }
 
 # starts: the branches of the start lines of the record, in order.
@@ -174,10 +174,13 @@ starts() {
 @test "agent gate: a maker starts only without isolation, once its slice's worktree is ready" {
   local slice_wt="$REPO/.shipit/wt/v1/x"
   local isolated='{"model":"sonnet","effort":"high","isolation":"worktree"}'
-  start_as m1 "$REPO" shipit:maker "shipit-branch: slice/v1/x" "$isolated"
+  start_as m1 "$REPO" shipit:maker $'shipit-branch: slice/v1/x\n.shipit/wt/v1/x' "$isolated"
   [ "$(decision)" = deny ]
   [ "$(reason)" = 'ShipIt: start shipit:maker without isolation: it works in the slice'"'"'s worktree, which its prompt names, and a line "shipit-branch: <slice branch>" names the slice (docs/claude-code.md, Parallel makers).' ]
   git checkout -q main
+  start_as m1 "$REPO" shipit:maker "shipit-branch: slice/v1/x" '{"model":"sonnet","effort":"high"}'
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "ShipIt: name the slice's worktree: add its path .shipit/wt/v1/x to the prompt of shipit:maker." ]
   maker m1 x
   [ "$(decision)" = deny ]
   [ "$(reason)" = "ShipIt: the agent cannot start: the slice's worktree $slice_wt is missing; shipit start makes it, or git worktree add it on slice/v1/x." ]
@@ -383,7 +386,7 @@ starts() {
   local go="$BATS_TEST_TMPDIR/go" input i admitted_count=0
   slice_wt w
   note w "owner model: maker opus:high"
-  input=$(agent_input "$REPO" shipit:maker "shipit-branch: slice/v1/w" '{"model":"opus","effort":"low"}')
+  input=$(agent_input "$REPO" shipit:maker $'shipit-branch: slice/v1/w\n.shipit/wt/v1/w' '{"model":"opus","effort":"low"}')
   for i in $(seq 1 8); do
     (
       jq -c --arg id "t$i" --arg session "s$i" '.tool_use_id = $id | .session_id = $session' <<<"$input" >"$BATS_TEST_TMPDIR/in.$i"
@@ -411,15 +414,15 @@ starts() {
     jq -e '.hookSpecificOutput | has("permissionDecision") or has("updatedInput") | not' <<<"$output" >/dev/null
     [ "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$output")" = "$1" ]
   }
-  start_as m1 "$REPO" shipit:maker "shipit-branch: slice/v1/x" "{$plain}"
+  start_as m1 "$REPO" shipit:maker $'shipit-branch: slice/v1/x\n.shipit/wt/v1/x' "{$plain}"
   told "ShipIt: this agent's label is v1·x·maker·sonnet:high; give it as the description of the Agent call next time."
   up am1
   down am1
-  start_as m2 "$REPO" shipit:maker "shipit-branch: slice/v1/x" "{$plain, \"description\": \"v1·x·maker·sonnet:high\"}"
+  start_as m2 "$REPO" shipit:maker $'shipit-branch: slice/v1/x\n.shipit/wt/v1/x' "{$plain, \"description\": \"v1·x·maker·sonnet:high\"}"
   [ -z "$output" ]
   up am2
   down am2
-  start_as m3 "$REPO" shipit:maker "shipit-branch: slice/v1/x" '{"model":"sonnet"}'
+  start_as m3 "$REPO" shipit:maker $'shipit-branch: slice/v1/x\n.shipit/wt/v1/x' '{"model":"sonnet"}'
   told "ShipIt: this agent's label is v1·x·maker·sonnet; give it as the description of the Agent call next time."
   up am3
   down am3
@@ -482,9 +485,9 @@ starts() {
   slice_wt x
   slice_wt y
   write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nagents = 100'
-  agent_input "$REPO" shipit:maker "shipit-branch: slice/v1/x" '{"model":"sonnet","effort":"high"}' |
+  agent_input "$REPO" shipit:maker $'shipit-branch: slice/v1/x\n.shipit/wt/v1/x' '{"model":"sonnet","effort":"high"}' |
     jq -c '.tool_use_id = "m1"' >"$BATS_TEST_TMPDIR/in.0"
-  agent_input "$REPO" shipit:maker "shipit-branch: slice/v1/y" '{"model":"sonnet","effort":"high"}' |
+  agent_input "$REPO" shipit:maker $'shipit-branch: slice/v1/y\n.shipit/wt/v1/y' '{"model":"sonnet","effort":"high"}' |
     jq -c '.tool_use_id = "m2"' >"$BATS_TEST_TMPDIR/in.1"
   for i in 2 3 4; do
     agent_input "$REPO" general-purpose "Look." '{"isolation":"worktree"}' |

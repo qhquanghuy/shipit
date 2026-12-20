@@ -160,7 +160,8 @@ form_refusals() {
       [[ $span == "$first" || $span == "$first "* ]] && asked=1
     done < <(ask_prefixes "$doc")
     [[ $asked -eq 0 && ${bare//||/} == *'|'* ]] && refuse pipe
-    [[ $bare =~ (^|[\;\&\|\(])[[:space:]]*cd([[:space:]]|$) ]] && refuse cd
+    # a maker's one cd, alone, into its slice's worktree
+    [[ $bare =~ (^|[\;\&\|\(])[[:space:]]*cd([[:space:]]|$) && ! $filled =~ ^cd[[:space:]]+\.shipit/wt/[^[:space:]]+$ ]] && refuse cd
     [[ $filled =~ git[[:space:]]+-C ]] && refuse 'git -C'
     [[ $bare =~ (^|[\;\&\|])[[:space:]]*(for|while|until)[[:space:]] ]] && refuse loop
     [[ $filled == *'$'* || $filled =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && refuse variable

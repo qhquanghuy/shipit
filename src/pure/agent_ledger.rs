@@ -467,7 +467,7 @@ fn records(log: &str) -> Vec<MakerRecord> {
     log.lines().filter_map(parse_record).collect()
 }
 
-// The branches an isolated maker of this session is still starting: its start line is written
+// The branches a maker of this session is still starting: its start line is written
 // with its reservation, and a launch that failed has no start to wait for.
 pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String]) -> Vec<String> {
     let records = records(log);

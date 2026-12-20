@@ -66,6 +66,12 @@ fn name_the_slice(role: &str) -> String {
     )
 }
 
+fn name_the_worktree(goal: &GoalName, slice: &SliceName) -> String {
+    format!(
+        "ShipIt: name the slice's worktree: add its path .shipit/wt/{goal}/{slice} to the prompt of {MAKER}."
+    )
+}
+
 fn not_a_slice_branch(branch: &str) -> String {
     format!(
         "ShipIt: \"shipit-branch: {branch}\" must name a local slice branch, not a base branch or another revision."
@@ -255,6 +261,9 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
                 .main_top()
                 .map_err(|failure| deny(cannot_start(failure.message)))?;
             let slice_path = slice_worktree(&top, &place.0, &place.1);
+            if !prompt.contains(&format!(".shipit/wt/{}/{}", place.0, place.1)) {
+                return Err(deny(name_the_worktree(&place.0, &place.1)));
+            }
             let listed = list(git).map_err(|failure| deny(cannot_start(failure.message)))?;
             let found = maker_place(&listed, branch, &slice_path);
             if found == MakerPlace::Make {
