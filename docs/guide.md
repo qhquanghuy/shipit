@@ -59,7 +59,7 @@ Each slice ends as a pull request. Its body leads with the changed types and int
 - **Inferred**: reasoned, not run. This is your list to check. If it is long, look hard.
 - **Unverifiable**: could not be checked here, and why.
 
-You read the pull request and merge it. After the merge the lead runs `shipit log <slice> shipped --merge <commit>`. When every slice has shipped, the lead runs the dry run of `shipit complete <goal>` and shows it to you in a decision point; then you run `shipit complete <goal> --confirm`, the release of the goal.
+You read the pull request and merge it; the lead has `shipit wait <slice>` running, which finds the merge (a merge commit, a fast-forward or a squash) and logs `shipit log <slice> shipped --merge <commit>` for you, brings the local base up to it, and removes the slice's worktree and branch. When every slice has shipped, the lead runs the dry run of `shipit complete <goal>` and shows it to you in a decision point; then you run `shipit complete <goal> --confirm`, the release of the goal.
 
 ## Small changes
 
