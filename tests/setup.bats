@@ -9,7 +9,7 @@ PRINTED='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake c
 # What it prints for the model-order fixture.
 PRINTED_RANGES='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:medium"},"slice_lead":{"models":["sonnet"],"default":"sonnet:medium"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["opus","fable"],"default":"fable:medium","risky":"fable:high"},"maker":{"models":["sonnet","opus"],"default":"sonnet:medium"},"informed_review":{"models":["opus","fable"],"default":"opus:high","risky":"fable:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku","sonnet"],"default":"haiku:high","risky":"sonnet:medium"},"tester":{"models":["opus"],"default":"opus:high"},"scout":{"models":["haiku","sonnet"],"default":"haiku:high","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["sonnet"],"default":"sonnet:high"}},"parallel":{"slices":3,"agents":4},"maker_context_limit":300000},"packs":{"domain":"coding","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true}}'
 
-# The 0.1.0 [agents] tables the notice upgrades; the fixture has the 0.2.0 ones.
+# The 0.1.0 [agents] tables, which this ShipIt refuses.
 TIER_AGENTS='[agents]
 max_fix_rounds = 2
 effort_cap = "high"
@@ -75,14 +75,6 @@ in_repo() {
   repo=$(make_repo)
   cd "$repo"
   write_setup "$1"
-}
-
-@test "setup: a 0.1.0 setup is printed as compact JSON below the notice" {
-  in_repo "$(tier_setup)"
-  stub_run
-  [ "$status" -eq 0 ]
-  [ "${stderr%%$'\n'*}" = "shipit: .config/shipit.toml has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):" ]
-  [ "$output" = "$PRINTED" ]
 }
 
 @test "setup: a setup in the model-order shape is printed as compact JSON with no notice" {
@@ -235,20 +227,4 @@ in_repo() {
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: empty ref; usage: shipit setup [ref]" ]
   [ -z "$output" ]
-}
-
-@test "setup: the printed lines replace the 0.1.0 tables and the notice goes" {
-  in_repo "$(tier_setup)"
-  stub_run
-  [ "$status" -eq 0 ]
-  lines=${stderr#*$'\n'}
-  {
-    without_agents
-    printf '%s\n' "$lines"
-  } >"$BATS_TEST_TMPDIR/upgraded.toml"
-  write_setup "$(cat "$BATS_TEST_TMPDIR/upgraded.toml")"
-  stub_run
-  [ "$status" -eq 0 ]
-  [ -z "$stderr" ]
-  [ "$output" = "$PRINTED" ]
 }
