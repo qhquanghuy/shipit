@@ -80,7 +80,8 @@ commit_here() {
   [[ $stderr != *"shipit:"* ]]
   [ "$(git rev-parse HEAD)" != "$head" ]
   cd "$REPO"
-  commit_here on-main
+  git switch -q -c plain/y
+  commit_here on-plain
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
 }
@@ -193,4 +194,21 @@ stub_case() {
 
 @test "pre-commit: lefthook's stub is judged by the committed config" {
   stub_case $'#!/bin/sh\n# lefthook\ncall_lefthook run "pre-commit" "$@"' lefthook.yml "$(cat "$SHIPIT_SRC/data/hooks-snippets/lefthook-commit.yml")"
+}
+
+@test "pre-commit: a commit on the base branch is refused, a branch of its own and a fast-forward pass" {
+  local head
+  head=$(git -C "$REPO" rev-parse HEAD)
+  cd "$REPO"
+  commit_here on-base
+  [ "$status" -ne 0 ]
+  [[ $stderr == *"shipit: this is the base branch main, which only moves by fast-forward; make the change on a branch of its own: git switch -c plain/<name>"* ]]
+  [ "$(git rev-parse HEAD)" = "$head" ]
+  git switch -q -c plain/x
+  commit_here on-plain
+  [ "$status" -eq 0 ]
+  [[ $stderr != *"shipit:"* ]]
+  git switch -q main
+  run --separate-stderr git merge --ff-only plain/x
+  [ "$status" -eq 0 ]
 }

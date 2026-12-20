@@ -1,22 +1,25 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
+use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::hook_process::shipit_project;
 use crate::pure::agent_ledger::{
     CommitVerdict, MAKERS_LOG, agent_of_worktree, commit_verdict, missing_commit_line,
 };
+use crate::pure::base_commit;
 use crate::pure::failure::Failure;
 use crate::pure::hooks::committed_configs;
+use crate::pure::setup::HEAD;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str = "usage: shipit pre-commit (git runs it from the pre-commit hook)";
-pub(crate) const SUMMARY: &str = "Run by git's pre-commit hook: refuses a commit in a ShipIt maker's isolated worktree that is not on that maker's slice branch, or in a slice's worktree that is not on that slice's branch, and passes every other commit; where the maker's slice is not known, or its HEAD is detached, it warns and passes; in an agent worktree whose pre-commit hook file has no shipit line, it warns too.";
+pub(crate) const SUMMARY: &str = "Run by git's pre-commit hook: refuses a commit on the base branch (gate.base) of a ShipIt project, a commit in a ShipIt maker's isolated worktree that is not on that maker's slice branch, or in a slice's worktree that is not on that slice's branch, and passes every other commit; where the maker's slice is not known, or its HEAD is detached, it warns and passes; in an agent worktree whose pre-commit hook file has no shipit line, it warns too.";
 pub(crate) const EXITS: [&str; 4] = [
     "commit allowed (a warning may be printed)",
-    "commit refused: a maker's worktree off its slice branch",
+    "commit refused: on the base branch, or a maker's worktree off its slice branch",
     "usage error: an argument was given",
     "",
 ];
@@ -68,6 +71,12 @@ pub(crate) fn run(
     }
     if let CommitVerdict::Warn(text) = verdict {
         writeln!(err, "shipit: {text}").ok();
+    }
+    // A setup that does not load judges nothing: the commit that adopts ShipIt must pass.
+    if let Some((setup, _table)) = load_setup_table(&git, OsStr::new(HEAD)).ok()
+        && let Some(text) = base_commit::refusal(git.current_branch().as_deref(), &setup.gate.base)
+    {
+        return Err(Failure::no(text));
     }
     let hook = agent_of_worktree(git.top()).and_then(|_agent| hook_text(&git));
     if let Some(text) = missing_commit_line(git.top(), hook.as_deref(), &config_texts(&git)) {

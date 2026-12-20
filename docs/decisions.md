@@ -180,7 +180,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   The plan review helps only before the make, and a full diff already gets the full work review. The one slice of a goal with no roadmap is light before the work exists; the lead raises it when its build plan names a risky path or more files than `review.light_max_files`.
   - Ruled out: a plan review owed again when the diff is judged full; a roadmap for a goal of one slice.
 - **Only the maker edits and commits slice work; a lead agent never does, so a receipt names who made it. This binds agents, not the owner's own session.**
-  The rule is part of the process. No tool checks it.
+  The pre-commit hook refuses a commit on the base branch, where the lead works; it cannot tell the lead from the owner (`git commit -n` skips it).
   - Ruled out: the lead taking over a maker's work.
 - **Two makers run in parallel, each in its slice's worktree, and a git hook refuses a commit there off the slice branch.**
   One slice at a time is slow when slices own different paths.
