@@ -335,7 +335,6 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
       "Bash(mkdir -p .shipit/td/*)",
       "Bash(mkdir -p .shipit/drive/*)",
       "Bash(.shipit/drive/*)",
-      "Bash(sha256sum *)",
       "Bash(./test.sh *)",
       "Bash(./greet.sh *)",
       "Read(~/.claude/plugins/cache/shipit/**)"
@@ -356,9 +355,7 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 
 **Trust and headless runs.** Claude Code reads the project's `.claude/settings.json` only in a folder that was trusted, and a headless run never shows the trust question, so there the list above is not read. Trust the folder once in an interactive session (`claude` in the project folder) before the first headless run. The `adopt/*` push rule is read only in a trusted folder too: in an untrusted one the push asks.
 
-These commands are not in the list; they ask:
-
-- Asks: the review's link hash, once per link: its `printf`, piped to the hash, or to `shasum` where the hash program is missing.
+**Link anchors.** The review's link to a line of a file needs the SHA-256 of the file's path. `shipit diff-anchor <path>` prints it, so the review pipes nothing and needs no hash program: no command in the skills or role files asks.
 
 ## Limits
 
