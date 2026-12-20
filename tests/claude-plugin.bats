@@ -284,8 +284,7 @@ STUB
   [[ $output == "lint: "*" files clean" ]]
 }
 
-@test "plugin: the model scout reads the run records first" {
-  grep -q 'shipit metric --runs' "$PLUGIN/agents/model-scout.md"
+@test "plugin: the model scout reads the setup's models" {
   grep -q "order of models and each role's models" "$PLUGIN/agents/model-scout.md"
   run ! grep -q 'tiers' "$PLUGIN/agents/model-scout.md"
 }
@@ -341,7 +340,7 @@ post_tool_use_ok() {
   [ "$status" -ne 0 ]
   # No other event: PermissionRequest and UserPromptSubmit can refuse or block, and have no hook; PostToolUse
   # runs only the agent count, on Agent|Task, and never blocks.
-  [ "$(jq -c '.hooks | keys' "$hooks")" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop","WorktreeCreate"]' ]
+  [ "$(jq -c '.hooks | keys' "$hooks")" = '["PostToolUse","PostToolUseFailure","PreToolUse","SessionStart","Stop","SubagentStart","SubagentStop","WorktreeCreate"]' ]
   # WorktreeCreate decides no tool and refuses nothing; a failure fails only the start it could not place.
   jq -e '.hooks.WorktreeCreate == [{hooks: [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/bin/shipit", args: ["claude-worktree-create"], timeout: 120, onFailure: "continue"}]}]' "$hooks"
   post_tool_use_ok "$hooks"
@@ -351,13 +350,13 @@ post_tool_use_ok() {
   jq '.hooks.PostToolUse[0].hooks[0].onFailure = "block"' "$hooks" >"$broken"
   run post_tool_use_ok "$broken"
   [ "$status" -ne 0 ]
-  # Stop, SubagentStop and SessionEnd can block too: there only the agent count runs, and it never blocks.
-  jq -e '[.hooks.Stop[], .hooks.SubagentStop[], .hooks.SessionEnd[] | .hooks[] | .args[0] == "claude-agent-count" and .onFailure == "continue"] | all' "$hooks"
+  # Stop and SubagentStop can block too: there only the agent count runs, and it never blocks.
+  jq -e '[.hooks.Stop[], .hooks.SubagentStop[] | .hooks[] | .args[0] == "claude-agent-count" and .onFailure == "continue"] | all' "$hooks"
   # A gate added with no matcher runs on every tool: the table shows it.
   jq '.hooks.PreToolUse += [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
   [ "$(hook_table "$broken")" != '[["Agent|Task",["claude-agent-gate"]]]' ]
   jq '.hooks.PermissionRequest = [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
-  [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionEnd","SessionStart","Stop","SubagentStart","SubagentStop","WorktreeCreate"]' ]
+  [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionStart","Stop","SubagentStart","SubagentStop","WorktreeCreate"]' ]
 }
 
 @test "the install gate and the machine notes are gone: no source file and no text names them" {

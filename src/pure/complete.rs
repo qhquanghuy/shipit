@@ -5,18 +5,17 @@ use toml::Table;
 
 use crate::pure::agent_ledger::MakerRecord;
 use crate::pure::branch::{parse_slice_branch, slice_branch};
-use crate::pure::finding::{Class, Proof};
+use crate::pure::finding::Class;
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::element_name;
 use crate::pure::logbook::{
     Decision, Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
 };
-use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMetrics};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
-use crate::pure::run_record::{RunLine, SessionLine, count_to_f64, newest, slice_sums};
-use crate::pure::state::{Open, open_in_goal, rounds_used};
+use crate::pure::run_record::SessionLine;
+use crate::pure::state::{Open, open_in_goal};
 use crate::pure::text::{comma_list, plain};
 
 const TITLE_CHARS: usize = 70;
@@ -29,7 +28,6 @@ pub(crate) struct IssueDraft {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Plan {
-    pub(crate) kept: Kept,
     pub(crate) issues: Vec<IssueDraft>,
     // The known issues left out of the drafts: joined into another's, or fixed.
     pub(crate) joined: u64,
@@ -258,173 +256,12 @@ pub(crate) fn keeps_made_issues(
     titles(before) == titles(after)
 }
 
-// The newest record of each metric of each slice of the goal: numbers, one per slice and name.
-fn kept_numbers(goal: &GoalName, records: &[MetricRecord]) -> SliceMetrics {
-    let mut newest: BTreeMap<(&SliceName, &MetricName), &MetricRecord> = BTreeMap::new();
-    for record in records.iter().filter(|record| record.goal == *goal) {
-        let slot = (&record.slice, &record.name);
-        if newest
-            .get(&slot)
-            .is_none_or(|older| older.time <= record.time)
-        {
-            newest.insert(slot, record);
-        }
-    }
-    let mut kept = SliceMetrics::new();
-    for ((slice, name), record) in newest {
-        kept.entry(slice.clone())
-            .or_default()
-            .insert(name.clone(), record.value);
-    }
-    kept
-}
-
-const REVIEW_KINDS: [&str; 3] = ["informed-review", "second-opinion", "test-drive"];
-
-// The distinct review receipts of these entries, each with the findings its entry counts (the
-// largest, when it was logged twice).
-fn review_receipts(entries: &[Logged]) -> BTreeMap<(&str, &str), u64> {
-    let mut found: BTreeMap<(&str, &str), u64> = BTreeMap::new();
-    for logged in entries {
-        match &logged.entry {
-            Entry::Receipt {
-                kind,
-                key,
-                findings,
-                ..
-            } if REVIEW_KINDS.contains(&kind.as_str()) => {
-                let count = found.entry((kind.as_str(), key.as_str())).or_default();
-                *count = (*count).max(*findings);
-            }
-            Entry::Receipt { .. }
-            | Entry::Note { .. }
-            | Entry::KnownIssue { .. }
-            | Entry::Answer { .. }
-            | Entry::ShippedMerge { .. }
-            | Entry::ShippedProof { .. }
-            | Entry::Started { .. }
-            | Entry::Raise { .. }
-            | Entry::Decision(_) => {}
-        }
-    }
-    found
-}
-
-// One line for each review receipt the entries name that could not be read.
-pub(crate) fn lost_receipts(entries: &[Logged], findings: &Findings) -> Vec<String> {
-    review_receipts(entries)
-        .into_iter()
-        .filter(|((kind, key), _count)| !findings.contains_key(&((*kind).to_owned(), (*key).to_owned())))
-        .map(|((kind, key), count)| {
-            format!(
-                "receipt {kind} {key} cannot be read; its {count} findings count as findings-unlevelled"
-            )
-        })
-        .collect()
-}
-
-// The fix rounds a slice used and its findings by proof level, from its logbook and the findings
-// of the receipts the logbook names: each distinct receipt counts once, however often it was
-// logged. A slice with no review receipt has none.
-pub(crate) fn review_numbers(entries: &[Logged], findings: &Findings) -> SliceMetrics {
-    let mut by_slice: BTreeMap<&SliceName, Vec<Logged>> = BTreeMap::new();
-    for logged in entries {
-        by_slice
-            .entry(&logged.slice)
-            .or_default()
-            .push(logged.clone());
-    }
-    let mut kept = SliceMetrics::new();
-    for (slice, own) in by_slice {
-        let receipts = review_receipts(&own);
-        if receipts.is_empty() {
-            continue;
-        }
-        let [mut shown, mut traced, mut opinion, mut unlevelled] = [0_u64; 4];
-        for ((kind, key), logged_count) in receipts {
-            let Some(stored) = findings.get(&(kind.to_owned(), key.to_owned())) else {
-                // A receipt that cannot be read: its entry's count, with no level.
-                unlevelled += logged_count;
-                continue;
-            };
-            for finding in stored {
-                let count = match finding.proof {
-                    Some(Proof::Shown) => &mut shown,
-                    Some(Proof::Traced) => &mut traced,
-                    Some(Proof::Opinion) => &mut opinion,
-                    None => &mut unlevelled,
-                };
-                *count += 1;
-            }
-        }
-        kept.insert(
-            slice.clone(),
-            [
-                ("fix-rounds", rounds_used(&own)),
-                ("findings-shown", shown),
-                ("findings-traced", traced),
-                ("findings-opinion", opinion),
-                ("findings-unlevelled", unlevelled),
-            ]
-            .into_iter()
-            .filter_map(|(name, n)| {
-                MetricName::parse(name).zip(MetricValue::from_number(count_to_f64(n)))
-            })
-            .collect(),
-        );
-    }
-    kept
-}
-
-// What `shipit complete` keeps of a goal: the numbers of each slice, and the models of each role.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Kept {
-    pub(crate) numbers: SliceMetrics,
-    pub(crate) models: Models,
-}
-
-// The newest metric record of each name of each slice, then the numbers computed from the run
-// records and the reviews on top: a computed number wins over a record of the same name.
-pub(crate) fn kept(
-    goal: &GoalName,
-    records: &[MetricRecord],
-    runs: &[RunLine],
-    entries: &[Logged],
-    findings: &Findings,
-) -> Kept {
-    let mut numbers = kept_numbers(goal, records);
-    let sums = slice_sums(&newest(runs));
-    for (slice, run_numbers) in &sums.slices {
-        numbers
-            .entry(slice.clone())
-            .or_default()
-            .extend(run_numbers.metrics());
-    }
-    for (slice, review) in review_numbers(entries, findings) {
-        numbers.entry(slice).or_default().extend(review);
-    }
-    let models = sums
-        .models
-        .iter()
-        .map(|(slice, roles)| {
-            let joined = roles.iter().map(|(role, ids)| {
-                let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-                (role.clone(), ids.join(", "))
-            });
-            (slice.clone(), joined.collect())
-        })
-        .collect();
-    Kept { numbers, models }
-}
-
 // The rule of `shipit status` (`open_in_goal`), so the two never disagree on a goal.
 pub(crate) fn plan(
     goal: &GoalName,
     roadmap: &Roadmap,
     entries: &[Logged],
     findings: &Findings,
-    records: &[MetricRecord],
-    runs: &[RunLine],
 ) -> Result<Plan, Vec<Open>> {
     let unnamed: Vec<(&SliceName, Vec<QualifiedDoneWhen>)> = roadmap
         .elements
@@ -447,53 +284,16 @@ pub(crate) fn plan(
     }
     let (issues, joined, fixed) = issue_drafts(goal, entries, findings);
     Ok(Plan {
-        kept: kept(goal, records, runs, entries, findings),
         issues,
         joined,
         fixed,
     })
 }
 
-// A role is a bare key when it can be one.
-fn role_key(role: &str) -> String {
-    let bare = !role.is_empty()
-        && role
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if bare {
-        role.to_owned()
-    } else {
-        format!("{role:?}")
-    }
-}
-
-// The numbers, one table per slice, then the model ids of each role on each slice; the
-// `[complete]` table keeps the issues made on the way out. The issues and the models are the only
-// text in the file.
-pub(crate) fn metrics_toml(kept: &Kept, issues: &[String]) -> String {
-    let mut text = String::new();
-    for (slice, numbers) in &kept.numbers {
-        writeln!(text, "[slices.{slice}]").ok();
-        for (name, value) in numbers {
-            writeln!(text, "{name} = {value}").ok();
-        }
-        text.push('\n');
-    }
-    for (slice, roles) in kept
-        .models
-        .iter()
-        .filter(|(_slice, roles)| !roles.is_empty())
-    {
-        writeln!(text, "[models.{slice}]").ok();
-        for (role, ids) in roles {
-            let quoted = format!("{ids:?}");
-            writeln!(text, "{} = {quoted}", role_key(role)).ok();
-        }
-        text.push('\n');
-    }
+// The issues made on the way out, which a rerun after a failure skips; the file holds nothing else.
+pub(crate) fn metrics_toml(issues: &[String]) -> String {
     let urls: Vec<String> = issues.iter().map(|url| format!("{url:?}")).collect();
-    writeln!(text, "[complete]\nissues = [{}]", urls.join(", ")).ok();
-    text
+    format!("[complete]\nissues = [{}]\n", urls.join(", "))
 }
 
 // The issues a half-done completion recorded; None for a file that is not one.
@@ -556,7 +356,7 @@ pub(crate) fn owner_decisions(entries: &[Logged]) -> Vec<String> {
     lines
 }
 
-// What the setup adds to the end of a goal: whether the metrics file stays, and the project's
+// What the setup adds to the end of a goal: whether the record of the completion stays, and the project's
 // decisions file with the owner decisions to check against it.
 pub(crate) struct Ending<'a> {
     pub(crate) keep: bool,
@@ -582,7 +382,6 @@ pub(crate) fn maps_refusal(goal: &GoalName, gaps: &[String]) -> String {
 
 pub(crate) fn dry_run_text(
     goal: &GoalName,
-    kept_slices: usize,
     titles: &[&str],
     (joined, fixed): (u64, u64),
     maps_folded: usize,
@@ -599,10 +398,7 @@ pub(crate) fn dry_run_text(
         titles.join("; ")
     };
     let (keeps, deletes) = if ending.keep {
-        (
-            format!("metrics of {kept_slices} slices (metrics/{goal}.toml)."),
-            format!("goals/{goal}/."),
-        )
+        (format!("metrics/{goal}.toml."), format!("goals/{goal}/."))
     } else {
         (
             "nothing ([metrics] keep = false).".to_owned(),
@@ -695,7 +491,7 @@ pub(crate) fn done_text(
 ) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
     let line = if keep {
-        format!("goal {goal} completed: metrics kept, {made}, goals/{goal}/ deleted")
+        format!("goal {goal} completed: metrics/{goal}.toml kept, {made}, goals/{goal}/ deleted")
     } else {
         format!("goal {goal} completed: {made}, goals/{goal}/ and metrics/{goal}.toml deleted")
     };
@@ -961,7 +757,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::metric::MetricValue;
     use crate::pure::repo_path::RepoPath;
     use crate::pure::roadmap::{Element, Slice};
 
@@ -1050,17 +845,6 @@ mod tests {
         }
     }
 
-    fn record(slice_name: &str, name: &str, value: u32, time: &str) -> MetricRecord {
-        MetricRecord {
-            key: "k".to_owned(),
-            goal: goal(),
-            slice: slice(slice_name),
-            name: MetricName::parse(name).expect("a name"),
-            value: MetricValue::parse(&value.to_string()).expect("a number"),
-            time: time.to_owned(),
-        }
-    }
-
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -1092,8 +876,6 @@ mod tests {
                 &roadmap_split(&names, &split, &carries),
                 &entries,
                 &Findings::new(),
-                &[],
-                &[],
             );
             let mut open = Vec::new();
             let mut parts = Vec::new();
@@ -1143,7 +925,7 @@ mod tests {
                     },
                 });
             }
-            let planned = plan(&goal(), &roadmap(&["alpha"]), &entries, &Findings::new(), &[], &[])
+            let planned = plan(&goal(), &roadmap(&["alpha"]), &entries, &Findings::new())
                 .expect("complete");
             prop_assert_eq!(planned.issues.len(), kinds.iter().filter(|kind| **kind == 0).count());
         }
@@ -1158,72 +940,19 @@ mod tests {
                 .map(|(index, text)| stored(&format!("F{}", index + 1), Class::NiceToFix, text))
                 .collect();
             let known = Findings::from([(("second-opinion".to_owned(), "k".to_owned()), findings)]);
-            let planned = plan(&goal(), &roadmap(&["alpha"]), &[shipped("alpha")], &known, &[], &[])
+            let planned = plan(&goal(), &roadmap(&["alpha"]), &[shipped("alpha")], &known)
                 .expect("complete");
             prop_assert!(planned.issues.is_empty());
         }
-
-        #[test]
-        fn the_plan_keeps_only_numbers_and_one_value_per_slice_and_metric(
-            values in proptest::collection::vec((0..3_usize, 0..2_usize, 0..100_u32, 0..9_u32), 0..12),
-        ) {
-            let slices = ["alpha", "beta", "gamma"];
-            let names = ["clone-ratio", "cognitive-complexity"];
-            let records: Vec<MetricRecord> = values
-                .iter()
-                .map(|(s, n, value, hour)| record(
-                    slices.get(*s).copied().expect("a slice"),
-                    names.get(*n).copied().expect("a name"),
-                    *value,
-                    &format!("2026-11-21T0{hour}:00:00Z"),
-                ))
-                .collect();
-            let planned = plan(&goal(), &roadmap(&["alpha"]), &[shipped("alpha")], &Findings::new(), &records, &[])
-                .expect("complete");
-            for (slice_name, numbers) in &planned.kept.numbers {
-                for (name, value) in numbers {
-                    let recorded = records
-                        .iter()
-                        .any(|r| r.slice == *slice_name && r.name == *name && r.value == *value);
-                    prop_assert!(recorded);
-                }
-            }
-            let text = metrics_toml(&planned.kept, &[]);
-            let table: Table = toml::from_str(&text).expect("TOML");
-            prop_assert_eq!(recorded_issues(&table), Some(Vec::new()));
-            let back = crate::pure::metric::parse_kept(goal(), &table).expect("kept");
-            prop_assert_eq!(back.slices, planned.kept.numbers);
-        }
     }
 
-    fn receipt(slice_name: &str, kind: &str, key: &str, tree: &str, result: &str) -> Logged {
-        Logged {
-            slice: slice(slice_name),
-            entry: Entry::Receipt {
-                kind: kind.to_owned(),
-                key: key.to_owned(),
-                tree: Some(tree.to_owned()),
-                commit: None,
-                result: result.to_owned(),
-                findings: 0,
-                author: "sonnet:high".to_owned(),
-                by: "opus:high".to_owned(),
-                rank: "fresh".to_owned(),
-            },
-        }
-    }
-
-    fn leveled(id: &str, proof: Option<Proof>) -> Stored {
-        Stored {
-            proof,
-            ..stored(id, Class::MustFix, "text")
-        }
-    }
-
-    fn count(kept: &SliceMetrics, slice_name: &str, name: &str) -> Option<String> {
-        kept.get(&slice(slice_name))?
-            .get(&MetricName::parse(name)?)
-            .map(ToString::to_string)
+    #[test]
+    fn the_completion_record_holds_the_issues_and_nothing_else() {
+        assert_eq!(metrics_toml(&[]), "[complete]\nissues = []\n");
+        assert_eq!(
+            metrics_toml(&["https://x/1".to_owned(), "https://x/2".to_owned()]),
+            "[complete]\nissues = [\"https://x/1\", \"https://x/2\"]\n"
+        );
     }
 
     proptest! {
@@ -1233,248 +962,10 @@ mod tests {
         })]
 
         #[test]
-        fn review_numbers_count_each_receipt_once_by_proof_level(
-            logged in proptest::collection::vec(
-                (0_usize..2, 0_usize..4, 0_usize..3, 0_usize..3, any::<bool>()),
-                0..10,
-            ),
-            levels in proptest::collection::vec(
-                (0_usize..4, 0_usize..3, proptest::collection::vec(0_usize..4, 0..4)),
-                0..8,
-            ),
+        fn the_issues_round_trip_through_the_completion_record(
+            issues in proptest::collection::vec("[a-z/:.0-9\"\\\\ ]{1,12}", 0..3),
         ) {
-            let slices = ["alpha", "beta"];
-            let kinds = ["informed-review", "second-opinion", "test-drive", "plan-review"];
-            let proofs = [Some(Proof::Shown), Some(Proof::Traced), Some(Proof::Opinion), None];
-            let entries: Vec<Logged> = logged
-                .iter()
-                .map(|(s, kind, key, tree, approved)| {
-                    let mut logged = receipt(
-                        slices[*s],
-                        kinds[*kind],
-                        &format!("k{key}"),
-                        &format!("t{tree}"),
-                        if *approved { "approve" } else { "rework" },
-                    );
-                    // The entry's own count, which stands for a receipt that cannot be read.
-                    if let Entry::Receipt { findings, .. } = &mut logged.entry {
-                        *findings = u64::try_from(*key).expect("a small key") + 2;
-                    }
-                    logged
-                })
-                .collect();
-            let mut findings = Findings::new();
-            for (kind, key, found) in &levels {
-                findings.insert(
-                    (kinds[*kind].to_owned(), format!("k{key}")),
-                    found
-                        .iter()
-                        .enumerate()
-                        .map(|(at, proof)| leveled(&format!("F{at}"), proofs[*proof]))
-                        .collect(),
-                );
-            }
-            let got = review_numbers(&entries, &findings);
-            for (at, name) in slices.iter().enumerate() {
-                let own: Vec<_> = logged.iter().filter(|(s, ..)| *s == at).collect();
-                let reviews: BTreeSet<(usize, usize)> = own
-                    .iter()
-                    .filter(|(_s, kind, ..)| *kind < 3)
-                    .map(|(_s, kind, key, ..)| (*kind, *key))
-                    .collect();
-                if reviews.is_empty() {
-                    prop_assert!(!got.contains_key(&slice(name)));
-                    continue;
-                }
-                for (level, label) in [
-                    (Some(Proof::Shown), "findings-shown"),
-                    (Some(Proof::Traced), "findings-traced"),
-                    (Some(Proof::Opinion), "findings-opinion"),
-                    (None, "findings-unlevelled"),
-                ] {
-                    let read: usize = reviews
-                        .iter()
-                        .filter_map(|(kind, key)| levels.iter().rev().find(|(k, n, _f)| k == kind && n == key))
-                        .map(|(_k, _n, found)| found.iter().filter(|proof| proofs[**proof] == level).count())
-                        .sum();
-                    // A receipt that cannot be read counts its entry's findings as unlevelled.
-                    let lost: usize = reviews
-                        .iter()
-                        .filter(|(kind, key)| !levels.iter().any(|(k, n, _f)| k == kind && n == key))
-                        .map(|(_kind, key)| key + 2)
-                        .sum();
-                    let wanted = read + if level.is_none() { lost } else { 0 };
-                    prop_assert_eq!(count(&got, name, label), Some(wanted.to_string()), "{}", label);
-                }
-                let trees: BTreeSet<usize> = own
-                    .iter()
-                    .filter(|(_s, kind, _key, _tree, approved)| *kind < 3 && !*approved)
-                    .map(|(_s, _kind, _key, tree, _approved)| *tree)
-                    .collect();
-                prop_assert_eq!(count(&got, name, "fix-rounds"), Some(trees.len().to_string()));
-            }
-        }
-    }
-
-    #[test]
-    fn a_receipt_logged_twice_counts_once_and_a_plan_review_counts_nothing() {
-        let entries = [
-            receipt("alpha", "informed-review", "K1", "T1", "rework"),
-            receipt("alpha", "informed-review", "K1", "T1", "rework"),
-            receipt("alpha", "plan-review", "P1", "T0", "rework"),
-        ];
-        let findings = Findings::from([
-            (
-                ("informed-review".to_owned(), "K1".to_owned()),
-                vec![leveled("F1", Some(Proof::Shown)), leveled("F2", None)],
-            ),
-            (
-                ("plan-review".to_owned(), "P1".to_owned()),
-                vec![leveled("F1", Some(Proof::Traced))],
-            ),
-        ]);
-        let got = review_numbers(&entries, &findings);
-        let numbers: Vec<(&str, Option<String>)> = [
-            "fix-rounds",
-            "findings-shown",
-            "findings-traced",
-            "findings-opinion",
-            "findings-unlevelled",
-        ]
-        .iter()
-        .map(|name| (*name, count(&got, "alpha", name)))
-        .collect();
-        assert_eq!(
-            numbers,
-            [
-                ("fix-rounds", Some("1".to_owned())),
-                ("findings-shown", Some("1".to_owned())),
-                ("findings-traced", Some("0".to_owned())),
-                ("findings-opinion", Some("0".to_owned())),
-                ("findings-unlevelled", Some("1".to_owned())),
-            ]
-        );
-        assert_eq!(
-            review_numbers(&entries[2..], &findings),
-            SliceMetrics::new()
-        );
-    }
-
-    #[test]
-    fn computed_numbers_win_over_a_record_of_the_same_name() {
-        let run = crate::pure::run_record::read_run(
-            r#"{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0}},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}"#,
-        )
-        .expect("a run line");
-        let records = [
-            record(
-                "alpha",
-                "run-claude-sonnet-5-5-input",
-                7,
-                "2026-11-21T10:00:00Z",
-            ),
-            record("alpha", "clone-ratio", 3, "2026-11-21T10:00:00Z"),
-        ];
-        let got = kept(&goal(), &records, &[run], &[], &Findings::new());
-        assert_eq!(
-            count(&got.numbers, "alpha", "run-claude-sonnet-5-5-input").as_deref(),
-            Some("1010")
-        );
-        assert_eq!(
-            count(&got.numbers, "alpha", "clone-ratio").as_deref(),
-            Some("3")
-        );
-        assert_eq!(
-            got.models
-                .get(&slice("alpha"))
-                .and_then(|roles| roles.get("maker"))
-                .map(String::as_str),
-            Some("claude-sonnet-5-5")
-        );
-    }
-
-    #[test]
-    fn the_metrics_toml_for_a_known_goal() {
-        let records = [
-            record("alpha", "clone-ratio", 3, "2026-11-21T10:00:00Z"),
-            record("alpha", "clone-ratio", 4, "2026-11-21T11:00:00Z"),
-            record("beta", "cognitive-complexity", 31, "2026-11-21T10:00:00Z"),
-        ];
-        let planned = plan(
-            &goal(),
-            &roadmap(&["alpha", "beta"]),
-            &[shipped("alpha"), shipped("beta")],
-            &Findings::new(),
-            &records,
-            &[],
-        )
-        .expect("complete");
-        assert_eq!(
-            metrics_toml(
-                &planned.kept,
-                &["https://x/1".to_owned(), "https://x/2".to_owned()]
-            ),
-            "[slices.alpha]\nclone-ratio = 4\n\n[slices.beta]\ncognitive-complexity = 31\n\n[complete]\nissues = [\"https://x/1\", \"https://x/2\"]\n"
-        );
-    }
-
-    #[test]
-    fn a_slice_named_complete_keeps_its_metrics_beside_the_issues() {
-        let records = [record("complete", "clone-ratio", 3, "2026-11-21T10:00:00Z")];
-        let planned = plan(
-            &goal(),
-            &roadmap(&["complete"]),
-            &[shipped("complete")],
-            &Findings::new(),
-            &records,
-            &[],
-        )
-        .expect("complete");
-        let text = metrics_toml(&planned.kept, &["https://x/1".to_owned()]);
-        let table: Table = toml::from_str(&text).expect("valid TOML, no table twice");
-        assert_eq!(
-            recorded_issues(&table),
-            Some(vec!["https://x/1".to_owned()])
-        );
-        let back = crate::pure::metric::parse_kept(goal(), &table).expect("kept");
-        assert_eq!(back.slices, planned.kept.numbers);
-        assert_eq!(back.slices.len(), 1);
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig {
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        })]
-
-        #[test]
-        fn the_models_per_role_round_trip_through_the_metrics_file(
-            numbers in proptest::collection::vec((0_usize..3, 0_usize..3, 0_u32..1000), 0..8),
-            models in proptest::collection::vec((0_usize..3, 0_usize..4, 0_usize..3), 0..8),
-            issues in proptest::collection::vec("[a-z/:.0-9]{1,12}", 0..3),
-        ) {
-            let slices = ["alpha", "complete", "models"];
-            let names = ["clone-ratio", "run-count", "findings-shown"];
-            let roles = ["maker", "lead", "slice_lead", "informed_review"];
-            let ids = ["claude-sonnet-5-5", "claude-opus-5-5, claude-zz-9", "claude-fable-5-2"];
-            let mut kept = Kept { numbers: SliceMetrics::new(), models: Models::new() };
-            for (slice_at, name, value) in &numbers {
-                kept.numbers.entry(slice(slices[*slice_at])).or_default().insert(
-                    MetricName::parse(names[*name]).expect("a name"),
-                    MetricValue::parse(&value.to_string()).expect("a number"),
-                );
-            }
-            for (slice_at, role, found) in &models {
-                kept.models
-                    .entry(slice(slices[*slice_at]))
-                    .or_default()
-                    .insert(roles[*role].to_owned(), ids[*found].to_owned());
-            }
-            let text = metrics_toml(&kept, &issues);
-            let table: Table = toml::from_str(&text).expect("TOML with no table twice");
-            let back = crate::pure::metric::parse_kept(goal(), &table).expect("kept");
-            prop_assert_eq!(back.slices, kept.numbers);
-            prop_assert_eq!(crate::pure::metric::kept_models(&table), kept.models);
+            let table: Table = toml::from_str(&metrics_toml(&issues)).expect("TOML");
             prop_assert_eq!(recorded_issues(&table), Some(issues));
         }
     }
@@ -1494,13 +985,6 @@ mod tests {
     }
 
     #[test]
-    fn a_role_that_is_not_a_bare_key_is_quoted() {
-        assert_eq!(role_key("maker"), "maker");
-        assert_eq!(role_key("a b"), "\"a b\"");
-        assert_eq!(role_key(""), "\"\"");
-    }
-
-    #[test]
     fn an_issue_names_the_finding_it_came_from() {
         let known = Findings::from([(
             ("second-opinion".to_owned(), "k".to_owned()),
@@ -1514,8 +998,6 @@ mod tests {
                 issue("alpha", "second-opinion", "k", "F1"),
             ],
             &known,
-            &[],
-            &[],
         )
         .expect("complete");
         assert_eq!(planned.issues.len(), 1);
@@ -1592,15 +1074,7 @@ mod tests {
     }
 
     fn drafts(entries: &[Logged], findings: &Findings) -> Plan {
-        plan(
-            &goal(),
-            &roadmap(&["alpha", "beta"]),
-            entries,
-            findings,
-            &[],
-            &[],
-        )
-        .expect("complete")
+        plan(&goal(), &roadmap(&["alpha", "beta"]), entries, findings).expect("complete")
     }
 
     const PHRASES: [&str; 3] = [
@@ -1752,8 +1226,6 @@ mod tests {
                 issue("alpha", "second-opinion", "k2", "F1"),
             ],
             &known,
-            &[],
-            &[],
         )
         .expect("complete");
         assert_eq!(planned.issues.len(), 1);
@@ -1952,14 +1424,14 @@ mod tests {
                 decisions: has_file.then(|| (&path, lines.clone())),
             };
             let shown: Vec<&str> = titles.iter().map(String::as_str).collect();
-            let text = dry_run_text(&goal(), 2, &shown, (joined, fixed), 0, &ending);
+            let text = dry_run_text(&goal(), &shown, (joined, fixed), 0, &ending);
             prop_assert_eq!(text.contains("Owner decisions ("), has_file);
             let counted = format!("GitHub issues to create ({}; {joined} joined, {fixed} fixed)", shown.len());
             prop_assert_eq!(text.contains(&counted), joined + fixed > 0);
             if !has_file {
                 prop_assert!(!text.contains("decision"));
             }
-            prop_assert_eq!(text.contains("Keeps: metrics of"), keep);
+            prop_assert_eq!(text.contains("Keeps: metrics/demo.toml."), keep);
             prop_assert_eq!(text.contains("and metrics/demo.toml."), !keep);
             prop_assert_eq!(
                 text.contains("docs/decisions.md"),
@@ -1970,7 +1442,7 @@ mod tests {
                 prop_assert_eq!(
                     text,
                     format!(
-                        "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create ({}): {listed}. Deletes: goals/demo/. {LEFTOVERS} Owner: confirm, then run it again with --confirm.",
+                        "goal demo is complete. Keeps: metrics/demo.toml. GitHub issues to create ({}): {listed}. Deletes: goals/demo/. {LEFTOVERS} Owner: confirm, then run it again with --confirm.",
                         shown.len()
                     )
                 );
@@ -2001,8 +1473,8 @@ mod tests {
             };
             let shown: Vec<&str> = titles.iter().map(String::as_str).collect();
             let count = if n == 1 { "1 coverage map".to_owned() } else { format!("{n} coverage maps") };
-            let none = dry_run_text(&goal(), 2, &shown, (joined, fixed), 0, &ending);
-            let some = dry_run_text(&goal(), 2, &shown, (joined, fixed), n, &ending);
+            let none = dry_run_text(&goal(), &shown, (joined, fixed), 0, &ending);
+            let some = dry_run_text(&goal(), &shown, (joined, fixed), n, &ending);
             let sentence = format!(" Folds: {count} into .shipit/coverage/demo.toml.");
             prop_assert_eq!(some.replacen(&sentence, "", 1), none);
             let (before, after) = some.split_once(&sentence).expect("the fold sentence");
@@ -2036,7 +1508,7 @@ mod tests {
         let urls = ["https://x/1".to_owned()];
         assert_eq!(
             done_text(&goal(), &urls, true, 0, "main", None),
-            "goal demo completed: metrics kept, 1 issues created (https://x/1), goals/demo/ deleted"
+            "goal demo completed: metrics/demo.toml kept, 1 issues created (https://x/1), goals/demo/ deleted"
         );
         assert_eq!(
             done_text(&goal(), &urls, false, 0, "main", None),

@@ -21,15 +21,6 @@ log_issue() {
     "$1" "$2" "$3" "$4" >>"$(store)/goals/demo/logbook.jsonl"
 }
 
-# a_metric <slice> <name> <value> [goal]: a metric record of a slice.
-a_metric() {
-  local dir
-  dir="$(store)/receipts/metric/$(printf '%040d' "$RANDOM")"
-  mkdir -p "$dir"
-  printf '{"kind":"metric","version":1,"key":"x","goal":"%s","slice":"%s","name":"%s","value":%s,"time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
-    "${4:-demo}" "$1" "$2" "$3" >"$dir/$2.json"
-}
-
 # fake_gh_pr: the fake gh of fake_gh, answering `auth status` (exit $GH_AUTH_EXIT, 0 by default) and
 # logging `pr create` to $GH_PR_LOG, which prints a pull request address.
 fake_gh_pr() {
@@ -59,7 +50,7 @@ a_remote() {
 }
 
 # a_finished_goal: goal demo with everything shipped, two known issues, a nice-to-fix finding that
-# was not logged, two metrics, and a second goal w2 that is not finished.
+# was not logged, and a second goal w2 that is not finished.
 a_finished_goal() {
   make_slice_repo
   fake_gh
@@ -72,9 +63,6 @@ a_finished_goal() {
   a_receipt informed-review 2
   log_issue alpha second-opinion 1 F1
   log_issue beta informed-review 2 F1
-  a_metric alpha clone-ratio 3
-  a_metric beta clone-ratio 5
-  a_metric alpha clone-ratio 99 w2
 }
 
 # log_answer <slice> <kind> <n> <finding> <text>: an owner answer in the logbook of goal demo.
@@ -134,7 +122,7 @@ complete_goal() {
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Owner: confirm, then run it again with --confirm." ]
+  [ "$output" = "goal demo is complete. Keeps: metrics/demo.toml. GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Owner: confirm, then run it again with --confirm." ]
   [ "$(fingerprint)" = "$before" ]
   [ ! -e "$GH_LOG" ]
 }
@@ -163,7 +151,7 @@ complete_goal() {
   [ ! -e "$GH_LOG" ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: metrics kept, 1 issues created (https://example.invalid/issues/1), goals/demo/ deleted" ]
+  [ "$output" = "goal demo completed: metrics/demo.toml kept, 1 issues created (https://example.invalid/issues/1), goals/demo/ deleted" ]
   [ "$(wc -l <"$GH_LOG")" -eq 1 ]
 }
 
@@ -178,7 +166,7 @@ complete_goal() {
   [ ! -e "$GH_LOG" ]
 }
 
-@test "complete: confirmed, it keeps only the metrics, makes the issues and deletes the rest" {
+@test "complete: confirmed, it keeps only its record, makes the issues and deletes the rest" {
   a_finished_goal
   git branch slice/demo/alpha main
   local receipts before_files
@@ -186,11 +174,11 @@ complete_goal() {
   before_files=$(find "$(store)" -type f | sort)
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = $'deleted branch slice/demo/alpha\ngoal demo completed: metrics kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted' ]
+  [ "$output" = $'deleted branch slice/demo/alpha\ngoal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted' ]
   [ ! -e "$(store)/goals/demo" ]
   [ -f "$(store)/goals/w2/roadmap.v1.md" ]
   [ "$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)" = "$receipts" ]
-  [ "$(cat "$(store)/metrics/demo.toml")" = $'[slices.alpha]\nclone-ratio = 3\n\n[slices.beta]\nclone-ratio = 5\n\n[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]' ]
+  [ "$(cat "$(store)/metrics/demo.toml")" = $'[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]' ]
   [ "$(cat "$GH_LOG")" = $'issue create demo/alpha: second-opinion F1: a problem\nissue create demo/beta: informed-review F1: a problem' ]
   diff <({ grep -v '/goals/demo/' <<<"$before_files"; printf '%s\n' "$(store)/metrics/demo.toml"; } | sort) <(find "$(store)" -type f | sort)
   [ -z "$(git branch --list slice/demo/alpha)" ]
@@ -213,7 +201,7 @@ complete_goal() {
   [ "$status" -eq 1 ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: metrics kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/3), goals/demo/ deleted" ]
+  [ "$output" = "goal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/3), goals/demo/ deleted" ]
   [ "$(wc -l <"$GH_LOG")" -eq 3 ]
   [ ! -e "$(store)/goals/demo" ]
 }
@@ -252,67 +240,10 @@ complete_goal() {
   done
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: metrics kept, 0 issues created (), goals/demo/ deleted" ]
+  [ "$output" = "goal demo completed: metrics/demo.toml kept, 0 issues created (), goals/demo/ deleted" ]
   [ ! -e "$GH_LOG" ]
   [ "$(cat "$(store)/metrics/demo.toml")" = "[complete]
 issues = []" ]
-}
-
-@test "complete: a slice named complete keeps its metrics beside the issues" {
-  a_finished_goal
-  sed -i 's/gamma/complete/g' "$(store)/goals/demo/roadmap.v1.md"
-  ship_entry complete
-  a_metric complete clone-ratio 7
-  complete_goal demo --confirm
-  [ "$status" -eq 0 ]
-  [ "$(grep -c '^\[complete\]' "$(store)/metrics/demo.toml")" -eq 1 ]
-  grep -q '^\[slices.complete\]' "$(store)/metrics/demo.toml"
-  run --separate-stderr "$SHIPIT_BIN" metric clone-ratio 1
-  [ "$status" -eq 0 ]
-  [ -z "$stderr" ]
-}
-
-@test "complete: the run records' sums, an open session and the models per role are kept" {
-  a_finished_goal
-  local transcript="$BATS_TEST_TMPDIR/t/s3.jsonl"
-  mkdir -p "$BATS_TEST_TMPDIR/t"
-  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":"demo·alpha·maker·sonnet:medium","goal":"demo","slice":"alpha","models":{"claude-sonnet-5-5":{"input":1010,"output":3000,"cache_write_5m":10000,"cache_write_1h":0,"cache_read":20000,"searches":0}},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
-    >"$(store)/goals/demo/runs.jsonl"
-  # A session that has not ended: the sessions file names its transcript and its branch.
-  jq -cn '{type: "assistant", timestamp: "2026-11-29T10:05:00.000Z", gitBranch: "slice/demo/beta",
-    message: {id: "m1", model: "claude-sonnet-5-5", usage: {input_tokens: 1000, output_tokens: 0,
-      cache_creation_input_tokens: 0, cache_read_input_tokens: 0}}}' >"$transcript"
-  jq -cn --arg path "$transcript" '{session: "s3", transcript: $path, branch: "slice/demo/beta", time: "2026-11-29T10:00:00Z"}' \
-    >"$(store)/sessions.jsonl"
-  complete_goal demo --confirm
-  [ "$status" -eq 0 ]
-  [ ! -e "$(store)/goals/demo" ]
-  [ -f "$(store)/sessions.jsonl" ]
-  [ "$(cat "$(store)/metrics/demo.toml")" = '[slices.alpha]
-clone-ratio = 3
-run-claude-sonnet-5-5-cache-read = 20000
-run-claude-sonnet-5-5-cache-write-5m = 10000
-run-claude-sonnet-5-5-input = 1010
-run-claude-sonnet-5-5-output = 3000
-run-count = 1
-run-minutes = 1
-run-turns = 2
-
-[slices.beta]
-clone-ratio = 5
-run-claude-sonnet-5-5-input = 1000
-run-count = 1
-run-minutes = 0
-run-turns = 1
-
-[models.alpha]
-maker = "claude-sonnet-5-5"
-
-[models.beta]
-slice_lead = "claude-sonnet-5-5"
-
-[complete]
-issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]' ]
 }
 
 @test "complete: with owner.decisions and keep = false, the dry run lists each owner answer and names the deleted metrics file" {
@@ -353,7 +284,6 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   [ "$status" -eq 0 ]
   [ -f "$(store)/used/demo" ]
   [ ! -s "$(store)/used/demo" ]
-  rm -r "$(store)/receipts/metric"
   add_goal demo
   plan_ready alpha
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo

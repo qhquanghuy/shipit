@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::pure::roadmap::SliceName;
-use crate::pure::run_record::{RunLine, Tokens};
+use crate::pure::run_record::RunLine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContextSize {
@@ -11,14 +11,6 @@ pub(crate) struct ContextSize {
 }
 
 impl ContextSize {
-    pub(crate) const fn of(tokens: &Tokens) -> Self {
-        Self {
-            input: tokens.input,
-            cache_write: tokens.cache_write_5m.saturating_add(tokens.cache_write_1h),
-            cache_read: tokens.cache_read,
-        }
-    }
-
     pub(crate) const fn total(&self) -> u64 {
         self.input
             .saturating_add(self.cache_write)
@@ -92,13 +84,11 @@ pub(crate) fn next_maker(size: Option<&ContextSize>, limit: u64) -> NextMaker {
     }
 }
 
-// The newest maker run of the slice that names an agent; on the same time the later line, as
-// `newest` does.
+// The newest maker run of the slice; on the same time the later line.
 pub(crate) fn last_maker<'a>(runs: &'a [RunLine], slice: &SliceName) -> Option<&'a RunLine> {
     runs.iter()
         .filter(|run| {
             run.role == "maker"
-                && run.agent.is_some()
                 && run.slice.as_deref().and_then(SliceName::parse).as_ref() == Some(slice)
         })
         .fold(None, |held: Option<&RunLine>, run| {
@@ -108,11 +98,10 @@ pub(crate) fn last_maker<'a>(runs: &'a [RunLine], slice: &SliceName) -> Option<&
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::run_record::run_line;
 
     fn part() -> impl Strategy<Value = u64> {
         prop_oneof![0..=u64::from(u32::MAX), (u64::MAX - 1000)..=u64::MAX]
@@ -159,31 +148,6 @@ mod tests {
         }
     }
 
-    fn run(
-        session: &str,
-        (role, slice, agent): (&str, Option<&str>, Option<&str>),
-        time: &str,
-    ) -> RunLine {
-        RunLine {
-            kind: "run".to_owned(),
-            version: 2,
-            session: session.to_owned(),
-            agent: agent.map(str::to_owned),
-            role: role.to_owned(),
-            label: None,
-            goal: "demo".to_owned(),
-            slice: slice.map(str::to_owned),
-            models: BTreeMap::new(),
-            turns: 0,
-            minutes: 0.0,
-            unread: 0,
-            take: None,
-            shares: BTreeMap::new(),
-            time: time.to_owned(),
-            tool: "shipit".to_owned(),
-        }
-    }
-
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -192,20 +156,18 @@ mod tests {
 
         #[test]
         fn the_last_maker_is_the_newest_maker_run_of_the_slice(
-            sent in proptest::collection::vec(
-                (0_usize..3, 0_usize..3, proptest::option::of(0_usize..3), 0_u8..4),
-                0..10,
-            ),
+            sent in proptest::collection::vec((0_usize..3, 0_usize..3, 0_u8..4), 0..10),
         ) {
             let roles = ["maker", "informed_review", "lead"];
             let slices = [Some("alpha"), Some("beta"), None];
             let lines: Vec<RunLine> = sent
                 .iter()
                 .enumerate()
-                .map(|(at, (role, slice, agent, time))| {
-                    run(
-                        &format!("s{at}"),
-                        (roles[*role], slices[*slice], agent.map(|n| format!("a{n}")).as_deref()),
+                .map(|(at, (role, slice, time))| {
+                    run_line(
+                        (&format!("s{at}"), "a1"),
+                        roles[*role],
+                        ("demo", slices[*slice]),
                         &format!("2026-11-29T10:0{time}:00Z"),
                     )
                 })
@@ -213,10 +175,8 @@ mod tests {
             let wanted = sent
                 .iter()
                 .enumerate()
-                .filter(|(_at, (role, slice, agent, _time))| {
-                    *role == 0 && *slice == 0 && agent.is_some()
-                })
-                .max_by_key(|(at, (_role, _slice, _agent, time))| (*time, *at))
+                .filter(|(_at, (role, slice, _time))| *role == 0 && *slice == 0)
+                .max_by_key(|(at, (_role, _slice, time))| (*time, *at))
                 .map(|(at, _sent)| format!("s{at}"));
             let alpha = SliceName::parse("alpha").expect("a slice name");
             prop_assert_eq!(

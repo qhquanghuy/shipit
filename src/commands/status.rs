@@ -11,9 +11,9 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::records::{
-    build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, kept_metrics,
-    load_goals, metric_records, metrics_path, newest_roadmap, read_history, receipt_doc,
-    receipt_path, runs_path, sessions_path, store_dir, transcript_bytes, used_path,
+    build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
+    metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
+    sessions_path, store_dir, transcript_bytes, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -30,8 +30,7 @@ use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
-use crate::pure::maker_context::{ContextSize, MakerContext, last_maker};
-use crate::pure::metric::{history, outlier, read_record};
+use crate::pure::maker_context::{MakerContext, last_maker};
 use crate::pure::next_command::command_of;
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
@@ -55,8 +54,7 @@ use crate::pure::status_read::{
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
-    Answered, CheckRow, Disputed, Known, MetricLine, Row, SummaryInput, Unfixed, owner_runs,
-    summary_md,
+    Answered, CheckRow, Disputed, Known, Row, SummaryInput, Unfixed, owner_runs, summary_md,
 };
 use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
 use crate::pure::worktrees::{place_worktree_lines, removable, removable_line};
@@ -359,17 +357,16 @@ fn changes_of(
         .collect()
 }
 
-// None when the run has no agent; a session or transcript that cannot be read gives no size.
-fn maker_context(run: &RunLine, sessions: &BTreeMap<String, SessionLine>) -> Option<MakerContext> {
-    let agent = run.agent.clone()?;
+// A session or transcript that cannot be read gives no size.
+fn maker_context(run: &RunLine, sessions: &BTreeMap<String, SessionLine>) -> MakerContext {
     let size = sessions.get(&run.session).and_then(|seen| {
-        let path = agent_transcript(None, Some(&seen.transcript), &run.session, &agent)?;
+        let path = agent_transcript(None, Some(&seen.transcript), &run.session, &run.agent)?;
         last_reply(&transcript_bytes(&path)?)
     });
-    Some(MakerContext {
-        agent,
-        size: size.as_ref().map(ContextSize::of),
-    })
+    MakerContext {
+        agent: run.agent.clone(),
+        size,
+    }
 }
 
 // The facts of every element of a goal, read and not judged.
@@ -450,7 +447,7 @@ pub(crate) fn collect(
             .as_ref()
             .filter(|_| !is_shipped(&entries))
             .and_then(|_| last_maker(&runs, &name))
-            .and_then(|run| maker_context(run, &sessions));
+            .map(|run| maker_context(run, &sessions));
         all.push(Facts {
             goal: goal.clone(),
             name,
@@ -541,7 +538,7 @@ fn worktree_lines(git: &Git, common: &Path, shown: &[&GoalView]) -> Vec<String> 
     let ended: Vec<String> = shown
         .iter()
         .flat_map(|goal| read_runs(&read_text(&runs_path(&store, &goal.goal)).unwrap_or_default()))
-        .filter_map(|run| run.agent)
+        .map(|run| run.agent)
         .collect();
     let shipped: Vec<(GoalName, SliceName)> = shown
         .iter()
@@ -777,39 +774,6 @@ fn unfixed(fact: &Facts) -> Vec<Unfixed> {
     found
 }
 
-fn metrics_of(reading: &Reading<'_>, goal: &GoalName) -> Vec<MetricLine> {
-    let Some(tree) = reading.fact.work.as_ref().map(|work| work.tree.clone()) else {
-        return Vec::new();
-    };
-    let store = store_dir(reading.common);
-    let records: Vec<_> = metric_records(&store)
-        .iter()
-        .filter_map(read_record)
-        .collect();
-    let (kept, _skipped) = kept_metrics(&store);
-    let mut lines: Vec<MetricLine> = records
-        .iter()
-        .filter(|record| {
-            record.key == tree && record.goal == *goal && record.slice == reading.fact.name
-        })
-        .map(|record| MetricLine {
-            name: record.name.clone(),
-            value: record.value,
-            fence: outlier(
-                record.value,
-                &history(
-                    &records,
-                    &kept,
-                    &record.name,
-                    Some((goal, &reading.fact.name)),
-                ),
-            ),
-        })
-        .collect();
-    lines.sort_by(|a, b| a.name.cmp(&b.name));
-    lines
-}
-
 fn summary_for(
     common: &Path,
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
@@ -838,7 +802,6 @@ fn summary_for(
         rows: rows_of(&reading),
         open: judged.open,
         owner_runs: owner_runs(&fact.entries, &fact.name),
-        metrics: metrics_of(&reading, goal),
         known,
         unfixed: unfixed(fact),
         answers,
