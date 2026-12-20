@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use crate::pure::failure::Failure;
 use crate::pure::receipt::Oid;
 use crate::pure::setup::HEAD;
+use crate::pure::worktrees::main_working_copy;
 
 #[derive(Debug)]
 pub(crate) struct GitFailed;
@@ -220,6 +221,23 @@ impl Git {
             .map_err(|_why| {
                 Failure::usage("not inside a git repository; run shipit from inside the project")
             })
+    }
+
+    pub(crate) fn main_top(&self) -> Result<PathBuf, Failure> {
+        let common = self.common_dir()?;
+        let git_dir = self
+            .run(&["rev-parse", "--path-format=absolute", "--git-dir"])
+            .map(|bytes| path_of(&bytes))
+            .map_err(|_why| {
+                Failure::usage("not inside a git repository; run shipit from inside the project")
+            })?;
+        let linked = git_dir != common;
+        // Unset reads as not bare, like git's own default.
+        let bare = linked
+            && self
+                .run(&["config", "--type=bool", "--get", "core.bare"])
+                .is_ok_and(|bytes| text(&bytes) == "true");
+        Ok(main_working_copy(&common, &self.top, linked, bare))
     }
 
     pub(crate) fn status_porcelain(&self) -> Result<Vec<u8>, Failure> {

@@ -263,6 +263,39 @@ sh_start() {
   [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
 }
 
+# in_separate_git_dir <path>: the repo of the current directory with its git folder moved to <path>.
+in_separate_git_dir() {
+  mkdir -p "$(dirname "$1")"
+  git init -q --separate-git-dir "$1"
+}
+
+@test "start: a git folder kept outside the project still names the worktree under the project" {
+  make_slice_repo
+  top=$(git rev-parse --show-toplevel)
+  in_separate_git_dir "$BATS_TEST_TMPDIR/store/.git"
+  plan_ready alpha
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$stderr" = "" ]
+  [ -d "$top/.shipit/wt/demo/alpha" ]
+}
+
+@test "start: a git folder not named .git still names a start from a slice worktree under the project" {
+  make_slice_repo
+  an_open_gamma
+  top=$(git rev-parse --show-toplevel)
+  in_separate_git_dir "$BATS_TEST_TMPDIR/store/project.git"
+  plan_ready alpha
+  plan_ready gamma
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  run --separate-stderr bash -c 'cd .shipit/wt/demo/alpha && "$SHIPIT_BIN" start gamma'
+  [ "$status" -eq 0 ]
+  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ -d "$top/.shipit/wt/demo/gamma" ]
+}
+
 @test "start: the skeleton commit keeps every file already under .shipit" {
   make_slice_repo
   mkdir -p .shipit/coverage/v1 .shipit/coverage/demo .shipit/other

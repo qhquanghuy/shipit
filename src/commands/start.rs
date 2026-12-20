@@ -25,7 +25,7 @@ use crate::pure::roadmap::{Element, SliceName, splits};
 use crate::pure::setup::HEAD;
 use crate::pure::state::{StartFacts, State, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
-use crate::pure::worktrees::{main_top, slice_worktree};
+use crate::pure::worktrees::slice_worktree;
 
 // Anchored and ending in a slash: it never matches `.shipit/coverage/`.
 const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
@@ -137,6 +137,7 @@ pub(crate) fn run(
     let (typed, flag_goal) = parse_args(args)?;
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
+    let top = git.main_top()?;
     let store = store_dir(&common);
     let loaded = load_goals(&common)?;
     let names: Vec<GoalName> = loaded.iter().map(|(goal, _)| goal.clone()).collect();
@@ -222,7 +223,7 @@ pub(crate) fn run(
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
     append_line(&logbook_path(&store, &goal), &text)?;
     // The main working copy holds the folder, whatever folder or worktree the start ran in.
-    let worktree = slice_worktree(&main_top(&common, git.top()), &goal, &slice);
+    let worktree = slice_worktree(&top, &goal, &slice);
     tell_started(&git, (&slice, &branch), &worktree, (out, err));
     Ok(())
 }
