@@ -11,7 +11,7 @@ The rank rule changes with the binary, not with the file. Once you rebuild, ever
 ### Steps
 
 1. Build ShipIt 0.2.0, or pin the plugin whose `bin/shipit` you use, to the commit tagged `v0.2.0`, for these steps. Then `shipit --version` prints `shipit 0.2.0`; if it prints another version, you run another binary.
-2. Run `shipit setup >/dev/null`. It is a hidden command (`shipit help setup` describes it). For a 0.1.0 setup it prints, on stderr, this line and then the replacement lines built from your values: `<label> has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):`
+2. Run `shipit setup >/dev/null`. It is a hidden command (`shipit help setup` describes it). For a 0.1.0 setup it prints, on stderr, this line, which starts with `shipit:`, and then the replacement lines built from your values: `<label> has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):`
 3. In `.config/shipit.toml`, delete every table whose name starts with `[agents` (also each `[[agents.tiers]]` entry) and paste the printed lines in their place. Delete the comments that describe the removed tables, above or inside them. Keep your own comments that still hold.
 4. Read the derived roles and set the models and defaults you want, for example the ones of the starting setup. The printed lines keep your 0.1.0 choices; the starting setup is the default for a new project. It is the file `data/packs/model/claude/starting-setup.toml` in the ShipIt repo. No command prints it alone. To read it, run `shipit init --no-hook` in a scratch git repository with one commit: it writes `.config/shipit.toml`, and the `[agents]` part of that file is the starting setup. Add a `risky` choice to a reviewer role, and `agents.other_vendors`, if you use them.
    A role's `models` is written lowest first, like `agents.order`, and a `risky` choice names one of the role's models. Two messages say what to change: `.agents.roles.<role>.models[<i>]: must come later in agents.order than the model before it` (reorder the list) and `.agents.roles.<role>.risky: must name a model in agents.roles.<role>.models` (add the risky model to the list, as the starting setup now does).
@@ -29,10 +29,11 @@ The rank rule changes with the binary, not with the file. Once you rebuild, ever
 
 ### If `shipit setup` exits 2
 
-The 0.1.0 file breaks one of two rules on a tier's `model`. Every command stops the same way until you fix it.
+Two rules on a tier's `model` stop a 0.1.0 file, and so does a binary newer than 0.2.0. Every command stops the same way until you fix it.
 
 - `.agents.tiers[<i>].model: must be a model name, written like sonnet`: remove spaces, control characters, `:` and `@` from the name.
 - `.agents.tiers[<i>].model: must not repeat an earlier tier's model`: give the tier its own model, or delete the tier, renumber the tiers after it, and move each role that named it.
+- `<label> has the 0.1.0 [agents] tables (tiers or effort_cap), which this ShipIt does not read: ...`: the binary is newer than 0.2.0. Go back to step 1.
 
 ### What has no replacement
 
@@ -40,16 +41,46 @@ The 0.1.0 file breaks one of two rules on a tier's `model`. Every command stops 
 - Stand-ins: a stand-in reviewer has no replacement, and an `@<tier>` tag is refused. A reviewer must be a model of `agents.order` that does not come before the author's model, or a model of `agents.other_vendors`.
 - Effort in rank: a review on the author's model counts as the same rank at any effort, so the old flag for a pass on the top model is gone.
 
-## From 0.2.0 to the next release
+## From 0.2.0 to 0.3.0
 
-The next release refuses the `skill` and `model` keys of `[packs]`: a setup holds `domain` and, if you use them, `addons` there, and nothing else.
+0.2.0 needs the `skill` and `model` keys of `[packs]`, and 0.3.0 refuses them: a setup holds `domain` and, if you use them, `addons` there, and nothing else. No setup passes both binaries, so the setup change and the move of the ShipIt pin go in one pull request. The first pull request below only makes that one possible.
 
-1. In `.config/shipit.toml`, delete the `skill` and `model` keys of `[packs]`.
-2. Commit that file alone, in a pull request that changes only `.config/shipit.toml`. It is a setup change: the owner approves it by merging.
+### Before you start
 
-Until it merges, `shipit status`, `shipit start`, `shipit receipt` and the agent gate refuse, because they read the base branch's setup.
+- Ship the open slices with 0.2.0 first. 0.3.0 runs each test that a done-when map names at the commit that added it, and refuses one that did not fail there: a slice started under 0.2.0 usually holds a test committed together with its code. The slice worktree also moves to `.shipit/wt/<goal>/<slice>`. And until the setup change merges, the commands of "Steps" below refuse.
+- A worktree that 0.2.0 made for a slice that has shipped can be removed.
+- A known fault: when the command after `shipit coverage --` is a Nix build that prints its log (`nix build --print-build-logs`), the red run of each named test reads the failed test lines with the Nix log prefix and refuses every named test. Only the red run is hit: the passed lines are read without the prefix (docs/formats.md, Test lines). Make the command after `shipit coverage --` the test runner itself.
+
+### Steps
+
+1. First pull request, with ShipIt 0.2.0 still installed and pinned, of `.config/shipit.toml` alone. Skip it when neither of these applies:
+   - Delete each `gate.check` line that runs `shipit measure clone-ratio` or `shipit measure cognitive-complexity`. The coding pack of 0.2.0 had you add `shipit metric clone-ratio "$(shipit measure clone-ratio)"` and its twin. 0.3.0 has `shipit measure clones` and `shipit measure merge-base` only, and `shipit recheck` on a branch that is not `slice/*` runs the base's check commands, so the lines must be gone from the base before the pin moves.
+   - If the base's `gate.setup_files` does not list each file that pins ShipIt (the CI workflow, `flake.lock`), list them.
+
+   0.2.0 judges this pull request, and the owner approves it by merging. A pin pull request of its own does not work this time, unlike step 7 of 0.1.0 to 0.2.0: 0.3.0 reads a pull request's setup whole and refuses the 0.2.0 keys.
+2. Build ShipIt 0.3.0, or move the plugin whose `bin/shipit` you use to the commit tagged `v0.3.0`. Then `shipit --version` prints `shipit 0.3.0`; if it prints another version, you run another binary. Restart every running Claude Code session, and again after each later update of the plugin: a session keeps the hook table it loaded, and the table of 0.2.0 calls `claude-install-gate`, which 0.3.0 does not have, so every Bash call of that session exits 2.
+3. Second pull request, on a branch made from the base after the first one merged. In `.config/shipit.toml` delete the `skill` and `model` keys of `[packs]`, and in the same pull request move the pins to `v0.3.0`, in the two places of step 7 of 0.1.0 to 0.2.0: `uses: qhquanghuy/shipit@<commit>` and `nix flake lock --override-input <input> github:qhquanghuy/shipit/<commit>`. `shipit check` of 0.3.0 reads only `gate.base` of the base's setup, so it can judge this pull request, and it marks it a setup change: the owner approves it by merging. Until it merges, `shipit status`, `shipit start`, `shipit receipt`, `shipit store`, `shipit log` and the agent gate refuse, because they read the base branch's setup. The complexity tool can leave the dev shell in this pull request when its file is listed.
+4. If your own `~/.claude/CLAUDE.md` holds the line `@~/.config/shipit/machine.md` (`shipit init` of 0.2.0 added it there, not to the project's CLAUDE.md), delete the line and the file. ShipIt no longer writes or reads it, and its notes name the install gate, which is gone.
+5. Optional: compare `.claude/settings.json` with the permission list that `shipit init` now writes for a new project (README.md, Permissions the skills need). `shipit init` never writes over yours.
+
+### What changes in a slice
+
+- A named test fails first, over a stub, and `shipit check` runs it at the commit that added it.
+- `shipit check` prints a notice when no check runs under `shipit coverage`, and then runs no red test.
+- The slice has one worktree, which `shipit start` makes and the plugin hands to each isolated maker. Claude Code no longer removes it and copies no `.worktreeinclude` files into it, and `shipit status` names the worktrees that can go.
+- `shipit receipt` takes the models from the agent record, and writes "claimed" for a typed one.
+- A light slice needs no plan review.
 
 ### If a command exits 2
 
-- `.packs.skill: unknown key` or `.packs.model: unknown key`: the setup is a 0.2.0 one. Delete that key, as above.
+- `.packs.skill: unknown key` or `.packs.model: unknown key`: the setup is a 0.2.0 one. Follow the steps above; the binary is 0.3.0 and the keys are still there.
 - `<label> has the 0.1.0 [agents] tables (tiers or effort_cap), which this ShipIt does not read: rewrite them with ShipIt 0.2.0, as docs/upgrade.md says`: the setup is a 0.1.0 one. Follow "From 0.1.0 to 0.2.0" with ShipIt 0.2.0 first, then this section.
+- `usage: shipit measure <clones|merge-base>`: a `gate.check` line runs a measure that 0.3.0 removed. Delete the line, as step 1 says.
+
+### What has no replacement
+
+- The install gate and the machine notes: ShipIt guards the proof, and the harness guards the machine (docs/claude-code.md).
+- Dollars and the price table: a run record holds tokens per model and kind. A run line of 0.2.0 still reads, without its dollars.
+- The plain forms decision-point, scout-report, model-advice, explanation and known-issue are unknown kinds of `shipit template` and `shipit validate`. The skills give their shape. The logbook entry `known-issue` stays.
+- The measures `clone-ratio` and `cognitive-complexity`.
+- The skill pack.
