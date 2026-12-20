@@ -346,6 +346,18 @@ WRAP
   [ -z "$(git branch --list slice/demo/alpha)" ]
 }
 
+@test "start: a refused branch leaves no worktree folder in the exclude file" {
+  make_slice_repo
+  plan_ready alpha
+  git config --unset user.name
+  git config --unset user.email
+  git config user.useConfigOnly true
+  GIT_AUTHOR_NAME='' GIT_COMMITTER_NAME='' GIT_AUTHOR_EMAIL='' GIT_COMMITTER_EMAIL='' sh_start alpha
+  [ "$status" -eq 2 ]
+  run grep -E '^/\.(shipit/wt|claude/worktrees)/$' "$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  [ "$status" -eq 1 ]
+}
+
 @test "start: a base where .shipit is a file is refused, and the file is kept" {
   make_slice_repo
   printf 'keep me\n' >.shipit

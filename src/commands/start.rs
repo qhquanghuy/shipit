@@ -206,9 +206,6 @@ pub(crate) fn run(
         .unwrap_or_default();
     let skeleton = skeleton_of(meets, &items);
 
-    for folder in WORKTREES {
-        write::append_line(&common.join("info").join("exclude"), folder)?;
-    }
     let branch = slice_branch(&goal, &slice);
     create_branch_with_file(
         &git,
@@ -222,6 +219,10 @@ pub(crate) fn run(
     };
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
     append_line(&logbook_path(&store, &goal), &text)?;
+    // After the branch: a failed start leaves no exclude lines; the branch plumbing never read them.
+    for folder in WORKTREES {
+        write::append_line(&common.join("info").join("exclude"), folder)?;
+    }
     // The main working copy holds the folder, whatever folder or worktree the start ran in.
     let worktree = slice_worktree(&top, &goal, &slice);
     tell_started(&git, (&slice, &branch), &worktree, (out, err));
