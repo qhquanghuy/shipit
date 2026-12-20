@@ -15,8 +15,7 @@ use crate::pure::messages::{NO_FILE, say};
 use crate::pure::receipt::{Oid, receipt_validity};
 use crate::pure::review::{ReceiptKind, check_base};
 use crate::pure::roadmap::SliceName;
-use crate::pure::rules::invalid;
-use crate::pure::setup::{Setup, parse_setup, setup_label};
+use crate::pure::setup::{Setup, read_setup, setup_label};
 use crate::pure::state::Listed;
 use crate::pure::tree_listing::{kind_of, tree_oid, with_entry};
 use crate::pure::work::{UNCOMMITTED, hidden_paths, hidden_refusal};
@@ -51,9 +50,8 @@ pub(crate) fn load_policy(
         .ok();
         return Ok((head, base_ref));
     };
-    let policy = parse_setup(flow.table()).map_err(|problems| {
-        Failure::usage(invalid(&setup_label(&base_ref.to_string()), &problems))
-    })?;
+    let policy =
+        read_setup(&setup_label(&base_ref.to_string()), flow.table()).map_err(Failure::usage)?;
     Ok((policy, base_ref))
 }
 

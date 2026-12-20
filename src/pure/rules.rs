@@ -71,11 +71,6 @@ pub(crate) fn non_empty(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.is_empty())
 }
 
-// For the rule "then.tier must be above scout.tier": any sign counts.
-pub(crate) fn integer_at_most(value: &Value, bound: &Value) -> bool {
-    matches!((value.as_integer(), bound.as_integer()), (Some(a), Some(b)) if a <= b)
-}
-
 // Unknown keys in file order, then missing keys in schema order.
 pub(crate) fn shape(
     path: &str,

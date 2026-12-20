@@ -162,25 +162,14 @@ limits on messages to the owner). `agents.parallel.slices` is read by the comman
 
 ## The 0.1.0 shape
 
-An `agents` table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape, and it still reads. Two refusals are new: a tier's `model` must be a plain model name, as for `agents.order` (`.agents.tiers[<i>].model: must be a model name, written like sonnet`), and no tier repeats an earlier tier's model (`.agents.tiers[<i>].model: must not repeat an earlier tier's model`). The rest of its validation is as it was: the tiers are numbered 1 to n in order; `stand_in` is optional and, if present, has `model` and `effort`; `agents.effort_cap` is on the effort scale, and no effort is above it (`must not be above agents.effort_cap`); `agents.roles` has exactly `scout`, `planner`, `maker`, `tester` and `reader`, each with the `tier` of an existing tier and an optional `effort`; the scout also has `retries` and `escalate_to`, a table with the `tier` of an existing tier above its own.
+An `agents` table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape. This ShipIt does not read it. Every command that loads the setup at a ref stops with exit 2 and this one line, whatever else the file holds:
 
-The file is turned into the new shape in memory, and nothing of the 0.1.0 tables is kept: the effort cap, the stand-ins and the efforts as limits are not read any more. Rank is by the derived order. In the table, `m(t)` is the model of tier `t`, `n` is the top tier, and a role's effort is the one the 0.1.0 role wrote, or `medium` when it wrote none.
+`shipit: <label> has the 0.1.0 [agents] tables (tiers or effort_cap), which this ShipIt does not read: rewrite them with ShipIt 0.2.0, as docs/upgrade.md says`
 
-| New key | Derived from the 0.1.0 tables |
-|---|---|
-| `agents.max_fix_rounds`, `agents.parallel` | as written |
-| `agents.maker_context_limit` | the default, 300000 (the 0.1.0 shape does not take the key) |
-| `agents.order` | the tier models, tier 1 first |
-| `agents.other_vendors` | empty |
-| `planner`, `maker`, `tester`, `reader` | models `m(t)` of its tier; default `m(t)` with its effort |
-| `scout` | models `m(t)` and the model of its `escalate_to` tier; default `m(t)` with its effort; `retries` as written; `escalate_to` the escalate tier's model with the scout's effort |
-| `lead`, `model_scout` | as `planner` |
-| `slice_lead` | as `maker` |
-| `build_plan_reviewer` | `m(min(planner tier + 1, n))` with the planner's effort |
-| `informed_review`, `second_opinion` | `m(min(maker tier + 1, n))` with the maker's effort |
-| `risky` | none |
-
-`shipit check` lists the changed fields of such a file as `agents.max_fix_rounds, agents.roles, agents.effort_cap, agents.tiers`: the 0.1.0 keys are compared as keys outside the new schema, after it. `shipit setup` writes the notice (its first line, exactly: `shipit: <label> has the 0.1.0 [agents] tables (tiers and effort_cap); they read as the shape below, and rank is by model only. Replace every [agents...] table with these lines (docs/upgrade.md):`) and then the replacement lines on stderr; `docs/upgrade.md` has the steps.
+- `<label>` is `.config/shipit.toml` at HEAD and `<ref>:.config/shipit.toml` at another ref. `shipit doctor` shows the message, without the `shipit: ` start, in its setup health and exits 0.
+- `shipit status`, `shipit start`, `shipit receipt`, `shipit store`, `shipit log` and the agent gate read the base branch's setup the same way and give the same line, with the base's label.
+- `shipit check` validates only `gate.base` of the base's setup (see Loading), so a 0.1.0 base does not stop it. `shipit recheck` also validates `gate.check` and `gate.environment` of the base's setup, and still reads the setup of the pull request whole. Against a 0.1.0 base and a model-order setup in the slice, `shipit check` lists `agents.effort_cap` and `agents.tiers` among the changed fields, after the schema's keys (for example `agents.order, agents.roles, agents.effort_cap, agents.tiers`, with `agents.other_vendors` after `agents.roles` when the slice's setup writes it, as the setup-ranges fixture of the tests does).
+- `shipit setup` prints no notice. A version 1 receipt still reads (see Who reads what).
 
 ## Loading
 
