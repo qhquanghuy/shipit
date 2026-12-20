@@ -580,3 +580,75 @@ ended_agent() {
   [ "$status" -eq 0 ]
   [[ $(the_line alpha) == *". Maker: new (context 1502 tokens, limit 1000: input 2, cache write 300, cache read 1200)."* ]]
 }
+
+# run_line <slice>: the line under the slice's line, from $output.
+run_line() {
+  grep -A1 -F "demo/$1:" <<<"$output" | tail -n1
+}
+
+@test "status: an open slice names the one command of its next step under its line" {
+  suite_repo
+  write_build_plan alpha "the plan"
+  st
+  [ "$(run_line alpha)" = "  run: shipit start alpha --goal demo" ]
+  plan_ready alpha
+  mapped_work alpha DW1
+  st
+  [ "$(run_line alpha)" = "  run: shipit check" ]
+  check_here
+  st
+  [ "$(run_line alpha)" = "  run: shipit receipt informed-review alpha --from <file> --goal demo" ]
+  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve >/dev/null
+  "$SHIPIT_BIN" receipt second-opinion alpha --author sonnet:high --by opus:high --result approve >/dev/null
+  st
+  [ "$(run_line alpha)" = "  run: git push -u origin slice/demo/alpha" ]
+  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
+  git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git push -q -u origin slice/demo/alpha
+  st
+  [ "$(run_line alpha)" = "  run: shipit wait alpha --goal demo" ]
+  st --json
+  [ "$(jq -r '.goals[0].slices[] | select(.name == "alpha") | .command' <<<"$output")" = "shipit wait alpha --goal demo" ]
+  [ "$(jq -r '.goals[0].slices[] | select(.name == "proof") | has("command")' <<<"$output")" = false ]
+}
+
+@test "status: a slice merged by squash, merge commit or fast-forward is told as merged with the log command until it is logged shipped" {
+  make_slice_repo
+  reviewed alpha
+  reviewed beta
+  local squash merge fast
+  git merge -q --squash slice/demo/alpha >/dev/null
+  git commit -q -m "alpha (#1)"
+  squash=$(git rev-parse HEAD)
+  git merge -q --no-ff slice/demo/beta -m "merge beta"
+  merge=$(git rev-parse HEAD)
+  reviewed gamma
+  git merge -q --ff-only slice/demo/gamma
+  fast=$(git rev-parse HEAD)
+  st
+  [ "$(the_line alpha)" = "demo/alpha: merged into the base at ${squash:0:12}, not logged shipped. Next: lead: shipit log alpha shipped --merge $squash --goal demo" ]
+  [ "$(the_line beta)" = "demo/beta: merged into the base at ${merge:0:12}, not logged shipped. Next: lead: shipit log beta shipped --merge $merge --goal demo" ]
+  [ "$(the_line gamma)" = "demo/gamma: merged into the base at ${fast:0:12}, not logged shipped. Next: lead: shipit log gamma shipped --merge $fast --goal demo" ]
+  st --json
+  [ "$(jq -r '.goals[0].slices[] | select(.name == "alpha") | [.merged, .command] | join(" | ")' <<<"$output")" = "$squash | shipit log alpha shipped --merge $squash --goal demo" ]
+  lg alpha shipped --merge "$squash"
+  [ "$status" -eq 0 ]
+  lg beta shipped --merge "$merge"
+  [ "$status" -eq 0 ]
+  st
+  [[ $output == *"shipped (demo): alpha, beta"* ]]
+  [[ $(the_line gamma) == "demo/gamma: merged into the base at "* ]]
+}
+
+@test "status: a branch that is not merged, or whose base commit only looks alike, is not told as merged" {
+  make_slice_repo
+  reviewed alpha
+  git checkout -q -b other main
+  printf 'something else\n' >unrelated
+  git add unrelated
+  git commit -q -m "another change"
+  git checkout -q main
+  git merge -q --ff-only other
+  st
+  [[ $(the_line alpha) != *merged* ]]
+}
