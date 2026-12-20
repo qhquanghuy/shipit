@@ -58,6 +58,20 @@ pub(crate) fn main_top(common: &Path, top: &Path) -> PathBuf {
     }
 }
 
+// `git worktree list` cannot say where the main working copy is when the git folder is kept
+// elsewhere (it names that folder), so a main working copy is the folder git runs in, and a linked
+// worktree made by ShipIt names its main in its own path. Any other linked worktree, and a bare
+// repository's, falls back to `main_top`.
+pub(crate) fn main_working_copy(common: &Path, top: &Path, linked: bool, bare: bool) -> PathBuf {
+    if !linked {
+        return top.to_path_buf();
+    }
+    slice_of_worktree(top)
+        .filter(|_| !bare)
+        .and_then(|_| top.ancestors().nth(4))
+        .map_or_else(|| main_top(common, top), Path::to_path_buf)
+}
+
 pub(crate) fn slice_worktree(main_top: &Path, goal: &GoalName, slice: &SliceName) -> PathBuf {
     main_top
         .join(".shipit")
@@ -361,6 +375,39 @@ mod tests {
             prop_assert_eq!(folder(&main_top(&common, Path::new(&top))), under(&main));
             let common = PathBuf::from(&main).join(&bare);
             prop_assert_eq!(folder(&main_top(&common, Path::new(&top))), under(&top));
+        }
+
+        #[test]
+        fn the_main_working_copy_holds_the_slice_worktree_whatever_the_git_folder_is_called(
+            main in "/[a-z]{1,5}(/[a-z]{1,5}){0,3}",
+            top in "/[a-z]{1,5}(/[a-z]{1,5}){0,3}",
+            git_folder in "/[a-z]{1,5}/(\\.git|[a-z]{1,5}\\.git|[a-z]{1,5})",
+            goal in "[a-z][a-z0-9-]{0,8}",
+            slice in "[a-z][a-z0-9-]{0,8}",
+            bare in any::<bool>(),
+        ) {
+            prop_assume!(slice != "roadmap");
+            let goal = GoalName::parse(&goal).expect("a goal name");
+            let slice = SliceName::parse(&slice).expect("a slice name");
+            let common = PathBuf::from(&git_folder);
+            let top = PathBuf::from(&top);
+            // Not linked: the folder git runs in, even when the git folder is named .git elsewhere.
+            prop_assert_eq!(main_working_copy(&common, &top, false, bare), top.clone());
+            // Linked in a slice worktree: the main it sits under, wherever the git folder is.
+            let inside = slice_worktree(Path::new(&main), &goal, &slice);
+            prop_assert_eq!(
+                main_working_copy(&common, &inside, true, false),
+                PathBuf::from(&main)
+            );
+            // Linked elsewhere, or of a bare repository: today's guess.
+            prop_assert_eq!(
+                main_working_copy(&common, &inside, true, true),
+                main_top(&common, &inside)
+            );
+            prop_assert_eq!(
+                main_working_copy(&common, &top, true, bare),
+                main_top(&common, &top)
+            );
         }
 
         #[test]

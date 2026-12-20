@@ -32,7 +32,7 @@ use crate::pure::goal::GoalName;
 use crate::pure::rank::effort_name;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, HEAD, SETUP_PATH, Setup};
-use crate::pure::worktrees::{main_top, maker_place, place_text, slice_worktree};
+use crate::pure::worktrees::{maker_place, place_text, slice_worktree};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -262,10 +262,10 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
             let place = named_branch(git, branch, &base_names(git))
                 .and_then(|_full| parse_slice_branch(branch))
                 .ok_or_else(|| deny(not_a_slice_branch(branch)))?;
-            let common = git
-                .common_dir()
+            let top = git
+                .main_top()
                 .map_err(|failure| deny(cannot_start(failure.message)))?;
-            let slice_path = slice_worktree(&main_top(&common, git.top()), &place.0, &place.1);
+            let slice_path = slice_worktree(&top, &place.0, &place.1);
             let listed = list(git).map_err(|failure| deny(cannot_start(failure.message)))?;
             match place_text(
                 &maker_place(&listed, branch, &slice_path),
