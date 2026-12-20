@@ -237,7 +237,8 @@ pub(crate) fn slice_notes(
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => None,
         })
         .collect())
 }

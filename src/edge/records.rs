@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -543,6 +543,30 @@ pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>,
         .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
 }
 
+// The entries, and a warning when a last line cut short was left out.
+pub(crate) fn read_logbook_noting(
+    store: &Path,
+    goal: &GoalName,
+) -> Result<(Vec<Logged>, Option<String>), Failure> {
+    let path = logbook_path(store, goal);
+    let (events, ignored) = logbook::read_noting(&logbook_text(store, goal)?)
+        .map_err(|why| unreadable_line(&path, &why))?;
+    let entries = events
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Logged(logged) => Some(logged),
+            Event::Stored(_) => None,
+        })
+        .collect();
+    let warning = ignored.map(|line| {
+        format!(
+            "logbook {} line {line} is cut short (a write that stopped); it is ignored and the next entry starts on a new line",
+            path.display()
+        )
+    });
+    Ok((entries, warning))
+}
+
 pub(crate) fn read_history(store: &Path, goal: &GoalName) -> Result<Vec<Event>, Failure> {
     logbook::read_history(&logbook_text(store, goal)?)
         .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
@@ -756,18 +780,31 @@ pub(crate) fn receipt_findings(store: &Path, entries: &[Logged]) -> Findings {
     found
 }
 
-// One write of the whole line, so that lines of parallel writers never interleave.
+// One write of the whole line, so that lines of parallel writers never interleave. A file that
+// ends in a line cut short by a crash gets a newline first, or the new line would join the old.
 pub(crate) fn append_line(path: &Path, text: &str) -> Result<(), Failure> {
     let cannot = || Failure::usage(format!("cannot append to {}", path.display()));
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|_why| cannot())?;
     }
     let mut file = OpenOptions::new()
+        .read(true)
         .append(true)
         .create(true)
         .open(path)
         .map_err(|_why| cannot())?;
-    file.write_all(text.as_bytes()).map_err(|_why| cannot())
+    let len = file.metadata().map_err(|_why| cannot())?.len();
+    let mut last = *b"\n";
+    let cut_short = len > 0
+        && file
+            .read_exact_at(&mut last, len.saturating_sub(1))
+            .is_ok_and(|()| last != *b"\n");
+    let whole = if cut_short {
+        format!("\n{text}")
+    } else {
+        text.to_owned()
+    };
+    file.write_all(whole.as_bytes()).map_err(|_why| cannot())
 }
 
 #[cfg(test)]
@@ -790,6 +827,16 @@ mod tests {
             .map(|entry| entry.expect("an entry").file_name())
             .collect();
         assert_eq!(left, ["x.json"]);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn append_line_starts_on_a_new_line_after_a_line_cut_short() {
+        let dir = scratch("append-cut");
+        let path = dir.join("logbook.jsonl");
+        fs::write(&path, "one\n{\"slice\":").expect("writes");
+        append_line(&path, "two\n").expect("appends");
+        assert_eq!(fs::read_to_string(&path).expect("reads"), "one\n{\"slice\":\ntwo\n");
         fs::remove_dir_all(&dir).ok();
     }
 

@@ -110,7 +110,8 @@ pub(crate) fn owner_runs(entries: &[Logged], slice: &SliceName) -> Vec<(GateRole
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => None,
         })
         .collect()
 }

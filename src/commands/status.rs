@@ -773,7 +773,8 @@ fn known_issues(reading: &Reading<'_>) -> (Vec<Known>, Vec<Answered>) {
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => {}
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => {}
         }
     }
     (known, answers)

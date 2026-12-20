@@ -63,6 +63,37 @@ pub(crate) enum Entry {
     Raise {
         reason: String,
     },
+    // One variant for what the tool decides about a finding, so a note's text never reads as one.
+    #[serde(untagged)]
+    Decision(Decision),
+}
+
+// Each is written by its own `shipit log` event, with its own fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+pub(crate) enum Decision {
+    Agree {
+        kind: String,
+        finding: String,
+        key: String,
+        by: String,
+    },
+    Dispute {
+        kind: String,
+        finding: String,
+        key: String,
+        by: String,
+        reason: String,
+    },
+    NoWait {
+        kind: String,
+        finding: String,
+        key: String,
+        by: String,
+        reason: String,
+    },
+    Same(SameNote),
+    Fixed(FixedNote),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,9 +181,58 @@ fn parse_entry(object: &Map<String, Value>) -> Option<Entry> {
         "shipped" => Entry::ShippedProof {
             note: field("note")?,
         },
-        _ => return None,
+        named => Entry::Decision(parse_decision(named, object)?),
     };
     Some(entry)
+}
+
+// The same words the writer checks: a line that breaks them is damaged, not a note.
+fn parse_decision(event: &str, object: &Map<String, Value>) -> Option<Decision> {
+    let field = |name: &str| text_field(object, name);
+    let word = |name: &str| field(name).filter(|text| is_word(text));
+    let kind = |name: &str| field(name).filter(|text| is_kind(text));
+    let finding = |name: &str| field(name).filter(|text| is_finding_id(text));
+    let said = |name: &str| field(name).filter(|text| !text.trim().is_empty());
+    let decision = match event {
+        "agree" => Decision::Agree {
+            kind: kind("kind")?,
+            finding: finding("finding")?,
+            key: word("key")?,
+            by: word("by")?,
+        },
+        "dispute" => Decision::Dispute {
+            kind: kind("kind")?,
+            finding: finding("finding")?,
+            key: word("key")?,
+            by: word("by")?,
+            reason: said("reason")?,
+        },
+        "no-wait" => Decision::NoWait {
+            kind: kind("kind")?,
+            finding: finding("finding")?,
+            key: word("key")?,
+            by: word("by")?,
+            reason: said("reason")?,
+        },
+        "same" => Decision::Same(SameNote {
+            kind: kind("kind")?,
+            finding: finding("finding")?,
+            key: word("key")?,
+            as_kind: kind("as_kind")?,
+            as_finding: finding("as_finding")?,
+            as_key: word("as_key")?,
+            by: word("by")?,
+        }),
+        "fixed" => Decision::Fixed(FixedNote {
+            kind: kind("kind")?,
+            finding: finding("finding")?,
+            key: word("key")?,
+            by: word("by")?,
+            text: said("text")?,
+        }),
+        _ => return None,
+    };
+    Some(decision)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,14 +302,26 @@ fn parse_event(text: &str) -> Option<Event> {
     }))
 }
 
-// The stored entries and the slices' entries, in file order.
+// The stored entries and the slices' entries, in file order, and the number of the last line when
+// it was ignored: a crash in the middle of a write leaves a last line with no newline that is no
+// entry; the same line with its newline is damage, as is any line before the last.
+pub(crate) fn read_noting(text: &str) -> Result<(Vec<Event>, Option<usize>), String> {
+    let cut_short = !text.is_empty() && !text.ends_with('\n');
+    let total = text.lines().count();
+    let mut events = Vec::new();
+    let mut ignored = None;
+    for (index, line) in text.lines().enumerate() {
+        match parse_event(line) {
+            Some(event) => events.push(event),
+            None if cut_short && index + 1 == total => ignored = Some(index + 1),
+            None => return Err(format!("line {} is not a logbook entry", index + 1)),
+        }
+    }
+    Ok((events, ignored))
+}
+
 pub(crate) fn read_history(text: &str) -> Result<Vec<Event>, String> {
-    text.lines()
-        .enumerate()
-        .map(|(index, line)| {
-            parse_event(line).ok_or_else(|| format!("line {} is not a logbook entry", index + 1))
-        })
-        .collect()
+    read_noting(text).map(|(events, _ignored)| events)
 }
 
 pub(crate) fn read_entries(text: &str) -> Result<Vec<Logged>, String> {
@@ -254,7 +346,6 @@ pub(crate) fn is_shipped_by(entries: &[Logged], slice: &SliceName) -> bool {
     })
 }
 
-// review.rs keeps its own copies of these two private; the note forms below read the same words.
 fn is_word(text: &str) -> bool {
     !text.is_empty() && !text.contains(' ')
 }
@@ -269,12 +360,11 @@ fn is_kind(text: &str) -> bool {
     ReceiptKind::parse(text).is_some()
 }
 
-// A known issue as the notes name it: its kind, its finding and the key of its receipt.
+// A known issue as the entries name it: its kind, its finding and the key of its receipt.
 pub(crate) type IssueRef<'a> = (&'a str, &'a str, &'a str);
 
-// Two known issues of a slice that are one finding, kept as a plain note so every older tool reads
-// the line as a note.
-#[derive(Debug, Clone, PartialEq, Eq)]
+// Two known issues of a slice that are one finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct SameNote {
     pub(crate) kind: String,
     pub(crate) finding: String,
@@ -286,39 +376,6 @@ pub(crate) struct SameNote {
 }
 
 impl SameNote {
-    pub(crate) fn note(&self) -> String {
-        format!(
-            "same: {} {} at {} as {} {} at {} by {}",
-            self.kind, self.finding, self.key, self.as_kind, self.as_finding, self.as_key, self.by
-        )
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        let rest = text.strip_prefix("same: ")?;
-        let (kind, rest) = rest.split_once(' ')?;
-        let (finding, rest) = rest.split_once(" at ")?;
-        let (key, rest) = rest.split_once(" as ")?;
-        let (as_kind, rest) = rest.split_once(' ')?;
-        let (as_finding, rest) = rest.split_once(" at ")?;
-        let (as_key, by) = rest.split_once(" by ")?;
-        let fits = is_kind(kind)
-            && is_finding_id(finding)
-            && is_word(key)
-            && is_kind(as_kind)
-            && is_finding_id(as_finding)
-            && is_word(as_key)
-            && is_word(by);
-        fits.then(|| Self {
-            kind: kind.to_owned(),
-            finding: finding.to_owned(),
-            key: key.to_owned(),
-            as_kind: as_kind.to_owned(),
-            as_finding: as_finding.to_owned(),
-            as_key: as_key.to_owned(),
-            by: by.to_owned(),
-        })
-    }
-
     pub(crate) fn sides(&self) -> (IssueRef<'_>, IssueRef<'_>) {
         (
             (&self.kind, &self.finding, &self.key),
@@ -327,8 +384,8 @@ impl SameNote {
     }
 }
 
-// A known issue that a later change fixed, kept as a plain note like the trace verdicts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+// A known issue that a later change fixed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FixedNote {
     pub(crate) kind: String,
     pub(crate) finding: String,
@@ -338,64 +395,53 @@ pub(crate) struct FixedNote {
 }
 
 impl FixedNote {
-    pub(crate) fn note(&self) -> String {
-        format!(
-            "fixed: {} {} at {} by {}: {}",
-            self.kind, self.finding, self.key, self.by, self.text
-        )
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        let rest = text.strip_prefix("fixed: ")?;
-        let (kind, rest) = rest.split_once(' ')?;
-        let (finding, rest) = rest.split_once(" at ")?;
-        let (key, rest) = rest.split_once(" by ")?;
-        let (by, said) = rest.split_once(": ")?;
-        let fits = is_kind(kind)
-            && is_finding_id(finding)
-            && is_word(key)
-            && is_word(by)
-            && !said.trim().is_empty();
-        fits.then(|| Self {
-            kind: kind.to_owned(),
-            finding: finding.to_owned(),
-            key: key.to_owned(),
-            by: by.to_owned(),
-            text: said.to_owned(),
-        })
-    }
-
     pub(crate) fn names(&self) -> IssueRef<'_> {
         (&self.kind, &self.finding, &self.key)
     }
 }
 
-fn note_text(logged: &Logged) -> Option<&str> {
-    match &logged.entry {
-        Entry::Note { text } => Some(text),
-        Entry::Receipt { .. }
-        | Entry::KnownIssue { .. }
-        | Entry::Answer { .. }
-        | Entry::ShippedMerge { .. }
-        | Entry::ShippedProof { .. }
-        | Entry::Started { .. }
-        | Entry::Raise { .. } => None,
-    }
+// The decisions of one slice, in logbook order.
+pub(crate) fn decisions<'a>(
+    entries: &'a [Logged],
+    slice: &'a SliceName,
+) -> impl Iterator<Item = &'a Decision> {
+    entries
+        .iter()
+        .filter(move |logged| logged.slice == *slice)
+        .filter_map(|logged| match &logged.entry {
+            Entry::Decision(decision) => Some(decision),
+            Entry::Receipt { .. }
+            | Entry::Note { .. }
+            | Entry::KnownIssue { .. }
+            | Entry::Answer { .. }
+            | Entry::ShippedMerge { .. }
+            | Entry::ShippedProof { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. } => None,
+        })
 }
 
 pub(crate) fn same_notes(entries: &[Logged], slice: &SliceName) -> Vec<SameNote> {
-    entries
-        .iter()
-        .filter(|logged| logged.slice == *slice)
-        .filter_map(|logged| SameNote::parse(note_text(logged)?))
+    decisions(entries, slice)
+        .filter_map(|decision| match decision {
+            Decision::Same(same) => Some(same.clone()),
+            Decision::Agree { .. }
+            | Decision::Dispute { .. }
+            | Decision::NoWait { .. }
+            | Decision::Fixed(_) => None,
+        })
         .collect()
 }
 
 pub(crate) fn fixed_notes(entries: &[Logged], slice: &SliceName) -> Vec<FixedNote> {
-    entries
-        .iter()
-        .filter(|logged| logged.slice == *slice)
-        .filter_map(|logged| FixedNote::parse(note_text(logged)?))
+    decisions(entries, slice)
+        .filter_map(|decision| match decision {
+            Decision::Fixed(fixed) => Some(fixed.clone()),
+            Decision::Agree { .. }
+            | Decision::Dispute { .. }
+            | Decision::NoWait { .. }
+            | Decision::Same(_) => None,
+        })
         .collect()
 }
 
@@ -454,7 +500,8 @@ fn known_keys<'a>(
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => None,
         })
     {
         keys.retain(|seen| *seen != key);
@@ -463,35 +510,13 @@ fn known_keys<'a>(
     keys
 }
 
-// The newest of them: a kind and a finding name it.
-fn newest_key<'a>(
-    entries: &'a [Logged],
-    named: (&SliceName, &str, &str),
-    fixed: &[FixedNote],
-) -> Option<&'a str> {
-    known_keys(entries, named, fixed).pop()
-}
-
-pub(crate) fn newest_known_key<'a>(
+pub(crate) fn all_known_keys<'a>(
     entries: &'a [Logged],
     slice: &SliceName,
     kind: &str,
     finding: &str,
-) -> Option<&'a str> {
-    newest_key(entries, (slice, kind, finding), &[])
-}
-
-pub(crate) fn newest_unfixed_key<'a>(
-    entries: &'a [Logged],
-    slice: &SliceName,
-    kind: &str,
-    finding: &str,
-) -> Option<&'a str> {
-    newest_key(
-        entries,
-        (slice, kind, finding),
-        &fixed_notes(entries, slice),
-    )
+) -> Vec<&'a str> {
+    known_keys(entries, (slice, kind, finding), &[])
 }
 
 pub(crate) fn unfixed_keys<'a>(
@@ -532,7 +557,8 @@ pub(crate) fn closed(entries: &[Logged], slice: &SliceName, kind: &str, key: &st
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => None,
         })
         .collect()
 }
@@ -600,6 +626,27 @@ mod tests {
             text().prop_map(|note| Entry::ShippedProof { note }),
             text().prop_map(|branch| Entry::Started { branch }),
             text().prop_map(|reason| Entry::Raise { reason }),
+            decision().prop_map(Entry::Decision),
+        ]
+    }
+
+    fn reason() -> impl Strategy<Value = String> {
+        "[a-z][ -~]{0,20}"
+    }
+
+    fn decision() -> impl Strategy<Value = Decision> {
+        prop_oneof![
+            (kind(), finding_id(), word(), word()).prop_map(|(kind, finding, key, by)| {
+                Decision::Agree { kind, finding, key, by }
+            }),
+            (kind(), finding_id(), word(), word(), reason()).prop_map(
+                |(kind, finding, key, by, reason)| Decision::Dispute { kind, finding, key, by, reason }
+            ),
+            (kind(), finding_id(), word(), word(), reason()).prop_map(
+                |(kind, finding, key, by, reason)| Decision::NoWait { kind, finding, key, by, reason }
+            ),
+            same_note().prop_map(Decision::Same),
+            fixed_note().prop_map(Decision::Fixed),
         ]
     }
 
@@ -641,6 +688,69 @@ mod tests {
             prop_assert_eq!(
                 read_entries("{\"slice\":\"beta\",\"event\":\"raise\",\"time\":\"t\",\"tool\":\"shipit\"}\n"),
                 Err("line 1 is not a logbook entry".to_owned())
+            );
+        }
+
+        #[test]
+        fn a_decision_with_a_field_that_breaks_its_words_is_a_damaged_line_not_a_note(
+            decision in decision(),
+            which in 0..8_usize,
+        ) {
+            let written = line(&Entry::Decision(decision), &slice("beta"), "t", "shipit")
+                .expect("a short line");
+            let mut object: Map<String, Value> =
+                serde_json::from_str(&written).expect("a json object");
+            let fields: Vec<String> = object
+                .keys()
+                .filter(|name| !["slice", "event", "time", "tool"].contains(&name.as_str()))
+                .cloned()
+                .collect();
+            let broken = fields.get(which % fields.len()).expect("a field");
+            object.insert(broken.clone(), json!(""));
+            let text = format!("{}\n", Value::Object(object));
+            prop_assert_eq!(
+                read_entries(&text),
+                Err("line 1 is not a logbook entry".to_owned())
+            );
+        }
+
+        #[test]
+        fn a_last_line_cut_short_is_ignored_and_named_but_a_finished_bad_line_is_damage(
+            entries in proptest::collection::vec(entry(), 1..5),
+            cut in 1..40_usize,
+        ) {
+            let lines: Vec<String> = entries
+                .iter()
+                .map(|entry| line(entry, &slice("beta"), "2026-11-21T10:00:00Z", "shipit 0.3.0"))
+                .collect::<Result<_, _>>()
+                .expect("short entries");
+            let events = |entries: &[Entry]| -> Vec<Event> {
+                entries
+                    .iter()
+                    .map(|entry| Event::Logged(Logged { slice: slice("beta"), entry: entry.clone() }))
+                    .collect()
+            };
+            let count = lines.len();
+            let (kept, last) = lines.split_at(count - 1);
+            let last = last.concat();
+            let fragment = last.get(..cut.min(last.len() - 2)).expect("ascii");
+            let before = kept.concat();
+            prop_assert_eq!(
+                read_noting(&format!("{before}{fragment}")),
+                Ok((events(&entries[..count - 1]), Some(count)))
+            );
+            prop_assert_eq!(
+                read_noting(&format!("{before}{fragment}\n")),
+                Err(format!("line {count} is not a logbook entry"))
+            );
+            prop_assert_eq!(
+                read_noting(&format!("{before}{fragment}\n{last}")),
+                Err(format!("line {count} is not a logbook entry"))
+            );
+            prop_assert_eq!(read_noting(&lines.concat()), Ok((events(&entries), None)));
+            prop_assert_eq!(
+                read_noting(lines.concat().trim_end_matches('\n')),
+                Ok((events(&entries), None))
             );
         }
 
@@ -758,29 +868,6 @@ mod tests {
         ]
     }
 
-    // Built from the fields, one separator broken each: replacing the first match in the finished
-    // note can land inside a field that is itself "at", "by" or "as".
-    fn broken_fixed(n: &FixedNote) -> Vec<String> {
-        let (k, f, key, by, t) = (&n.kind, &n.finding, &n.key, &n.by, &n.text);
-        vec![
-            format!("fix: {k} {f} at {key} by {by}: {t}"),
-            format!("fixed: {k} {f} on {key} by {by}: {t}"),
-            format!("fixed: {k} {f} at {key} via {by}: {t}"),
-        ]
-    }
-
-    fn broken_same(n: &SameNote) -> Vec<String> {
-        let (k, f, key) = (&n.kind, &n.finding, &n.key);
-        let (ak, af, akey, by) = (&n.as_kind, &n.as_finding, &n.as_key, &n.by);
-        vec![
-            format!("join: {k} {f} at {key} as {ak} {af} at {akey} by {by}"),
-            format!("same: {k} {f} in {key} as {ak} {af} at {akey} by {by}"),
-            format!("same: {k} {f} at {key} is {ak} {af} at {akey} by {by}"),
-            format!("same: {k} {f} at {key} as {ak} {af} in {akey} by {by}"),
-            format!("same: {k} {f} at {key} as {ak} {af} at {akey} via {by}"),
-        ]
-    }
-
     fn same_note() -> impl Strategy<Value = SameNote> {
         (
             (kind(), finding_id(), word()),
@@ -812,12 +899,16 @@ mod tests {
         )
     }
 
-    fn note(text: &str) -> Logged {
+    fn fixed_logged(key: u8) -> Logged {
         Logged {
             slice: slice("beta"),
-            entry: Entry::Note {
-                text: text.to_owned(),
-            },
+            entry: Entry::Decision(Decision::Fixed(FixedNote {
+                kind: "second-opinion".to_owned(),
+                finding: "F1".to_owned(),
+                key: format!("k{key}"),
+                by: "opus:high".to_owned(),
+                text: "fixed".to_owned(),
+            })),
         }
     }
 
@@ -834,20 +925,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_field_equal_to_a_separator_word_does_not_hide_the_broken_separator() {
-        let fixed = FixedNote {
-            kind: "plan-review".to_owned(),
-            finding: "F1".to_owned(),
-            key: "by".to_owned(),
-            by: "a".to_owned(),
-            text: "a".to_owned(),
-        };
-        for broken in broken_fixed(&fixed) {
-            assert_eq!(FixedNote::parse(&broken), None, "{broken}");
-        }
-    }
-
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -855,59 +932,24 @@ mod tests {
         })]
 
         #[test]
-        fn a_note_form_reads_back_and_any_other_note_is_no_fix_or_join(
-            fixed in fixed_note(),
-            same in same_note(),
-        ) {
-            prop_assert_eq!(FixedNote::parse(&fixed.note()), Some(fixed.clone()));
-            prop_assert_eq!(SameNote::parse(&same.note()), Some(same.clone()));
-            prop_assert_eq!(SameNote::parse(&fixed.note()), None);
-            prop_assert_eq!(FixedNote::parse(&same.note()), None);
-            let verdict = format!("agree: {} {} at {} by {}", fixed.kind, fixed.finding, fixed.key, fixed.by);
-            prop_assert_eq!(FixedNote::parse(&verdict), None);
-            prop_assert_eq!(SameNote::parse(&verdict), None);
-            for broken in broken_fixed(&fixed) {
-                prop_assert_eq!(FixedNote::parse(&broken), None);
-            }
-            for broken in broken_same(&same) {
-                prop_assert_eq!(SameNote::parse(&broken), None);
-            }
-            let head = format!("fixed: {} {} at {} by {}", fixed.kind, fixed.finding, fixed.key, fixed.by);
-            prop_assert_eq!(FixedNote::parse(&format!("{head}; {}", fixed.text)), None);
-            prop_assert_eq!(FixedNote::parse(&format!("{head}: ")), None);
-            prop_assert_eq!(FixedNote::parse(&format!("{head}:  ")), None);
-        }
-
-        #[test]
-        fn a_note_names_the_newest_known_issue_that_no_fix_names_yet(
+        fn every_known_key_of_a_finding_is_listed_oldest_first_whatever_was_fixed(
             keys in proptest::collection::vec(0..3_u8, 0..6),
             fixed in proptest::collection::vec(0..3_u8, 0..4),
         ) {
             let mut entries: Vec<Logged> = keys.iter().map(|key| known("beta", &format!("k{key}"))).collect();
             entries.push(known("gamma", "other"));
-            for key in &fixed {
-                let note_text = FixedNote {
-                    kind: "second-opinion".to_owned(),
-                    finding: "F1".to_owned(),
-                    key: format!("k{key}"),
-                    by: "opus:high".to_owned(),
-                    text: "fixed".to_owned(),
-                }
-                .note();
-                entries.push(note(&note_text));
+            entries.extend(fixed.iter().map(|key| fixed_logged(*key)));
+            let mut want: Vec<String> = Vec::new();
+            for key in &keys {
+                want.retain(|seen| *seen != format!("k{key}"));
+                want.push(format!("k{key}"));
             }
-            let newest = keys.last().map(|key| format!("k{key}"));
             prop_assert_eq!(
-                newest_known_key(&entries, &slice("beta"), "second-opinion", "F1"),
-                newest.as_deref()
+                all_known_keys(&entries, &slice("beta"), "second-opinion", "F1"),
+                want.iter().map(String::as_str).collect::<Vec<_>>()
             );
-            let open = keys.iter().rev().find(|key| !fixed.contains(key)).map(|key| format!("k{key}"));
-            prop_assert_eq!(
-                newest_unfixed_key(&entries, &slice("beta"), "second-opinion", "F1"),
-                open.as_deref()
-            );
-            prop_assert_eq!(newest_known_key(&entries, &slice("beta"), "informed-review", "F1"), None);
-            prop_assert_eq!(newest_known_key(&entries, &slice("delta"), "second-opinion", "F1"), None);
+            prop_assert!(all_known_keys(&entries, &slice("beta"), "informed-review", "F1").is_empty());
+            prop_assert!(all_known_keys(&entries, &slice("delta"), "second-opinion", "F1").is_empty());
         }
 
         #[test]
@@ -916,24 +958,13 @@ mod tests {
             fixed in proptest::collection::vec(0..4_u8, 0..4),
         ) {
             let mut entries: Vec<Logged> = keys.iter().map(|key| known("beta", &format!("k{key}"))).collect();
-            for key in &fixed {
-                let note_text = FixedNote {
-                    kind: "second-opinion".to_owned(),
-                    finding: "F1".to_owned(),
-                    key: format!("k{key}"),
-                    by: "opus:high".to_owned(),
-                    text: "fixed".to_owned(),
-                }
-                .note();
-                entries.push(note(&note_text));
-            }
+            entries.extend(fixed.iter().map(|key| fixed_logged(*key)));
             let mut want: Vec<String> = Vec::new();
             for key in keys.iter().filter(|key| !fixed.contains(key)) {
                 want.retain(|seen| *seen != format!("k{key}"));
                 want.push(format!("k{key}"));
             }
             let got = unfixed_keys(&entries, &slice("beta"), "second-opinion", "F1");
-            prop_assert_eq!(got.last().copied(), newest_unfixed_key(&entries, &slice("beta"), "second-opinion", "F1"));
             prop_assert_eq!(got, want.iter().map(String::as_str).collect::<Vec<_>>());
         }
 
@@ -974,34 +1005,6 @@ mod tests {
                 reached.contains(&to)
             );
         }
-    }
-
-    #[test]
-    fn the_note_forms_of_the_logbook_read_as_written() {
-        assert_eq!(
-            FixedNote::parse("fixed: informed-review F2 at 1de9 by opus:high: fixed in slice beta"),
-            Some(FixedNote {
-                kind: "informed-review".to_owned(),
-                finding: "F2".to_owned(),
-                key: "1de9".to_owned(),
-                by: "opus:high".to_owned(),
-                text: "fixed in slice beta".to_owned(),
-            })
-        );
-        assert_eq!(
-            SameNote::parse(
-                "same: second-opinion F1 at 77ab as informed-review F4 at 1de9 by opus:high"
-            ),
-            Some(SameNote {
-                kind: "second-opinion".to_owned(),
-                finding: "F1".to_owned(),
-                key: "77ab".to_owned(),
-                as_kind: "informed-review".to_owned(),
-                as_finding: "F4".to_owned(),
-                as_key: "1de9".to_owned(),
-                by: "opus:high".to_owned(),
-            })
-        );
     }
 
     #[test]
