@@ -152,6 +152,18 @@ pub(crate) fn valid_text(
     }
 }
 
+pub(crate) fn valid_line(out: &mut dyn Write, name: &str, verdict: &Verdict) {
+    write!(out, "valid {name}: {}", verdict.outcome).ok();
+    if let Some([must_fix, nice_to_fix, must_answer]) = verdict.counts() {
+        write!(
+            out,
+            " ({must_fix} must fix, {nice_to_fix} nice to fix, {must_answer} must answer)"
+        )
+        .ok();
+    }
+    writeln!(out).ok();
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -166,15 +178,7 @@ pub(crate) fn run(
     let goal = goal_flag(flags)?.unwrap_or(Goal::Nothing);
     let name = name.to_string_lossy();
     let (_text, verdict) = valid_text(&git, &name, file, &goal)?;
-    write!(out, "valid {name}: {}", verdict.outcome).ok();
-    if let Some([must_fix, nice_to_fix, must_answer]) = verdict.counts() {
-        write!(
-            out,
-            " ({must_fix} must fix, {nice_to_fix} nice to fix, {must_answer} must answer)"
-        )
-        .ok();
-    }
-    writeln!(out).ok();
+    valid_line(out, &name, &verdict);
     if let Some(receipt) = ReceiptKind::parse(&name) {
         let target = match receipt {
             ReceiptKind::PlanReview => "<slice|roadmap>",

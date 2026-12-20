@@ -731,7 +731,7 @@ check_start_order() {
   five_skills "$root" || return 1
   file=$(skill_file "$root" shipit-slice)
   body=$(cat "$file")
-  receipt=$(grep -n '`shipit receipt plan-review' <<<"$body" | head -1 | cut -d: -f1 || true)
+  receipt=$(grep -n '`shipit submit plan-review' <<<"$body" | head -1 | cut -d: -f1 || true)
   [[ -n $receipt ]] || { echo "shipit-slice: no line records the build plan's review"; return 1; }
   while IFS=: read -r n line; do
     [[ $line =~ ^[0-9]+\.\  ]] || { echo "shipit-slice: a line that is not a numbered step names shipit start: ${line:0:70}"; bad=1; continue; }
@@ -803,7 +803,7 @@ check_store_writes() {
   slice=$(skill_file "$root" shipit-slice)
   review=$(skill_file "$root" shipit-review)
   grep -qF '`shipit store put build-plan' "$slice" || { echo "shipit-slice: no shipit store put of the build plan"; bad=1; }
-  grep -qF '`shipit store put plan-review' "$slice" || { echo "shipit-slice: no shipit store put of the plan review"; bad=1; }
+  grep -qF '`shipit submit plan-review' "$slice" || { echo "shipit-slice: no shipit submit of the plan review"; bad=1; }
   grep -F '`shipit store put <kind>' "$review" | grep -qF -- '--round' || { echo "shipit-review: no shipit store put of a review with --round"; bad=1; }
   for file in "$root"/skills/*/SKILL.md; do
     while IFS= read -r span; do
