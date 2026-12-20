@@ -5,18 +5,20 @@ base = "main"
 # A change this size is still reviewable in one sitting; a bigger one is split.
 max_files = 60
 # Cheap checks first, then the builds and tests.
-# The tests run directly, not through `nix flake check`: Nix prints no log for a check it
+# The coverage line is the one place the tests run: `nix flake check` holds no cargo test or bats
+# check, so a suite never runs twice. Not through Nix either: Nix prints no log for a check it
 # already built (a rerun of the same tree, for example after an amended message), so coverage would
 # see no test. The variables of the check and of the build are unset for them: the bats tests run
 # shipit in repositories of their own, and an outer SHIPIT_BIN or CARGO_TARGET_DIR makes them test
-# another binary.
+# another binary. Bats runs its files in parallel (GNU parallel is in the dev shell); every test
+# keeps its own folder under BATS_TEST_TMPDIR, and the TAP lines coverage reads stay one per test.
 check = [
   "shipit lint",
   "shipit measure clones",
   "cargo deny check",
   "base=\"$(shipit measure merge-base)\" && gitleaks git --redact --no-banner --log-opts=\"--text $base..HEAD\" .",
   "nix flake check --print-build-logs",
-  "shipit coverage -- env -u SHIPIT_MERGE_BASE -u SHIPIT_CHECK -u SHIPIT_BRANCH -u SHIPIT_BIN -u CARGO_TARGET_DIR bash -c 'cargo build --locked && cargo test --locked && bats --tap tests'",
+  "shipit coverage -- env -u SHIPIT_MERGE_BASE -u SHIPIT_CHECK -u SHIPIT_BRANCH -u SHIPIT_BIN -u CARGO_TARGET_DIR bash -c 'cargo build --locked && cargo test --locked && bats --jobs $(nproc) --tap tests'",
 ]
 
 # A slice must not weaken the checks it is judged by, so a change to a file a check reads counts

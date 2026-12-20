@@ -47,7 +47,8 @@
             inherit cargoArtifacts;
           };
 
-          # Checks run in the dev profile (debug assertions, overflow checks, no LTO).
+          # Checks run in the dev profile (debug assertions, overflow checks, no LTO). The tests
+          # (cargo test, bats) are not checks here: the coverage line of .config/shipit.toml runs them once.
           devArgs = commonArgs // {
             CARGO_PROFILE = "dev";
           };
@@ -176,13 +177,6 @@
               }
             );
 
-            test = craneLib.cargoTest (
-              checkArgs
-              // {
-                nativeBuildInputs = [ pkgs.git ];
-              }
-            );
-
             doc = craneLib.cargoDoc (
               checkArgs
               // {
@@ -207,47 +201,6 @@
                   if [ -z "$files" ]; then echo "no Rust files found" >&2; exit 1; fi
                   # shellcheck disable=SC2086
                   rustfmt --check $files
-                  touch "$out"
-                '';
-
-            bats =
-              pkgs.runCommand "shipit-bats"
-                {
-                  nativeBuildInputs = [
-                    pkgs.bats
-                    pkgs.git
-                    pkgs.jq
-                    pkgs.bash
-                    pkgs.actionlint
-                    pkgs.shellcheck
-                    pkgs.pmd
-                  ];
-                  tests = fs.toSource {
-                    root = ./.;
-                    fileset = fs.unions [
-                      ./tests
-                      ./src
-                      ./CLAUDE.md
-                      (fs.maybeMissing ./.claude-plugin)
-                      (fs.maybeMissing ./hooks)
-                      (fs.maybeMissing ./agents)
-                      (fs.maybeMissing ./bin)
-                      (fs.maybeMissing ./scripts)
-                      (fs.maybeMissing ./harness)
-                      (fs.maybeMissing ./skills)
-                      ./docs
-                      ./README.md
-                      ./action.yml
-                      ./data
-                    ];
-                  };
-                }
-                ''
-                  cp -r "$tests" source
-                  chmod -R u+w source
-                  cd source
-                  patchShebangs .
-                  SHIPIT_BIN=${shipit}/bin/shipit bats tests
                   touch "$out"
                 '';
 
@@ -527,6 +480,7 @@
               pkgs.rustfmt
               pkgs.rust-analyzer
               pkgs.bats
+              pkgs.parallel
               pkgs.git
               pkgs.jq
               pkgs.shellcheck

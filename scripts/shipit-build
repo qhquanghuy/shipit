@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the shipit tool into this plugin folder (target/plugin/shipit) with nix. It builds when
-# there is no build yet, or when the folder is a checkout; a plugin folder that was installed
-# does not change. A failure is told, and blocks, only in a ShipIt project.
+# there is no build yet, or when the folder is a checkout whose source changed since the last build;
+# a plugin folder that was installed does not change. A failure is told, and blocks, only in a
+# ShipIt project.
 root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 out=$root/target/plugin/shipit
 in_project() {
@@ -19,6 +20,22 @@ fail() {
 if [[ -x $out/bin/shipit && ! -e $root/.git ]]; then
   exit 0
 fi
+# Nix reads the tracked files, so the tree id of HEAD and the diff of the tracked files name the
+# source; untracked files never reach the build. No stamp (no commit yet) means always build.
+source_stamp() {
+  [[ -e $root/.git ]] || return 1
+  local tree diff
+  tree=$(git -C "$root" rev-parse 'HEAD^{tree}' 2>/dev/null) || return 1
+  diff=$(git -C "$root" diff --no-ext-diff --no-textconv HEAD 2>/dev/null | git hash-object --stdin) || return 1
+  printf '%s-%s\n' "$tree" "$diff"
+}
+stamp=$out.stamp
+want=$(source_stamp) || want=
+if [[ -n $want && -x $out/bin/shipit && -e $stamp && $(<"$stamp") == "$want" ]]; then
+  exit 0
+fi
 command -v nix >/dev/null 2>&1 || fail
 mkdir -p "$root/target/plugin" || fail
 nix build "$root#default" --out-link "$out" --quiet >/dev/null 2>&1 || fail
+# Written after the build, from the source read before it: a change during the build rebuilds next time.
+if [[ -n $want ]]; then printf '%s\n' "$want" >"$stamp" || true; fi
