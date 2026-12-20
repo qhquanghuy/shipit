@@ -36,7 +36,8 @@ pub(crate) fn was_reviewed(entries: &[Logged]) -> bool {
         | Entry::ShippedMerge { .. }
         | Entry::ShippedProof { .. }
         | Entry::Started { .. }
-        | Entry::Raise { .. } => false,
+        | Entry::Raise { .. }
+        | Entry::Decision(_) => false,
     })
 }
 
