@@ -1,0 +1,3 @@
+[DW9]
+text = "A setup in the 0.1.0 shape gives exit 2 and one line that sends the user to ShipIt 0.2.0 and docs/upgrade.md. `shipit setup` prints no upgrade notice. A version 1 review receipt still reads. Proof: bats, and the existing receipt tests unchanged. [20]"
+tests = []
