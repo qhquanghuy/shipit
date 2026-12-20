@@ -1,7 +1,7 @@
 # ShipIt
 
-A domain-free framework for agent work: roadmap, slices, receipts, independent review,
-test drive, ship.
+Checks and receipts for agent work on code in git: roadmap, slices, receipts, review,
+test drive, ship. It runs on Claude Code.
 
 ShipIt is not a how-to: it fixes the flow, the roles and the rules, and its own skills carry each phase. Superpowers is optional; where its skills and ShipIt's differ, ShipIt's flow wins.
 
