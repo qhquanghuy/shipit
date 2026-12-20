@@ -115,11 +115,9 @@
               # taken first and the branch read again, which makes a late branch unlikely to lose its folder.
               # Only real folders inside the git folder are swept: a symlink at any level ends the sweep.
               realpath=${pkgs.coreutils}/bin/realpath
-              root=$($realpath "$common/shipit-cargo/slice" 2>/dev/null || true)
-              if [[ -n $root && $root == "$($realpath "$common")"/* ]]; then
+              if [[ $($realpath "$common/shipit-cargo/slice" 2>/dev/null) == "$($realpath "$common")/shipit-cargo/slice" ]]; then
                 for dir in "$common"/shipit-cargo/slice/*/*; do
                   [[ -d $dir && ! -L $dir && ! -L ''${dir%/*} ]] || continue
-                  real=$($realpath "$dir") && [[ $real == "$root"/* ]] || continue
                   gone=slice/''${dir#"$common"/shipit-cargo/slice/}
                   if ! $git show-ref --verify --quiet "refs/heads/$gone"; then
                     (
@@ -411,6 +409,15 @@
                   (cd ../maker && cargo --version >/dev/null)
                   [ -d ../outside/one/victim ] || fail "the sweep followed a symlinked slice folder out of the git folder"
                   rm .git/shipit-cargo/slice
+                  mv .git/shipit-cargo/slice.real .git/shipit-cargo/slice
+                  # A symlink to another folder inside the git folder: the same.
+                  mv .git/shipit-cargo/slice .git/shipit-cargo/slice.real
+                  mkdir -p .git/shipit-cargo/inside/g/victim
+                  ln -s "$wt/repo/.git/shipit-cargo/inside" .git/shipit-cargo/slice
+                  (cd ../maker && cargo --version >/dev/null)
+                  [ -d .git/shipit-cargo/inside/g/victim ] || fail "the sweep followed a symlinked slice folder inside the git folder"
+                  rm .git/shipit-cargo/slice
+                  rm -rf .git/shipit-cargo/inside
                   mv .git/shipit-cargo/slice.real .git/shipit-cargo/slice
                   mv .git/shipit-cargo .git/shipit-cargo.real
                   mkdir -p ../outside/slice/one/victim
