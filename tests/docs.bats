@@ -268,10 +268,10 @@ user_settings_mentions() {
 check_newcomer_list() {
   local part need bad=0
   part=$(permission_part "$1")
-  for need in 'acceptEdits' '"Bash(git switch -c *)"' '"Bash(git checkout -b *)"' '"Bash(mkdir -p .shipit/td/*)"' '"Bash(mkdir -p .shipit/drive/*)"' '"Bash(.shipit/drive/*)"' '.shipit/td/' '.shipit/drive/' '"Bash(git switch main)"' '"Bash(git merge --ff-only origin/main)"' '"Bash(./greet.sh *)"' '"Bash(git push -u origin adopt/*)"' '"Bash(git switch --detach *)"' 'and `main` with your base branch'; do
+  for need in 'acceptEdits' '"Bash(git switch -c adopt/*)"' '"Bash(git switch -c plain/*)"' '"Bash(mkdir -p .shipit/td/*)"' '"Bash(mkdir -p .shipit/drive/*)"' '"Bash(.shipit/drive/*)"' '.shipit/td/' '.shipit/drive/' '"Bash(git switch main)"' '"Bash(git merge --ff-only origin/main)"' '"Bash(./greet.sh *)"' '"Bash(git push -u origin adopt/*)"' '"Bash(git switch --detach *)"' 'and `main` with your base branch'; do
     [[ $part == *"$need"* ]] || { echo "${1##*/}: the permission part lacks $need"; bad=1; }
   done
-  for need in '"Edit(//tmp' '"Bash(*)"' '"Edit(*)"' 'mktemp' '"Bash(git merge *)"' '"Bash(git switch *)"' '"Bash(git restore' '"Bash(git checkout *)"' '"Bash(./*)"'; do
+  for need in '"Edit(//tmp' '"Bash(*)"' '"Edit(*)"' 'mktemp' '"Bash(git merge *)"' '"Bash(git switch *)"' '"Bash(git switch -c *)"' '"Bash(git checkout -b' '"Bash(git restore' '"Bash(git checkout *)"' '"Bash(./*)"'; do
     [[ $part != *"$need"* ]] || { echo "${1##*/}: the permission part holds $need"; bad=1; }
   done
   return "$bad"
