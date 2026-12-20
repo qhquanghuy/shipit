@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use toml::Table;
 
+use crate::pure::agent_ledger::MakerRecord;
+use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::finding::{Class, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::element_name;
@@ -13,7 +15,7 @@ use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMe
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{Stored, TraceVerdict, Verdict};
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
-use crate::pure::run_record::{RunLine, count_to_f64, newest, slice_sums};
+use crate::pure::run_record::{RunLine, SessionLine, count_to_f64, newest, slice_sums};
 use crate::pure::state::{Open, open_in_goal, rounds_used};
 use crate::pure::text::{comma_list, plain};
 
@@ -558,6 +560,8 @@ pub(crate) struct Ending<'a> {
     pub(crate) decisions: Option<(&'a RepoPath, Vec<String>)>,
 }
 
+const LEFTOVERS: &str = "Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records.";
+
 fn maps_noun(count: usize) -> String {
     if count == 1 {
         "1 coverage map".to_owned()
@@ -625,7 +629,7 @@ pub(crate) fn dry_run_text(
         ),
     };
     format!(
-        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({issue_count}): {issues}. Deletes: {deletes}{folds}{decisions} {owner}"
+        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({issue_count}): {issues}. Deletes: {deletes} {LEFTOVERS}{folds}{decisions} {owner}"
     )
 }
 
@@ -670,11 +674,21 @@ pub(crate) fn not_complete_text(goal: &GoalName, open: &[Open]) -> String {
     format!("goal {goal} is not complete: {}", gaps.join("; "))
 }
 
+// The coverage pull request is the last thing done, and it never undoes the completion: what stops
+// it is told with the commands that finish it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PullRequest {
+    Opened(String),
+    Left { why: String, next: Step },
+}
+
 pub(crate) fn done_text(
     goal: &GoalName,
     urls: &[String],
     keep: bool,
     maps_folded: usize,
+    base: &str,
+    pull_request: Option<&PullRequest>,
 ) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
     let line = if keep {
@@ -682,13 +696,258 @@ pub(crate) fn done_text(
     } else {
         format!("goal {goal} completed: {made}, goals/{goal}/ and metrics/{goal}.toml deleted")
     };
-    if maps_folded == 0 {
-        line
+    let folded = format!(
+        "{} folded into .shipit/coverage/{goal}.toml",
+        maps_noun(maps_folded)
+    );
+    match pull_request {
+        None => line,
+        Some(PullRequest::Opened(url)) => format!(
+            "{line}; {folded} and committed on {}: pull request {url}",
+            coverage_branch(goal)
+        ),
+        Some(PullRequest::Left { why, next }) => {
+            let title = coverage_title(goal, maps_folded);
+            let body = coverage_body(goal, maps_folded, urls);
+            let commands = coverage_commands(goal, base, *next, &title, &body);
+            format!(
+                "{line}; {folded}, {}, and no pull request is open ({why}); run each of these alone:\n{}",
+                coverage_state(goal, *next),
+                commands.join("\n")
+            )
+        }
+    }
+}
+
+// What belongs to a goal is told by the store (its roadmap, its logbook, its runs) and by the maker
+// record lines that name the goal; a name that another goal may share is never taken on a guess.
+fn branch_goal(branch: &str) -> Option<String> {
+    parse_slice_branch(branch).map(|(goal, _slice)| goal.to_string())
+}
+
+// The goal a line of the maker record names: an admitted line carries it, a start line has it in
+// the slice branch.
+fn named_goal(record: &MakerRecord) -> Option<String> {
+    match record {
+        MakerRecord::Admitted(line) => line.goal.clone(),
+        MakerRecord::Start { branch, .. } => branch_goal(branch),
+        MakerRecord::Launched { .. }
+        | MakerRecord::Maker { .. }
+        | MakerRecord::Failed { .. }
+        | MakerRecord::Run { .. } => None,
+    }
+}
+
+// A call is one launch; its lines carry the session and the call id.
+fn call_of(record: &MakerRecord) -> Option<(&str, &str)> {
+    match record {
+        MakerRecord::Admitted(line) => Some((&line.session, &line.call)),
+        MakerRecord::Start { session, call, .. }
+        | MakerRecord::Launched { session, call, .. }
+        | MakerRecord::Failed { session, call }
+        | MakerRecord::Run { session, call, .. } => Some((session, call)),
+        MakerRecord::Maker { .. } => None,
+    }
+}
+
+fn agent_of(record: &MakerRecord) -> Option<&str> {
+    match record {
+        MakerRecord::Launched { agent, .. }
+        | MakerRecord::Maker { agent, .. }
+        | MakerRecord::Run { agent, .. } => Some(agent),
+        MakerRecord::Admitted(_) | MakerRecord::Start { .. } | MakerRecord::Failed { .. } => None,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Rewrite {
+    pub(crate) kept: String,
+    pub(crate) removed: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Trimmed {
+    pub(crate) agents: BTreeSet<String>,
+    pub(crate) makers: Rewrite,
+    pub(crate) sessions: Rewrite,
+}
+
+fn rewrite(text: &str, belongs: impl Fn(&str) -> bool) -> Rewrite {
+    let (gone, kept): (Vec<&str>, Vec<&str>) =
+        text.split_inclusive('\n').partition(|line| belongs(line));
+    Rewrite {
+        kept: kept.concat(),
+        removed: gone.len(),
+    }
+}
+
+// A line that is not a record is nobody's, so it stays. A session goes only when every goal it
+// names is this one: a session that also worked for another goal is still that goal's cost.
+pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName) -> Trimmed {
+    let name = goal.to_string();
+    let records: Vec<MakerRecord> = makers
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let calls: BTreeSet<(&str, &str)> = records
+        .iter()
+        .filter(|record| named_goal(record).as_deref() == Some(name.as_str()))
+        .filter_map(call_of)
+        .collect();
+    let ours = |record: &MakerRecord| call_of(record).is_some_and(|call| calls.contains(&call));
+    let agents: BTreeSet<String> = records
+        .iter()
+        .filter(|record| ours(record))
+        .filter_map(agent_of)
+        .map(str::to_owned)
+        .collect();
+    let mut named: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for record in &records {
+        let session = match record {
+            MakerRecord::Admitted(line) => Some(line.session.as_str()),
+            MakerRecord::Start { session, .. } => Some(session.as_str()),
+            MakerRecord::Launched { .. }
+            | MakerRecord::Maker { .. }
+            | MakerRecord::Failed { .. }
+            | MakerRecord::Run { .. } => None,
+        };
+        if let (Some(session), Some(goal)) = (session, named_goal(record)) {
+            named.entry(session).or_default().insert(goal);
+        }
+    }
+    let only_ours: BTreeSet<&str> = named
+        .iter()
+        .filter(|(_, goals)| goals.len() == 1 && goals.contains(&name))
+        .map(|(session, _)| *session)
+        .collect();
+    let makers_out = rewrite(makers, |line| {
+        serde_json::from_str::<MakerRecord>(line).is_ok_and(|record| {
+            ours(&record)
+                || matches!(&record, MakerRecord::Maker { agent, .. } if agents.contains(agent))
+        })
+    });
+    let sessions_out = rewrite(sessions, |line| {
+        serde_json::from_str::<SessionLine>(line)
+            .is_ok_and(|found| only_ours.contains(found.session.as_str()))
+    });
+    Trimmed {
+        agents,
+        makers: makers_out,
+        sessions: sessions_out,
+    }
+}
+
+// The local branches of the goal's shipped slices; one held by a worktree that stays cannot go.
+pub(crate) fn branches_to_delete(
+    goal: &GoalName,
+    shipped: &[SliceName],
+    local: &[String],
+    held: &[String],
+) -> Vec<String> {
+    shipped
+        .iter()
+        .map(|slice| slice_branch(goal, slice))
+        .filter(|branch| local.contains(branch) && !held.contains(branch))
+        .collect()
+}
+
+// A drafts folder is named by a slice or a goal alone, so a name another goal's roadmap also holds
+// is not this goal's to remove.
+pub(crate) fn draft_names(
+    goal: &GoalName,
+    slices: &[SliceName],
+    others: &BTreeSet<SliceName>,
+) -> Vec<String> {
+    let names = std::iter::once(goal.to_string()).chain(slices.iter().map(ToString::to_string));
+    names
+        .filter(|name| !others.iter().any(|other| other.to_string() == *name))
+        .collect()
+}
+
+pub(crate) fn rewrite_line(goal: &GoalName, file: &str, rewrite: &Rewrite) -> String {
+    if rewrite.kept.trim().is_empty() {
+        format!("removed {file}: no line of another goal was in it")
     } else {
         format!(
-            "{line}; {} folded into .shipit/coverage/{goal}.toml and staged in this working copy: the lead commits them on plain/{goal}-coverage and opens a plain pull request",
-            maps_noun(maps_folded)
+            "removed {} line{} of goal {goal} from {file}",
+            rewrite.removed,
+            if rewrite.removed == 1 { "" } else { "s" }
         )
+    }
+}
+
+// Where the coverage pull request stands: the step that has not been done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    Branch,
+    Commit,
+    Push,
+    Pr,
+}
+
+pub(crate) fn coverage_branch(goal: &GoalName) -> String {
+    format!("plain/{goal}-coverage")
+}
+
+pub(crate) fn coverage_title(goal: &GoalName, maps: usize) -> String {
+    format!(
+        "Coverage {goal}: the {maps} slice maps folded into .shipit/coverage/{goal}.toml (shipit complete {goal})"
+    )
+}
+
+pub(crate) fn coverage_body(goal: &GoalName, maps: usize, issues: &[String]) -> String {
+    let issues = if issues.is_empty() {
+        "no GitHub issue was made".to_owned()
+    } else {
+        format!("GitHub issues made: {}", comma_list(issues))
+    };
+    format!(
+        "shipit complete {goal} folded the {maps} slice maps of goal {goal} into .shipit/coverage/{goal}.toml and removed them; {issues}."
+    )
+}
+
+fn shell_word(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+// The commands that do what is left, each to run alone.
+pub(crate) fn coverage_commands(
+    goal: &GoalName,
+    base: &str,
+    from: Step,
+    title: &str,
+    body: &str,
+) -> Vec<String> {
+    let branch = coverage_branch(goal);
+    let all = [
+        (Step::Branch, format!("git switch -c {branch}")),
+        (Step::Commit, format!("git commit -m {}", shell_word(title))),
+        (Step::Push, format!("git push -u origin {branch}")),
+        (
+            Step::Pr,
+            format!(
+                "gh pr create --base {base} --head {branch} --title {} --body {}",
+                shell_word(title),
+                shell_word(body)
+            ),
+        ),
+    ];
+    let skip = match from {
+        Step::Branch => 0,
+        Step::Commit => 1,
+        Step::Push => 2,
+        Step::Pr => 3,
+    };
+    all.into_iter().skip(skip).map(|(_, line)| line).collect()
+}
+
+// How far the fold got when the pull request stopped.
+pub(crate) fn coverage_state(goal: &GoalName, next: Step) -> String {
+    let branch = coverage_branch(goal);
+    match next {
+        Step::Branch => "staged in this working copy".to_owned(),
+        Step::Commit => format!("staged on the new branch {branch}, which this working copy is on"),
+        Step::Push | Step::Pr => format!("committed on {branch}"),
     }
 }
 
@@ -1713,7 +1972,7 @@ mod tests {
                 prop_assert_eq!(
                     text,
                     format!(
-                        "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create ({}): {listed}. Deletes: goals/demo/. Owner: confirm, then run it again with --confirm.",
+                        "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create ({}): {listed}. Deletes: goals/demo/. {LEFTOVERS} Owner: confirm, then run it again with --confirm.",
                         shown.len()
                     )
                 );
@@ -1752,11 +2011,12 @@ mod tests {
             prop_assert!(before.contains("Deletes: ") && !before.contains("Owner"));
             prop_assert!(after.starts_with(" Owner"));
             let urls = ["https://x/1".to_owned()];
+            let opened = PullRequest::Opened("https://x/pull/1".to_owned());
             prop_assert_eq!(
-                done_text(&goal(), &urls, keep, n),
+                done_text(&goal(), &urls, keep, n, "main", Some(&opened)),
                 format!(
-                    "{}; {count} folded into .shipit/coverage/demo.toml and staged in this working copy: the lead commits them on plain/demo-coverage and opens a plain pull request",
-                    done_text(&goal(), &urls, keep, 0)
+                    "{}; {count} folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://x/pull/1",
+                    done_text(&goal(), &urls, keep, 0, "main", None)
                 )
             );
         }
@@ -1777,12 +2037,158 @@ mod tests {
     fn the_done_line_names_the_deleted_metrics_file_only_without_keep() {
         let urls = ["https://x/1".to_owned()];
         assert_eq!(
-            done_text(&goal(), &urls, true, 0),
+            done_text(&goal(), &urls, true, 0, "main", None),
             "goal demo completed: metrics kept, 1 issues created (https://x/1), goals/demo/ deleted"
         );
         assert_eq!(
-            done_text(&goal(), &urls, false, 0),
+            done_text(&goal(), &urls, false, 0, "main", None),
             "goal demo completed: 1 issues created (https://x/1), goals/demo/ and metrics/demo.toml deleted"
         );
+    }
+    fn maker_lines(entries: &[(usize, usize)], goals: &[&str]) -> (String, Vec<String>) {
+        use crate::pure::agent_ledger::{Admitted, record_line};
+        let mut text = String::new();
+        let mut agents = Vec::new();
+        for (at, (which, session)) in entries.iter().enumerate() {
+            let goal = goals.get(*which).copied().unwrap_or("demo");
+            let (session, call, agent) =
+                (format!("s{session}"), format!("c{at}"), format!("a{at}"));
+            let admitted = MakerRecord::Admitted(Admitted {
+                session: session.clone(),
+                call: call.clone(),
+                role: "maker".to_owned(),
+                model: "sonnet".to_owned(),
+                effort: None,
+                label: "x".to_owned(),
+                goal: Some(goal.to_owned()),
+                slice: None,
+                owner_model: false,
+                time: "2026-11-21T10:00:00Z".to_owned(),
+            });
+            let start = MakerRecord::Start {
+                session: session.clone(),
+                call: call.clone(),
+                branch: format!("slice/{goal}/one"),
+            };
+            let launched = MakerRecord::Launched {
+                session: session.clone(),
+                call: call.clone(),
+                agent: agent.clone(),
+            };
+            let run = MakerRecord::Run {
+                session,
+                call,
+                agent: agent.clone(),
+            };
+            for record in [admitted, start, launched, run] {
+                text.push_str(&record_line(&record));
+            }
+            if *which == 0 {
+                agents.push(agent);
+            }
+        }
+        (text, agents)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn the_maker_record_loses_only_the_lines_of_the_goal_and_a_session_only_when_no_other_goal_is_in_it(
+            entries in proptest::collection::vec((0..3_usize, 0..3_usize), 0..8),
+        ) {
+            let goals = ["demo", "other", "third"];
+            let (text, agents) = maker_lines(&entries, &goals);
+            let foreign = format!("not a record\n{}", r#"{"event":"unknown"}"#);
+            let log = format!("{foreign}\n{text}");
+            let lines = (0..3_usize)
+                .map(|session| {
+                    format!("{{\"session\":\"s{session}\",\"transcript\":\"/t\",\"branch\":null,\"time\":\"t\"}}\n")
+                })
+                .collect::<Vec<_>>()
+                .concat();
+            let trimmed = trim_records(&log, &lines, &goal());
+            let (others, _) = maker_lines(
+                &entries.iter().enumerate().filter(|(_, (which, _))| *which != 0).map(|(_, e)| *e).collect::<Vec<_>>(),
+                &goals,
+            );
+            prop_assert_eq!(trimmed.agents, agents.into_iter().collect::<BTreeSet<_>>());
+            prop_assert_eq!(trimmed.makers.removed, 4 * entries.iter().filter(|(which, _)| *which == 0).count());
+            prop_assert!(trimmed.makers.kept.starts_with(&foreign));
+            prop_assert_eq!(trimmed.makers.kept.lines().count(), 2 + others.lines().count());
+            let alone: Vec<usize> = (0..3)
+                .filter(|session| {
+                    entries.iter().any(|(_, on)| on == session)
+                        && entries.iter().filter(|(_, on)| on == session).all(|(which, _)| *which == 0)
+                })
+                .collect();
+            prop_assert_eq!(trimmed.sessions.removed, alone.len());
+            for session in alone {
+                let needle = format!("\"s{session}\"");
+                prop_assert!(!trimmed.sessions.kept.contains(&needle));
+            }
+        }
+
+        #[test]
+        fn only_the_local_branches_of_the_shipped_slices_that_no_worktree_holds_are_deleted(
+            names in proptest::collection::btree_set("[a-z]{1,4}", 0..5),
+            local_mask in proptest::collection::vec(any::<bool>(), 5),
+            held_mask in proptest::collection::vec(any::<bool>(), 5),
+        ) {
+            let slices: Vec<SliceName> = names.iter().filter_map(|name| SliceName::parse(name)).collect();
+            let branch = |at: usize| slices.get(at).map(|name| format!("slice/demo/{name}"));
+            let local: Vec<String> = local_mask.iter().enumerate()
+                .filter(|(_, on)| **on).filter_map(|(at, _)| branch(at)).collect();
+            let held: Vec<String> = held_mask.iter().enumerate()
+                .filter(|(_, on)| **on).filter_map(|(at, _)| branch(at)).collect();
+            let mut stray = local.clone();
+            stray.push("slice/other/one".to_owned());
+            stray.push("plain/demo-coverage".to_owned());
+            let found = branches_to_delete(&goal(), &slices, &stray, &held);
+            for one in &found {
+                prop_assert!(local.contains(one) && !held.contains(one));
+            }
+            prop_assert_eq!(found.len(), local.iter().filter(|one| !held.contains(one)).count());
+        }
+
+        #[test]
+        fn a_drafts_name_that_another_goal_holds_is_never_taken(
+            mine in proptest::collection::btree_set("[a-z]{1,3}", 0..5),
+            theirs in proptest::collection::btree_set("[a-z]{1,3}", 0..5),
+        ) {
+            let slices: Vec<SliceName> = mine.iter().filter_map(|name| SliceName::parse(name)).collect();
+            let others: BTreeSet<SliceName> = theirs.iter().filter_map(|name| SliceName::parse(name)).collect();
+            let names = draft_names(&goal(), &slices, &others);
+            for name in &names {
+                prop_assert!(!theirs.contains(name));
+            }
+            prop_assert_eq!(
+                names.len(),
+                slices.iter().filter(|name| !others.contains(*name)).count()
+                    + usize::from(!theirs.contains("demo"))
+            );
+        }
+
+        #[test]
+        fn each_step_left_undone_is_a_suffix_of_the_commands_from_the_start(
+            title in "[ -~]{0,20}",
+            body in "[ -~]{0,20}",
+        ) {
+            let all = coverage_commands(&goal(), "main", Step::Branch, &title, &body);
+            prop_assert_eq!(all.len(), 4);
+            for (step, left) in [(Step::Commit, 3), (Step::Push, 2), (Step::Pr, 1)] {
+                let rest = coverage_commands(&goal(), "main", step, &title, &body);
+                prop_assert_eq!(rest.as_slice(), &all[4 - left..]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_quote_in_the_title_cannot_end_its_shell_word() {
+        let commands = coverage_commands(&goal(), "main", Step::Commit, "it's", "b");
+        assert_eq!(commands[0], "git commit -m 'it'\\''s'");
     }
 }

@@ -8,20 +8,26 @@ use crate::commands::status::newest_goal_items;
 use crate::edge::base::base_ref;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
+use crate::edge::goal_leftovers::{self, Belongs};
+use crate::edge::pull_request;
 use crate::edge::records::{
     goal_runs, kept_files, load_goal, mark_used, metric_records, metrics_path, read_logbook,
     read_store_text, receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
 };
 use crate::pure::base::BranchName;
 use crate::pure::complete::{
-    Ending, done_text, dry_run_text, lost_receipts, maps_refusal, metrics_toml, not_complete_text,
-    owner_decisions, plan, recorded_issues,
+    Ending, PullRequest, coverage_body, coverage_title, done_text, dry_run_text, lost_receipts,
+    maps_refusal, metrics_toml, not_complete_text, owner_decisions, plan, recorded_issues,
 };
 use crate::pure::coverage_map::{Folded, fold, folded_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::{GoalName, goal_aim};
+use crate::pure::goal_pick::element_name;
+use crate::pure::logbook::{Logged, is_shipped_by};
 use crate::pure::metric::read_record;
+use crate::pure::roadmap::Roadmap;
+use crate::pure::run_record::RunLine;
 use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::store_path::OwnerFile;
 use crate::pure::tests_ran::MapPlace;
@@ -169,6 +175,40 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
         })
 }
 
+// The goal is already deleted: what cannot be removed is told, and nothing here stops the completion.
+fn remove_leftovers(
+    git: &Git,
+    (common, store): (&Path, &Path),
+    goal: &GoalName,
+    (roadmap, entries, runs): (&Roadmap, &[Logged], &[RunLine]),
+    out: &mut dyn Write,
+) {
+    let shipped: Vec<_> = roadmap
+        .elements
+        .iter()
+        .map(|element| element_name(element).clone())
+        .filter(|name| is_shipped_by(entries, name))
+        .collect();
+    let belongs = Belongs {
+        goal,
+        roadmap,
+        shipped: &shipped,
+        run_agents: runs.iter().filter_map(|run| run.agent.clone()).collect(),
+    };
+    goal_leftovers::remove(git, common, store, &belongs, out);
+}
+
+fn open_coverage_pr(
+    git: &Git,
+    goal: &GoalName,
+    base: &BranchName,
+    maps: usize,
+    urls: &[String],
+) -> PullRequest {
+    let title = coverage_title(goal, maps);
+    pull_request::open(git, goal, base, &title, &coverage_body(goal, maps, urls))
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -269,6 +309,13 @@ pub(crate) fn run(
         mark_used(&store, &goal)?;
         remove_kept(&store, &goal)?;
     }
-    writeln!(out, "{}", done_text(&goal, &urls, keep, maps_folded)).ok();
+    let book = (&roadmap, entries.as_slice(), runs.as_slice());
+    remove_leftovers(&git, (&common, &store), &goal, book, out);
+    let pull_request = folded
+        .as_ref()
+        .map(|_| open_coverage_pr(&git, &goal, &head.gate.base, maps_folded, &urls));
+    let base = head.gate.base.as_str();
+    let done = done_text(&goal, &urls, keep, maps_folded, base, pull_request.as_ref());
+    writeln!(out, "{done}").ok();
     Ok(())
 }
