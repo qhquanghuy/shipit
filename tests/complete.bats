@@ -30,6 +30,34 @@ a_metric() {
     "${4:-demo}" "$1" "$2" "$3" >"$dir/$2.json"
 }
 
+# fake_gh_pr: the fake gh of fake_gh, answering `auth status` (exit $GH_AUTH_EXIT, 0 by default) and
+# logging `pr create` to $GH_PR_LOG, which prints a pull request address.
+fake_gh_pr() {
+  local bin="$BATS_TEST_TMPDIR/ghbin"
+  mv "$bin/gh" "$bin/gh.issues"
+  GH_PR_LOG="$BATS_TEST_TMPDIR/gh-pr.log"
+  export GH_PR_LOG
+  printf '#!%s\n' "$BASH" >"$bin/gh"
+  cat >>"$bin/gh" <<'GH'
+case $1 in
+  auth) exit "${GH_AUTH_EXIT:-0}" ;;
+  pr)
+    printf '%s\n' "$*" >>"$GH_PR_LOG"
+    echo "https://example.invalid/pull/1"
+    ;;
+  *) exec "$(dirname "$0")/gh.issues" "$@" ;;
+esac
+GH
+  chmod +x "$bin/gh"
+}
+
+# a_remote: a bare origin holding main.
+a_remote() {
+  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
+  git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git push -q origin main
+}
+
 # a_finished_goal: goal demo with everything shipped, two known issues, a nice-to-fix finding that
 # was not logged, two metrics, and a second goal w2 that is not finished.
 a_finished_goal() {
@@ -112,7 +140,7 @@ complete_goal() {
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. Owner: confirm, then run it again with --confirm." ]
+  [ "$output" = "goal demo is complete. Keeps: metrics of 2 slices (metrics/demo.toml). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Owner: confirm, then run it again with --confirm." ]
   [ "$(fingerprint)" = "$before" ]
   [ ! -e "$GH_LOG" ]
 }
@@ -162,14 +190,14 @@ complete_goal() {
   before_files=$(find "$(store)" -type f | sort)
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: metrics kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted" ]
+  [ "$output" = $'deleted branch slice/demo/alpha\ngoal demo completed: metrics kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted' ]
   [ ! -e "$(store)/goals/demo" ]
   [ -f "$(store)/goals/w2/roadmap.v1.md" ]
   [ "$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)" = "$receipts" ]
   [ "$(cat "$(store)/metrics/demo.toml")" = $'[slices.alpha]\nclone-ratio = 3\n\n[slices.beta]\nclone-ratio = 5\n\n[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]' ]
   [ "$(cat "$GH_LOG")" = $'issue create demo/alpha: second-opinion F1: a problem\nissue create demo/beta: informed-review F1: a problem' ]
   diff <({ grep -v '/goals/demo/' <<<"$before_files"; printf '%s\n' "$(store)/metrics/demo.toml"; } | sort) <(find "$(store)" -type f | sort)
-  [ -n "$(git branch --list slice/demo/alpha)" ]
+  [ -z "$(git branch --list slice/demo/alpha)" ]
   [ -z "$(git status --porcelain)" ]
 }
 
@@ -299,7 +327,7 @@ issues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo is complete. Keeps: nothing ([metrics] keep = false). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/ and metrics/demo.toml. Owner decisions (1): alpha second-opinion F2: owner: keep the name. Owner: check that each owner decision is in docs/decisions.md, then confirm, then run it again with --confirm." ]
+  [ "$output" = "goal demo is complete. Keeps: nothing ([metrics] keep = false). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/ and metrics/demo.toml. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Owner decisions (1): alpha second-opinion F2: owner: keep the name. Owner: check that each owner decision is in docs/decisions.md, then confirm, then run it again with --confirm." ]
   [ "$(fingerprint)" = "$before" ]
 }
 
@@ -513,7 +541,7 @@ GOAL
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [[ $output == *"Deletes: goals/demo/. Folds: 2 coverage maps into .shipit/coverage/demo.toml. Owner: confirm"* ]]
+  [[ $output == *"Deletes: goals/demo/. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Folds: 2 coverage maps into .shipit/coverage/demo.toml. Owner: confirm"* ]]
   [ "$(fingerprint)" = "$before" ]
   [ -z "$(git status --porcelain)" ]
   GH_FAIL_AT=2 complete_goal demo --confirm
@@ -523,7 +551,7 @@ GOAL
   [ -d "$(store)/goals/demo" ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [[ $output == *"goals/demo/ deleted; 2 coverage maps folded into .shipit/coverage/demo.toml and staged in this working copy: the lead commits them on plain/demo-coverage and opens a plain pull request" ]]
+  [[ $output == *"goals/demo/ deleted; 2 coverage maps folded into .shipit/coverage/demo.toml, staged in this working copy, and no pull request is open (the repository has no remote named origin); run each of these alone:"*"git switch -c plain/demo-coverage"*"git commit -m 'Coverage demo: the 2 slice maps folded into .shipit/coverage/demo.toml (shipit complete demo)'"*"git push -u origin plain/demo-coverage"*"gh pr create --base main --head plain/demo-coverage --title "* ]]
   [ "$(cat .shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
 # The done-when items of goal demo, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.
 # If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).
@@ -557,7 +585,7 @@ FOLDED
   commit_map demo alpha $'DW1 = ["three", "one"]\nDW2 = ["two"]'
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [[ $output == *"; 1 coverage map folded into .shipit/coverage/demo.toml and staged in this working copy: the lead commits them on plain/demo-coverage and opens a plain pull request" ]]
+  [[ $output == *"; 1 coverage map folded into .shipit/coverage/demo.toml, staged in this working copy, and no pull request is open (the repository has no remote named origin); run each of these alone:"* ]]
   [ "$(sed -n '4,$p' .shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
 goal = "demo: The demo goal, in one paragraph."
 
@@ -688,4 +716,121 @@ FOLDED
   [[ $output == *"GitHub issues to create (1; 0 joined, 1 fixed): demo/alpha: informed-review F1: a detail that may wait. Deletes"* ]]
   lg alpha fixed --kind informed-review --finding F1 --by opus:high --text "fixed too"
   [ "$status" -eq 0 ]
+}
+
+@test "complete: --confirm commits the fold on plain/<goal>-coverage, pushes it and opens the pull request" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  commit_map demo beta $'[DW2]\ntext = "old words"\ntests = ["one", "two"]'
+  fake_gh_pr
+  a_remote
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"2 coverage maps folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://example.invalid/pull/1" ]]
+  [ "$(git branch --show-current)" = main ]
+  [ -z "$(git status --porcelain)" ]
+  [ "$(git rev-parse plain/demo-coverage)" = "$(git --git-dir="$BATS_TEST_TMPDIR/origin.git" rev-parse plain/demo-coverage)" ]
+  [ "$(git log -1 --format=%s plain/demo-coverage)" = "Coverage demo: the 2 slice maps folded into .shipit/coverage/demo.toml (shipit complete demo)" ]
+  [ "$(git show --name-status --format= plain/demo-coverage | sort)" = $'A\t.shipit/coverage/demo.toml\nD\t.shipit/coverage/demo/alpha.toml\nD\t.shipit/coverage/demo/beta.toml' ]
+  [ "$(cat "$GH_PR_LOG")" = "pr create --base main --head plain/demo-coverage --title Coverage demo: the 2 slice maps folded into .shipit/coverage/demo.toml (shipit complete demo) --body shipit complete demo folded the 2 slice maps of goal demo into .shipit/coverage/demo.toml and removed them; GitHub issues made: https://example.invalid/issues/1, https://example.invalid/issues/2." ]
+  [ ! -e "$(store)/goals/demo" ]
+}
+
+@test "complete: a gh that is not logged in leaves the fold staged and prints the commands" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  fake_gh_pr
+  a_remote
+  GH_AUTH_EXIT=1 complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"staged in this working copy, and no pull request is open (gh is not on the PATH or not logged in); run each of these alone:"* ]]
+  [ -z "$(git branch --list plain/demo-coverage)" ]
+  [ ! -e "$GH_PR_LOG" ]
+  [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
+}
+
+@test "complete: a push that fails leaves the commit on its branch and prints the commands that are left" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  fake_gh_pr
+  a_remote
+  git remote set-url origin "$BATS_TEST_TMPDIR/missing.git"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"committed on plain/demo-coverage, and no pull request is open (git push failed); run each of these alone:"$'\n'"git push -u origin plain/demo-coverage"$'\n'"gh pr create --base main --head plain/demo-coverage"* ]]
+  [ "$(git branch --show-current)" = main ]
+  [ -n "$(git branch --list plain/demo-coverage)" ]
+  [ -z "$(git status --porcelain)" ]
+}
+
+# a_maker_record <session> <call> <goal> <agent>: the lines of one launch in the maker record.
+a_maker_record() {
+  local file
+  file="$(git rev-parse --git-common-dir)/shipit-makers.jsonl"
+  jq -cn --arg s "$1" --arg c "$2" --arg g "$3" --arg a "$4" '
+    {event: "admitted", session: $s, call: $c, role: "maker", model: "sonnet", label: "x", goal: $g, owner_model: false, time: "2026-11-21T10:00:00Z"},
+    {event: "start", session: $s, call: $c, branch: ("slice/" + $g + "/alpha")},
+    {event: "launched", session: $s, call: $c, agent: $a},
+    {event: "run", session: $s, call: $c, agent: $a}' >>"$file"
+  jq -cn --arg s "$1" '{session: $s, transcript: "/nowhere", branch: null, time: "2026-11-21T10:00:00Z"}' >>"$(store)/sessions.jsonl"
+}
+
+@test "complete: --confirm removes the clean worktrees, shipped branches, drafts and record lines of the goal, and no other" {
+  a_finished_goal
+  a_maker_record s1 c1 demo aa11
+  a_maker_record s2 c2 w2 bb22
+  git branch slice/demo/alpha main
+  git branch slice/demo/beta main
+  git branch slice/w2/alpha main
+  mkdir -p .shipit/wt/demo
+  git worktree add -q .shipit/wt/demo/alpha slice/demo/alpha
+  git worktree add -q .shipit/wt/demo/beta slice/demo/beta
+  printf 'x\n' >.shipit/wt/demo/beta/new-file
+  git worktree add -q -b worktree-agent-aa11 .claude/worktrees/agent-aa11 main
+  git worktree add -q -b worktree-agent-bb22 .claude/worktrees/agent-bb22 main
+  mkdir -p .shipit/td/demo .shipit/td/alpha .shipit/td/lead
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"removed worktree "*"/.shipit/wt/demo/alpha"* ]]
+  [[ $output == *"removed worktree "*"/.claude/worktrees/agent-aa11"* ]]
+  [[ $output == *"kept, it has changes: worktree "*"/.shipit/wt/demo/beta"*"git worktree remove "*"/.shipit/wt/demo/beta --force"* ]]
+  [[ $output == *"deleted branch slice/demo/alpha"* ]]
+  [[ $output == *"removed drafts .shipit/td/demo"* ]]
+  [[ $output == *"removed 4 lines of goal demo from "*"/shipit-makers.jsonl"* ]]
+  [[ $output == *"removed 1 line of goal demo from "*"/sessions.jsonl"* ]]
+  [[ $output != *"worktree-agent-bb22"* && $output != *"slice/w2"* ]]
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 3 ]
+  [ -z "$(git branch --list slice/demo/alpha)" ]
+  [ -n "$(git branch --list slice/demo/beta)" ]
+  [ -n "$(git branch --list slice/w2/alpha)" ]
+  [ ! -e .shipit/td/demo ]
+  [ -d .shipit/td/alpha ]
+  [ -d .shipit/td/lead ]
+  [ "$(jq -r .session "$(git rev-parse --git-common-dir)/shipit-makers.jsonl" | sort -u)" = s2 ]
+  [ "$(jq -r .session "$(store)/sessions.jsonl")" = s2 ]
+}
+
+@test "complete: a session that also served another goal keeps its line" {
+  a_finished_goal
+  a_maker_record s1 c1 demo aa11
+  a_maker_record s3 c3 demo cc33
+  a_maker_record s3 c4 w2 dd44
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"removed 1 line of goal demo from "*"/sessions.jsonl"* ]]
+  [ "$(jq -r .session "$(store)/sessions.jsonl" | sort -u)" = s3 ]
+  [ "$(jq -r 'select(.event == "admitted") | .goal' "$(git rev-parse --git-common-dir)/shipit-makers.jsonl")" = w2 ]
+}
+
+@test "complete: a record file with nothing else in it is removed" {
+  a_finished_goal
+  a_maker_record s1 c1 demo aa11
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"removed "*"/shipit-makers.jsonl: no line of another goal was in it"* ]]
+  [ ! -e "$(git rev-parse --git-common-dir)/shipit-makers.jsonl" ]
+  [ ! -e "$(store)/sessions.jsonl" ]
 }

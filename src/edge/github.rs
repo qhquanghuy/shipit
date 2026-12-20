@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::edge::run::run_words;
 
-// The only place that runs `gh`. The issue's address is the last line it prints; the failure is
+// The only place that runs `gh` for an issue (pull_request.rs runs it for the pull request). The issue's address is the last line it prints; the failure is
 // that line too, for the message that names the issue that could not be made.
 pub(crate) fn create_issue(top: &Path, title: &str, body: &str) -> Result<String, String> {
     let args = [
