@@ -102,6 +102,23 @@ in_repo() {
 .packs.model: unknown key" ]
 }
 
+@test "setup: a 0.1.0 setup gives exit 2 and one line that sends the user to ShipIt 0.2.0 and docs/upgrade.md" {
+  in_repo "$(tier_setup | sed -e '/^domain = /i skill = "superpowers"' -e '/^domain = /a model = "claude"')"
+  stub_run
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: .config/shipit.toml has the 0.1.0 [agents] tables (tiers or effort_cap), which this ShipIt does not read: rewrite them with ShipIt 0.2.0, as docs/upgrade.md says" ]
+  [ -z "$output" ]
+}
+
+@test "status: a 0.1.0 setup on the base branch gives exit 2 and the same one line" {
+  in_repo "$(tier_setup)"
+  git checkout -q -b other
+  write_setup "$(cat "$FIXTURE")"
+  run --separate-stderr "$SHIPIT_BIN" status
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: main:.config/shipit.toml has the 0.1.0 [agents] tables (tiers or effort_cap), which this ShipIt does not read: rewrite them with ShipIt 0.2.0, as docs/upgrade.md says" ]
+}
+
 @test "no setup file dies 2 with what to do" {
   repo=$(make_repo)
   cd "$repo"
