@@ -97,6 +97,34 @@ run_check() {
   [ ! -e "$common/shipit-red" ]
 }
 
+@test "red-green: a passed red run is reused by the next check, whatever commit comes after it" {
+  red_repo
+  local short
+  step "the test" "tests.txt=sums two numbers"
+  short=$(git rev-parse --short HEAD)
+  step "the code" "done.txt=sums two numbers"
+  commit_map demo beta 'DW2 = ["sums two numbers"]'
+  run_check
+  [ "$status" -eq 0 ]
+  step "more code" "done.txt=another line"
+  run_check
+  [ "$status" -eq 0 ]
+  [[ $output == *"red-green: reused the run at $short, the commit that added: sums two numbers"* ]]
+  [[ $output != *"red-green: running"* ]]
+  [[ $output == *"red-green demo/beta: 1 of 1 named tests failed at the commit that added them"* ]]
+}
+
+@test "red-green: a red run that failed is not remembered" {
+  red_repo
+  local common
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  step "test and code" "tests.txt=sums two numbers" "done.txt=sums two numbers"
+  commit_map demo beta 'DW2 = ["sums two numbers"]'
+  run_check
+  [ "$status" -eq 1 ]
+  [ ! -e "$common/shipit/red-green" ]
+}
+
 @test "red-green: a test older than the slice is not run at an older commit" {
   red_repo
   step "code" "code.txt=some code"

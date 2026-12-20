@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
@@ -10,6 +11,7 @@ use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::red_green::{run_at, slice_commits, word_count};
+use crate::edge::red_memo::{recall, remember};
 use crate::edge::run::run_check;
 use crate::edge::store::{check_receipt_path, write_json_atomic};
 use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_notice};
@@ -23,6 +25,7 @@ use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid};
 use crate::pure::red_green::{
     CommitKind, Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
 };
+use crate::pure::red_memo::{Passed, keys, split};
 use crate::pure::rules::invalid;
 use crate::pure::setup::{CheckCommand, HEAD, Setup, setup_label};
 use crate::pure::size::size_verdict;
@@ -325,9 +328,33 @@ fn red_green(
         }
     }
     let prefix = prefix_of(setup);
+    let common = git.common_dir()?;
+    let command = (prefix.as_slice(), commands.as_slice());
+    let groups = runs(&named);
+    let memo: BTreeSet<Passed> = groups
+        .iter()
+        .flat_map(|(commit, _)| recall(&common, commit))
+        .collect();
+    let (to_run, reused) = split(groups, command, &memo);
+    let mut reused_count = 0;
+    for (commit, tests) in &reused {
+        reused_count += tests.len();
+        writeln!(
+            out,
+            "red-green: reused the run at {}, the commit that added: {}; it passed before with the same test command",
+            git.short(commit)?,
+            comma_list(tests.iter().map(|test| plain(&test.test)))
+        )
+        .ok();
+    }
+    let fresh: Vec<Named> = named
+        .iter()
+        .filter(|test| !reused.iter().any(|(_, tests)| tests.contains(test)))
+        .cloned()
+        .collect();
     let mut red_runs = Vec::new();
-    for (commit, tests) in runs(&named) {
-        let short = git.short(&commit)?;
+    for (commit, tests) in &to_run {
+        let short = git.short(commit)?;
         writeln!(
             out,
             "red-green: running the tests at {short}, the commit that added: {}",
@@ -335,14 +362,25 @@ fn red_green(
         )
         .ok();
         out.flush().ok();
-        let output = run_at(git, &commit, (&prefix, &commands), out, err)?;
+        let output = run_at(git, commit, (&prefix, &commands), out, err)?;
         red_runs.push(RedRun {
-            commit,
+            commit: commit.clone(),
             short,
             output,
         });
     }
-    let tally = verdict(&named, &red_runs).map_err(|problems| Failure::no(problems.join("\n")))?;
+    let tally = verdict(&fresh, &red_runs)
+        .map_err(|problems| Failure::no(problems.join("\n")))?
+        .with_reused(reused_count);
+    // Only after a whole pass: a run that failed, or sat beside one that did, is made again.
+    for (commit, tests) in &to_run {
+        remember(
+            &common,
+            commit,
+            keys(&[(commit.clone(), tests.clone())], command),
+        )
+        .ok();
+    }
     for line in tally.lines(&place.label()) {
         writeln!(out, "{line}").ok();
     }
