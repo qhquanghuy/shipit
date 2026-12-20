@@ -1,11 +1,11 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io::Write;
 
-use toml::Table;
-
 use crate::edge::git::Git;
+// Commands import it from here; it lives in the edge because the edge reads it too.
+pub(crate) use crate::edge::setup_file::load_setup_table;
 use crate::pure::failure::Failure;
-use crate::pure::setup::{HEAD, SETUP_PATH, Setup, read_setup, setup_label, toml_table};
+use crate::pure::setup::HEAD;
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = true;
@@ -18,18 +18,6 @@ pub(crate) const EXITS: [&str; 4] = [
     "usage error, or a missing or invalid setup file",
     "",
 ];
-
-// The table is returned with the setup so that a caller needing both reads the file once.
-pub(crate) fn load_setup_table(git: &Git, rev: &OsStr) -> Result<(Setup, Table), Failure> {
-    let label = setup_label(&rev.to_string_lossy());
-    let bytes = git
-        .show_file(rev, SETUP_PATH)
-        .ok_or_else(|| Failure::usage(format!("no setup file at {label} (see docs/setup.md)")))?;
-    let table = toml_table(&bytes)
-        .map_err(|why| Failure::usage(format!("{label} is not valid TOML: {why}")))?;
-    let setup = read_setup(&label, &table).map_err(Failure::usage)?;
-    Ok((setup, table))
-}
 
 pub(crate) fn run(
     args: &[OsString],
