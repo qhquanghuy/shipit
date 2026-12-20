@@ -509,7 +509,7 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
             file,
             ..
         } if matches!(step, HookStep::Write { .. }) => vec![format!(
-            "commit it: {file} is new, and an agent's worktree has it only once it is committed"
+            "commit it: {file} is new, and a slice's worktree has it only once it is committed"
         )],
         Manager::HooksPath { .. } | Manager::PreCommit | Manager::Plain { .. } => Vec::new(),
         Manager::Lefthook { local, ignored, .. } => {

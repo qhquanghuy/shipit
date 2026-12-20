@@ -22,7 +22,6 @@ pub(crate) struct HookInput {
     pub(crate) session_id: Option<String>,
     pub(crate) tool_use_id: Option<String>,
     pub(crate) agent_id: Option<String>,
-    pub(crate) agent_type: Option<String>,
     pub(crate) launched_agent: Option<String>,
     pub(crate) source: Option<String>,
     pub(crate) background_subagents: Option<usize>,
@@ -50,7 +49,6 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
         session_id: text("session_id"),
         tool_use_id: text("tool_use_id"),
         agent_id: text("agent_id"),
-        agent_type: text("agent_type"),
         launched_agent: object
             .get("tool_response")
             .and_then(|response| response.get("agentId"))
@@ -495,7 +493,6 @@ mod tests {
             session_id: None,
             tool_use_id: None,
             agent_id: None,
-            agent_type: None,
             launched_agent: None,
             source: None,
             background_subagents: None,
