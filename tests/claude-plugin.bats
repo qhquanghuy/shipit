@@ -85,6 +85,16 @@ STUB
   [ "$(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u | wc -l)" -eq 3 ]
 }
 
+@test "the agent gate and the agent count refuse an argument with their usage" {
+  local name
+  for name in claude-agent-gate claude-agent-count; do
+    run --separate-stderr "$SHIPIT_BIN" "$name" extra <<<"{}"
+    [ "$status" -eq 2 ]
+    [[ $stderr == *"usage: shipit $name (the hook input is read from stdin)"* ]]
+    [ -z "$output" ]
+  done
+}
+
 @test "the install gate is no command: shipit help does not list it and shipit refuses it as unknown" {
   run "$SHIPIT_BIN" help
   [ "$status" -eq 0 ]
