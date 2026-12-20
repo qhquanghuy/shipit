@@ -66,7 +66,7 @@ labels() {
 
 # check_links <root> <files>: one line for each relative link whose file or #anchor is not there; status 1 if any.
 check_links() {
-  local root=$1 file dir target path anchor dest bad=0
+  local root=$1 file dir target path anchor dest slugs bad=0
   shift
   for file in "$@"; do
     dir=${file%/*}
@@ -81,7 +81,10 @@ check_links() {
         [[ -e $dest ]] || { echo "link: ${file#"$root"/}: $target"; bad=1; continue; }
       fi
       [[ -n $anchor && $dest == *.md ]] || continue
-      grep -qxF -- "$anchor" <(headings "$dest" | while IFS= read -r h; do slug "$h"; done) ||
+      # Read whole before grep -q stops early: a writer cut off by the closed pipe prints an error
+      # where SIGPIPE is ignored (the Nix build sandbox).
+      slugs=$(headings "$dest" | while IFS= read -r h; do slug "$h"; done)
+      grep -qxF -- "$anchor" <<<"$slugs" ||
         { echo "anchor: ${file#"$root"/}: $target"; bad=1; }
     done < <(grep -oE '\]\([^) ]+\)' "$file" | sed -E 's/^\]\(//; s/\)$//')
   done
@@ -90,14 +93,15 @@ check_links() {
 
 # check_sections <root> <files>: one line for each "docs/<file>.md, <Heading>" reference whose file has no such heading or label.
 check_sections() {
-  local root=$1 ref path heading bad=0
+  local root=$1 ref path heading found bad=0
   shift
   while IFS= read -r ref; do
     path=${ref%%,*}
     path=${path%\`}
     heading=${ref#*, }
     [[ -f $root/$path ]] || { echo "section: $ref: no file $path"; bad=1; continue; }
-    grep -qxF -- "$heading" <(labels "$root/$path") || { echo "section: $ref"; bad=1; }
+    found=$(labels "$root/$path")
+    grep -qxF -- "$heading" <<<"$found" || { echo "section: $ref"; bad=1; }
   done < <(cat "$@" "$root"/src/*/*.rs "$root"/src/main.rs |
     grep -ohE '(README\.md|docs/[a-z-]+\.md)`?, [A-Z][A-Za-z ]*[A-Za-z]' | sort -u)
   return "$bad"

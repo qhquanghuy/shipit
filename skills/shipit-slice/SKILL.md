@@ -50,7 +50,7 @@ Never: merge, tag, push another branch, change the setup, or review its own work
 ## Agent starts
 Every agent starts on its role's default (`agents.roles.<role>.default`), or on its `risky` choice where the setup has one and the slice is risky. The description of the Agent call is its label `<goal>·<slice>·<role>·<model>:<effort>`. When the agent gate refuses a model, start on the default, or ask the owner once, as a decision point, to add the model in a setup-only change or to name one for this run (never try other models one by one); for a named model, log `shipit log <slice> note --text "owner model: <role> <model>:<effort>"` first.
 ## As a slice agent
-The lead starts `shipit:slice` in the main working copy, on the default of `agents.roles.planner`, with the goal, the slice and the store path. It runs step 1 only (`../../agents/slice.md`); a decision point ends it as **blocked** and is its final message. Its scout and plan reviewer cannot start an agent (`../../docs/claude-code.md`).
+The lead starts `shipit:slice` in the main working copy, on the default of `agents.roles.planner`, with the goal, the slice and the store path. It runs step 1 only (`../../agents/slice.md`); a decision point ends it as **blocked** and is its final message. Its scout and build plan reviewer cannot start an agent (`../../docs/claude-code.md`).
 ## Store files
 - Draft in `.shipit/td/<name>`, validate there, then `shipit store put <kind> <draft> --goal <goal> [--slice <slice>] [--round <k>]` (`shipit submit` also records the receipt). A store file is never edited: a change is a new version.
 - Read with `shipit store show <kind> --goal <goal> [--slice <slice>] [--round <k>] --copy` and the Read tool on the path it prints.
