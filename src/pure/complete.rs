@@ -9,11 +9,11 @@ use crate::pure::finding::{Class, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::element_name;
 use crate::pure::logbook::{
-    Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
+    Decision, Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
 };
 use crate::pure::metric::{MetricName, MetricRecord, MetricValue, Models, SliceMetrics};
 use crate::pure::repo_path::RepoPath;
-use crate::pure::review::{Stored, TraceVerdict, Verdict};
+use crate::pure::review::Stored;
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::{RunLine, SessionLine, count_to_f64, newest, slice_sums};
 use crate::pure::state::{Open, open_in_goal, rounds_used};
@@ -212,7 +212,8 @@ fn issue_drafts(
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => None,
         })
         .collect();
     let slices: Vec<&SliceName> = known.iter().map(|each| each.slice).collect();
@@ -302,7 +303,8 @@ fn review_receipts(entries: &[Logged]) -> BTreeMap<(&str, &str), u64> {
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => {}
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => {}
         }
     }
     found
@@ -521,33 +523,34 @@ pub(crate) fn owner_decisions(entries: &[Logged]) -> Vec<String> {
                 text,
                 ..
             } => lines.push(plain(&format!("{} {kind} {finding}: {text}", logged.slice))),
-            Entry::Note { text } => {
-                if let Some(verdict) = TraceVerdict::parse(text) {
-                    let id = (
-                        &logged.slice,
-                        verdict.kind.name().to_owned(),
-                        verdict.key.clone(),
-                        verdict.finding.clone(),
-                    );
-                    match &verdict.verdict {
-                        Verdict::Dispute { .. } => disputed.push(id),
-                        Verdict::Agree if disputed.contains(&id) => lines.push(plain(&format!(
-                            "{} {} {}: the owner ruled for the reviewer (agree by {})",
-                            logged.slice,
-                            verdict.kind.name(),
-                            verdict.finding,
-                            verdict.by
-                        ))),
-                        Verdict::Agree => {}
-                    }
-                }
+            Entry::Decision(Decision::Dispute {
+                kind, finding, key, ..
+            }) => disputed.push((&logged.slice, kind.clone(), key.clone(), finding.clone())),
+            Entry::Decision(Decision::Agree {
+                kind,
+                finding,
+                key,
+                by,
+            }) if disputed.contains(&(
+                &logged.slice,
+                kind.clone(),
+                key.clone(),
+                finding.clone(),
+            )) =>
+            {
+                lines.push(plain(&format!(
+                    "{} {kind} {finding}: the owner ruled for the reviewer (agree by {by})",
+                    logged.slice
+                )));
             }
             Entry::Receipt { .. }
             | Entry::KnownIssue { .. }
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => {}
+            | Entry::Raise { .. }
+            | Entry::Note { .. }
+            | Entry::Decision(_) => {}
         }
     }
     lines
@@ -958,10 +961,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::logbook::{FixedNote, SameNote};
     use crate::pure::metric::MetricValue;
     use crate::pure::repo_path::RepoPath;
-    use crate::pure::review::{ReceiptKind, TraceVerdict, Verdict};
     use crate::pure::roadmap::{Element, Slice};
 
     fn goal() -> GoalName {
@@ -1542,7 +1543,7 @@ mod tests {
         };
         Logged {
             slice: slice(name),
-            entry: Entry::Note { text: note.note() },
+            entry: Entry::Decision(Decision::Same(note)),
         }
     }
 
@@ -1556,7 +1557,7 @@ mod tests {
         };
         Logged {
             slice: slice(name),
-            entry: Entry::Note { text: note.note() },
+            entry: Entry::Decision(Decision::Fixed(note)),
         }
     }
 
@@ -1893,23 +1894,20 @@ mod tests {
             let entries: Vec<Logged> = picks
                 .iter()
                 .map(|&(at, key, finding, act)| {
-                    let verdict = |verdict: Verdict| Logged {
+                    let (kind, finding, key, by) = (
+                        "second-opinion".to_owned(),
+                        findings[finding].to_owned(),
+                        keys[key].to_owned(),
+                        "opus:high".to_owned(),
+                    );
+                    let verdict = |decision| Logged {
                         slice: slice(slices[at]),
-                        entry: Entry::Note {
-                            text: TraceVerdict {
-                                kind: ReceiptKind::SecondOpinion,
-                                finding: findings[finding].to_owned(),
-                                key: keys[key].to_owned(),
-                                by: "opus:high".to_owned(),
-                                verdict,
-                            }
-                            .note(),
-                        },
+                        entry: Entry::Decision(decision),
                     };
                     match act {
-                        0 => answer(slices[at], findings[finding], "t"),
-                        1 => verdict(Verdict::Dispute { reason: "no".to_owned() }),
-                        2 => verdict(Verdict::Agree),
+                        0 => answer(slices[at], &finding, "t"),
+                        1 => verdict(Decision::Dispute { kind, finding, key, by, reason: "no".to_owned() }),
+                        2 => verdict(Decision::Agree { kind, finding, key, by }),
                         _ => Logged {
                             slice: slice(slices[at]),
                             entry: Entry::Note { text: "plain".to_owned() },

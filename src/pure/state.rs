@@ -7,13 +7,12 @@ use crate::pure::branch::parse_slice_branch;
 use crate::pure::complete::not_complete_text;
 use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
-use crate::pure::logbook::{Entry, Logged, closed};
+use crate::pure::logbook::{Decision, Entry, Logged, closed, decisions};
 use crate::pure::maker_context::{MakerContext, MakerView};
 use crate::pure::rank::rank_verdict;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{
-    Claimed, ReceiptKind, ReceiptView, Stored, TraceVerdict, Verdict, counts, latest_verdict,
-    open_findings,
+    Claimed, ReceiptView, Stored, Verdict, counts, latest_verdict, open_findings,
 };
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
 use crate::pure::roadmap::SliceName;
@@ -466,7 +465,8 @@ fn known_issue_names(facts: &Facts, item: &QualifiedDoneWhen) -> bool {
         | Entry::ShippedMerge { .. }
         | Entry::ShippedProof { .. }
         | Entry::Started { .. }
-        | Entry::Raise { .. } => false,
+        | Entry::Raise { .. }
+        | Entry::Decision(_) => false,
     })
 }
 
@@ -519,7 +519,8 @@ pub(crate) fn merge_note(entries: &[Logged]) -> Option<String> {
         | Entry::Answer { .. }
         | Entry::ShippedProof { .. }
         | Entry::Started { .. }
-        | Entry::Raise { .. } => None,
+        | Entry::Raise { .. }
+        | Entry::Decision(_) => None,
     })
 }
 
@@ -531,7 +532,8 @@ pub(crate) fn is_shipped(entries: &[Logged]) -> bool {
         | Entry::KnownIssue { .. }
         | Entry::Answer { .. }
         | Entry::Started { .. }
-        | Entry::Raise { .. } => false,
+        | Entry::Raise { .. }
+        | Entry::Decision(_) => false,
     })
 }
 
@@ -555,7 +557,8 @@ pub(crate) fn rounds_used(entries: &[Logged]) -> u64 {
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => None,
         })
         .collect();
     u64::try_from(trees.len()).unwrap_or(u64::MAX)
@@ -589,51 +592,6 @@ struct Blocking {
     by: String,
 }
 
-// A reviewer's "no, it may not wait" is a plain note, read as a dispute note with the verdict
-// word changed, so the id, key, worker and reason rules stay the verdicts'.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NoWait {
-    pub(crate) kind: ReceiptKind,
-    pub(crate) finding: String,
-    pub(crate) key: String,
-    pub(crate) by: String,
-    pub(crate) reason: String,
-}
-
-impl NoWait {
-    pub(crate) fn note(&self) -> String {
-        format!(
-            "no-wait: {} {} at {} by {}: {}",
-            self.kind.name(),
-            self.finding,
-            self.key,
-            self.by,
-            self.reason
-        )
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        let rest = text.strip_prefix("no-wait: ")?;
-        let TraceVerdict {
-            kind,
-            finding,
-            key,
-            by,
-            verdict: Verdict::Dispute { reason },
-        } = TraceVerdict::parse(&format!("dispute: {rest}"))?
-        else {
-            return None;
-        };
-        Some(Self {
-            kind,
-            finding,
-            key,
-            by,
-            reason,
-        })
-    }
-}
-
 pub(crate) fn said_no_wait(
     entries: &[Logged],
     slice: &SliceName,
@@ -641,21 +599,18 @@ pub(crate) fn said_no_wait(
     key: &str,
     finding: &str,
 ) -> bool {
-    entries
-        .iter()
-        .filter(|logged| logged.slice == *slice)
-        .any(|logged| match &logged.entry {
-            Entry::Note { text } => NoWait::parse(text).is_some_and(|said| {
-                said.kind.name() == kind && said.key == key && said.finding == finding
-            }),
-            Entry::Receipt { .. }
-            | Entry::KnownIssue { .. }
-            | Entry::Answer { .. }
-            | Entry::ShippedMerge { .. }
-            | Entry::ShippedProof { .. }
-            | Entry::Started { .. }
-            | Entry::Raise { .. } => false,
-        })
+    decisions(entries, slice).any(|decision| match decision {
+        Decision::NoWait {
+            kind: k,
+            finding: f,
+            key: x,
+            ..
+        } => k == kind && x == key && f == finding,
+        Decision::Agree { .. }
+        | Decision::Dispute { .. }
+        | Decision::Same(_)
+        | Decision::Fixed(_) => false,
+    })
 }
 
 struct Judged {
@@ -870,7 +825,8 @@ fn raised(entries: &[Logged]) -> Vec<String> {
             | Entry::Answer { .. }
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
-            | Entry::Started { .. } => None,
+            | Entry::Started { .. }
+            | Entry::Decision(_) => None,
         })
         .collect()
 }
@@ -1585,7 +1541,7 @@ mod tests {
     use super::*;
     use crate::pure::maker_context::ContextSize;
     use crate::pure::rank::parse_worker;
-    use crate::pure::review::{ReceiptKind, TraceVerdict};
+    use crate::pure::review::ReceiptKind;
     use crate::pure::testing::setup_with;
 
     const MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
@@ -2458,25 +2414,31 @@ mod tests {
         (kind, finding, key): (ReceiptKind, &str, &str),
         agree: bool,
     ) -> Logged {
-        let verdict = if agree {
-            Verdict::Agree
+        let (kind, finding, key, by) = (
+            kind.name().to_owned(),
+            finding.to_owned(),
+            key.to_owned(),
+            "sonnet:high".to_owned(),
+        );
+        let decision = if agree {
+            Decision::Agree {
+                kind,
+                finding,
+                key,
+                by,
+            }
         } else {
-            Verdict::Dispute {
+            Decision::Dispute {
+                kind,
+                finding,
+                key,
+                by,
                 reason: "why".to_owned(),
             }
         };
         Logged {
             slice: name(slice),
-            entry: Entry::Note {
-                text: TraceVerdict {
-                    kind,
-                    finding: finding.to_owned(),
-                    key: key.to_owned(),
-                    by: "sonnet:high".to_owned(),
-                    verdict,
-                }
-                .note(),
-            },
+            entry: Entry::Decision(decision),
         }
     }
 
@@ -2969,16 +2931,13 @@ mod tests {
     fn no_wait_note(kind: ReceiptKind, finding: &str) -> Logged {
         Logged {
             slice: name("beta"),
-            entry: Entry::Note {
-                text: NoWait {
-                    kind,
-                    finding: finding.to_owned(),
-                    key: "patch".to_owned(),
-                    by: "opus:high".to_owned(),
-                    reason: "breaks the build".to_owned(),
-                }
-                .note(),
-            },
+            entry: Entry::Decision(Decision::NoWait {
+                kind: kind.name().to_owned(),
+                finding: finding.to_owned(),
+                key: "patch".to_owned(),
+                by: "opus:high".to_owned(),
+                reason: "breaks the build".to_owned(),
+            }),
         }
     }
 
@@ -3129,24 +3088,28 @@ mod tests {
         }
 
         #[test]
-        fn a_no_wait_note_reads_back_as_written(
+        fn only_a_typed_no_wait_of_that_receipt_and_finding_holds(
             kind in proptest::sample::select(KIND_LIST.to_vec()),
-            number in 1..1000_u32,
-            key in "[0-9a-f]{40}",
-            by in proptest::sample::select(vec!["opus:high", "fable:medium", "sonnet:low"]),
-            reason in "[a-z]{1,8}( [a-z]{1,8}){0,2}",
-            blank in "[ ]{0,3}",
+            number in 1..4_u32,
+            typed in any::<bool>(),
         ) {
-            let said = NoWait {
-                kind,
-                finding: format!("F{number}"),
-                key,
-                by: by.to_owned(),
-                reason,
+            let id = format!("F{number}");
+            let held = if typed {
+                no_wait_note(kind, &id)
+            } else {
+                Logged {
+                    slice: name("beta"),
+                    entry: Entry::Note {
+                        text: format!("no-wait: {} {id} at patch by opus:high: breaks the build", kind.name()),
+                    },
+                }
             };
-            prop_assert_eq!(NoWait::parse(&said.note()), Some(said.clone()));
-            let unsaid = NoWait { reason: blank, ..said };
-            prop_assert_eq!(NoWait::parse(&unsaid.note()), None);
+            let said = |kind: &ReceiptKind, key: &str, id: &str| {
+                said_no_wait(std::slice::from_ref(&held), &name("beta"), kind.name(), key, id)
+            };
+            prop_assert_eq!(said(&kind, "patch", &id), typed);
+            prop_assert!(!said(&kind, "other", &id));
+            prop_assert!(!said(&kind, "patch", "F9"));
         }
     }
 

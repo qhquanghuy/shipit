@@ -5,9 +5,9 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write as _};
-use std::os::unix::fs::MetadataExt as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -543,6 +543,30 @@ pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>,
         .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
 }
 
+// The entries, and a warning when a last line cut short was left out.
+pub(crate) fn read_logbook_noting(
+    store: &Path,
+    goal: &GoalName,
+) -> Result<(Vec<Logged>, Option<String>), Failure> {
+    let path = logbook_path(store, goal);
+    let (events, ignored) = logbook::read_noting(&logbook_text(store, goal)?)
+        .map_err(|why| unreadable_line(&path, &why))?;
+    let entries = events
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Logged(logged) => Some(logged),
+            Event::Stored(_) => None,
+        })
+        .collect();
+    let warning = ignored.map(|line| {
+        format!(
+            "logbook {} line {line} is cut short (a write that stopped): it is ignored, and the next entry removes it",
+            path.display()
+        )
+    });
+    Ok((entries, warning))
+}
+
 pub(crate) fn read_history(store: &Path, goal: &GoalName) -> Result<Vec<Event>, Failure> {
     logbook::read_history(&logbook_text(store, goal)?)
         .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
@@ -756,6 +780,32 @@ pub(crate) fn receipt_findings(store: &Path, entries: &[Logged]) -> Findings {
     found
 }
 
+// What a file that ends in no newline needs before the next line: a whole last line gets its
+// newline, and a line cut short by a crash is dropped, or the new line would join it.
+fn tidy_tail(file: &mut File, len: u64) -> Result<&'static str, std::io::Error> {
+    let mut last = *b"\n";
+    if len == 0
+        || file
+            .read_exact_at(&mut last, len.saturating_sub(1))
+            .is_err()
+        || last == *b"\n"
+    {
+        return Ok("");
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let start = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    let tail = bytes.get(start..).unwrap_or_default();
+    if serde_json::from_slice::<Value>(tail).is_ok() {
+        return Ok("\n");
+    }
+    file.set_len(u64::try_from(start).unwrap_or(len))?;
+    Ok("")
+}
+
 // One write of the whole line, so that lines of parallel writers never interleave.
 pub(crate) fn append_line(path: &Path, text: &str) -> Result<(), Failure> {
     let cannot = || Failure::usage(format!("cannot append to {}", path.display()));
@@ -763,11 +813,15 @@ pub(crate) fn append_line(path: &Path, text: &str) -> Result<(), Failure> {
         fs::create_dir_all(dir).map_err(|_why| cannot())?;
     }
     let mut file = OpenOptions::new()
+        .read(true)
         .append(true)
         .create(true)
         .open(path)
         .map_err(|_why| cannot())?;
-    file.write_all(text.as_bytes()).map_err(|_why| cannot())
+    let len = file.metadata().map_err(|_why| cannot())?.len();
+    let lead = tidy_tail(&mut file, len).map_err(|_why| cannot())?;
+    file.write_all(format!("{lead}{text}").as_bytes())
+        .map_err(|_why| cannot())
 }
 
 #[cfg(test)]
@@ -791,6 +845,38 @@ mod tests {
             .collect();
         assert_eq!(left, ["x.json"]);
         fs::remove_dir_all(&dir).ok();
+    }
+
+    proptest! {
+        #[test]
+        fn append_line_never_joins_a_line_cut_short_to_the_new_one(
+            whole in proptest::collection::vec(0..100_u32, 0..4),
+            tail in 0..3_u8,
+        ) {
+            let dir = scratch("append-cut");
+            let path = dir.join("logbook.jsonl");
+            let kept = whole
+                .iter()
+                .map(|n| format!("{{\"n\":{n}}}\n"))
+                .collect::<Vec<_>>()
+                .concat();
+            let mut text = kept.clone();
+            text.push_str(match tail {
+                0 => "",
+                1 => "{\"n\":7}",
+                _ => "{\"slice\":",
+            });
+            fs::write(&path, &text).expect("writes");
+            append_line(&path, "{\"n\":9}\n").expect("appends");
+            let read = fs::read_to_string(&path).expect("reads");
+            let want = if tail == 1 {
+                format!("{kept}{{\"n\":7}}\n{{\"n\":9}}\n")
+            } else {
+                format!("{kept}{{\"n\":9}}\n")
+            };
+            prop_assert_eq!(read, want);
+            fs::remove_dir_all(&dir).ok();
+        }
     }
 
     #[test]
