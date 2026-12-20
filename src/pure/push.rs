@@ -13,12 +13,14 @@ pub(crate) enum Local {
 pub(crate) struct PushLine {
     pub(crate) local: Local,
     pub(crate) remote_ref: String,
+    pub(crate) remote: Option<Oid>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PushTarget {
     pub(crate) branch: String,
     pub(crate) commit: Oid,
+    pub(crate) remote: Option<Oid>,
 }
 
 fn all_zeros(text: &str) -> bool {
@@ -28,7 +30,7 @@ fn all_zeros(text: &str) -> bool {
 // git writes `<local ref> <local oid> <remote ref> <remote oid>`; a delete has the zero oid.
 fn parse_line(line: &str) -> Option<PushLine> {
     let mut fields = line.split(' ');
-    let (_local_ref, local, remote_ref, _remote) = (
+    let (_local_ref, local, remote_ref, remote) = (
         fields.next()?,
         fields.next()?,
         fields.next()?,
@@ -42,9 +44,15 @@ fn parse_line(line: &str) -> Option<PushLine> {
     } else {
         Local::Commit(Oid::parse(local)?)
     };
+    let remote = if all_zeros(remote) {
+        None
+    } else {
+        Some(Oid::parse(remote)?)
+    };
     Some(PushLine {
         local,
         remote_ref: remote_ref.to_owned(),
+        remote,
     })
 }
 
@@ -67,6 +75,7 @@ pub(crate) fn branch_pushes(lines: &[PushLine]) -> Vec<PushTarget> {
                 .map(|branch| PushTarget {
                     branch: branch.to_owned(),
                     commit: commit.clone(),
+                    remote: line.remote.clone(),
                 }),
         })
         .collect()
@@ -131,9 +140,22 @@ mod tests {
                         Local::Commit(Oid::parse(text).expect("an oid"))
                     }),
                     remote_ref: remote.clone(),
+                    remote: None,
                 })
                 .collect();
             prop_assert_eq!(parsed, Ok(expected));
+        }
+
+        #[test]
+        fn the_remote_oid_reaches_the_target(local in oid_text(), remote in oid_text()) {
+            let text = format!("HEAD {local} refs/heads/b {remote}\n");
+            let targets = branch_pushes(&parse_push(&text).expect("parses"));
+            prop_assert_eq!(
+                targets.first().map(|t| t.remote.as_ref().map(Oid::as_str)),
+                Some(Some(remote.as_str()))
+            );
+            let bad = format!("HEAD {local} refs/heads/b nothex\n");
+            prop_assert!(parse_push(&bad).is_err());
         }
 
         #[test]

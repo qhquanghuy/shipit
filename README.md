@@ -180,10 +180,11 @@ Needs git 2.39 or newer. Adoption is one command and one pull request (one more 
 5. Make the job a required check in the host's branch rules; otherwise a pull request that deletes the job is rechecked by nothing. With `shipit init --no-recheck` there is no job, and the summary says checked locally, not rechecked.
    In a new clone, `shipit init --hook-only` adds the hook again.
 
-**The hook.** `shipit pre-push` asks for a check receipt only on a `slice/*` branch, that is `slice/<goal>/<slice>` (any name
+**The hook.** `shipit pre-push` asks for a check receipt only on a `slice/*` branch that is `slice/<goal>/<slice>` (any name
 starting `slice/` counts). Every other branch passes with a notice such as
 `shipit: <branch> is not a slice/* branch; not checked`, and a commit with no setup file passes with a notice too.
 A tag or a delete passes silently: it prints nothing.
+On a `slice/*` branch that was pushed before, a push that rewrites it (not a fast-forward) or adds a merge commit is blocked too: the owner brings a pushed branch up to date, and a receipt is keyed by the change.
 
 **Mixed teams.** ShipIt's rules apply only to `slice/*` branches: the pre-push hook asks for a receipt there, and CI holds the size cap, the setup comparison and the coverage map there. Every other branch runs only the base's checks. The hook line `if command -v shipit >/dev/null 2>&1; then exec shipit pre-push "$@"; fi` does nothing
 where ShipIt is not installed, so a teammate without it pushes as before. `shipit init` adds it to a plain `.git/hooks/pre-push`,

@@ -136,3 +136,35 @@ hook() {
   [ "$status" -eq 2 ]
   [[ $stderr == *"usage: shipit pre-push <remote> <url>"* ]]
 }
+
+@test "a slice branch that only grows passes; a rewrite or a merge commit is blocked" {
+  start_repo
+  "$SHIPIT_BIN" check >/dev/null
+  local old new
+  old=$(git rev-parse HEAD)
+  echo two >f2
+  git add -A
+  git commit -q -m "add f2"
+  "$SHIPIT_BIN" check >/dev/null
+  new=$(git rev-parse HEAD)
+  hook "refs/heads/slice/x $new refs/heads/slice/x $old"
+  [ "$status" -eq 0 ]
+  git switch -q main
+  echo m >m
+  git add -A
+  git commit -q -m "on main"
+  git switch -q slice/x
+  git merge -q --no-ff main -m "merge main"
+  new=$(git rev-parse HEAD)
+  hook "refs/heads/slice/x $new refs/heads/slice/x $old"
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"push blocked: the new commits of slice/x hold a merge commit"* ]]
+  git reset -q --hard "$old~1"
+  echo three >f3
+  git add -A
+  git commit -q -m "add f3"
+  new=$(git rev-parse HEAD)
+  hook "refs/heads/slice/x $new refs/heads/slice/x $old"
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"push blocked: this would rewrite slice/x"* ]]
+}
