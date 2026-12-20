@@ -492,7 +492,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   git worktree add -q -b worktree-agent-b2 .claude/worktrees/agent-b2
   head -c 2000000 /dev/zero >"$a1/big.bin"
   mkdir -p "$(store)/goals/demo"
-  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","goal":"demo","slice":"alpha","time":"2026-11-29T10:02:00Z"}' \
     >>"$(store)/goals/demo/runs.jsonl"
   bytes=$(find "$a1" -type f -printf '%s\n' | awk '{ sum += $1 } END { print sum }')
   size=$(awk -v bytes="$bytes" 'BEGIN { printf "%d.%d MB", bytes / 1000000, (bytes % 1000000) / 100000 }')
@@ -512,7 +512,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
 ended_agent() {
   git worktree add -q -b "worktree-agent-$1" ".claude/worktrees/agent-$1"
   mkdir -p "$(store)/goals/demo"
-  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"'"$1"'","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"'"$1"'","role":"maker","goal":"demo","slice":"alpha","time":"2026-11-29T10:02:00Z"}' \
     >>"$(store)/goals/demo/runs.jsonl"
 }
 
@@ -565,7 +565,7 @@ ended_agent() {
   make_work slice/demo/alpha 1
   local dir="$BATS_TEST_TMPDIR/t"
   mkdir -p "$(store)/goals/demo" "$dir/s1/subagents"
-  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","goal":"demo","slice":"alpha","time":"2026-11-29T10:02:00Z"}' \
     >>"$(store)/goals/demo/runs.jsonl"
   printf '%s\n' '{"session":"s1","transcript":"'"$dir"'/s1.jsonl","branch":null,"time":"2026-11-29T10:00:00Z"}' \
     >>"$(store)/sessions.jsonl"

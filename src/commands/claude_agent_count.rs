@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Write;
 
@@ -10,27 +9,25 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::hook_process::{input_folder, read_hook_input, record_text, settle_project};
 use crate::edge::records::{
-    RunNotRecorded, SessionRuns, append_line, append_run, append_session, session_runs, spans_of,
-    store_dir, transcript_bytes,
+    RunNotRecorded, append_line, append_run, append_session, store_dir, transcript_bytes,
 };
 use crate::pure::agent_ledger::{
     Change, Entry, MAKERS_LOG, MakerRecord, admitted_of, agent_of_worktree, on_failure, on_start,
-    on_stop, reconcile, record_line, resumed_away, seconds, session_goals, subagent_context,
+    on_stop, reconcile, record_line, resumed_away, seconds, subagent_context,
 };
 use crate::pure::claude_hook::{HookInput, MAKER, agent_call, gate_role, parse_input, safe_field};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
-use crate::pure::review::tool;
 use crate::pure::roadmap::SliceName;
 use crate::pure::run_record::{
-    Scope, SessionLine, Who, agent_transcript, run_line, run_text, session_text, split, usage,
+    SessionLine, agent_transcript, last_reply, run_line, run_text, session_text,
 };
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str =
     "usage: shipit claude-agent-count (the hook input is read from stdin)";
-pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin, keeps the count of the agents a session runs, and appends each agent run and each session's tokens per model and kind, turns and minutes to the goal's run records; it prints nothing but a warning to a resumed isolated maker (SubagentStart additionalContext), and it never stops the work.";
+pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin, keeps the count of the agents a session runs, and appends a line for each role agent that ended to the goal's run records; it prints nothing but a warning to a resumed isolated maker (SubagentStart additionalContext), and it never stops the work.";
 pub(crate) const EXITS: [&str; 4] = [
     "done, or nothing to count (a failure is told on stderr)",
     "",
@@ -191,10 +188,10 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
     }
 }
 
-// The run line of a role agent, read from its transcript: tokens per model and kind, turns and minutes. A
-// background agent is told at its stop. A foreground one stops before its call returns, when no
-// run line pairs it with its call yet, so its call's return tells it; the return of a background
-// agent's call comes at its launch, when there is nothing to read yet.
+// The run line of a role agent: it tells that the agent ended. A background agent is told at its
+// stop. A foreground one stops before its call returns, when no run line pairs it with its call
+// yet, so its call's return tells it; the return of a background agent's call comes at its
+// launch, when its transcript holds no reply yet.
 fn record_run(input: &HookInput) -> Result<(), String> {
     let launch = match input.event.as_str() {
         "SubagentStop" => false,
@@ -219,47 +216,30 @@ fn record_run(input: &HookInput) -> Result<(), String> {
     let Some(goal) = admitted.goal.as_deref().and_then(GoalName::parse) else {
         return Ok(());
     };
-    let lost = |why: String| if launch { Ok(()) } else { Err(why) };
-    let Some(path) = agent_transcript(
-        input.agent_transcript_path.as_deref(),
-        input.transcript_path.as_deref(),
-        session,
-        agent,
-    ) else {
-        return lost(format!(
-            "the hook input names no transcript; the run of agent {agent} is not recorded"
-        ));
+    let replied = || {
+        agent_transcript(
+            input.agent_transcript_path.as_deref(),
+            input.transcript_path.as_deref(),
+            session,
+            agent,
+        )
+        .and_then(|path| transcript_bytes(&path))
+        .is_some_and(|bytes| last_reply(&bytes).is_some())
     };
-    let Some(bytes) = transcript_bytes(&path) else {
-        return lost(format!(
-            "no transcript at {}; the run of agent {agent} is not recorded",
-            path.display()
-        ));
-    };
-    let used = usage(session, Scope::Agent, &bytes);
-    if used.turns.is_empty() && (launch || used.lines == 0) {
+    if launch && !replied() {
         return Ok(());
     }
     let slice = admitted.slice.as_deref().and_then(SliceName::parse);
-    let common = git.common_dir().map_err(|failure| failure.message)?;
-    let store = store_dir(&common);
-    // A role agent with no slice of its own is shared as a session is, among its one goal.
-    let (take, shares) = if slice.is_none() {
-        let goals = BTreeSet::from([goal.clone()]);
-        let (take, shares) = split(&used, &goal, &goals, &spans_of(&store, &goals));
-        (Some(take), shares)
-    } else {
-        (None, BTreeMap::new())
-    };
-    let who = Who {
-        session: session.to_owned(),
-        agent: Some(agent.to_owned()),
-        role: admitted.role,
-        label: Some(admitted.label),
-        goal: goal.clone(),
-        slice,
-    };
-    let line = run_line(&used, who, take, shares, &now_utc(), &tool());
+    let line = run_line(
+        (session, agent),
+        &admitted.role,
+        (
+            &goal.to_string(),
+            slice.as_ref().map(ToString::to_string).as_deref(),
+        ),
+        &now_utc(),
+    );
+    let store = store_dir(&git.common_dir().map_err(|failure| failure.message)?);
     match append_run(&store, &goal, &run_text(&line)?) {
         Ok(()) | Err(RunNotRecorded::Completed) => Ok(()),
         Err(RunNotRecorded::NotInStore) => Err(format!(
@@ -270,7 +250,7 @@ fn record_run(input: &HookInput) -> Result<(), String> {
 }
 
 // Where a session's transcript is, noted when a session starts and when it runs a role agent, so
-// that a session that has not ended can still be counted. A store that is not there is not made.
+// that the context of its makers can be read while it is open. A store that is not there is not made.
 fn note_session(input: &HookInput) -> Result<(), String> {
     let noted = match input.event.as_str() {
         "SessionStart" => true,
@@ -290,55 +270,6 @@ fn note_session(input: &HookInput) -> Result<(), String> {
     };
     let common = git.common_dir().map_err(|failure| failure.message)?;
     append_session(&store_dir(&common), &session_text(&line)?)
-}
-
-// A session's run line for each goal it names, read from its transcript and from the transcripts
-// of its agents that have no record of their own: their cost is the lead's work.
-fn record_session(input: &HookInput) -> Result<(), String> {
-    if input.event != "SessionEnd" {
-        return Ok(());
-    }
-    let Some(git) = input_folder(input) else {
-        return Ok(());
-    };
-    let session = safe_field(input.session_id.as_deref(), "session_id")?;
-    let record = record_text(&git)?;
-    let named = session_goals(&record, session);
-    // A session that names no goal is not recorded, so a missing transcript is not told for it.
-    let lost = |why: String| if named.is_empty() { Ok(()) } else { Err(why) };
-    let Some(transcript) = input.transcript_path.as_deref() else {
-        return lost(format!(
-            "the hook input names no transcript; the run of session {session} is not recorded"
-        ));
-    };
-    let common = git.common_dir().map_err(|failure| failure.message)?;
-    let store = store_dir(&common);
-    let lines = match session_runs(&store, session, transcript, &record, &now_utc()) {
-        SessionRuns::Unreadable => {
-            return lost(format!(
-                "no transcript at {}; the run of session {session} is not recorded",
-                transcript.display()
-            ));
-        }
-        SessionRuns::Empty => return Ok(()),
-        SessionRuns::Runs(lines) => lines,
-    };
-    // A goal an admitted line names that is not in the store gets the same two answers.
-    let mut told = Vec::new();
-    for (goal, line) in &lines {
-        match append_run(&store, goal, &run_text(line)?) {
-            Ok(()) | Err(RunNotRecorded::Completed) => {}
-            Err(RunNotRecorded::NotInStore) => told.push(format!(
-                "goal {goal} is not in the store; the run of session {session} is not recorded"
-            )),
-            Err(RunNotRecorded::Write(why)) => told.push(why),
-        }
-    }
-    if told.is_empty() {
-        Ok(())
-    } else {
-        Err(told.join("; "))
-    }
 }
 
 pub(crate) fn run(
@@ -363,8 +294,7 @@ pub(crate) fn run(
             let booked = bookkeep(&input);
             let ran = record_run(&input);
             let noted = note_session(&input);
-            let ended = record_session(&input);
-            let mut told: Vec<String> = [booked, settled, recorded, ran, noted, ended]
+            let mut told: Vec<String> = [booked, settled, recorded, ran, noted]
                 .into_iter()
                 .filter_map(Result::err)
                 .collect();

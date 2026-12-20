@@ -279,7 +279,7 @@ tests = ["a test name"]
 | `.DW4.<key>` | `unknown key` (shared) |
 | `.DW4.tests[j]` | `must be a non-empty string`, `a test name must not carry a done-when id`, `"<item>" is listed twice` |
 
-**Who writes it.** `shipit complete <goal> --confirm` writes it, and nobody types it (Kept metrics in docs/store.md). It starts with these three comment lines, for the goal `<goal>`:
+**Who writes it.** `shipit complete <goal> --confirm` writes it, and nobody types it (Completion record in docs/store.md). It starts with these three comment lines, for the goal `<goal>`:
 
 ```toml
 # The done-when items of goal <goal>, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.

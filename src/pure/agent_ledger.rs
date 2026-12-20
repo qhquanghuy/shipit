@@ -345,36 +345,6 @@ pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
     })
 }
 
-// The goals of the admitted lines of one session.
-pub(crate) fn session_goals(log: &str, session: &str) -> BTreeSet<String> {
-    admitted(log)
-        .into_iter()
-        .filter(|line| line.session == session)
-        .filter_map(|line| line.goal)
-        .collect()
-}
-
-// The sessions with an admitted line of the goal, read in one pass over the record.
-pub(crate) fn goal_sessions(log: &str, goal: &str) -> BTreeSet<String> {
-    admitted(log)
-        .into_iter()
-        .filter(|line| line.goal.as_deref() == Some(goal))
-        .map(|line| line.session)
-        .collect()
-}
-
-// The agents whose run a goal's records hold on their own: the run line of a call whose admitted
-// line has a goal. An agent id is unique, and an agent that outlives its session has its run line
-// under the old one, so the lines of every session are read.
-pub(crate) fn recorded_agents(log: &str) -> BTreeSet<String> {
-    agents_admitted_where(log, |line| line.goal.is_some())
-}
-
-// The agents of the run lines whose admitted line names the goal.
-pub(crate) fn goal_agents(log: &str, goal: &str) -> BTreeSet<String> {
-    agents_admitted_where(log, |line| line.goal.as_deref() == Some(goal))
-}
-
 // The goal's agents, each with the admitted line `admitted_of` gives it, from one read of the
 // record: the record only grows, so a lookup per agent would cost its length each time.
 pub(crate) fn goal_runs(log: &str, goal: &str) -> Vec<(String, Option<Admitted>)> {
@@ -413,10 +383,6 @@ pub(crate) fn goal_runs(log: &str, goal: &str) -> Vec<(String, Option<Admitted>)
             (agent, line)
         })
         .collect()
-}
-
-fn agents_admitted_where(log: &str, wanted: impl Fn(&Admitted) -> bool) -> BTreeSet<String> {
-    agents_where(&records(log), wanted)
 }
 
 fn agents_where(records: &[MakerRecord], wanted: impl Fn(&Admitted) -> bool) -> BTreeSet<String> {
@@ -1657,75 +1623,11 @@ mod tests {
         })
     }
 
-    fn run_of_call(session: &str, call: &str) -> MakerRecord {
-        MakerRecord::Run {
-            session: session.to_owned(),
-            call: call.to_owned(),
-            agent: format!("ag-{session}-{call}"),
-        }
-    }
-
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
-
-        #[test]
-        fn a_session_names_the_goals_and_agents_of_its_own_admitted_lines(
-            calls in proptest::collection::btree_map(
-                (0_usize..3, 0_usize..4),
-                (proptest::option::of(0_usize..3), any::<bool>(), any::<bool>()),
-                0..10,
-            ),
-        ) {
-            let goals = ["demo", "w2", "old"];
-            let mut records = Vec::new();
-            let mut wanted_goals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-            let mut wanted_agents = BTreeSet::new();
-            let mut by_goal: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-            for ((session, call), (goal, admitted, ran)) in &calls {
-                let (session, call) = (format!("s{session}"), format!("c{call}"));
-                let goal = goal.map(|at| goals[at]);
-                if *admitted {
-                    records.push(admitted_of_call(&session, &call, goal));
-                    if let Some(goal) = goal {
-                        wanted_goals.entry(session.clone()).or_default().insert(goal.to_owned());
-                    }
-                }
-                if *ran {
-                    records.push(run_of_call(&session, &call));
-                    if *admitted && goal.is_some() {
-                        wanted_agents.insert(format!("ag-{session}-{call}"));
-                        by_goal
-                            .entry(goal.unwrap_or_default())
-                            .or_default()
-                            .insert(format!("ag-{session}-{call}"));
-                    }
-                }
-            }
-            records.reverse();
-            let log = format!("not a record\n{}", log_of(&records));
-            for session in ["s0", "s1", "s2"] {
-                prop_assert_eq!(
-                    session_goals(&log, session),
-                    wanted_goals.get(session).cloned().unwrap_or_default()
-                );
-            }
-            prop_assert_eq!(recorded_agents(&log), wanted_agents);
-            for goal in goals {
-                prop_assert_eq!(
-                    goal_agents(&log, goal),
-                    by_goal.get(goal).cloned().unwrap_or_default()
-                );
-                let naming: BTreeSet<String> = wanted_goals
-                    .iter()
-                    .filter(|(_session, named)| named.contains(goal))
-                    .map(|(session, _named)| session.clone())
-                    .collect();
-                prop_assert_eq!(goal_sessions(&log, goal), naming);
-            }
-        }
 
         #[test]
         fn the_goals_runs_are_its_agents_each_with_its_admitted_line(
@@ -1759,7 +1661,9 @@ mod tests {
         ) {
             let log = format!("not a record\n{}", log_of(&records));
             for goal in ["demo", "w2", "old"] {
-                let wanted: Vec<(String, Option<Admitted>)> = goal_agents(&log, goal)
+                let wanted: Vec<(String, Option<Admitted>)> = agents_where(&records, |line| {
+                    line.goal.as_deref() == Some(goal)
+                })
                     .into_iter()
                     .map(|agent| {
                         let line = admitted_of(&log, &agent);
@@ -1769,44 +1673,6 @@ mod tests {
                 prop_assert_eq!(goal_runs(&log, goal), wanted);
             }
         }
-    }
-
-    #[test]
-    fn an_agent_that_ran_across_a_continuation_is_left_to_its_own_record() {
-        let log = log_of(&[
-            admitted_of_call("s9", "c7", Some("demo")),
-            admitted_of_call("s8", "c8", Some("w2")),
-            admitted_of_call("s9", "c10", None),
-            MakerRecord::Run {
-                session: "s9".to_owned(),
-                call: "c7".to_owned(),
-                agent: "a7".to_owned(),
-            },
-            MakerRecord::Run {
-                session: "s9".to_owned(),
-                call: "c9".to_owned(),
-                agent: "a9".to_owned(),
-            },
-            MakerRecord::Run {
-                session: "s9".to_owned(),
-                call: "c10".to_owned(),
-                agent: "a10".to_owned(),
-            },
-            MakerRecord::Run {
-                session: "s8".to_owned(),
-                call: "c8".to_owned(),
-                agent: "a8".to_owned(),
-            },
-        ]);
-        assert_eq!(
-            session_goals(&log, "s9"),
-            BTreeSet::from(["demo".to_owned()])
-        );
-        assert_eq!(
-            recorded_agents(&log),
-            BTreeSet::from(["a7".to_owned(), "a8".to_owned()])
-        );
-        assert_eq!(goal_agents(&log, "demo"), BTreeSet::from(["a7".to_owned()]));
     }
 
     // Ledger files written while the clock went through chrono still read, to the same second.
