@@ -196,25 +196,7 @@ pub(crate) fn reviewer_not_isolated(input: &HookInput) -> bool {
 
 pub(crate) const MAKER: &str = "shipit:maker";
 
-const MAKER_ALONE: &str = "ShipIt: start an isolated shipit:maker alone: another agent of this session is still starting, and the worktree hook could not tell them apart. Start it again when that agent is up (at most two minutes) (docs/claude-code.md, Parallel makers).";
-
-const MAKER_STARTING: &str = "ShipIt: an isolated shipit:maker of this session is still starting; start this agent again when the maker is up (at most two minutes) (docs/claude-code.md, Parallel makers).";
-
-// The worktree hook pairs its event with the one start in flight, so an isolated maker starts
-// alone and nothing starts beside a maker that is starting; the first rule wins when both hold.
-pub(crate) const fn start_turn(
-    isolated_maker: bool,
-    live: usize,
-    maker_starting: bool,
-) -> Option<&'static str> {
-    if isolated_maker && live > 0 {
-        Some(MAKER_ALONE)
-    } else if maker_starting {
-        Some(MAKER_STARTING)
-    } else {
-        None
-    }
-}
+pub(crate) const MAKER_ISOLATED: &str = "ShipIt: start shipit:maker without isolation: it works in the slice's worktree, which its prompt names, and a line \"shipit-branch: <slice branch>\" names the slice (docs/claude-code.md, Parallel makers).";
 
 // Every maker of a slice works in the slice's one worktree, so a branch with a maker still
 // running takes no second one.
@@ -225,25 +207,6 @@ pub(crate) fn maker_running(branch: &str, running: &[String]) -> Option<String> 
         )
     })
 }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum HookPlace {
-    Default,
-    Slice(String),
-    Unclear,
-}
-
-// Only the one start in flight can be paired with the event, and only a subagent's event is
-// one: an EnterWorktree call or a session in a worktree of its own never gets a slice's worktree.
-pub(crate) fn hook_place(subagent: bool, makers: &[String], live: usize) -> HookPlace {
-    match (subagent, makers) {
-        (false, _) | (true, []) => HookPlace::Default,
-        (true, [only]) if live == 1 => HookPlace::Slice(only.clone()),
-        (true, _) => HookPlace::Unclear,
-    }
-}
-
-pub(crate) const NO_SLICE_FOLDER: &str = "ShipIt: start shipit:maker with isolation \"worktree\" and a line \"shipit-branch: <slice branch>\" in its prompt, or from a session opened in the slice's worktree (docs/claude-code.md, Parallel makers).";
 
 // The agent types are the roles of the setup; the work-reviewer has two, and the lead's own label
 // says which. `lead` and `slice_lead` are sessions, never Agent calls.
@@ -445,21 +408,15 @@ fn place_of_label(written: &str) -> Option<Place> {
     }
 }
 
-// A maker in the session's folder works on the session's branch, so that branch wins; any other
-// start is about the branch its prompt names. The written label is the last resort.
+// The prompt's branch line names the place of a start, then the session's branch; the written
+// label is the last resort.
 pub(crate) fn place_of(
-    maker_in_folder: bool,
     branch_line: Option<&str>,
     session_branch: Option<&str>,
     written: &str,
 ) -> Option<Place> {
-    let (first, second) = if maker_in_folder {
-        (session_branch, branch_line)
-    } else {
-        (branch_line, session_branch)
-    };
-    place_of_branch(first)
-        .or_else(|| place_of_branch(second))
+    place_of_branch(branch_line)
+        .or_else(|| place_of_branch(session_branch))
         .or_else(|| place_of_label(written))
 }
 
@@ -574,23 +531,6 @@ mod tests {
         })]
 
         #[test]
-        fn an_isolated_maker_starts_alone_and_nothing_starts_beside_it(
-            isolated_maker in any::<bool>(),
-            live in 0_usize..5,
-            maker_starting in any::<bool>(),
-        ) {
-            let verdict = start_turn(isolated_maker, live, maker_starting);
-            // An isolated maker waits for every live start; any other start only for a maker.
-            let admitted = if isolated_maker { live == 0 && !maker_starting } else { !maker_starting };
-            prop_assert_eq!(verdict.is_none(), admitted);
-            if let Some(text) = verdict {
-                prop_assert!(text == MAKER_ALONE || text == MAKER_STARTING);
-                // The first text is the isolated maker's, whenever a start is live beside it.
-                prop_assert_eq!(text == MAKER_ALONE, isolated_maker && live > 0);
-            }
-        }
-
-        #[test]
         fn a_maker_is_refused_only_while_a_maker_of_its_branch_runs(
             branch in "slice/[a-z]{1,2}/[a-z]{1,2}",
             running in proptest::collection::vec("slice/[a-z]{1,2}/[a-z]{1,2}", 0..4),
@@ -601,28 +541,6 @@ mod tests {
                 let wanted = format!("a maker of {branch} is still running");
                 prop_assert!(text.contains(&wanted));
             }
-        }
-
-        #[test]
-        fn a_worktree_event_goes_to_the_one_starting_maker_or_to_a_new_worktree(
-            subagent in any::<bool>(),
-            makers in proptest::collection::vec("slice/[a-z]{1,4}/[a-z]{1,4}", 0..4),
-            live in 0_usize..5,
-        ) {
-            let place = hook_place(subagent, &makers, live);
-            // The slice's worktree is for a subagent with one starting maker and one live start.
-            prop_assert_eq!(
-                matches!(place, HookPlace::Slice(_)),
-                subagent && makers.len() == 1 && live == 1
-            );
-            if let HookPlace::Slice(branch) = &place {
-                prop_assert_eq!(Some(branch), makers.first());
-            }
-            // Doubt arises only for a subagent beside a starting maker.
-            prop_assert_eq!(
-                place == HookPlace::Unclear,
-                subagent && !makers.is_empty() && !(makers.len() == 1 && live == 1)
-            );
         }
 
         #[test]
@@ -1119,7 +1037,6 @@ mod tests {
                 ("[a-z][a-z0-9-]{0,8}", "[a-z][a-z0-9-]{0,8}"), 3,
             ),
             present in proptest::collection::vec(any::<bool>(), 3),
-            in_folder in any::<bool>(),
             free in "[a-z ]{0,12}",
             role in proptest::sample::select(GateRole::ALL.to_vec()),
             model in proptest::sample::select(MODELS.to_vec()),
@@ -1136,12 +1053,8 @@ mod tests {
             } else {
                 free
             };
-            let place = place_of(in_folder, line.as_deref(), session.as_deref(), &written);
-            let at = if in_folder {
-                [present[1].then_some(1), present[0].then_some(0), present[2].then_some(2)]
-            } else {
-                [present[0].then_some(0), present[1].then_some(1), present[2].then_some(2)]
-            }
+            let place = place_of(line.as_deref(), session.as_deref(), &written);
+            let at = [present[0].then_some(0), present[1].then_some(1), present[2].then_some(2)]
             .into_iter()
             .flatten()
             .next();
@@ -1165,7 +1078,6 @@ mod tests {
             |place: Option<&Place>, effort| label_of(place, GateRole::Maker, "sonnet", effort);
         assert_eq!(
             place_of(
-                false,
                 Some("slice/v1/x"),
                 Some("slice/v1/w"),
                 "v9·y·tester·haiku:low"
@@ -1175,14 +1087,7 @@ mod tests {
                 slice: "x".to_owned()
             })
         );
-        assert_eq!(
-            place_of(true, Some("slice/v1/x"), Some("slice/v1/w"), "d"),
-            Some(Place {
-                goal: "v1".to_owned(),
-                slice: "w".to_owned()
-            })
-        );
-        let roadmap = place_of(false, None, Some("main"), "v0-2·roadmap·anything·x");
+        let roadmap = place_of(None, Some("main"), "v0-2·roadmap·anything·x");
         assert_eq!(
             roadmap,
             Some(Place {
@@ -1199,7 +1104,7 @@ mod tests {
             ),
             "v0-2·roadmap·build_plan_reviewer·fable:medium"
         );
-        assert_eq!(place_of(false, None, None, "d"), None);
+        assert_eq!(place_of(None, None, "d"), None);
         assert_eq!(
             label_of(
                 None,
@@ -1209,7 +1114,7 @@ mod tests {
             ),
             "build_plan_reviewer·fable:medium"
         );
-        let x = place_of(false, Some("slice/v1/x"), None, "");
+        let x = place_of(Some("slice/v1/x"), None, "");
         assert_eq!(
             sonnet(x.as_ref(), Some(Effort::Low)),
             "v1·x·maker·sonnet:low"

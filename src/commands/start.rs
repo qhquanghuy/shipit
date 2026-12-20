@@ -137,8 +137,7 @@ fn tell_started(
     let told = match ensure_slice_worktree(git, worktree, branch) {
         Ok(path) => writeln!(
             out,
-            "started {slice} on {branch}; its worktree: {} (open the slice session there; each \
-             isolated maker of the slice works there too)",
+            "started {slice} on {branch}; its worktree: {}",
             path.display()
         ),
         Err(failure) => {

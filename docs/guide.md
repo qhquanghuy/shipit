@@ -73,15 +73,11 @@ The goal, the roadmap, the build plans, the logbook and the receipts live in the
 
 At adoption, at the start of each goal, and whenever you ask, a `shipit:model-scout` reads current models and prices on the web and gives advice with sources. You pick. The lead writes your pick into the setup as a setup-only pull request.
 
-## Sessions and how slices run
+## Slices and sessions
 
-The lead session is named by `shipit session-name <goal>`; a slice session by `shipit session-name <goal> <slice>`. Slices run in one of three ways. At the start of a goal the lead recommends one and says why; you pick.
+The lead session is named by `shipit session-name <goal>`. The lead runs the slices of a wave together, each maker as a subagent in its slice's worktree; a single slice is a wave of one. You answer decision points and nothing else.
 
-- **Same session:** the lead makes one slice at a time, and its makers work one after another in the slice's worktree.
-- **Subagents:** the lead makes the slices of a wave together, the makers of each slice in that slice's worktree.
-- **One session per slice:** the lead (or you) writes the build plan and starts the slice in the main working copy; that prints the slice's worktree, and the owner opens a new session in the worktree: `cd <path> && claude -n "$(shipit session-name <goal> <slice>)"`.
-
-`shipit start` makes the slice's worktree, and every maker of the slice works there: it switches to its slice branch first, as a check that it landed there, and a git hook refuses a commit made there on any other branch (docs/claude-code.md, Parallel makers).
+`shipit start` makes the slice's worktree, and every maker of the slice works there: its first step is to enter it and switch to its slice branch, and a git hook refuses a commit made there on any other branch (docs/claude-code.md, Parallel makers).
 
 ## Words you may meet
 

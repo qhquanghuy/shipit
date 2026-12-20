@@ -1,10 +1,10 @@
 ---
 name: shipit-roadmap
-description: Use when a goal needs a roadmap, or its roadmap changes. Turns a goal into reviewed, owner-approved slices and settles how they run.
+description: Use when a goal needs a roadmap, or its roadmap changes. Turns a goal into reviewed, owner-approved slices.
 argument-hint: [goal]
 ---
 # shipit-roadmap
-Turns one goal into a reviewed roadmap that the owner approves, and settles how the slices run. The lead runs it. Terms: [vocabulary](../../docs/vocab.md).
+Turns one goal into a reviewed roadmap that the owner approves. The lead runs it. Terms: [vocabulary](../../docs/vocab.md).
 ## Inputs
 - The goal (the argument): `goals/<goal>/goal.vN.md` in the store, newest version, with numbered done-when items (Store files). With no goal, write it with the owner first.
 - The setup (`.config/shipit.toml`): `gate.max_files` (the cap), `agents.order`, `agents.roles`, `agents.max_fix_rounds` and `agents.parallel`.
@@ -18,10 +18,10 @@ Questions to the owner use the words of the [guide](../../docs/guide.md) and its
 Never: write code, commit, push, or begin a slice (`shipit-slice` does that, after the build plan is in the store).
 ## Outcomes
 - **ready-for-review**: the roadmap is drafted and validates against its goal; it is not in the store yet (step 8 stores it after the owner approves it). Next: `shipit:plan-reviewer` on the default of `agents.roles.build_plan_reviewer` reviews it.
-- **one slice**: one slice meets every done-when item (each shown by a test, under the cap, one session, no test drive). Next: no roadmap is written and the owner gets no question on how the slices run; the slice is named after the goal, and the lead hands it to `shipit-slice` in its own session.
+- **one slice**: one slice meets every done-when item (each shown by a test, under the cap, one session, no test drive). Next: no roadmap is written; the slice is named after the goal, and the lead hands it to `shipit-slice`.
 - **no goal**: the store has no goal of that name. Next: the lead writes the goal with the owner, as the guide shows (a short name, what it is for, numbered done-when items; approval as a decision point; the lead stores the approved goal with `shipit store put goal <draft> --goal <goal>` once the owner approves it (Store files)), then runs this skill again.
 - **reviewed**: the reviewer approved, or approved after fixes that are made. Next: the lead asks the owner to approve the roadmap, as a decision point.
-- **approved**: the owner approved the roadmap. Next: the lead asks the owner how the slices run, as a decision point; then the lead hands each slice of wave 1 to `shipit-slice`.
+- **approved**: the owner approved the roadmap. Next: the lead hands each slice of wave 1 to `shipit-slice`.
 - **changes asked**: the owner or the reviewer wants a change. Next: the lead writes a new roadmap version as a delta of the newest (step 7), and its diff is reviewed again.
 - **no reviewer above the planner**: the rank rule of `shipit receipt` accepts no model of the reviewer's list for the planner's model. Next: the lead asks the owner once, as a decision point: add a model to the list in a setup-only change, or a ruling.
 - **rework past the cap**: the reviewer still says rework after `agents.max_fix_rounds` rounds. Next: the reviewer says for each open finding whether it may wait, with a reason; the roadmap goes to the owner with them, and what may not wait is a decision point; the ruling goes in the Owner decisions part, in a new version; the owner decides whether the goal must change.
@@ -34,26 +34,11 @@ Never: write code, commit, push, or begin a slice (`shipit-slice` does that, aft
 6. Start `shipit:plan-reviewer` on the default of `agents.roles.build_plan_reviewer`, labelled `<goal>·roadmap·build_plan_reviewer·<model>:<effort>`. `shipit receipt` refuses a reviewer that ranks below its author by model in `agents.order`; when no model of the list qualifies, stop as **no reviewer above the planner**. It fills `plan-review` (`shipit template plan-review`) and ends its report with Verified, Inferred and Unverifiable.
 7. Fix rounds, at most `agents.max_fix_rounds`. A roadmap already in the store is never edited: each change is a new version file, drafted and checked as in steps 3 and 4. When the store holds one, a new version starts as a copy of the newest stored one: `shipit store show roadmap --goal <goal> --copy` writes it to `.shipit/td/<goal>/store/roadmap.vN.md` (docs/store.md, Store show), and the planner writes the draft from that copy's text with the file tools; the copy in `store/` stays as it is, as the base of the diff. A first roadmap, and fix rounds before the first put, start from the template (step 3). The planner changes only what was decided (a ruling, an owner answer, a review finding) and leaves every other line as it is. A roadmap for a goal whose one slice has started keeps that slice, named after the goal. `shipit:plan-reviewer` gets the diff, `git diff --no-index <copy> <draft>` (it exits 1 when the files differ, the normal result), with the draft, and checks the changed slices and what they change in the order (`after`) and the owns. A started slice over the cap is split in a new version in which it gains `split_into` (`shipit-slice`, step 3): its parts are new slices, each `after` the one before it, and together they name every item it meets. The reviewed draft stays in the drafts folder until the owner approves it (step 8).
 8. Second decision point: write it as a `decision-point` to approve the roadmap, with a ```` ```example ```` block of the waves. Its What names the roadmap version to approve (`roadmap.vN.md`) and what changed for the owner: the slices, their order and the waves. It lists the reviewer's open questions (must answer), which the owner answers there; it lists no other finding. Its Recommendation names the slices of wave 1. Once the owner approves, store it with `shipit store put roadmap <draft> --goal <goal>` (it prints the version and records it in the logbook; status and every pull request show it), then record `shipit receipt plan-review roadmap --goal <goal> --from <file> --author <model>:<effort>`, the file being the approving `plan-review`. The lead is the planner and has no run in the agent record, so the receipt says claimed; the reviewer's model comes from the record.
-9. Third decision point: write it as a `decision-point` on how the slices run, with a ```` ```example ```` block like the one under How slices run. It lists the three ways, recommends exactly one and says why; the owner picks. After the answer the lead hands each slice of wave 1 to `shipit-slice`, in the way the owner chose; `shipit-slice` writes the build plan first and begins the slice only after it is in the store.
+9. Hand each slice of wave 1 to `shipit-slice` (How slices run); it writes the build plan first and begins the slice only after it is in the store.
 ## How slices run
-The lead offers three ways at the third decision point, recommends exactly one and says why; the owner picks. The decision point names the waves.
+The lead runs the slices of a wave together as subagents, each through `shipit-slice`; a single slice is a wave of one. The owner answers only decision points.
 
-The slice's worktree is made when the slice starts (`shipit-slice` step 2), and with isolation "worktree" the Agent tool starts each maker of the slice there (the worktree hook hands it over); the maker switches to its slice branch first, and the commit hook refuses its commits on any other branch (`docs/claude-code.md`, Parallel makers). The lead makes no other worktree for a slice: git refuses a branch checked out in two worktrees. For one session per slice, the worktree comes from `shipit-slice` step 2, after the build plan is in the store, and the owner opens a new session in it then.
-
-| Way | Who runs `shipit-slice` | Recommended when |
-|---|---|---|
-| same session | the lead, one slice at a time; each maker starts with isolation "worktree" | one slice in the wave, or the owner wants one thing at a time |
-| subagents | the lead, the slices of a wave together; each maker starts with isolation "worktree" | two or more slices in a wave, and the owner answers only decision points |
-| one session per slice | a slice session the owner opens in the slice's worktree | a risky slice the owner wants to watch |
-
-Example for the decision point, with the real waves:
-
-```example
-Wave 1: alpha, beta (parallel), then gamma.
-1. same session: the lead makes one slice at a time
-2. subagents (recommended): alpha and beta are made together; you answer only decision points
-3. one session per slice: you open 2 sessions now, 1 later
-```
+The slice's worktree is made when the slice starts (`shipit-slice` step 2). The Agent tool starts each maker of the slice without isolation, with the worktree's path `.shipit/wt/<goal>/<slice>` and `shipit-branch: slice/<goal>/<slice>` in its prompt, so the makers of different slices start in one message; the maker enters the worktree and switches to its slice branch first, and the commit hook refuses its commits on any other branch (`docs/claude-code.md`, Parallel makers). The lead makes no other worktree for a slice: git refuses a branch checked out in two worktrees.
 ## Store files
 - The store is `<git common dir>/shipit`. Find it with `git rev-parse --git-common-dir`, run alone. A skill never spells the git folder itself.
 - Write: draft with the file tools in a drafts folder made with `mkdir -p .shipit/td/<goal>` and validate the draft there. A goal or roadmap version is stored only after the owner approves it in chat: `shipit store put goal <draft> --goal <goal>` or `shipit store put roadmap <draft> --goal <goal>`; each put is recorded (docs/store.md). A store file is never edited in place: a changed goal is `goal.vN.md`, a changed roadmap `roadmap.vN.md`.

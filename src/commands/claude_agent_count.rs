@@ -114,15 +114,19 @@ fn role_call(input: &HookInput) -> bool {
 // own worktree is recorded as one: a maker started in any other folder never had a worktree to
 // check.
 fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
-    let isolated_call = || {
-        let tool_input = input.tool_input.as_ref().filter(|_| agent_call(input))?;
-        let text = |key: &str| tool_input.get(key).and_then(Value::as_str);
-        (text("subagent_type") == Some(MAKER) && text("isolation") == Some("worktree"))
-            .then_some(())
+    let text = |key: &str| {
+        input
+            .tool_input
+            .as_ref()
+            .filter(|_| agent_call(input))
+            .and_then(|tool_input| tool_input.get(key))
+            .and_then(Value::as_str)
     };
+    let maker_call = text("subagent_type") == Some(MAKER);
+    let isolated_call = maker_call && text("isolation") == Some("worktree");
     let wanted = match input.event.as_str() {
         "PostToolUse" => role_call(input),
-        "PostToolUseFailure" => isolated_call().is_some(),
+        "PostToolUseFailure" => maker_call,
         "SubagentStart" => input.agent_type.as_deref() == Some(MAKER),
         _ => false,
     };
@@ -147,7 +151,7 @@ fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
             };
             let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id")?;
             let agent = safe_field(Some(agent), "agentId")?;
-            if isolated_call().is_some() {
+            if isolated_call {
                 append(&MakerRecord::Launched {
                     session: session.to_owned(),
                     call: call.to_owned(),

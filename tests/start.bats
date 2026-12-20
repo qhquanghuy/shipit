@@ -31,7 +31,7 @@ sh_start() {
   plan_ready alpha
   sh_start alpha
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $(git rev-parse --show-toplevel)/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $(git rev-parse --show-toplevel)/.shipit/wt/demo/alpha" ]
   [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
   [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntests = []' ]
   [ -z "$(git config --get branch.slice/demo/alpha.remote || true)" ]
@@ -47,7 +47,7 @@ sh_start() {
   top=$(git rev-parse --show-toplevel)
   sh_start alpha
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
   [ "$stderr" = "" ]
   git worktree list --porcelain | grep -qxF "worktree $top/.shipit/wt/demo/alpha"
   [ "$(git -C .shipit/wt/demo/alpha symbolic-ref HEAD)" = refs/heads/slice/demo/alpha ]
@@ -271,10 +271,10 @@ sh_start() {
   mkdir -p sub/deeper
   run --separate-stderr bash -c 'cd sub/deeper && "$SHIPIT_BIN" start alpha'
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
   run --separate-stderr bash -c 'cd .shipit/wt/demo/alpha && "$SHIPIT_BIN" start gamma'
   [ "$status" -eq 0 ]
-  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma" ]
 }
 
 # in_separate_git_dir <path>: the repo of the current directory with its git folder moved to <path>.
@@ -290,7 +290,7 @@ in_separate_git_dir() {
   plan_ready alpha
   sh_start alpha
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
   [ "$stderr" = "" ]
   [ -d "$top/.shipit/wt/demo/alpha" ]
 }
@@ -306,7 +306,7 @@ in_separate_git_dir() {
   [ "$status" -eq 0 ]
   run --separate-stderr bash -c 'cd .shipit/wt/demo/alpha && "$SHIPIT_BIN" start gamma'
   [ "$status" -eq 0 ]
-  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma" ]
   [ -d "$top/.shipit/wt/demo/gamma" ]
 }
 

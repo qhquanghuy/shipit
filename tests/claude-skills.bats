@@ -149,7 +149,8 @@ form_refusals() {
     [[ $bare =~ '&&'|'||'|';' ]] && refuse chain
     [[ ${bare//||/} == *'|'* ]] && refuse pipe
     [[ $bare == /* ]] && refuse 'absolute path'
-    [[ $bare =~ (^|[\;\&\|\(])[[:space:]]*cd([[:space:]]|$) ]] && refuse cd
+    # a maker's one cd, alone, into its slice's worktree
+    [[ $bare =~ (^|[\;\&\|\(])[[:space:]]*cd([[:space:]]|$) && ! $filled =~ ^cd[[:space:]]+\.shipit/wt/[^[:space:]]+$ ]] && refuse cd
     [[ $filled =~ git[[:space:]]+-C ]] && refuse 'git -C'
     [[ $bare =~ (^|[\;\&\|])[[:space:]]*(for|while|until)[[:space:]] ]] && refuse loop
     [[ $filled == *'$'* || $filled =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && refuse variable

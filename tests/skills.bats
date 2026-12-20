@@ -764,11 +764,6 @@ check_start_order() {
   run check_start_order "$BATS_TEST_TMPDIR/copy3"
   [ "$status" -eq 1 ]
   [[ $output == *"shipit-roadmap: a line names shipit start"* ]]
-  copy_plugin "$BATS_TEST_TMPDIR/copy4"
-  sed -i 's/^| one session per slice | a slice session the owner opens in the slice'"'"'s worktree |/| one session per slice | a slice session the owner opens, which runs `shipit start` |/' "$BATS_TEST_TMPDIR/copy4/skills/shipit-roadmap/SKILL.md"
-  run check_start_order "$BATS_TEST_TMPDIR/copy4"
-  [ "$status" -eq 1 ]
-  [[ $output == *"shipit-roadmap: a line names shipit start"* ]]
   copy_plugin "$BATS_TEST_TMPDIR/copy5"
   sed -i '/^- \*\*blocked\*\*/s/^- \*\*blocked\*\*: /- **blocked**: run `shipit start <slice>` first. /' "$BATS_TEST_TMPDIR/copy5/skills/shipit-slice/SKILL.md"
   run check_start_order "$BATS_TEST_TMPDIR/copy5"
@@ -951,71 +946,52 @@ check_drafts_in_project() {
   done < <(grep -oE '[A-Za-z0-9_./-]+\.md' "$drive")
 }
 
-# check_run_modes <root>: the roadmap skill offers the three ways in order, step 9 asks for exactly one recommendation, the example offers three ways and marks one, and the roadmap skill and the three docs say three ways, never four.
-check_run_modes() {
-  local root=$1 file rows block marked ways doc bad=0
+# check_one_way <root>: the roadmap skill has no decision point on how slices run and no table of ways, and no skill or doc offers a session per slice, a slice session or a choice of ways.
+check_one_way() {
+  local root=$1 file bad=0
   five_skills "$root" || return 1
   file=$(skill_file "$root" shipit-roadmap)
-  rows=$(section "$file" 'How slices run' | grep -E '^\| ' | tail -n +2 | cut -d'|' -f2 | sed -e 's/^ *//' -e 's/ *$//' -e 's/`//g' | paste -sd, -)
-  [[ $rows == 'same session,subagents,one session per slice' ]] || { echo "shipit-roadmap: the ways are not the three, in order: $rows"; bad=1; }
-  step_line "$file" 9 | grep -qF 'recommends exactly one' || { echo "shipit-roadmap: step 9 does not say recommends exactly one"; bad=1; }
-  step_line "$file" 9 | grep -qF 'the owner picks' || { echo "shipit-roadmap: step 9 does not say the owner picks"; bad=1; }
-  block=$(section "$file" 'How slices run' | awk '/^```example$/ { on = 1; next } /^```$/ { on = 0 } on')
-  marked=$(grep -c '(recommended)' <<<"$block" || true)
-  [[ $marked -eq 1 ]] || { echo "shipit-roadmap: the example has $marked recommended lines, not one"; bad=1; }
-  ways=$(grep -oE '^[0-9]+\.' <<<"$block" | paste -sd' ' -)
-  [[ $ways == '1. 2. 3.' ]] || { echo "shipit-roadmap: the example does not offer exactly three ways: $ways"; bad=1; }
-  for doc in skills/shipit-roadmap/SKILL.md docs/decisions.md docs/guide.md docs/claude-code.md; do
-    grep -qiF 'three ways' "$root/$doc" || { echo "$doc: does not say three ways"; bad=1; }
-    if grep -qiF 'four ways' "$root/$doc"; then echo "$doc: says four ways"; bad=1; fi
-  done
+  if grep -qi 'decision point on how' "$file"; then echo "shipit-roadmap: a decision point asks how slices run"; bad=1; fi
+  [[ -z $(section "$file" 'How slices run' | grep -E '^\| ') ]] || { echo "shipit-roadmap: How slices run has a table of ways"; bad=1; }
+  grep -qF 'a wave of one' "$file" || { echo "shipit-roadmap: a single slice is not a wave of one"; bad=1; }
+  [[ -z $(grep -rliE 'one session per slice|slice session|session-name <goal> <slice>|three ways' "$root/README.md" "$root/docs" "$root/skills" "$root/agents" | grep -v 'docs/upgrade.md\|docs/decisions.md') ]] || { echo "a file still offers a way per slice session"; bad=1; }
   return "$bad"
 }
 
-@test "skills: the lead offers three ways to run slices, recommends exactly one, and the owner picks" {
+@test "skills: the lead runs the slices of a wave together as subagents, with no choice of ways" {
   cd "$SHIPIT_SRC"
   run grep -rniE 'one agent per slice|lead fan-out|start your makers|claude code workflow' README.md docs skills agents
   [ "$status" -eq 1 ]
   [ "$output" = "" ]
-  grep -qF 'the owner opens a new session in the worktree' skills/shipit-slice/SKILL.md
-  grep -qF 'the owner opens a new session in the worktree' docs/guide.md
-  grep -qF 'the owner opens a new session in the worktree' docs/claude-code.md
-  run check_run_modes "$SHIPIT_SRC"
+  grep -qF 'a single slice is a wave of one' skills/shipit-roadmap/SKILL.md
+  grep -qF 'a single slice is a wave of one' docs/claude-code.md
+  grep -qF 'a single slice is a wave of one' docs/guide.md
+  run check_one_way "$SHIPIT_SRC"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
   copy_plugin "$BATS_TEST_TMPDIR/copy"
-  sed -i 's/^3\. one session per slice:/3. one session per slice (recommended):/' "$BATS_TEST_TMPDIR/copy/skills/shipit-roadmap/SKILL.md"
-  run check_run_modes "$BATS_TEST_TMPDIR/copy"
+  printf '\n3. one session per slice: you open 2 sessions now\n' >>"$BATS_TEST_TMPDIR/copy/skills/shipit-roadmap/SKILL.md"
+  run check_one_way "$BATS_TEST_TMPDIR/copy"
   [ "$status" -eq 1 ]
-  [[ $output == *"the example has 2 recommended lines"* ]]
+  [[ $output == *"a file still offers a way per slice session"* ]]
   copy_plugin "$BATS_TEST_TMPDIR/copy2"
-  sed -i 's/three ways/four ways/' "$BATS_TEST_TMPDIR/copy2/docs/guide.md"
-  run check_run_modes "$BATS_TEST_TMPDIR/copy2"
+  sed -i 's/^## How slices run$/&\n| same session | the lead |/' "$BATS_TEST_TMPDIR/copy2/skills/shipit-roadmap/SKILL.md"
+  run check_one_way "$BATS_TEST_TMPDIR/copy2"
   [ "$status" -eq 1 ]
-  [ "$output" = $'docs/guide.md: does not say three ways\ndocs/guide.md: says four ways' ]
-  copy_plugin "$BATS_TEST_TMPDIR/copy3"
-  sed -i '/^| one session per slice |/a | `Claude Code workflow` | a script the lead writes | never yet |' "$BATS_TEST_TMPDIR/copy3/skills/shipit-roadmap/SKILL.md"
-  run check_run_modes "$BATS_TEST_TMPDIR/copy3"
-  [ "$status" -eq 1 ]
-  [[ $output == *"shipit-roadmap: the ways are not the three, in order: same session,subagents,one session per slice,Claude Code workflow"* ]]
-  copy_plugin "$BATS_TEST_TMPDIR/copy4"
-  sed -i '/^3\. one session per slice/a 4. a script runs the makers' "$BATS_TEST_TMPDIR/copy4/skills/shipit-roadmap/SKILL.md"
-  run check_run_modes "$BATS_TEST_TMPDIR/copy4"
-  [ "$status" -eq 1 ]
-  [[ $output == *"shipit-roadmap: the example does not offer exactly three ways: 1. 2. 3. 4."* ]]
+  [[ $output == *"shipit-roadmap: How slices run has a table of ways"* ]]
 }
 
-@test "skills: an isolated maker switches to its slice branch, checks it, and is never resumed" {
+@test "skills: a maker enters its slice's worktree, switches to its slice branch, and is never resumed" {
   local slice=$SHIPIT_SRC/skills/shipit-slice/SKILL.md maker=$SHIPIT_SRC/agents/maker.md switch
-  grep -qF 'isolation: "worktree"' "$slice"
+  ! grep -qF 'isolation: "worktree"' "$slice"
   grep -qF 'run_in_background: true' "$slice"
+  grep -qF 'cd .shipit/wt/<goal>/<slice>' "$slice"
   grep -qF '`git switch slice/<goal>/<slice>`' "$slice"
-  grep -qF 'not checked' "$slice"
   grep -qF 'never resume' "$slice"
   switch=$(grep -nF '`git switch slice/<goal>/<slice>`' "$slice" | head -1 | cut -d: -f1)
   sed -n "$((switch + 1)),\$p" "$slice" | grep -qF '`shipit pre-commit`'
   grep -qF 'shipit pre-commit' "$maker"
-  grep -qF 'not checked' "$maker"
+  grep -qF 'cd .shipit/wt/<goal>/<slice>' "$maker"
 }
 
 @test "skills: a maker stops near the cap, and a slice over it is split by the planner" {
@@ -1376,7 +1352,7 @@ check_one_slice() {
   roadmap=$(skill_file "$root" shipit-roadmap)
   slice=$(skill_file "$root" shipit-slice)
   outcome=$(section "$roadmap" Outcomes | grep -F -- '- **one slice**:' || true)
-  { [[ $outcome == *'no roadmap'* && $outcome == *'named after the goal'* && $outcome == *'no question on how the slices run'* ]]; } ||
+  { [[ $outcome == *'no roadmap'* && $outcome == *'named after the goal'* ]]; } ||
     { echo "shipit-roadmap: no one-slice outcome"; bad=1; }
   step_line "$roadmap" 3 | grep -qF 'stop as **one slice**' || { echo "shipit-roadmap: step 3 does not stop for one slice"; bad=1; }
   step_line "$slice" 1 | grep -qF 'shipit log <slice> raise --reason' || { echo "shipit-slice: step 1 does not tell the lead to raise"; bad=1; }
@@ -1384,7 +1360,7 @@ check_one_slice() {
   return "$bad"
 }
 
-@test "skills: a goal of one slice has no roadmap and no question on how the slices run" {
+@test "skills: a goal of one slice has no roadmap" {
   run check_one_slice "$SHIPIT_SRC"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]

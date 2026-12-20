@@ -119,6 +119,7 @@ const ALLOW_TO_BASE: &[&str] = &[
     "Bash(git switch -c plain/*)",
     "Bash(git switch slice/*)",
     "Bash(git checkout slice/*)",
+    "Bash(cd .shipit/wt/*)",
     "Bash(git switch --detach *)",
 ];
 

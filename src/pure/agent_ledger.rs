@@ -433,7 +433,7 @@ fn records(log: &str) -> Vec<MakerRecord> {
     log.lines().filter_map(parse_record).collect()
 }
 
-// The branches an isolated maker of this session is still starting: its start line is written
+// The branches a maker of this session is still starting: its start line is written
 // with its reservation, and a launch that failed has no start to wait for.
 pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String]) -> Vec<String> {
     let records = records(log);
@@ -460,7 +460,7 @@ pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String
         .collect()
 }
 
-// The branches of the makers that were launched and have not ended: the launch line of a call
+// The branches of the makers that were launched and have not ended: the run line of a call
 // pairs its start line with the agent, and the ledger keeps the agent until its stop.
 pub(crate) fn running_maker_branches(log: &str, entries: &[Entry]) -> Vec<String> {
     let records = records(log);
@@ -479,7 +479,7 @@ pub(crate) fn running_maker_branches(log: &str, entries: &[Entry]) -> Vec<String
             } => records
                 .iter()
                 .any(|other| {
-                    matches!(other, MakerRecord::Launched { session: s, call: c, agent }
+                    matches!(other, MakerRecord::Run { session: s, call: c, agent }
                         if s == session && c == call && up(agent))
                 })
                 .then(|| branch.clone()),
@@ -1363,7 +1363,7 @@ mod tests {
         }
 
         #[test]
-        fn a_running_maker_is_a_start_whose_launched_agent_is_in_the_ledger(
+        fn a_running_maker_is_a_start_whose_run_agent_is_in_the_ledger(
             calls in proptest::collection::vec(
                 (any::<bool>(), any::<bool>(), any::<bool>()),
                 0..6,
@@ -1381,14 +1381,14 @@ mod tests {
                     branch: branch.clone(),
                 });
                 if *launched {
-                    records.push(MakerRecord::Launched {
+                    records.push(MakerRecord::Run {
                         session: "s1".to_owned(),
                         call: call.clone(),
                         agent: agent.clone(),
                     });
                 }
                 if *launched_elsewhere {
-                    records.push(MakerRecord::Launched {
+                    records.push(MakerRecord::Run {
                         session: "s2".to_owned(),
                         call: call.clone(),
                         agent: agent.clone(),
