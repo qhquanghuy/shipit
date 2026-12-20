@@ -11,8 +11,8 @@ use crate::pure::quote::json_string;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::risk::{LockName, RiskPath};
 use crate::pure::rules::{
-    Parsed, Problem, Problems, at, fail, integer_at_most, non_empty, object_at, optional, present,
-    shape, whole,
+    Parsed, Problem, Problems, at, fail, integer_at_most, invalid, non_empty, object_at, optional,
+    present, shape, whole,
 };
 use crate::pure::text::comma_list;
 
@@ -1299,6 +1299,10 @@ pub(crate) fn parse_setup(object: &Table) -> Parsed<Setup> {
     })
 }
 
+pub(crate) fn read_setup(label: &str, table: &Table) -> Result<Setup, String> {
+    parse_setup(table).map_err(|problems| invalid(label, &problems))
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -1890,6 +1894,72 @@ status_update_max_lines = 10"#;
     fn the_label_names_the_ref_unless_it_is_head() {
         assert_eq!(setup_label("HEAD"), ".config/shipit.toml");
         assert_eq!(setup_label("main"), "main:.config/shipit.toml");
+    }
+
+    // The value of `agents` in four kinds: 0.1.0 tables with `tiers` or `effort_cap` dropped or kept
+    // and `order` added or not, the model-order tables without `order`, and a value that is no table.
+    fn arb_agents_value() -> impl Strategy<Value = Value> {
+        let tables = (
+            arb_tier_agents(),
+            proptest::sample::select(vec![
+                vec![],
+                vec!["tiers"],
+                vec!["effort_cap"],
+                vec!["tiers", "effort_cap"],
+            ]),
+            any::<bool>(),
+        )
+            .prop_map(|(spec, dropped, ordered)| {
+                let mut agents = Value::try_from(tier_json(&spec)).unwrap();
+                for key in dropped {
+                    remove(&mut agents, &format!("/{key}"));
+                }
+                if ordered {
+                    put(&mut agents, "/order", strings(&["haiku"]));
+                }
+                agents
+            });
+        let without_order = Just(()).prop_map(|()| {
+            let mut value = ranges();
+            remove(&mut value, "/agents/order");
+            look(&value, "/agents").cloned().unwrap()
+        });
+        prop_oneof![tables, without_order, Just(int(1))]
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn a_0_1_0_setup_gets_one_line_that_sends_the_user_to_shipit_0_2_0(
+            agents in arb_agents_value(),
+            old_packs in any::<bool>(),
+            rev in prop_oneof![Just(HEAD.to_owned()), "[a-z]{1,8}"],
+        ) {
+            let label = setup_label(&rev);
+            let mut value = ranges();
+            put(&mut value, "/agents", agents.clone());
+            if old_packs {
+                put(&mut value, "/packs/skill", text("superpowers"));
+                put(&mut value, "/packs/model", text("claude"));
+            }
+            let old_shape = agents.as_table().is_some_and(|table| {
+                (table.contains_key("tiers") || table.contains_key("effort_cap"))
+                    && !table.contains_key("order")
+            });
+            let read = read_setup(&label, value.as_table().unwrap());
+            if old_shape {
+                prop_assert_eq!(
+                    read,
+                    Err(format!(
+                        "{label} has the 0.1.0 [agents] tables (tiers or effort_cap), which this ShipIt does not read: rewrite them with ShipIt 0.2.0, as docs/upgrade.md says"
+                    ))
+                );
+            } else {
+                let start = format!("{label} is invalid:");
+                prop_assert!(matches!(&read, Err(why) if why.starts_with(&start)), "{:?}", read);
+            }
+        }
     }
 
     // The model-order fixture with one edit: the one problem it causes.
