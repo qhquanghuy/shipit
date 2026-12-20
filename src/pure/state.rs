@@ -18,6 +18,7 @@ use crate::pure::review::{
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::Setup;
+use crate::pure::status_read::short;
 use crate::pure::tests_ran::{Tested, is_coverage_line};
 use crate::pure::text::{comma_list, plain};
 
@@ -182,7 +183,7 @@ impl Counts {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum Kind {
     Slice { test_drive: bool },
     Proof,
@@ -252,6 +253,12 @@ pub(crate) struct View {
     pub(crate) without_start: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) merge_note: Option<String>,
+    // The base commit that merged the slice, while the logbook does not say shipped yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) merged: Option<String>,
+    // The one command of the next step, when a command does it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) command: Option<String>,
     // What the receipts of this version claim that the setup does not bear out.
     pub(crate) claims: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1041,6 +1048,8 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         started,
         without_start,
         merge_note: merge_note(&facts.entries),
+        merged: None,
+        command: None,
         claims,
         changes: facts.changes.clone(),
         branch: work.map(|_| facts.branch.clone()),
@@ -1081,6 +1090,8 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
         started: false,
         without_start: false,
         merge_note: None,
+        merged: None,
+        command: None,
         claims: Vec::new(),
         changes: facts.changes.clone(),
         branch: facts.work.as_ref().map(|_| facts.branch.clone()),
@@ -1432,6 +1443,27 @@ impl GoalView {
     }
 }
 
+// A merged slice says so and names the log of its merge; any other names its next command under
+// its line.
+fn slice_lines(goal: &GoalName, view: &View, notes: &str) -> Vec<String> {
+    let dot = if notes.is_empty() { "" } else { "." };
+    match (&view.merged, &view.command) {
+        (Some(commit), Some(command)) => vec![format!(
+            "{goal}/{}: merged into the base at {}, not logged shipped. Next: lead: {command}",
+            view.name,
+            short(commit)
+        )],
+        (None | Some(_), command) => {
+            let line = format!(
+                "{goal}/{}: {}. Next: {}{dot}{notes}",
+                view.name, view.state, view.next
+            );
+            let run = command.as_ref().map(|command| format!("  run: {command}"));
+            [Some(line), run].into_iter().flatten().collect()
+        }
+    }
+}
+
 fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     let name = &goal.goal;
     let mut head = match &goal.roadmap {
@@ -1495,11 +1527,7 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         if view.without_start {
             notes.push_str(" Started without shipit start.");
         }
-        let dot = if notes.is_empty() { "" } else { "." };
-        lines.push(format!(
-            "{name}/{}: {}. Next: {}{dot}{notes}",
-            view.name, view.state, view.next
-        ));
+        lines.extend(slice_lines(name, view, &notes));
     }
     let done: Vec<String> = goal
         .views
@@ -2216,6 +2244,8 @@ mod tests {
                         started: *started,
                         without_start: false,
                         merge_note: None,
+                        merged: None,
+                        command: None,
                         claims: Vec::new(),
                         changes: Vec::new(),
                         branch: None,
@@ -2275,6 +2305,8 @@ mod tests {
                 started,
                 without_start: false,
                 merge_note: None,
+                merged: None,
+                command: None,
                 claims: Vec::new(),
                 changes: Vec::new(),
                 branch: started.then(|| "slice/demo/beta".to_owned()),
