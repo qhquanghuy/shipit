@@ -439,8 +439,8 @@ pub(crate) fn read_store_text(store: &Path, parts: &[String]) -> Result<String, 
 }
 
 // A copy for a reader goes at `parts` below `top`, every level a real folder and made when
-// missing. Its folder and the one above it get a `.gitignore` of one line `*` when they have none, and an earlier copy is
-// replaced whole with a rename. Returns the path of the copy.
+// missing. Its folder and the one above it get a `.gitignore` of one line `*` when they have
+// none, and an earlier copy is replaced whole with a rename. Returns the path of the copy.
 pub(crate) fn copy_text(top: &Path, parts: &[String], text: &str) -> Result<PathBuf, Failure> {
     let (dir, path) = walk(top, parts, true, "the drafts folder")?;
     for folder in dir.ancestors().take(2) {
