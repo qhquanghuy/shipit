@@ -59,7 +59,7 @@ Each slice ends as a pull request. Its body leads with the changed types and int
 - **Inferred**: reasoned, not run. This is your list to check. If it is long, look hard.
 - **Unverifiable**: could not be checked here, and why.
 
-You read the pull request and merge it. After the merge the lead runs `shipit log <slice> shipped --merge <commit>`. When every slice has shipped, the lead runs the dry run of `shipit complete <goal>` and shows it to you in a decision point; then you run `shipit complete <goal> --confirm`, the release of the goal.
+You read the pull request and merge it. After the merge the lead runs `shipit log <slice> shipped --merge <commit>`. When every slice has shipped, the lead runs the dry run of `shipit complete <goal>` and shows it to you in a decision point; then you run `shipit complete <goal> --confirm`, the release of the goal. It also removes what the goal left behind (the clean worktrees and local branches of its slices, its drafts folders, its lines in the maker and session records) and, with `gh` logged in, opens the pull request of the coverage fold itself; without `gh` it prints the commands.
 
 ## Small changes
 
