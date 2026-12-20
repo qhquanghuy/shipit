@@ -54,10 +54,10 @@ owns = ["src/alpha.rs", "docs/"]   # at least one path, no repeats
 test_drive = false
 
 [[proof]]                 # work outside a slice (an owner's live test, another repository)
-name = "firectl-proof"
+name = "live-proof"
 after = ["alpha"]
 meets = ["DW15", "DW16"]
-how = "a pull request to firectl, run from the firectl session"
+how = "a pull request to another repository, run from its session"
 ```
 
 The top level holds exactly `goal` and `slice` (required, at least one) and `proof` (optional). A slice has exactly the
@@ -253,7 +253,7 @@ The two goal rows run only on the machine that has the store, for the slice unde
 |---|---|
 | `usage: shipit format map <file>` | other arguments |
 
-`shipit status` reads the coverage record of a slice's current version: an item of the map counts as tested when the record holds it, its key is the version's tree, and the line that wrote it is a `shipit coverage -- ` line of the setup. A record is a local file that anyone on the machine can write: it is a guardrail, and CI's recheck is the gate. The other ways an item is confirmed are in `docs/goal.md` (Slice states).
+`shipit status` reads the coverage record of a slice's current version: an item of the map counts as tested when the record holds it, its key is the version's tree, and the line that wrote it is a `shipit coverage -- ` line of the setup. A record is a local file that anyone on the machine can write: it is a guardrail, and CI's recheck is the gate. The other ways an item is confirmed are in `docs/design.md` (Slice states).
 
 ### Folded coverage file
 

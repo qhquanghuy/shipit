@@ -1,8 +1,8 @@
-# ShipIt: goal
+# How ShipIt is built
 
-Status: approved by the owner. Terms are defined in [vocab.md](vocab.md).
+The aim, the rules and the design of ShipIt. Terms are defined in [vocab.md](vocab.md); the owner's view is [guide.md](guide.md), and the reasons for each choice are in [decisions.md](decisions.md).
 
-## Goal
+## Aim
 
 Make one way of working reusable across projects, domains and LLMs, so that the owner only sets
 the goal, answers decision points and ships, and agents do the rest in a way the owner can trust.
@@ -19,8 +19,7 @@ goal → roadmap → build plan → make → check → review (light: informed r
 - In agentic coding, agents do most of the work, in parallel. The human keeps three jobs:
   critical decisions, final verification (agents prepare the evidence, the human has the last
   word), and code review (wanted, not mandatory). ShipIt keeps those three jobs small and clear.
-- The owner's process worked on one project (firectl) but lived in chat and memory. Each new
-  session or project had to be told again.
+- A process that lives in chat and memory must be told again in each new session and project.
 - Rules that live only in instructions get skipped. Rules a tool enforces do not.
 - The owner reviews every change, so each change must stay small enough to review.
 
@@ -28,7 +27,7 @@ goal → roadmap → build plan → make → check → review (light: informed r
 
 No pack and no setup can switch these off.
 
-1. Someone else confirms your work, one tier up.
+1. Someone else confirms your work, on a model that does not rank below yours.
 2. Nothing counts without a receipt.
 3. Known issues are written down, never hidden.
 4. Only the owner ships.
@@ -101,7 +100,7 @@ Every question to the owner, and every decision point, has the same three parts:
 
 **Every question stands on its own.** The owner may be working on several things at once. A
 question or decision point starts with a short label of where it belongs (project, slice, phase),
-for example `[firectl · slice A · review]`, and its context gives what the owner needs to decide
+for example `[shop · slice A · review]`, and its context gives what the owner needs to decide
 without remembering earlier messages.
 
 **Always say what is next.** Every message to the owner ends with a short "Next" part: what
@@ -113,9 +112,7 @@ Every decision point has this form: label, What, Context, Recommendation, Next. 
 A concrete example helps the owner, so a fenced block whose info string is `example` is counted
 separately: its lines count against `[owner] example_max_lines`, not `max_lines`.
 
-## What gets built (version 1)
-
-### 1. The `shipit` tool
+## The `shipit` tool
 
 One command, a Rust program, kept in this repo. It runs git as a process and needs only git, and
 bash to run the check commands, at run time. Hooks and CI call the same tool.
@@ -192,16 +189,14 @@ the enclosing mod or class, a module-level `pytestmark`, or a second `def` with 
 added later. The coverage check still catches a mapped test that no longer runs, so these are
 covered when the project wraps its tests in `shipit coverage`.
 
-Two limits of running it: the level follows the setup of the checkout where `shipit status` runs
-(its base branch's `[review]`), so the lead reads it from the main checkout; and a ShipIt binary
-older than review levels refuses a setup with `[review]` and a logbook with a `raise` line, so
-rebuild every binary that reads the repository before adding either.
+One limit of running it: the level follows the setup of the checkout where `shipit status` runs
+(its base branch's `[review]`), so the lead reads it from the main checkout.
 
 A done-when item is confirmed by the first of: a test the slice's coverage map names that ran in this version, as the coverage record shows, when a `shipit coverage` line of the setup wrote that record; a shipped proof step that meets the item, once every slice it follows has shipped (a proof step is not tied to a version of the work); a passing test drive of this version, for a slice marked for one; a known issue logged against a review or test drive of this version, when the reviewer's finding names the item (`DW2` of the slice's own goal, or `<goal>:DW2`, as a whole word; the lead's reason does not count). A known issue confirms without proving: the status line says `Not proven: <items>.` A proof step that comes after the slice cannot confirm the slice's item. An unconfirmed item keeps the slice checked, and its next step names it: `missing: proof of <goal>:DW<n>`. When the setup has no `shipit coverage` line, the owner adds one as a setup-only change; until it merges, the slice lead asks the informed reviewer for a non-blocking finding that names the item and logs it as a known issue. `shipit init` writes the test run wrapped in `shipit coverage` when it can tell the command (a Cargo project).
 
 `shipit log <proof step> shipped` is refused (exit 1) while a slice the step follows, or a part of a split slice it follows, has not shipped: `shipit: <step> is not ready: wait for <slices> to ship`. A shipped slice shows no done-when items in `shipit status --json` or in the summary.
 
-### 2. The setup file
+## The setup file
 
 One committed file per project, `.config/shipit.toml`. It holds the cap (`gate.max_files`), the check commands, the
 fix-round limit (`agents.max_fix_rounds`), the model order (`agents.order`), the roles (each with its models, default and risky choice),
@@ -217,7 +212,7 @@ the packs in use and the limits on messages to the owner. `[agents.parallel]` na
   risky choice. A choice is a model plus its effort level. The starting setup
   (`data/packs/model/`) only supplies the starting values that `shipit init` writes.
 
-### 3. Five skills
+## Skills and templates
 
 | Skill | Started by | Input | Output |
 |---|---|---|---|
@@ -253,8 +248,8 @@ the next phase only after it validates.
 | reader | explanation of the change, written without the build plan | understood, unclear |
 
 A scout that returns `partial` or `not found` is asked once more with a narrower question and
-where it already looked. If that is still not enough, the question goes to a scout one tier up,
-and after that the requester reads the source itself. Each step is a logbook entry.
+where it already looked. If that is still not enough, the question goes to the scout's `escalate_to`
+choice, and after that the requester reads the source itself.
 
 The test drive has two passes: first every done-when item as a checklist, then free exploration.
 
@@ -265,7 +260,7 @@ and trade-offs. Its output is model advice in plain text, with a source for each
 picks, and only then are the values written into the setup file, where the rank rule checks them.
 The tool itself never goes online; research is done by an agent through the skill.
 
-### 4. Packs
+## Packs
 
 | Kind | First pack | Says |
 |---|---|---|
@@ -280,14 +275,13 @@ A pack is text: the skills read it, and `shipit pack` prints the domain pack and
 without reading them as rules. The tool is still wired to git and changed files, and measures size
 as changed files. A pack interface for the tool waits for a second domain.
 
-### 5. Gates
+## Gates
 
 | Gate | When | Done by |
 |---|---|---|
 | Review needs a receipt | Before a reviewer of the work or a tester starts. Reviewers of a roadmap or a build plan are not gated, because no work exists yet. | A Claude Code hook that runs `shipit verify` for the slice's working copy. It never runs the checks itself. |
 | Push needs a receipt | Before `git push` of a slice branch. Other pushes pass. | A git `pre-push` hook that runs `shipit verify` on the newest commit of each pushed branch. A slice branch is a branch named `slice/<goal>/<slice>`; pushes of other branches pass, with a notice. |
 | Recheck | On every pull request | CI runs `shipit check` from the start, without the runs of each named test at the commit that added it, at a pinned ShipIt commit; it trusts no receipt and writes none. |
-| Ship needs the owner | Before any ship command: merging a pull request, pushing to the base branch, pushing a tag, creating a release | A Claude Code hook that turns the command into a question the owner must answer, in every permission mode. The owner may say yes and let the agent carry it out. |
 
 - The local hooks are guardrails against forgetting, not security against an agent that wants to
   cheat. A review done by the lead itself, without starting a reviewer, is not caught by the
@@ -296,73 +290,22 @@ as changed files. A pack interface for the tool waits for a second domain.
   therefore compares the setup file and the CI job with the base branch and says plainly, in the
   pull request, when a slice changes them. The owner sees that before shipping. A project that
   wants more can add branch rules on its host; ShipIt documents how but does not require it.
+- Shipping (a merge into the base branch, a tag, a release) is the owner's alone, by rule 4. No hook stops it: `docs/claude-code.md` (Merging, pushing and tags) names what a project can add.
 - Local copies of the tool update with the plugin. CI updates when the project moves its pin.
   The two may differ; that is safe, because recheck trusts no local receipt.
 
-### 6. Harness
+## Harness
 
-Version 1 runs on Claude Code and ships as a plugin. The files that only Claude Code needs are
-few and listed in one place. The tool, the skills' content and the packs do not depend on them,
+ShipIt runs on Claude Code and ships as a plugin. The files that only Claude Code needs are
+few and listed in `harness/claude-code.txt`. The tool, the skills' content and the packs do not depend on them,
 so a second harness is an addition, not a rewrite.
 
-## Done-when
+## Non-goals
 
-The goal is met when all of these are true.
-
-**Tool**
-1. `shipit check` refuses a dirty tree, fails a slice over the cap, runs the check commands in
-   order, and writes a receipt only when every one passes.
-2. `shipit verify` passes only for the exact version that was checked. A new commit with changed
-   content fails it; an amended commit with the same content passes.
-3. A malformed or missing setup file stops every command that needs a setup (`shipit help` shows
-   which) with a clear message. Nothing runs on a guessed default.
-4. `shipit status` shows each slice's state and next step without any stored status field.
-   Deleting a receipt changes the answer.
-5. A review receipt from a reviewer who ranks below the author is refused. Rank is the model's
-   place in the setup's order: the same model passes at any effort, and effort is never compared.
-6. The tool's own tests run in temporary git repositories and pass. `cargo clippy` reports nothing;
-   every warning is an error.
-
-**Gates**
-
-7. With no valid check receipt, starting a reviewer or tester in Claude Code is blocked with a
-   message that says what to run. With a valid receipt it is allowed. The hook finishes in under
-   one second.
-8. `git push` of a slice with no valid check receipt is blocked.
-9. In Claude Code, merging a pull request, pushing to the base branch, pushing a tag and
-   creating a release each stop for the owner's answer, also in auto mode. Pushing a slice
-   branch does not.
-10. CI on a pull request runs every check again and fails a pull request that is over the base
-   branch's cap, whatever receipts exist locally.
-
-**Skills and packs**
-
-11. The five skills exist. Each states its inputs, output, allowed effects and outcomes. Every
-    output in the table of templates has a template, and `shipit validate` refuses a filled output
-    whose outcome is not listed or that misses a required part.
-12. A script fails the build when a skill or pack uses a rejected term, a model name outside the
-    model pack, or a harness name outside the harness files.
-13. Retired: ShipIt has no skill pack.
-
-**Proof on real work**
-
-14. ShipIt's own repository uses ShipIt: its setup file exists and its pull requests are
-    rechecked by its own tool.
-15. firectl adopts ShipIt by adding only a setup file and a CI job.
-16. One real firectl slice goes through the whole flow, from roadmap to a pull request the owner
-    ships. The pull request shows its receipts and its known issues.
-17. Test drive of ShipIt itself: a fresh agent that has only the README and the docs sets ShipIt
-    up in a sample project and takes one small slice to "ready to ship".
-18. Several goals run at the same time. Each has a short name; its slices use branches `slice/<goal>/<slice>`, its done-when items are written `<goal>:DW<n>` where goals meet, and the slice cap counts across all goals.
-19. When every slice and proof step of a goal has shipped, `shipit complete <goal>` keeps only the data a tool reads (each slice's metrics), turns the goal's open known issues into GitHub issues after the owner confirms, and deletes the goal's own files (goal, roadmap, build plans, logbook).
-
-## Non-goals (version 1)
-
-- A second harness, or a domain pack other than coding.
 - Work that does not live in git.
 - Security against an agent that deliberately forges receipts.
 - Merging or releasing automatically.
-- Teaching how to plan, brainstorm or implement. That belongs to other skills, such as Superpowers; where they differ, ShipIt's flow wins.
+- Teaching how to plan, brainstorm or implement. That belongs to other skills; where they differ, ShipIt's flow wins.
 
 ## Anti-goals
 
@@ -374,82 +317,3 @@ ShipIt has failed, even if it works, when any of these is true.
 - An agent can ship.
 - A hook is slow enough that people switch it off.
 - A project needs more than a setup file and a CI job to adopt it.
-
-## Approaches considered
-
-**Where the machinery lives**
-
-| Approach | Trade-off | Decision |
-|---|---|---|
-| One tool kept in ShipIt; a project adds a setup file and a CI job | Most work here. A fix is made once; projects get it by updating the plugin and moving their CI pin. Projects depend on ShipIt being installed and fetched in CI. | **Chosen by the owner.** |
-| Copy scripts and hooks into each project | Nothing needed at run time. Copies drift; every update is manual in every project. | Rejected. |
-| Contract only; each project builds its own gate | Smallest ShipIt. Every project rebuilds the same thing. | Rejected: defeats reuse. |
-
-**Which harness first**
-
-| Approach | Trade-off | Decision |
-|---|---|---|
-| Claude Code first, open to more later | Rules are enforced by real hooks. Other harnesses wait. | **Chosen by the owner.** |
-| Many harnesses from day one | Wider, but rules become instructions where hooks are missing. | Rejected for version 1. |
-
-**Language of the tool**
-
-| Approach | Trade-off | Decision |
-|---|---|---|
-| Rust | Types and the compiler enforce more: newtypes, exhaustive matches, no panics, every warning an error. One binary, also as a static Linux build; no jq and no bash version at run time. Needs a build, which Nix does for CI and installs. | **Chosen by the owner** (2026-11-21, after slice check-and-verify was built in shell). |
-| Shell, written in a functional style, with `jq` for the pure logic | No build step. Needs jq and bash 4.4 at run time; macOS ships bash 3.2. No types: discipline comes only from style and tests. | Rejected. It was chosen first, then replaced by Rust: one binary, no runtime dependencies, and types enforce the style. |
-
-## Decided by the owner
-
-- The name, the vocabulary and the flow.
-- The four rules, including "reviewer one tier above the maker" and "only the owner ships".
-- Rank is by model only: a reviewer on the same model as the author is the same rank at any
-  effort, and effort has no cap.
-- The cap is set only in a committed file. The first project's cap is 60 changed files.
-- Checks run once per version and leave a receipt. Hooks only verify, because checks are slow.
-- A slice is complete on its own. Work is never split into broken pieces. Parallel slices run in
-  separate working copies.
-- The test drive is a separate role from review and works without seeing how the work was made.
-- Planning files stay out of git and are removed after the slice ships.
-- Functional thinking guides the tool, the skills and the flow.
-- Rule 4 is enforced by always asking: every ship command stops for the owner's answer. This is
-  a guardrail. A separate login for agents, which cannot merge or tag, is documented as optional
-  hardening and is not required.
-
-## The lead's calls (the owner may overrule)
-
-- The setup file is TOML, not JSON (the owner's call, 2026-11-21): it takes comments; receipts and the
-  logbook stay JSON.
-- Receipts and the logbook are JSON files; the logbook is one JSON entry per line.
-- Roadmaps, build plans and logbooks stay out of git history, in one place that every working
-  copy of the project shares. Receipts sit beside them.
-- A receipt's key is the exact input it judged: tree hash for a check or a test drive, patch id
-  for a review of the work, file hash for a review of a plan.
-- "Shipped" is a logbook entry, because a squash merge changes hashes and the planning files are
-  removed afterwards.
-- Packs are text: the skills read them, and `shipit pack` prints the domain pack and the add-ons; the tool is wired to git and changed files.
-- Recheck reports any change a slice makes to the setup file or the CI job.
-- The same model is allowed for the reviewer. The receipt records the rank word: above, the same
-  rank, or another vendor's model.
-- Review and test-drive receipts are recorded by the lead through the tool and are treated as
-  notes, not proof.
-- The tool is offered as a Nix flake package, so it is on the path for git hooks and people; a
-  static Linux binary is built as well.
-- firectl's planned check gate is built here as part of the tool. firectl then only adopts it.
-
-## Context for the builder
-
-- ShipIt's repository is public, so CI in any project can fetch it without a secret.
-- firectl is a Rust command-line tool. Its CI is GitHub Actions and already has Nix. Its checks
-  are `cargo fmt --check`, `cargo clippy --all-targets` and `cargo nextest run`. Its cap is 60.
-- Tagging and releasing count as shipping, as merging does.
-
-## Left to the builder
-
-- The exact fields of a receipt and a logbook entry, beyond: kind, version of the work, who,
-  model and tier, result, time.
-- The file layout inside `.shipit/` and where receipts are kept inside the git directory.
-- How the Claude Code hook recognises a reviewer or tester.
-- The form of the CI entry point and how it is pinned.
-- The test runner for the tool.
-- The roadmap: which slices build this, and in what order.

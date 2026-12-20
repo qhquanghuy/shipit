@@ -1,4 +1,4 @@
-# ShipIt vocabulary (locked 2026-11-21)
+# ShipIt vocabulary
 
 Framework name: **ShipIt**. Skills: `shipit`, `shipit-roadmap`, `shipit-slice`, `shipit-test-drive`, `shipit-review`.
 
