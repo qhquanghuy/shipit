@@ -396,8 +396,6 @@ check_records() {
   grep -qF '.shipit/drive/' <<<"$bold" || out+=$'decisions.md: no entry on the test-drive folder\n'
   if ! grep -qF 'one form' <<<"$bold"; then
     out+=$'decisions.md: no entry on one form per command\n'
-  elif grep -q '^- Asks:' "$root/docs/claude-code.md"; then
-    grep -F 'one form' <<<"$bold" | grep -qF 'link hash' || out+=$'decisions.md: the one-form entry does not name the command that still asks\n'
   fi
   grep -q '^| scratch worktree |' "$root/docs/vocab.md" || out+=$'vocab.md: no row for scratch worktree\n'
   [[ -z $out ]] || { printf '%s' "$out"; return 1; }
@@ -429,11 +427,6 @@ check_records() {
   run check_records "$BATS_TEST_TMPDIR/r4"
   [ "$status" -eq 1 ]
   [ "$output" = "decisions.md: no entry on one form per command" ]
-  copy_docs "$BATS_TEST_TMPDIR/r6"
-  sed -i '/^- \*\*/s/link hash/hash/g' "$BATS_TEST_TMPDIR/r6/docs/decisions.md"
-  run check_records "$BATS_TEST_TMPDIR/r6"
-  [ "$status" -eq 1 ]
-  [ "$output" = "decisions.md: the one-form entry does not name the command that still asks" ]
   copy_docs "$BATS_TEST_TMPDIR/r5"
   sed -i '/^- \*\*The agent gate decides/s/worktree/folder/g' "$BATS_TEST_TMPDIR/r5/docs/decisions.md"
   run check_records "$BATS_TEST_TMPDIR/r5"

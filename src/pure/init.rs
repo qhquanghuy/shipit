@@ -92,8 +92,12 @@ pub(crate) fn test_check(given: Option<&TestCommand>, top_files: &[String]) -> O
 }
 
 // A `(`, `)` or `*` in the command could end or widen the rule, so no rule is made for it.
+fn rule_for(command: &str, tail: &str) -> Option<String> {
+    (!command.contains(['(', ')', '*'])).then(|| format!("Bash({command}{tail})"))
+}
+
 pub(crate) fn test_rule(command: &str) -> Option<String> {
-    (!command.contains(['(', ')', '*'])).then(|| format!("Bash({command} *)"))
+    rule_for(command, " *")
 }
 
 // The README's permission list: the base stands in two rules, the test command's rule where the
@@ -130,7 +134,6 @@ const ALLOW_FROM_ADD: &[&str] = &[
     "Bash(mkdir -p .shipit/td/*)",
     "Bash(mkdir -p .shipit/drive/*)",
     "Bash(.shipit/drive/*)",
-    "Bash(sha256sum *)",
 ];
 
 const PLUGIN_READ: &str = "Read(~/.claude/plugins/cache/shipit/**)";
@@ -140,10 +143,8 @@ pub(crate) fn permission_list(base: &BranchName, test: Option<&str>) -> String {
         |rules: &[&str]| -> Vec<String> { rules.iter().map(|rule| (*rule).to_owned()).collect() };
     let rules: Vec<String> = own(ALLOW_TO_BASE)
         .into_iter()
-        .chain([
-            format!("Bash(git switch {base})"),
-            format!("Bash(git merge --ff-only origin/{base})"),
-        ])
+        .chain(rule_for(&format!("git switch {base}"), ""))
+        .chain(rule_for(&format!("git merge --ff-only origin/{base}"), ""))
         .chain(own(ALLOW_FROM_ADD))
         .chain(test.and_then(test_rule))
         .chain([PLUGIN_READ.to_owned()])
@@ -367,7 +368,7 @@ mod tests {
     use crate::pure::tests_ran::is_coverage_line;
 
     fn base_name() -> impl Strategy<Value = BranchName> {
-        "[a-zA-Z0-9\"\\\\/._é-]{1,12}"
+        "[a-zA-Z0-9\"\\\\/._é()-]{1,12}"
             .prop_filter_map("a branch name", |text| BranchName::parse(&text))
     }
 
@@ -599,20 +600,33 @@ mod tests {
             if let (Some(text), Some(rule)) = (&command, &rule) {
                 prop_assert_eq!(rule, &format!("Bash({text} *)"));
             }
+            let plain_base = !base.as_str().contains(['(', ')']);
             let mut wanted: Vec<String> = main
                 .iter()
-                .map(|rule| match rule.as_str() {
-                    "Bash(git switch main)" => format!("Bash(git switch {base})"),
+                .filter_map(|rule| match rule.as_str() {
+                    "Bash(git switch main)" => plain_base.then(|| format!("Bash(git switch {base})")),
                     "Bash(git merge --ff-only origin/main)" => {
-                        format!("Bash(git merge --ff-only origin/{base})")
+                        plain_base.then(|| format!("Bash(git merge --ff-only origin/{base})"))
                     }
-                    other => other.to_owned(),
+                    other => Some(other.to_owned()),
                 })
                 .collect();
             // where `Bash(./test.sh *)` stands in the README: before the plugin read
             let at = wanted.len().saturating_sub(1);
             wanted.splice(at..at, rule);
             prop_assert_eq!(list, wanted);
+        }
+
+        #[test]
+        fn no_bash_rule_holds_a_parenthesis_inside_its_own(
+            base in base_name(),
+            command in proptest::option::of("[a-z() *]{1,10}"),
+        ) {
+            let list = rules_of(&permission_list(&base, command.as_deref()))?;
+            for rule in list.iter().filter_map(|rule| rule.strip_prefix("Bash(")) {
+                let body = rule.strip_suffix(')').unwrap_or_default();
+                prop_assert!(!body.is_empty() && !body.contains(['(', ')']));
+            }
         }
 
         #[test]
