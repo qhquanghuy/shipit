@@ -75,8 +75,8 @@ models = ["sonnet"]
 default = "sonnet:high"
 
 [agents.parallel]
-slices = 3
-agents = 4
+slices = 5
+agents = 10
 
 [packs]
 domain = "coding"
@@ -133,8 +133,8 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 | `agents.roles.scout.retries` | An integer, 0 or more: `.agents.roles.scout.retries: must be an integer of at least 0`. The scout also requires `escalate_to`. |
 | `agents.roles.scout.escalate_to` | A choice: its model is one of the scout's `models` and comes later in `agents.order` than the model of its default. Messages: `.agents.roles.scout.escalate_to: must be written model:effort, like sonnet:medium`, `.agents.roles.scout.escalate_to: must name a model in agents.roles.scout.models`, `.agents.roles.scout.escalate_to: must name a model above the default's in agents.order`. |
 | `agents.parallel` | Optional; when it is missing the defaults below hold. A table with only `slices` and `agents`, both optional. An empty `[agents.parallel]` and a missing one mean the same caps, but `check` counts adding or removing the table as a change of `agents.parallel`. |
-| `agents.parallel.slices` | An integer, 1 or more; default 3: the cap on slices running in parallel. |
-| `agents.parallel.agents` | An integer, 1 or more; default 4: the cap on agents running in parallel. |
+| `agents.parallel.slices` | An integer, 1 or more; default 5: the cap on slices running in parallel. |
+| `agents.parallel.agents` | An integer, 1 or more; default 10: the cap on agents running in parallel, counted in all for the session (two for each slice at the default). |
 | `agents.maker_context_limit` | Optional; default 300000. An integer, 1 or more: the most tokens the context of a slice's last maker may hold for that maker to go on with the next step or fix round; above it a new maker starts. The context is the input, cache write and cache read of the maker's last reply, read from its transcript, and `shipit status` says which ([shipit-slice](../skills/shipit-slice/SKILL.md), step 3). Message: `.agents.maker_context_limit: must be an integer of at least 1`. |
 | `packs` | Exactly `domain`, a non-empty string, and optionally `addons`. Any other key, the `skill` and `model` of 0.2.0 included, is an `unknown key`. |
 | `packs.addons` | Optional; default an empty array (no add-on). An array of the add-on names this binary holds, `functional` and `property-tests`, none twice; each adds rules for the code to the domain pack, and `shipit pack` prints them after it. Adding or removing the key counts as a change of `packs.addons` for `shipit check`, as for `owner.example_max_lines`, although an empty array means no add-on. A binary that does not hold a named add-on refuses the setup, so a project names an add-on only once the binary of its base branch and of its CI holds it. Messages: `.packs.addons: must be an array of add-on names`, `.packs.addons[<i>]: must be an add-on of this binary: functional, property-tests` (also for an item that is not a string), `.packs.addons[<i>]: must not repeat an earlier add-on`. |
