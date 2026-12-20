@@ -3,11 +3,13 @@ use std::io::Write;
 
 use toml::Table;
 
+use crate::commands::coverage::committed_maps;
 use crate::commands::setup::load_setup_table;
 use crate::edge::base::base_ref;
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
+use crate::edge::red_green::{run_at, slice_commits, word_count};
 use crate::edge::run::run_check;
 use crate::edge::store::{check_receipt_path, write_json_atomic};
 use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_notice};
@@ -16,11 +18,15 @@ use crate::pure::baseline::{
 };
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::failure::Failure;
+use crate::pure::goal::QualifiedDoneWhen;
 use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid};
+use crate::pure::red_green::{
+    CommitKind, Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
+};
 use crate::pure::rules::invalid;
 use crate::pure::setup::{CheckCommand, HEAD, SETUP_PATH, Setup, setup_label, toml_table};
 use crate::pure::size::size_verdict;
-use crate::pure::tests_ran::{is_coverage_line, map_path};
+use crate::pure::tests_ran::{MapPlace, is_coverage_line, map_path};
 use crate::pure::text::{comma_list, plain};
 use crate::pure::work::{
     UNCOMMITTED, WorkChange, WorkFacts, change_verdict, dirty_paths, first_five, hidden_paths,
@@ -30,10 +36,10 @@ use crate::pure::work::{
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit check [--base <name>]";
-pub(crate) const SUMMARY: &str = "Refuses a dirty tree, measures the size against the cap, runs the setup's check commands in order, and on a full pass writes a check receipt for this exact version of the work.";
+pub(crate) const SUMMARY: &str = "Refuses a dirty tree, measures the size against the cap, runs the setup's check commands in order, then on a slice branch runs each test that the slice's done-when map names at the commit that added it, in a copy of that commit, and refuses one that passes there or does not fail, and on a full pass writes a check receipt for this exact version of the work.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written (marked setup_change when the slice only changes the setup file or the files it lists)",
-    "a check failed, a check changed the work, the change is over the cap, or the slice changes the checks together with other files",
+    "a check failed, a check changed the work, the change is over the cap, or the slice changes the checks together with other files, or a test the slice's map names passed, or did not fail, at the commit that added it",
     "usage or setup error (bad arguments, a base that is not a branch name, missing or invalid setup file, base branch not found, no shared history with it, a base that is the branch itself, sparse checkout, git failed, the receipt could not be written)",
     "uncommitted changes, or a tracked file hidden from git",
 ];
@@ -291,6 +297,16 @@ fn coverage_notice<'a>(check: impl IntoIterator<Item = &'a str>) -> Option<&'sta
     }
 }
 
+fn prefix_of(setup: &Setup) -> Vec<String> {
+    setup
+        .gate
+        .environment
+        .prefix
+        .iter()
+        .map(|word| word.as_str().to_owned())
+        .collect()
+}
+
 // After every command the work must be as it was.
 fn run_commands(
     git: &Git,
@@ -299,13 +315,7 @@ fn run_commands(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let prefix: Vec<String> = setup
-        .gate
-        .environment
-        .prefix
-        .iter()
-        .map(|word| word.as_str().to_owned())
-        .collect();
+    let prefix = prefix_of(setup);
     for command in setup.gate.check.iter().map(CheckCommand::as_str) {
         writeln!(out, "check: {command}").ok();
         out.flush().ok();
@@ -328,8 +338,130 @@ fn run_commands(
     Ok(())
 }
 
+const SKIPPED: &str = "red-green: not run by shipit recheck, so no check receipt is written; shipit check runs it before it writes one";
+
+// Each test of the slice's own map, run at the commit that added it; nothing on a branch that is
+// no slice branch, with no own map, or with no coverage line.
+fn red_green(
+    git: &Git,
+    setup: &Setup,
+    merge_base: &Oid,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    let Some((goal, slice)) = branch_name(git).and_then(|branch| parse_slice_branch(&branch))
+    else {
+        return Ok(());
+    };
+    let commands: Vec<&str> = setup
+        .gate
+        .check
+        .iter()
+        .filter_map(|command| test_command(command.as_str()))
+        .collect();
+    if commands.is_empty() {
+        return Ok(());
+    }
+    let place = MapPlace::Slice(goal, slice);
+    let maps = committed_maps(git)?;
+    let Some((_, map)) = maps.iter().find(|(at, _)| *at == place) else {
+        return Ok(());
+    };
+    let (fork, commits) = slice_commits(git, merge_base)?;
+    let mut named = Vec::new();
+    for (id, item) in &map.items {
+        for test in &item.tests {
+            let word = searched(test);
+            let counts: Vec<(Oid, u64, CommitKind)> = commits
+                .iter()
+                .map(|(commit, kind)| (commit.clone(), word_count(git, commit, word), *kind))
+                .collect();
+            named.push(Named {
+                item: QualifiedDoneWhen::of(place.goal(), *id),
+                text: item.text.clone(),
+                test: test.clone(),
+                origin: origin(word_count(git, &fork, word), &counts),
+            });
+        }
+    }
+    let prefix = prefix_of(setup);
+    let mut red_runs = Vec::new();
+    for (commit, tests) in runs(&named) {
+        let short = git.short(&commit)?;
+        writeln!(
+            out,
+            "red-green: running the tests at {short}, the commit that added: {}",
+            comma_list(tests.iter().map(|test| plain(&test.test)))
+        )
+        .ok();
+        out.flush().ok();
+        let output = run_at(git, &commit, (&prefix, &commands), out, err)?;
+        red_runs.push(RedRun {
+            commit,
+            short,
+            output,
+        });
+    }
+    let tally = verdict(&named, &red_runs).map_err(|problems| Failure::no(problems.join("\n")))?;
+    for line in tally.lines(&place.label()) {
+        writeln!(out, "{line}").ok();
+    }
+    Ok(())
+}
+
+fn write_receipt(
+    git: &Git,
+    setup: &Setup,
+    (tree, commit): (Oid, Oid),
+    (base_ref, base_commit, trusted): (&BaseRef, Oid, bool),
+    (files, setup_fields): (u64, Option<Vec<String>>),
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let time = now_utc();
+    let path = check_receipt_path(&git.common_dir()?, &tree);
+    let commands = setup
+        .gate
+        .check
+        .iter()
+        .map(|command| command.as_str().to_owned())
+        .collect();
+    let short = git.short(&tree)?;
+    let receipt = CheckReceipt::new(
+        (tree, commit),
+        BaseUsed {
+            name: base_ref.full(),
+            commit: base_commit,
+            given: trusted,
+        },
+        (files, setup.gate.max_files),
+        commands,
+        setup_fields,
+        time,
+    );
+    write_json_atomic(&path, &receipt)?;
+    writeln!(out, "receipt written for {short}").ok();
+    Ok(())
+}
+
 pub(crate) fn run(
     args: &[OsString],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    checked(args, RedRuns::Run, out, err)
+}
+
+pub(crate) fn rerun(
+    args: &[OsString],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    checked(args, RedRuns::Skip, out, err)
+}
+
+fn checked(
+    args: &[OsString],
+    red: RedRuns,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
@@ -399,30 +531,24 @@ pub(crate) fn run(
         err,
     )?;
 
-    let time = now_utc();
-    let path = check_receipt_path(&git.common_dir()?, &tree);
-    let commands = setup
-        .gate
-        .check
-        .iter()
-        .map(|command| command.as_str().to_owned())
-        .collect();
-    let short = git.short(&tree)?;
-    let receipt = CheckReceipt::new(
-        (tree, commit),
-        BaseUsed {
-            name: base_ref.full(),
-            commit: base_commit,
-            given: trusted,
-        },
-        (files, setup.gate.max_files),
-        commands,
-        setup_fields,
-        time,
-    );
-    write_json_atomic(&path, &receipt)?;
-    writeln!(out, "receipt written for {short}").ok();
-    Ok(())
+    match red {
+        RedRuns::Run => {
+            red_green(&git, &setup, &merge_base, out, err)?;
+            refuse_changed_work(&git, "red-green", &commit, &tree)?;
+            write_receipt(
+                &git,
+                &setup,
+                (tree, commit),
+                (&base_ref, base_commit, trusted),
+                (files, setup_fields),
+                out,
+            )
+        }
+        RedRuns::Skip => {
+            writeln!(out, "{SKIPPED}").ok();
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]

@@ -47,7 +47,7 @@ functional.
 | Pure core, effects at the edge | Deciding is pure: is this receipt valid, is the slice over the cap, what comes next. Effects are a short named list: run checks, write a receipt, append to the logbook. Ship belongs to the owner alone. |
 | Results as values | A failed check, a finding and a decision point are ordinary results that the flow handles. Every phase lists all of its outcomes and what follows each. |
 | Composition | A slice's flow is one function applied to each slice. Slices share no changing state, so slices that touch separate work can run in parallel. |
-| Memoization | A receipt is a cached result keyed by the content of the work. Recheck computes it again to prove the cache honest. |
+| Memoization | A receipt is a cached result keyed by the content of the work. Recheck computes it again, all but the runs of each named test at the commit that added it, to prove the cache honest. |
 
 ## Principles per step
 
@@ -61,7 +61,7 @@ functional.
 | review | Not ranked below the maker. At the light level one ranked review, the informed review; at the full level also the blind second opinion and the teach-back reader, which is a signal. One rule sets the level (Review levels, below). Findings are fixed or written down as known issues. |
 | test drive | Use it as its audience would, from the goal only, never the code. Checklist first, then exploration. |
 | fix rounds | Limited (2 by default). From round 2 each reviewer reads only its own earlier report and the fix diff. Past the limit, the reviewer who raised each open must-fix says whether it may wait as a known issue (`shipit log <slice> known-issue`) or not (`shipit log <slice> no-wait`); a no goes to the owner. |
-| recheck | Trust no receipt; run everything again where the maker has no control. |
+| recheck | Trust no receipt; run everything again where the maker has no control, except the runs of each named test at the commit that added it, which only the local check runs. |
 | ship | Only the owner. Always asked. Shows the evidence and known issues, short. |
 
 ## Code is written for the person who reviews it
@@ -286,7 +286,7 @@ as changed files. A pack interface for the tool waits for a second domain.
 |---|---|---|
 | Review needs a receipt | Before a reviewer of the work or a tester starts. Reviewers of a roadmap or a build plan are not gated, because no work exists yet. | A Claude Code hook that runs `shipit verify` for the slice's working copy. It never runs the checks itself. |
 | Push needs a receipt | Before `git push` of a slice branch. Other pushes pass. | A git `pre-push` hook that runs `shipit verify` on the newest commit of each pushed branch. A slice branch is a branch named `slice/<goal>/<slice>`; pushes of other branches pass, with a notice. |
-| Recheck | On every pull request | CI runs `shipit check` from the start, at a pinned ShipIt commit, and trusts no receipt. |
+| Recheck | On every pull request | CI runs `shipit check` from the start, without the runs of each named test at the commit that added it, at a pinned ShipIt commit; it trusts no receipt and writes none. |
 | Ship needs the owner | Before any ship command: merging a pull request, pushing to the base branch, pushing a tag, creating a release | A Claude Code hook that turns the command into a question the owner must answer, in every permission mode. The owner may say yes and let the agent carry it out. |
 
 - The local hooks are guardrails against forgetting, not security against an agent that wants to

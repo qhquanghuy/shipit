@@ -27,7 +27,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | shown, traced, opinion | the proof levels of a finding: shown (a failing test or command; blocks), traced (steps with file and line; blocks if the maker agrees, else an owner question), opinion (never starts a fix round alone) | |
 | fix round | fix findings, then check and review / test drive again; limited | at most 2 per slice |
 | known issue | a finding left open on purpose, written down with a reason, passed to the owner | listed in the PR body |
-| recheck | every check rerun where the maker has no control; trusts no receipt | CI on the PR |
+| recheck | every check rerun where the maker has no control, except the runs of each named test at the commit that added it; trusts no receipt and writes none | CI on the PR |
 | ship | the owner's yes that lets work out; only the owner | owner merges; owner says go for tags |
 | decision point | where the flow stops and asks the owner | roadmap approval, disagreements, merge |
 | the owner's moments | the only times ShipIt asks the owner: a decision point, verifying (the Inferred list of a pull request), an optional code review, and the merge or the release | |
