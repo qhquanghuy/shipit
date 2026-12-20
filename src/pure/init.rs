@@ -111,8 +111,8 @@ const ALLOW_TO_BASE: &[&str] = &[
     "Bash(git worktree list *)",
     "Bash(git worktree remove .claude/worktrees/*)",
     "Bash(git branch -d worktree-agent-*)",
-    "Bash(git switch -c *)",
-    "Bash(git checkout -b *)",
+    "Bash(git switch -c adopt/*)",
+    "Bash(git switch -c plain/*)",
     "Bash(git switch slice/*)",
     "Bash(git checkout slice/*)",
     "Bash(git switch --detach *)",
@@ -613,6 +613,20 @@ mod tests {
             let at = wanted.len().saturating_sub(1);
             wanted.splice(at..at, rule);
             prop_assert_eq!(list, wanted);
+        }
+
+        #[test]
+        fn the_permission_list_makes_only_adopt_and_plain_branches(
+            base in base_name(),
+            command in proptest::option::of("[a-z ]{1,10}"),
+        ) {
+            let list = rules_of(&permission_list(&base, command.as_deref()))?;
+            let making: Vec<&str> = list
+                .iter()
+                .map(String::as_str)
+                .filter(|rule| rule.contains("git switch -c") || rule.contains("git checkout -b"))
+                .collect();
+            prop_assert_eq!(making, vec!["Bash(git switch -c adopt/*)", "Bash(git switch -c plain/*)"]);
         }
 
         #[test]
