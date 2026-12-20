@@ -22,6 +22,31 @@ runs:
         fi
         git fetch --no-tags --quiet origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
 
+    # The build cache is read by every run and written by pushes only: a pull request's code runs
+    # in its job (build scripts, tests), so a cache it wrote could carry its own files into the next
+    # run's judge. The key holds the hash of the action's own source, so a hit is a build of this very
+    # source; the Cargo.lock prefix lets a changed source reuse the dependencies.
+    - name: Key of the build cache
+      id: key
+      shell: bash
+      run: |
+        digest() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+        cd "$GITHUB_ACTION_PATH"
+        echo "lock=$(digest Cargo.lock | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        echo "src=$(find Cargo.toml Cargo.lock build.rs src data -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | digest | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the build cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+          ~/.cargo/git/db
+          ${{ runner.temp }}/shipit
+        key: shipit-build-${{ runner.os }}-${{ steps.key.outputs.lock }}-${{ steps.key.outputs.src }}
+        restore-keys: shipit-build-${{ runner.os }}-${{ steps.key.outputs.lock }}-
+
     # The runner's own cargo, so no other tool is installed. A newer compiler's new warning must
     # not break every project's recheck, and the build stays outside the work tree so that
     # `shipit check` sees a clean tree.
@@ -40,6 +65,17 @@ runs:
         cd "$GITHUB_ACTION_PATH"
         cargo build --release --locked --manifest-path "$GITHUB_ACTION_PATH/Cargo.toml"
         echo "$RUNNER_TEMP/shipit/release" >> "$GITHUB_PATH"
+
+    - name: Save the build cache
+      if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+          ~/.cargo/git/db
+          ${{ runner.temp }}/shipit
+        key: shipit-build-${{ runner.os }}-${{ steps.key.outputs.lock }}-${{ steps.key.outputs.src }}
 
     # CI checks out a detached commit, so the branch name comes from the event.
     - name: Recheck

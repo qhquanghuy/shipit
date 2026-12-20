@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+# Incremental state would only grow the cached `target` folder.
+env:
+  CARGO_INCREMENTAL: "0"
+
 # Only the latest head of a pull request needs a verdict; every main commit keeps its own.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
@@ -21,9 +25,30 @@ jobs:
         with:
           fetch-depth: 0
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      # The caches are read by every run and written by pushes to main only: a pull request's code
+      # runs in its job, so a cache it wrote could carry its own files into a later judge. The Nix
+      # store holds the toolchain and the dependency builds; `target` holds the dev-shell cargo build
+      # that the coverage line of .config/shipit.toml reuses.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'Cargo.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 5G
+          save: ${{ github.event_name == 'push' }}
+      - id: target-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: dev-target-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'build.rs', 'src/**', 'data/**') }}
+          restore-keys: dev-target-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
       # ShipIt's own gate: the pull request's copy of the action rechecks it, and the check
-      # command in .config/shipit.toml is `nix flake check`.
+      # commands in .config/shipit.toml run `nix flake check` and, once, the tests.
       - uses: ./
+      - if: github.event_name == 'push' && steps.target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: dev-target-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'build.rs', 'src/**', 'data/**') }}
 
   # The same recheck with shipit built from main, so a pull request that changes the checker is
   # still judged by main's checker; `check` above keeps testing the pull request's own code.
@@ -41,4 +66,16 @@ jobs:
         with:
           fetch-depth: 0
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      # The caches of the main pushes, read only: this job runs on pull requests.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'Cargo.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 5G
+          save: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: dev-target-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'build.rs', 'src/**', 'data/**') }}
+          restore-keys: dev-target-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
       - uses: qhquanghuy/shipit@main
