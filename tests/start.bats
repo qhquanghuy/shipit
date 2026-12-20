@@ -38,7 +38,7 @@ sh_start() {
   [ "$(jq -r 'select(.event == "started") | [.slice, .branch] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "alpha slice/demo/alpha" ]
   st
   [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha. Claims: plan-review claimed: author, reviewer." ]]
-  [[ $output == *"started: 1 of 3"* ]]
+  [[ $output == *"started: 1 of 5"* ]]
 }
 
 @test "start: makes the slice's worktree on its branch and names it" {
@@ -140,6 +140,20 @@ sh_start() {
   sh_start alpha --goal w2
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: 1 slices are started and not shipped, in v1 ([agents.parallel] slices = 1): ship one first" ]
+  [ -z "$(git branch --list slice/w2/alpha)" ]
+}
+
+@test "start: refused while a started slice of another goal owns overlapping paths" {
+  make_slice_repo
+  add_goal v1
+  add_goal w2
+  plan_ready alpha v1
+  plan_ready alpha w2
+  sh_start alpha --goal v1
+  [ "$status" -eq 0 ]
+  sh_start alpha --goal w2
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: w2/alpha and v1/alpha own overlapping paths (docs/alpha, src/alpha.rs): wait for v1/alpha to ship" ]
   [ -z "$(git branch --list slice/w2/alpha)" ]
 }
 

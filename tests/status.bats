@@ -29,7 +29,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   suite_repo
   st
   [ "$status" -eq 0 ]
-  [ "$(sed -n 1p <<<"$output")" = "open findings: must fix 0, must answer 0, nice to fix 0 · started: 0 of 3" ]
+  [ "$(sed -n 1p <<<"$output")" = "open findings: must fix 0, must answer 0, nice to fix 0 · started: 0 of 5" ]
   [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap needs a review (shipit receipt plan-review roadmap --goal demo). roadmap v1: stored by hand, not recorded." ]
   [ "$(the_line alpha)" = "demo/alpha: planned. Next: planner: write the build plan at $(store)/goals/demo/slices/alpha/build-plan.md" ]
   [ "$(the_line proof)" = "demo/proof: planned. Next: wait for beta, gamma to ship" ]
@@ -46,7 +46,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   mapped_work alpha DW1
   st
   [ "$(the_line alpha)" = "demo/alpha: made. Next: run shipit check on slice/demo/alpha. Claims: plan-review claimed: author, reviewer. Started without shipit start." ]
-  [[ $output == *"started: 1 of 3"* ]]
+  [[ $output == *"started: 1 of 5"* ]]
   check_here
   st
   [ "$(the_line alpha)" = "demo/alpha: checked. Next: missing: informed review. Claims: plan-review claimed: author, reviewer. Started without shipit start." ]
@@ -61,7 +61,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   st --json
   [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | [.branch, has("review")]' <<<"$output")" = '["slice/demo/alpha",false]' ]
   st
-  [[ $output == *"started: 0 of 3"* ]]
+  [[ $output == *"started: 0 of 5"* ]]
   [[ $output == *"shipped (demo): alpha"* ]]
   [ "$(the_line beta)" = "demo/beta: build plan ready. Next: lead: start it with shipit start beta --goal demo. Claims: plan-review claimed: author, reviewer." ]
 }
@@ -310,7 +310,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   [ "$(wc -l <<<"$output")" -eq 6 ]
   st --json
   [ "$status" -eq 0 ]
-  [ "$(jq -c '[.started.cap, .started.over, (.goals[0].slices | length), .goals[0].roadmap.reviewed]' <<<"$output")" = "[3,false,4,false]" ]
+  [ "$(jq -c '[.started.cap, .started.over, (.goals[0].slices | length), .goals[0].roadmap.reviewed]' <<<"$output")" = "[5,false,4,false]" ]
 }
 
 @test "status: a damaged logbook line exits 2 naming it" {
@@ -363,11 +363,11 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   git branch slice/w2/alpha main
   st
   [ "$status" -eq 0 ]
-  [[ $output == *"started: 3 of 3"* ]]
+  [[ $output == *"started: 3 of 5"* ]]
   [[ $output == *"demo/alpha:"* && $output == *"w2/alpha:"* ]]
   st --goal w2
   [ "$status" -eq 0 ]
-  [[ $output == *"started: 3 of 3"* ]]
+  [[ $output == *"started: 3 of 5"* ]]
   [[ $output == *"w2/alpha:"* && $output != *"demo/alpha:"* ]]
 }
 
@@ -392,12 +392,12 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   git branch slice/old-name main
   st
   [ "$status" -eq 0 ]
-  [[ $output == *"started: 1 of 3"* ]]
+  [[ $output == *"started: 1 of 5"* ]]
   [[ $output == *"unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or delete the branch"* ]]
   [[ $output != *"old-name"* ]]
   git branch slice/demo/nowhere main
   st
-  [[ $output == *"started: 2 of 3"* ]]
+  [[ $output == *"started: 2 of 5"* ]]
   [[ $output == *"unknown slice nowhere in goal demo: slice/demo/nowhere. Next: add it to the roadmap, or delete the branch"* ]]
 }
 

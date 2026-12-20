@@ -451,8 +451,8 @@ mod tests {
                 Some(&json!({"domain": "coding", "addons": []}))
             );
             prop_assert_eq!(setup.pointer("/gate/max_files"), Some(&json!(60)));
-            prop_assert_eq!(setup.pointer("/agents/parallel/slices"), Some(&json!(3)));
-            prop_assert_eq!(setup.pointer("/agents/parallel/agents"), Some(&json!(4)));
+            prop_assert_eq!(setup.pointer("/agents/parallel/slices"), Some(&json!(5)));
+            prop_assert_eq!(setup.pointer("/agents/parallel/agents"), Some(&json!(10)));
             let wanted = if files.iter().any(|name| name == "Cargo.toml") {
                 json!(["shipit coverage -- cargo test"])
             } else {

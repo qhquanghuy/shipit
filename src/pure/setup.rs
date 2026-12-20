@@ -38,8 +38,9 @@ pub(crate) const OWNER_KEYS: [&str; 2] = ["max_lines", "status_update_max_lines"
 pub(crate) const OWNER_OPTIONAL: [&str; 2] = ["example_max_lines", "decisions"];
 const DEFAULT_EXAMPLE_LINES: u64 = 15;
 const PARALLEL_OPTIONAL: [&str; 2] = ["slices", "agents"];
-const DEFAULT_SLICES: u64 = 3;
-const DEFAULT_AGENTS: u64 = 4;
+// Two agents for each slice: a maker and a reviewer.
+const DEFAULT_SLICES: u64 = 5;
+const DEFAULT_AGENTS: u64 = 10;
 const DEFAULT_MAKER_CONTEXT: u64 = 300_000;
 const ROLE_NAMES: [&str; 11] = [
     "lead",
@@ -1090,8 +1091,8 @@ mod tests {
             "/agents/parallel",
             Value::Table(Table::new()),
         );
-        put(&mut expected, "/agents/parallel/slices", int(3));
-        put(&mut expected, "/agents/parallel/agents", int(4));
+        put(&mut expected, "/agents/parallel/slices", int(5));
+        put(&mut expected, "/agents/parallel/agents", int(10));
         put(&mut expected, "/agents/maker_context_limit", int(300_000));
         put(&mut expected, "/owner/example_max_lines", int(15));
         put(&mut expected, "/packs/addons", Value::Array(Vec::new()));
@@ -2226,8 +2227,8 @@ mod tests {
             }
             let setup = parse_setup(value.as_table().unwrap()).unwrap();
             let (slices, agents) = table.unwrap_or((None, None));
-            prop_assert_eq!(u64::from(&setup.agents.parallel.slices), slices.map_or(3, i64::unsigned_abs));
-            prop_assert_eq!(u64::from(&setup.agents.parallel.agents), agents.map_or(4, i64::unsigned_abs));
+            prop_assert_eq!(u64::from(&setup.agents.parallel.slices), slices.map_or(5, i64::unsigned_abs));
+            prop_assert_eq!(u64::from(&setup.agents.parallel.agents), agents.map_or(10, i64::unsigned_abs));
         }
 
         #[test]

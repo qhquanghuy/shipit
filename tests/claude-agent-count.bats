@@ -5,13 +5,14 @@ load helpers
 load claude-helpers
 load slice-helpers
 
-# A repo on main whose setup has no checks and the default cap of 4 agents, and a plugin data
-# folder for the ledger.
+# A repo on main whose setup has no checks and a cap of 4 agents, and a plugin data folder for the
+# ledger.
 setup() {
   REPO=$(shipit_repo)
   DATA="$BATS_TEST_TMPDIR/plugin-data"
   export CLAUDE_PLUGIN_DATA="$DATA"
   cd "$REPO" || return 1
+  write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nagents = 4'
 }
 
 # call <tool_use_id> [session]: the cap gate on an Agent call (a role that needs no receipt).

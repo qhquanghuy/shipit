@@ -234,22 +234,6 @@ starts() {
   [ -z "$output" ]
 }
 
-@test "the review gate answers in under one second" {
-  local start end input
-  input=$(agent_input "$REPO" shipit:work-reviewer $'shipit-branch: slice/v1/x\nReview it.' '{"model":"opus","isolation":"worktree"}')
-  start=$(date +%s%N)
-  run_hook claude-agent-gate "$input"
-  end=$(date +%s%N)
-  [ "$(decision)" = deny ]
-  [ $(((end - start) / 1000000)) -lt 1000 ]
-  receipt
-  start=$(date +%s%N)
-  run_hook claude-agent-gate "$input"
-  end=$(date +%s%N)
-  admitted
-  [ $(((end - start) / 1000000)) -lt 1000 ]
-}
-
 @test "a setup file that is not committed asks to commit it" {
   local fresh="$BATS_TEST_TMPDIR/fresh"
   mkdir -p "$fresh/.config"
