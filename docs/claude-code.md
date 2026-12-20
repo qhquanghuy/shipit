@@ -191,6 +191,8 @@ The call id pairs a `launched` line with its `start` line, and a `run` line with
 
 - `this worktree is shipit:maker's for <branch>; commit there: git switch <branch> (docs/claude-code.md, Parallel makers)`
 
+In a ShipIt project (a setup file at `HEAD`), a commit on the base branch `gate.base` is refused too, in any folder: `this is the base branch <base>, which only moves by fast-forward; make the change on a branch of its own: git switch -c plain/<name> (or a slice/* branch), then commit there`. The lead only fast-forwards the base (a fast-forward runs no pre-commit hook), so this is how the rule that a lead never commits is checked. The hook cannot tell the owner from the lead: the owner's own commit there passes with `git commit -n` (skip hooks).
+
 Where the commit cannot be judged, it passes with a warning on stderr:
 
 - `shipit: not checked: this maker's slice branch is not known; start it again with run_in_background (docs/claude-code.md, Parallel makers)`

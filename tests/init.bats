@@ -328,7 +328,7 @@ readme_list() {
   git checkout -q main
   echo two >f2
   git add f2
-  git commit -q -m "add f2 on the base"
+  git commit -q --no-verify -m "add f2 on the base"
   git tag v1
   run git push -q origin main v1
   [ "$status" -eq 0 ]
