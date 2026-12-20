@@ -1,6 +1,6 @@
 # ShipIt: goal
 
-Status: version 5, approved by the owner on 2026-11-22 (v4 and v3 approved 2026-11-22; v2 and v1 approved 2026-11-21). Terms are defined in [vocab.md](vocab.md).
+Status: approved by the owner. Terms are defined in [vocab.md](vocab.md).
 
 ## Goal
 
@@ -342,7 +342,7 @@ The goal is met when all of these are true.
     whose outcome is not listed or that misses a required part.
 12. A script fails the build when a skill or pack uses a rejected term, a model name outside the
     model pack, or a harness name outside the harness files.
-13. The Superpowers pack states every place where a ShipIt rule overrides a Superpowers default (gone in 0.3.0: the owner folded the skill pack, 2026-12-12).
+13. Retired: ShipIt has no skill pack.
 
 **Proof on real work**
 

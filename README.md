@@ -17,7 +17,7 @@ Status: early. Plain `shipit` lists the commands, one short line each, and `ship
 2. Adopt ShipIt in your project with `shipit init` (see "Adopt ShipIt in a project" below).
 3. Run the `shipit` skill. It shows where the project stands and names the skill to run next.
 
-An adopter of 0.1.0 follows `docs/upgrade.md`.
+Coming from an earlier ShipIt: follow `docs/upgrade.md`.
 
 The owner's guide is `docs/guide.md`: the owner's moments, the skills, the roles and the decision points.
 
@@ -189,7 +189,7 @@ A tag or a delete passes silently: it prints nothing.
 where ShipIt is not installed, so a teammate without it pushes as before. `shipit init` adds it to a plain `.git/hooks/pre-push`,
 to a husky or `core.hooksPath` hook inside the project, or to lefthook (`lefthook-local.yml` or `.lefthook-local.yml`, then
 `lefthook install`), and only when that is safe. Otherwise it prints the line with the reason, and for pre-commit it always prints.
-The v1 limit, plainly: coverage proves that a mapped test exists and ran, not what it asserts. A teammate's pull request on a branch that is not `slice/*` is not checked against the coverage maps, so renaming, removing or weakening a mapped test there is caught only later, by the next slice whose map names it (a CI notice for this comes after v1).
+The limit, plainly: coverage proves that a mapped test exists and ran, not what it asserts. A teammate's pull request on a branch that is not `slice/*` is not checked against the coverage maps, so renaming, removing or weakening a mapped test there is caught only later, by the next slice whose map names it.
 
 `.shipit/coverage/` holds, for each done-when item, the tests that prove it: one file per slice while a goal runs and one `<goal>.toml` once the plain pull request with the fold that `shipit complete` stages is merged. When CI fails on a test named there, write its new name there if it was renamed, or name the test that now proves the item if it was removed.
 

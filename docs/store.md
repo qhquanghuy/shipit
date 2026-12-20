@@ -66,9 +66,7 @@ Rules:
 - The slice must be a slice of the goal's newest roadmap, not a proof step.
 - A goal draft needs numbered done-when items. A roadmap draft is checked as `shipit validate roadmap <draft> --goal <goal>` checks it, and must name that goal in its Slices block.
 - Anyone may put a goal or roadmap version, because nothing tells the owner's `!` command from an agent's call (the same file descriptors and environment). An agent puts one only after the owner approves it in chat (the roadmap skill).
-- After the file is written, each put appends `{"event":"stored","kind":"goal","version":3,"hash":"<git hash of the file>","time":"…","tool":"shipit …"}` to the goal's logbook. If the hash or the append fails, the version stays and `shipit status` shows it as not recorded.
-- A binary built before this version cannot read a stored line: it stops on the logbook with `line <n> is not a logbook entry; fix that line by hand`. Do not delete the line; rebuild the binary in every worktree before the first put.
-- Names are parsed, so no place leaves `goals/<goal>/`: a round is a number from 1 up.
+- After the file is written, each put appends `{"event":"stored","kind":"goal","version":3,"hash":"<git hash of the file>","time":"…","tool":"shipit …"}` to the goal's logbook. If the hash or the append fails, the version stays and `shipit status` shows it as not recorded.- Names are parsed, so no place leaves `goals/<goal>/`: a round is a number from 1 up.
 - Every level from `<git common dir>/shipit` down to the file's folder is a real folder, never a link; a missing level is made.
 - A new file is written under a temporary name and hard-linked to its place, so a taken name is never replaced, a link there included.
 - A build plan or a plan review is replaced with an atomic rename only while the slice is not started (shown by `shipit status` as planned or build plan ready). At the full level a replaced build plan needs a new plan review, because the receipt is keyed by the file's hash; a light slice's build plan needs none. A replaced plan review is not tracked: no receipt or status reads the file.
@@ -154,7 +152,7 @@ design (`shipit check --base <own branch>` compares the slice with itself, and a
 {"kind": "check", "version": 1, "key": "<tree hash>", "commit": "<commit hash>",
  "base_ref": "refs/heads/main", "base_commit": "<commit hash of the base>", "base_given": false,
  "size": {"files": 24, "cap": 60}, "commands": ["…"],
- "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.2.0"}
+ "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.3.0"}
 ```
 
 `base_ref` is the full ref the slice was compared with (`refs/heads/<base>` or `refs/remotes/origin/<base>`) and
@@ -171,7 +169,7 @@ placed after `commands`; `shipit verify` says so. Receipts without a setup chang
 ```json
 {"kind": "coverage", "version": 1, "key": "<tree hash>", "check": "<the check command>",
  "maps": {"demo/beta": {"DW2": ["a test name", "another test name"]}},
- "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.2.0"}
+ "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.3.0"}
 ```
 
 `maps` holds every map and folded file committed under `.shipit/coverage/`, keyed `<goal>/<slice>` or `<goal>`, read from
@@ -184,7 +182,7 @@ git at the checked commit, with the tests of each done-when item; every one of t
 ```json
 {"kind": "metric", "version": 1, "key": "<tree hash>", "goal": "demo", "slice": "beta",
  "name": "clone-ratio", "value": 2.1,
- "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.2.0"}
+ "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.3.0"}
 ```
 
 `goal` and `slice` come from the current branch `slice/<goal>/<slice>` and are `null` on any other
@@ -304,9 +302,6 @@ The messages of `shipit metric`, each after `shipit: `:
 - `no goal named "<goal>" in the store`
 - `no roadmap in <path>; skipped` (on stderr; `--runs` prints the other goals and exits 0)
 - `receipt <kind> <key> cannot be read; its <n> findings count as findings-unlevelled` (on stderr, for each review receipt the logbook names that is not in the store or cannot be read; `<n>` is the count of its logbook entry; `shipit complete` says the same and keeps that count)
-
-A binary built before this version reads a kept file with `[models.*]` as `metrics/<goal>.toml is not a metrics file; skipped`: rebuild the binary in every worktree.
-
 ## In code
 
 `src/edge/store.rs` finds the store folder (it creates nothing) and writes each file as above.
