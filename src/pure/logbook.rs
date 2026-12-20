@@ -422,18 +422,18 @@ pub(crate) fn joined<'a>(notes: &'a [SameNote], a: IssueRef<'a>, b: IssueRef<'a>
     seen.contains(&b)
 }
 
-// Ids restart in each receipt, so a kind and a finding name the newest known issue that has them,
-// less any that a fix names.
-fn newest_key<'a>(
+// Ids restart in each receipt, so a kind and a finding can name known issues of several receipts;
+// these are their keys, by when each was last logged, less any that a fix names.
+fn known_keys<'a>(
     entries: &'a [Logged],
     (slice, kind, finding): (&SliceName, &str, &str),
     fixed: &[FixedNote],
-) -> Option<&'a str> {
-    entries
+) -> Vec<&'a str> {
+    let mut keys: Vec<&'a str> = Vec::new();
+    for key in entries
         .iter()
-        .rev()
         .filter(|logged| logged.slice == *slice)
-        .find_map(|logged| match &logged.entry {
+        .filter_map(|logged| match &logged.entry {
             Entry::KnownIssue {
                 kind: k,
                 key,
@@ -456,6 +456,20 @@ fn newest_key<'a>(
             | Entry::Started { .. }
             | Entry::Raise { .. } => None,
         })
+    {
+        keys.retain(|seen| *seen != key);
+        keys.push(key);
+    }
+    keys
+}
+
+// The newest of them: a kind and a finding name it.
+fn newest_key<'a>(
+    entries: &'a [Logged],
+    named: (&SliceName, &str, &str),
+    fixed: &[FixedNote],
+) -> Option<&'a str> {
+    known_keys(entries, named, fixed).pop()
 }
 
 pub(crate) fn newest_known_key<'a>(
@@ -474,6 +488,19 @@ pub(crate) fn newest_unfixed_key<'a>(
     finding: &str,
 ) -> Option<&'a str> {
     newest_key(
+        entries,
+        (slice, kind, finding),
+        &fixed_notes(entries, slice),
+    )
+}
+
+pub(crate) fn unfixed_keys<'a>(
+    entries: &'a [Logged],
+    slice: &SliceName,
+    kind: &str,
+    finding: &str,
+) -> Vec<&'a str> {
+    known_keys(
         entries,
         (slice, kind, finding),
         &fixed_notes(entries, slice),
@@ -881,6 +908,33 @@ mod tests {
             );
             prop_assert_eq!(newest_known_key(&entries, &slice("beta"), "informed-review", "F1"), None);
             prop_assert_eq!(newest_known_key(&entries, &slice("delta"), "second-opinion", "F1"), None);
+        }
+
+        #[test]
+        fn every_open_key_of_a_finding_is_listed_oldest_first(
+            keys in proptest::collection::vec(0..4_u8, 0..8),
+            fixed in proptest::collection::vec(0..4_u8, 0..4),
+        ) {
+            let mut entries: Vec<Logged> = keys.iter().map(|key| known("beta", &format!("k{key}"))).collect();
+            for key in &fixed {
+                let note_text = FixedNote {
+                    kind: "second-opinion".to_owned(),
+                    finding: "F1".to_owned(),
+                    key: format!("k{key}"),
+                    by: "opus:high".to_owned(),
+                    text: "fixed".to_owned(),
+                }
+                .note();
+                entries.push(note(&note_text));
+            }
+            let mut want: Vec<String> = Vec::new();
+            for key in keys.iter().filter(|key| !fixed.contains(key)) {
+                want.retain(|seen| *seen != format!("k{key}"));
+                want.push(format!("k{key}"));
+            }
+            let got = unfixed_keys(&entries, &slice("beta"), "second-opinion", "F1");
+            prop_assert_eq!(got.last().copied(), newest_unfixed_key(&entries, &slice("beta"), "second-opinion", "F1"));
+            prop_assert_eq!(got, want.iter().map(String::as_str).collect::<Vec<_>>());
         }
 
         #[test]

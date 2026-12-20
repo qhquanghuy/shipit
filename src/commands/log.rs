@@ -24,7 +24,7 @@ use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{
     Entry, FixedNote, Logged, SameNote, closed, is_shipped_by, joined, line, newest_known_key,
-    newest_unfixed_key, same_notes,
+    newest_unfixed_key, same_notes, unfixed_keys,
 };
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
@@ -42,7 +42,7 @@ pub(crate) const USAGE: &str = "usage: shipit log <slice> <note|known-issue|answ
 pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
-    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict or a no-wait on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a shipped entry that does not match the merge, a split slice logged as shipped, a proof step whose slices have not all shipped, or a known issue, a fix or a join that changes an issue a half-done completion of the goal already made",
+    "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict or a no-wait on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a fix of a finding open in more than one receipt, a shipped entry that does not match the merge, a split slice logged as shipped, a proof step whose slices have not all shipped, or a known issue, a fix or a join that changes an issue a half-done completion of the goal already made",
     "usage, setup, goal or logbook error",
     "",
 ];
@@ -835,6 +835,17 @@ fn fixed_entry(
     }
     let key = newest_unfixed_key(entries, slice, kind.name(), &finding)
         .ok_or_else(|| Failure::no(format!("{} {finding} is already fixed", kind.name())))?;
+    // Ids restart in each receipt: the newest is a guess when older rounds still have the id open.
+    let open = unfixed_keys(entries, slice, kind.name(), &finding);
+    if open.len() > 1 {
+        return Err(Failure::no(format!(
+            "{} {finding} is an open known issue at {} receipts ({}): log the one fixed as a note, fixed: {} {finding} at <key> by <w>: <where>",
+            kind.name(),
+            open.len(),
+            open.join(", "),
+            kind.name()
+        )));
+    }
     let text = FixedNote {
         kind: kind.name().to_owned(),
         finding,

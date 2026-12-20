@@ -10,6 +10,7 @@ load helpers
 @test "make_repo makes a repo on main with identity and a committed valid setup file" {
   local repo
   repo=$(make_repo)
+  [[ $repo == "$BATS_TEST_TMPDIR"/* ]]
   [ "$(git -C "$repo" rev-parse --abbrev-ref HEAD)" = main ]
   [ "$(git -C "$repo" config user.name)" != "" ]
   [ "$(git -C "$repo" config user.email)" != "" ]

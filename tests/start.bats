@@ -263,6 +263,39 @@ sh_start() {
   [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
 }
 
+# in_separate_git_dir <path>: the repo of the current directory with its git folder moved to <path>.
+in_separate_git_dir() {
+  mkdir -p "$(dirname "$1")"
+  git init -q --separate-git-dir "$1"
+}
+
+@test "start: a git folder kept outside the project still names the worktree under the project" {
+  make_slice_repo
+  top=$(git rev-parse --show-toplevel)
+  in_separate_git_dir "$BATS_TEST_TMPDIR/store/.git"
+  plan_ready alpha
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$stderr" = "" ]
+  [ -d "$top/.shipit/wt/demo/alpha" ]
+}
+
+@test "start: a git folder not named .git still names a start from a slice worktree under the project" {
+  make_slice_repo
+  an_open_gamma
+  top=$(git rev-parse --show-toplevel)
+  in_separate_git_dir "$BATS_TEST_TMPDIR/store/project.git"
+  plan_ready alpha
+  plan_ready gamma
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  run --separate-stderr bash -c 'cd .shipit/wt/demo/alpha && "$SHIPIT_BIN" start gamma'
+  [ "$status" -eq 0 ]
+  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ -d "$top/.shipit/wt/demo/gamma" ]
+}
+
 @test "start: the skeleton commit keeps every file already under .shipit" {
   make_slice_repo
   mkdir -p .shipit/coverage/v1 .shipit/coverage/demo .shipit/other
@@ -311,6 +344,18 @@ WRAP
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: cannot create the branch slice/demo/alpha at main: git commit-tree failed; it needs user.name and user.email (git config user.name <name>; git config user.email <email>)" ]
   [ -z "$(git branch --list slice/demo/alpha)" ]
+}
+
+@test "start: a refused branch leaves no worktree folder in the exclude file" {
+  make_slice_repo
+  plan_ready alpha
+  git config --unset user.name
+  git config --unset user.email
+  git config user.useConfigOnly true
+  GIT_AUTHOR_NAME='' GIT_COMMITTER_NAME='' GIT_AUTHOR_EMAIL='' GIT_COMMITTER_EMAIL='' sh_start alpha
+  [ "$status" -eq 2 ]
+  run grep -E '^/\.(shipit/wt|claude/worktrees)/$' "$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  [ "$status" -eq 1 ]
 }
 
 @test "start: a base where .shipit is a file is refused, and the file is kept" {

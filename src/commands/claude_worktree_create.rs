@@ -11,7 +11,7 @@ use crate::pure::agent_ledger::{live_calls, live_maker_branches, seconds};
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::claude_hook::{HookInput, HookPlace, hook_place, parse_input, safe_field};
 use crate::pure::failure::Failure;
-use crate::pure::worktrees::{agent_worktree, main_top, slice_worktree};
+use crate::pure::worktrees::{agent_worktree, slice_worktree};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -50,8 +50,7 @@ fn starting_makers(git: &Git, input: &HookInput) -> Option<(Vec<String>, usize)>
 }
 
 fn place(git: &Git, input: &HookInput, name: &str) -> Result<PathBuf, Failure> {
-    let common = git.common_dir()?;
-    let top = main_top(&common, git.top());
+    let top = git.main_top()?;
     let (makers, live) = if name.starts_with(SUBAGENT_PREFIX) {
         starting_makers(git, input).unwrap_or_default()
     } else {

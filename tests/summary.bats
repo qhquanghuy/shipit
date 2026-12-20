@@ -96,3 +96,18 @@ load slice-helpers
   [ "$status" -eq 0 ]
   [[ $output == *$'\n- demo:DW1 ✗ not confirmed for this version\n'* ]]
 }
+
+@test "summary: a known issue that a fix closed is no known issue" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking): a problem"
+  lg beta known-issue --kind second-opinion --finding F1 --reason later --by sonnet:high
+  [ "$status" -eq 0 ]
+  lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in the next commit"
+  [ "$status" -eq 0 ]
+  run --separate-stderr "$SHIPIT_BIN" status --summary beta
+  [ "$status" -eq 0 ]
+  [[ $output == *"Known issues: none"* ]]
+}

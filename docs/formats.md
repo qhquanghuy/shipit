@@ -383,13 +383,14 @@ fixed: <kind> <Fn> at <key> by <w>: <where>
 `shipit log <slice> same --kind <kind> --finding <Fn> --as <kind>:<Fn> --by <w>` joins two known issues of one slice: they
 make one issue (the second goes into the draft of the first), counted as joined. `shipit log <slice> fixed --kind <kind>
 --finding <Fn> --by <w> --text <where>` says where a known issue was fixed: it makes no issue, and is counted as fixed. Each
-is a plain `note`, and a note typed by hand in the same form reads the same, without the checks of the command.
+is a plain `note`, and a note typed by hand in the same form reads the same, without the checks of the command. A fixed known issue is also left out of the "Known issues" of the pull request text (`shipit status --summary`).
 
 | Refusal | When |
 |---|---|
 | `<kind> <Fn> is not a known issue of <slice>` | `same` or `fixed` names a finding the slice has not logged as a known issue |
 | `<kind> <Fn> is already joined with <kind> <Fn>` | `same` names two known issues that one join already links |
 | `<kind> <Fn> is already fixed` | `fixed` names a known issue that a `fixed` note already closed |
+| `<kind> <Fn> is an open known issue at <n> receipts (<key>, ...): log the one fixed as a note, fixed: <kind> <Fn> at <key> by <w>: <where>` | `fixed` names an id that is open in more than one receipt; ids restart in each receipt, so the newest would be a guess |
 | `fixed needs a --text that says where it was fixed; <usage>` | `fixed` with no `--text`, or a blank one |
 | `--as takes <kind>:<Fn>, for example informed-review:F2; <usage>` | `same` with an `--as` that is not `<kind>:<Fn>` |
 | `"<slice>" is a proof step: it has no known issues` | `same` or `fixed` on a proof step |

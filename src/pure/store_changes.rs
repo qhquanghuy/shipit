@@ -238,24 +238,29 @@ mod tests {
             prop_assert_eq!(span(&history, start, wanted, &[]), None);
 
             let in_store: Vec<u64> = store.iter().copied().collect();
-            let recorded: Vec<u64> = before
-                .iter()
-                .chain(&after)
-                .filter(|(k, _)| *k == wanted)
-                .map(|(_, v)| *v)
-                .collect();
-            let recorded_after = after.iter().any(|(k, _)| *k == wanted);
+            let newest_before = before.iter().filter(|(k, _)| *k == wanted).map(|(_, v)| *v).max();
+            let first_after = after.iter().filter(|(k, _)| *k == wanted).map(|(_, v)| *v).min();
+            let base = newest_before.or_else(|| {
+                let low = first_after?;
+                store.range(..low).next_back().copied()
+            });
+            let newest = store.iter().next_back();
             match span(&history, start, wanted, &in_store) {
                 Some((Some(from), to)) => {
-                    prop_assert_eq!(Some(&to), store.iter().next_back());
+                    prop_assert_eq!(Some(&to), newest);
                     prop_assert!(from < to);
-                    prop_assert!(recorded.contains(&from) || store.contains(&from));
+                    prop_assert_eq!(Some(from), base);
                 }
                 Some((None, to)) => {
-                    prop_assert_eq!(Some(&to), store.iter().next_back());
-                    prop_assert!(recorded_after);
+                    prop_assert_eq!(Some(&to), newest);
+                    prop_assert_eq!(base, None);
+                    prop_assert!(first_after.is_some());
                 }
-                None => {}
+                None => {
+                    let nothing_newer = base.zip(newest).is_some_and(|(b, n)| *n <= b);
+                    let nothing_recorded = base.is_none() && first_after.is_none();
+                    prop_assert!(store.is_empty() || nothing_newer || nothing_recorded);
+                }
             }
         }
 
@@ -302,6 +307,18 @@ mod tests {
             for (version, hash) in &files {
                 if last.get(version).is_some_and(|kept| *hash == Some(*kept)) {
                     prop_assert!(!versions.contains(version));
+                }
+            }
+            for (version, hash) in &files {
+                let flag = match last.get(version) {
+                    Some(kept) if *hash != Some(*kept) => Some(Flag::ChangedByHand),
+                    None if last.keys().next().is_some_and(|lowest| version > lowest) => {
+                        Some(Flag::NotRecorded)
+                    }
+                    Some(_) | None => None,
+                };
+                if let Some(flag) = flag {
+                    prop_assert!(found.contains(&(*version, flag)));
                 }
             }
             for version in last.keys().filter(|version| !files.contains_key(*version)) {
