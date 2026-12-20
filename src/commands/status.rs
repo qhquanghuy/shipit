@@ -28,7 +28,7 @@ use crate::pure::finding::Class;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
-use crate::pure::logbook::{Entry, Event, Logged, closed};
+use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
 use crate::pure::maker_context::{ContextSize, MakerContext, last_maker};
 use crate::pure::metric::{history, outlier, read_record};
 use crate::pure::receipt::Oid;
@@ -702,8 +702,15 @@ fn rows_of(reading: &Reading<'_>) -> Vec<Row> {
 fn known_issues(reading: &Reading<'_>) -> (Vec<Known>, Vec<Answered>) {
     let store = store_dir(reading.common);
     let (mut known, mut answers) = (Vec::new(), Vec::new());
+    // A fixed known issue is no known issue: complete opens no issue for it either.
+    let fixed = fixed_notes(&reading.fact.entries, &reading.fact.name);
     for (index, logged) in reading.fact.entries.iter().enumerate() {
         match &logged.entry {
+            Entry::KnownIssue {
+                kind, key, finding, ..
+            } if fixed
+                .iter()
+                .any(|note| note.names() == (kind.as_str(), finding.as_str(), key.as_str())) => {}
             Entry::KnownIssue {
                 kind,
                 key,
