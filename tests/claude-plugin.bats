@@ -187,7 +187,7 @@ STUB
   [ "$(wc -l <"$STUBS/calls")" -eq 1 ]
 }
 
-@test "shipit-build of a checkout builds again" {
+@test "shipit-build of a checkout with no commit builds again" {
   plugin_copy
   stub_nix 0
   git init -q "$COPY"
@@ -196,6 +196,28 @@ STUB
     run --separate-stderr bash -c 'cd "$1" && PATH="$2:$PATH" exec "$3"' _ "$BATS_TEST_TMPDIR" "$STUBS" "$COPY/scripts/shipit-build"
     [ "$status" -eq 0 ]
   done
+  [ "$(wc -l <"$STUBS/calls")" -eq 2 ]
+}
+
+@test "shipit-build of a committed checkout builds again only when the tracked source changed" {
+  plugin_copy
+  stub_nix 0
+  git init -q "$COPY"
+  git -C "$COPY" add -A
+  git -C "$COPY" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m base
+  build() {
+    run --separate-stderr bash -c 'cd "$1" && PATH="$2:$PATH" exec "$3"' _ "$BATS_TEST_TMPDIR" "$STUBS" "$COPY/scripts/shipit-build"
+    [ "$status" -eq 0 ]
+  }
+  build
+  build
+  [ "$(wc -l <"$STUBS/calls")" -eq 1 ]
+  printf 'new\n' >"$COPY/untracked"
+  build
+  [ "$(wc -l <"$STUBS/calls")" -eq 1 ]
+  printf '# edit\n' >>"$COPY/scripts/shipit-build"
+  build
+  build
   [ "$(wc -l <"$STUBS/calls")" -eq 2 ]
 }
 
