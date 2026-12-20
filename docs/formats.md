@@ -305,6 +305,8 @@ Any other line does not count: a failed or ignored test, `not ok`, nextest's `FA
 
 A name in a map matches a passed name that equals it, or else exactly one passed name that ends with `::<name>`: `one` finds `tests::one`. When several end so, the check refuses with `<name>: matches several tests (<names>): give the path`.
 
+A TAP line carries no file, so two bats tests of one name in two files are one name to this check: a map that names it stays proven while either passes. `shipit check` refuses a new test that takes the name of an older one, which passes at the commit that added it; two tests that already share a name are not told apart.
+
 Each row below is an example line, the name it gives, and whether it counts. A test in tests/coverage.bats runs `shipit coverage` over every line of the table and holds that the names of the `yes` rows ran and those of the `no` rows did not.
 
 | Line | Name | Counts |
