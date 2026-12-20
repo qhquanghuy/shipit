@@ -522,17 +522,20 @@ pub(crate) fn owner_decisions(entries: &[Logged]) -> Vec<String> {
                 ..
             } => lines.push(plain(&format!("{} {kind} {finding}: {text}", logged.slice))),
             Entry::Decision(Decision::Dispute {
-                kind,
-                finding,
-                key,
-                ..
+                kind, finding, key, ..
             }) => disputed.push((&logged.slice, kind.clone(), key.clone(), finding.clone())),
             Entry::Decision(Decision::Agree {
                 kind,
                 finding,
                 key,
                 by,
-            }) if disputed.contains(&(&logged.slice, kind.clone(), key.clone(), finding.clone())) => {
+            }) if disputed.contains(&(
+                &logged.slice,
+                kind.clone(),
+                key.clone(),
+                finding.clone(),
+            )) =>
+            {
                 lines.push(plain(&format!(
                     "{} {kind} {finding}: the owner ruled for the reviewer (agree by {by})",
                     logged.slice

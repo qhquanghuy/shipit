@@ -15,6 +15,7 @@ tracks them:
   goals/<goal>/goal.vN.md                      one folder per named goal; a changed goal is a new version
   goals/<goal>/roadmap.vN.md                   the goal's roadmap, versioned the same way
   goals/<goal>/logbook.jsonl                   append-only; one per goal, each entry names its slice, but a stored entry, which records a put goal or roadmap version
+  goals/<goal>/logbook.lock                    only while a `shipit log` runs: its process id, made with create-new, removed when it ends
   goals/<goal>/slices/<slice>/build-plan.md    one build plan per slice
   goals/<goal>/slices/<slice>/plan-review.md   the plan review that approved the build plan
   goals/<goal>/slices/<slice>/reviews/round-<k>/<kind>.md   one file per review of a fix round
@@ -42,6 +43,9 @@ stay at the root. The coverage map of a slice is not here: it is committed in th
 - Review, test-drive and plan-review receipts are never overwritten: a new one is made under a temporary name and
   hard-linked to its final name, which fails if the name is taken.
 - Logbooks are appended, never rewritten.
+- A logbook entry is one JSON line with an `event`: `receipt`, `note`, `known-issue`, `answer`, `agree`, `dispute`, `no-wait`, `same`, `fixed`, `shipped`, `started`, `raise` or `stored`. The text of a `note` is only read as an owner model (`owner model: <role> <model>:<effort>`), never as a verdict, a no-wait, a join or a fix; those are entries of their own (formats.md, Verdicts, Joins and fixes, No-wait). A line that is none of these, or a known event with a missing or malformed field, is damage: the command stops with `logbook <path> line <n> is not a logbook entry; fix that line by hand`.
+- `shipit log` reads the logbook, decides and appends under one lock, the file `goals/<goal>/logbook.lock`, made with create-new and removed when the command ends. A second `shipit log` on the goal waits about two seconds, then stops: `goal <goal> is locked by another shipit log (process <pid>): <path> exists; try again, and if no shipit log is running, delete that file`; exit 2. A `shipit log` that was killed leaves the file: delete it by hand once none runs. The other writers of the logbook (`shipit receipt`, `shipit start`, `shipit store put`) take no lock: each appends its line in one write.
+- A last line with no newline that is no entry (a write that stopped) does not stop a reader: it is left out, and `shipit log` says `shipit: logbook <path> line <n> is cut short (a write that stopped): it is ignored, and the next entry removes it`. Every append drops such a tail before it writes, and a last line that is whole but has no newline gets its newline. A bad line before the last one still stops the command, with its number.
 - Check receipts, coverage records, metric records and the metrics file are replaced atomically (the rename above).
 - Every receipt is one JSON object with `kind`, `version`, `key`, `time` (UTC, ISO 8601) and
   `tool` (`shipit <version>`).

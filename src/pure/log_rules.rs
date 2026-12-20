@@ -101,14 +101,13 @@ pub(crate) const fn needs_receipt(event: &Event, element: &Element) -> Option<Re
         (Event::KnownIssue { kind, .. } | Event::Answer { kind, .. }, Element::Slice(_)) => {
             Some(*kind)
         }
-        (Event::Verdict { kind, .. } | Event::NoWait { kind, .. }, Element::Slice(_)) => {
-            match kind {
-                ReceiptKind::PlanReview => None,
-                ReceiptKind::InformedReview
-                | ReceiptKind::SecondOpinion
-                | ReceiptKind::TestDrive => Some(*kind),
+        (Event::Verdict { kind, .. } | Event::NoWait { kind, .. }, Element::Slice(_)) => match kind
+        {
+            ReceiptKind::PlanReview => None,
+            ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {
+                Some(*kind)
             }
-        }
+        },
         (
             Event::Note { .. }
             | Event::Same { .. }
@@ -187,7 +186,11 @@ fn on_a_slice(
             as_finding,
             as_key,
             by,
-        } => same_entry(case, ((kind, finding, key), (as_kind, as_finding, as_key)), by)?,
+        } => same_entry(
+            case,
+            ((kind, finding, key), (as_kind, as_finding, as_key)),
+            by,
+        )?,
         Event::Fixed {
             kind,
             finding,
@@ -209,13 +212,13 @@ fn on_a_slice(
     Ok(Decided::Entry(entry))
 }
 
-fn on_a_proof_step(
-    case: &Case<'_>,
-    after: &[SliceName],
-    event: Event,
-) -> Result<Decided, Failure> {
+fn on_a_proof_step(case: &Case<'_>, after: &[SliceName], event: Event) -> Result<Decided, Failure> {
     let slice = case.slice;
-    let usage = |what: &str| Err(Failure::usage(format!("\"{slice}\" is a proof step: {what}")));
+    let usage = |what: &str| {
+        Err(Failure::usage(format!(
+            "\"{slice}\" is a proof step: {what}"
+        )))
+    };
     let entry = match event {
         Event::Note { text } => Entry::Note { text },
         Event::Raise { .. } => return usage("it has no review level"),
@@ -321,7 +324,13 @@ fn verdict_entry(
             kind.name()
         )));
     }
-    let latest = latest_verdict(case.entries, case.slice, kind.name(), key.as_str(), &finding);
+    let latest = latest_verdict(
+        case.entries,
+        case.slice,
+        kind.name(),
+        key.as_str(),
+        &finding,
+    );
     let repeated = match (latest, &verdict) {
         (Some(Verdict::Agree), Verdict::Agree) => Some("agreed"),
         (Some(Verdict::Dispute { .. }), Verdict::Dispute { .. }) => Some("disputed"),
@@ -663,7 +672,10 @@ mod tests {
         seen: Option<Seen>,
     ) -> Result<Decided, Failure> {
         let beta = name("beta");
-        let roadmap = roadmap(vec![slice_element("alpha", Vec::new()), slice_element("beta", Vec::new())]);
+        let roadmap = roadmap(vec![
+            slice_element("alpha", Vec::new()),
+            slice_element("beta", Vec::new()),
+        ]);
         let case = Case {
             slice: &beta,
             element,
@@ -689,11 +701,33 @@ mod tests {
     fn event_of(number: u8, kind: ReceiptKind) -> Event {
         let (finding, by) = ("F1".to_owned(), "opus:high".to_owned());
         match number {
-            0 => Event::Note { text: "a note".to_owned() },
-            1 => Event::KnownIssue { kind, finding, reason: "r".to_owned(), by },
-            2 => Event::Answer { kind, finding, text: "t".to_owned(), by },
-            3 => Event::Verdict { kind, finding, by, verdict: Verdict::Agree },
-            4 => Event::NoWait { kind, finding, by, reason: "r".to_owned() },
+            0 => Event::Note {
+                text: "a note".to_owned(),
+            },
+            1 => Event::KnownIssue {
+                kind,
+                finding,
+                reason: "r".to_owned(),
+                by,
+            },
+            2 => Event::Answer {
+                kind,
+                finding,
+                text: "t".to_owned(),
+                by,
+            },
+            3 => Event::Verdict {
+                kind,
+                finding,
+                by,
+                verdict: Verdict::Agree,
+            },
+            4 => Event::NoWait {
+                kind,
+                finding,
+                by,
+                reason: "r".to_owned(),
+            },
             5 => Event::Same {
                 kind,
                 finding: finding.clone(),
@@ -703,14 +737,24 @@ mod tests {
                 as_key: None,
                 by,
             },
-            6 => Event::Fixed { kind, finding, key: None, by, text: "t".to_owned() },
+            6 => Event::Fixed {
+                kind,
+                finding,
+                key: None,
+                by,
+                text: "t".to_owned(),
+            },
             7 => Event::ShippedMerge(Merge {
                 commit: "c".repeat(40),
                 unmatched: false,
                 note: None,
             }),
-            8 => Event::ShippedProof { note: "n".to_owned() },
-            _ => Event::Raise { reason: "r".to_owned() },
+            8 => Event::ShippedProof {
+                note: "n".to_owned(),
+            },
+            _ => Event::Raise {
+                reason: "r".to_owned(),
+            },
         }
     }
 

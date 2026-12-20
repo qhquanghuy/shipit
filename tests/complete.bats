@@ -64,12 +64,6 @@ keep_nothing() {
   write_setup "$text"$'\n\n[metrics]\nkeep = false'
 }
 
-# log_note <slice> <text>: a note in the logbook of goal demo.
-log_note() {
-  jq -cn --arg slice "$1" --arg text "$2" '{slice: $slice, event: "note", text: $text, time: "2026-11-21T10:00:00Z", tool: "shipit 0.1.0"}' \
-    >>"$(store)/goals/demo/logbook.jsonl"
-}
-
 # a_texts_receipt <kind> <n> <text>...: a review receipt whose findings F1, F2, ... have these texts.
 a_texts_receipt() {
   local kind=$1 key dir findings='' id=0 text
@@ -131,8 +125,10 @@ complete_goal() {
   log_issue alpha second-opinion 2 F1
   log_issue alpha informed-review 1 F2
   log_issue alpha informed-review 1 F3
-  log_note alpha "same: informed-review F2 at $key as informed-review F1 at $key by opus:high"
-  log_note alpha "fixed: informed-review F3 at $key by opus:high: fixed in beta"
+  lg alpha same --kind informed-review --finding F2 --as informed-review:F1 --by opus:high
+  [ "$status" -eq 0 ]
+  lg alpha fixed --kind informed-review --finding F3 --by opus:high --text "fixed in beta"
+  [ "$status" -eq 0 ]
   complete_goal demo
   [ "$status" -eq 0 ]
   [[ $output == *"GitHub issues to create (1; 2 joined, 1 fixed): demo/alpha: informed-review F1: The path is not quoted. Deletes"* ]]
@@ -670,7 +666,7 @@ FOLDED
   [[ $output == *"Folds: 1 coverage map into .shipit/coverage/demo.toml."* ]]
 }
 
-@test "complete: a fix of an id open in two rounds is refused until a note names the receipt" {
+@test "complete: a fix of an id open in two rounds is refused until --key names the receipt" {
   make_slice_repo
   fake_gh
   local slice
@@ -681,8 +677,9 @@ FOLDED
   log_issue alpha informed-review 2 F1
   lg alpha fixed --kind informed-review --finding F1 --by opus:high --text "fixed in the next commit"
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: informed-review F1 is an open known issue at 2 receipts ($(printf '%040d' 1), $(printf '%040d' 2)): log the one fixed as a note, fixed: informed-review F1 at <key> by <w>: <where>" ]
-  log_note alpha "fixed: informed-review F1 at $(printf '%040d' 1) by opus:high: fixed in the next commit"
+  [ "$stderr" = "shipit: informed-review F1 is an open known issue at 2 receipts ($(printf '%040d' 1), $(printf '%040d' 2)): say which was fixed with --key <key>" ]
+  lg alpha fixed --kind informed-review --finding F1 --key "$(printf '%040d' 1)" --by opus:high --text "fixed in the next commit"
+  [ "$status" -eq 0 ]
   complete_goal demo
   [ "$status" -eq 0 ]
   [[ $output == *"GitHub issues to create (1; 0 joined, 1 fixed): demo/alpha: informed-review F1: a detail that may wait. Deletes"* ]]

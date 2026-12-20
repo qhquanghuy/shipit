@@ -459,7 +459,7 @@ fn known_issue_names(facts: &Facts, item: &QualifiedDoneWhen) -> bool {
         | Entry::ShippedProof { .. }
         | Entry::Started { .. }
         | Entry::Raise { .. }
-            | Entry::Decision(_) => false,
+        | Entry::Decision(_) => false,
     })
 }
 
@@ -513,7 +513,7 @@ pub(crate) fn merge_note(entries: &[Logged]) -> Option<String> {
         | Entry::ShippedProof { .. }
         | Entry::Started { .. }
         | Entry::Raise { .. }
-            | Entry::Decision(_) => None,
+        | Entry::Decision(_) => None,
     })
 }
 
@@ -526,7 +526,7 @@ pub(crate) fn is_shipped(entries: &[Logged]) -> bool {
         | Entry::Answer { .. }
         | Entry::Started { .. }
         | Entry::Raise { .. }
-            | Entry::Decision(_) => false,
+        | Entry::Decision(_) => false,
     })
 }
 
@@ -2389,9 +2389,20 @@ mod tests {
             "sonnet:high".to_owned(),
         );
         let decision = if agree {
-            Decision::Agree { kind, finding, key, by }
+            Decision::Agree {
+                kind,
+                finding,
+                key,
+                by,
+            }
         } else {
-            Decision::Dispute { kind, finding, key, by, reason: "why".to_owned() }
+            Decision::Dispute {
+                kind,
+                finding,
+                key,
+                by,
+                reason: "why".to_owned(),
+            }
         };
         Logged {
             slice: name(slice),

@@ -355,15 +355,15 @@ A finding names at most one level. A finding with no level is kept without one a
 **A receipt from a file.** `shipit receipt <kind> <slice> --from <file>` reads the outcome and the Findings items of a file of that kind, with the checks of `shipit validate`. A file that is not valid gives no receipt: it is refused as `shipit validate` refuses it, exit 1. `shipit validate` names the receipt as the next step of a plan review, an informed review, a second opinion or a test drive (`Next: shipit receipt <kind> <slice> --from <file>`), and `shipit receipt` names `Next: shipit status`. `--result` and `--finding` still type them by hand, never beside `--from`.
 
 **Verdicts.** The maker answers a traced finding with `shipit log <slice> agree --kind <kind> --finding <Fn> --by <w>` or
-`shipit log <slice> dispute --kind <kind> --finding <Fn> --by <w> --reason <why>`. Each appends a `note` to the logbook
-with a fixed text:
+`shipit log <slice> dispute --kind <kind> --finding <Fn> --by <w> --reason <why>`. Each appends an entry of its own to the logbook, with
+`key` the receipt's key:
 
 ```text
-agree: <kind> <Fn> at <key> by <w>
-dispute: <kind> <Fn> at <key> by <w>: <why>
+{"slice":"<slice>","event":"agree","kind":"<kind>","finding":"<Fn>","key":"<key>","by":"<w>","time":"…","tool":"…"}
+{"slice":"<slice>","event":"dispute","kind":"<kind>","finding":"<Fn>","key":"<key>","by":"<w>","reason":"<why>","time":"…","tool":"…"}
 ```
 
-Each is a plain `note` in the logbook. The newest verdict on a finding counts; an `agree` after a `dispute` is the owner ruling for the reviewer, logged by the lead. Only an open traced must-fix finding of the receipt for the slice's current version takes a verdict. `shipit log <slice> answer` closes a finding that is not a question only when it is traced and its newest verdict is a dispute. A note typed by hand in this exact form (`shipit log <slice> note --text …`) also reads as a verdict, without the checks of `agree` and `dispute`: the logbook is a local file and a guardrail, as the coverage record is.
+The text of a `note` is never read as a verdict, so `shipit log <slice> note --text "agree: …"` is only a note. The newest verdict on a finding counts; an `agree` after a `dispute` is the owner ruling for the reviewer, logged by the lead. Only an open traced must-fix finding of the receipt for the slice's current version takes a verdict. `shipit log <slice> answer` closes a finding that is not a question only when it is traced and its newest verdict is a dispute. A line typed into the logbook file by hand in the form above also reads as a verdict, without the checks of `agree` and `dispute`: the logbook is a local file and a guardrail, as the coverage record is.
 
 | Refusal | When |
 |---|---|
@@ -374,38 +374,38 @@ Each is a plain `note` in the logbook. The newest verdict on a finding counts; a
 | `<kind> <Fn> is already closed` | a known issue or an answer closed it |
 | `dispute needs a --reason that is not blank; <usage>` | `--reason` is empty or only spaces |
 
-**Joins and fixes.** Two more notes of the logbook, in a fixed text, are for `shipit complete`, which makes one GitHub issue
+**Joins and fixes.** Two more entries of the logbook are for `shipit complete`, which makes one GitHub issue
 for each distinct finding that no fix closed:
 
 ```text
-same: <kind> <Fn> at <key> as <kind> <Fn> at <key> by <w>
-fixed: <kind> <Fn> at <key> by <w>: <where>
+{"slice":"<slice>","event":"same","kind":"<kind>","finding":"<Fn>","key":"<key>","as_kind":"<kind>","as_finding":"<Fn>","as_key":"<key>","by":"<w>","time":"…","tool":"…"}
+{"slice":"<slice>","event":"fixed","kind":"<kind>","finding":"<Fn>","key":"<key>","by":"<w>","text":"<where>","time":"…","tool":"…"}
 ```
 
 `shipit log <slice> same --kind <kind> --finding <Fn> --as <kind>:<Fn> --by <w>` joins two known issues of one slice: they
 make one issue (the second goes into the draft of the first), counted as joined. `shipit log <slice> fixed --kind <kind>
---finding <Fn> --by <w> --text <where>` says where a known issue was fixed: it makes no issue, and is counted as fixed. Each
-is a plain `note`, and a note typed by hand in the same form reads the same, without the checks of the command. A fixed known issue is also left out of the "Known issues" of the pull request text (`shipit status --summary`).
+--finding <Fn> --by <w> --text <where>` says where a known issue was fixed: it makes no issue, and is counted as fixed. Both
+name the newest known issue of that kind and id, or, with `--key <key>` (and `--as-key <key>` for the second one of `same`), the one of that receipt. A note is never read as either. A fixed known issue is also left out of the "Known issues" of the pull request text (`shipit status --summary`).
 
 | Refusal | When |
 |---|---|
 | `<kind> <Fn> is not a known issue of <slice>` | `same` or `fixed` names a finding the slice has not logged as a known issue |
 | `<kind> <Fn> is already joined with <kind> <Fn>` | `same` names two known issues that one join already links |
 | `<kind> <Fn> is already fixed` | `fixed` names a known issue that a `fixed` note already closed |
-| `<kind> <Fn> is an open known issue at <n> receipts (<key>, ...): log the one fixed as a note, fixed: <kind> <Fn> at <key> by <w>: <where>` | `fixed` names an id that is open in more than one receipt; ids restart in each receipt, so the newest would be a guess |
+| `<kind> <Fn> is an open known issue at <n> receipts (<key>, ...): say which was fixed with --key <key>` | `fixed` names an id that is open in more than one receipt, with no `--key`; ids restart in each receipt, so the newest would be a guess |
 | `fixed needs a --text that says where it was fixed; <usage>` | `fixed` with no `--text`, or a blank one |
 | `--as takes <kind>:<Fn>, for example informed-review:F2; <usage>` | `same` with an `--as` that is not `<kind>:<Fn>` |
 | `"<slice>" is a proof step: it has no known issues` | `same` or `fixed` on a proof step |
-| `goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join` | once a failed `shipit complete --confirm` has made an issue (the kept file records one), a known issue, a `same`, a `fixed` or a note in either form that changes an issue already made (its title or its place) |
+| `goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join` | once a failed `shipit complete --confirm` has made an issue (the kept file records one), a known issue, a `same` or a `fixed` that changes an issue already made (its title or its place) |
 
 **No-wait.** Past the fix-round limit, the reviewer who raised an open must-fix finding says whether it may wait. Its yes is a known issue (`shipit log <slice> known-issue`, with the reviewer's `--by` and its reason). Its no is
-`shipit log <slice> no-wait --kind <kind> --finding <Fn> --by <w> --reason <why>`, which appends a `note` with a fixed text:
+`shipit log <slice> no-wait --kind <kind> --finding <Fn> --by <w> --reason <why>`, which appends an entry of its own:
 
 ```text
-no-wait: <kind> <Fn> at <key> by <w>: <why>
+{"slice":"<slice>","event":"no-wait","kind":"<kind>","finding":"<Fn>","key":"<key>","by":"<w>","reason":"<why>","time":"…","tool":"…"}
 ```
 
-Status then names the finding for the owner (`owner: decide <kind> <Fn>`), at any round, until a known issue closes it or a new version is reviewed. A note typed by hand in this exact form reads the same, without the checks of `no-wait`. The refusals of a known issue hold too: no receipt for the current version, no such finding, already closed, a question.
+Status then names the finding for the owner (`owner: decide <kind> <Fn>`), at any round, until a known issue closes it or a new version is reviewed. A note is never read as a no-wait. The refusals of a known issue hold too: no receipt for the current version, no such finding, already closed, a question.
 
 | Refusal | When |
 |---|---|

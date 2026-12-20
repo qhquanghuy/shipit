@@ -637,13 +637,30 @@ mod tests {
     fn decision() -> impl Strategy<Value = Decision> {
         prop_oneof![
             (kind(), finding_id(), word(), word()).prop_map(|(kind, finding, key, by)| {
-                Decision::Agree { kind, finding, key, by }
+                Decision::Agree {
+                    kind,
+                    finding,
+                    key,
+                    by,
+                }
             }),
             (kind(), finding_id(), word(), word(), reason()).prop_map(
-                |(kind, finding, key, by, reason)| Decision::Dispute { kind, finding, key, by, reason }
+                |(kind, finding, key, by, reason)| Decision::Dispute {
+                    kind,
+                    finding,
+                    key,
+                    by,
+                    reason
+                }
             ),
             (kind(), finding_id(), word(), word(), reason()).prop_map(
-                |(kind, finding, key, by, reason)| Decision::NoWait { kind, finding, key, by, reason }
+                |(kind, finding, key, by, reason)| Decision::NoWait {
+                    kind,
+                    finding,
+                    key,
+                    by,
+                    reason
+                }
             ),
             same_note().prop_map(Decision::Same),
             fixed_note().prop_map(Decision::Fixed),

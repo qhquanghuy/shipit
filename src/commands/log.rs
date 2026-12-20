@@ -27,9 +27,7 @@ use crate::pure::log_rules::{
 };
 use crate::pure::logbook::{Entry, Logged, closed, line};
 use crate::pure::receipt::Oid;
-use crate::pure::review::{
-    ReceiptKind, Verdict, counts, read_receipt, stored_findings, tool,
-};
+use crate::pure::review::{ReceiptKind, Verdict, counts, read_receipt, stored_findings, tool};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{HEAD, Setup, toml_table};
 
@@ -40,7 +38,7 @@ pub(crate) const SUMMARY: &str = "Appends one event to the goal's logbook.";
 pub(crate) const EXITS: [&str; 4] = [
     "logged",
     "refused: no receipt of that kind for this version, no such finding, already closed, a finding that is not traced, a verdict or a no-wait on a plan-review finding, the same verdict again, no such known issue, already joined, already fixed, a fix of a finding open in more than one receipt, a shipped entry that does not match the merge, a split slice logged as shipped, a proof step whose slices have not all shipped, or a known issue, a fix or a join that changes an issue a half-done completion of the goal already made",
-    "usage, setup, goal or logbook error",
+    "usage, setup, goal or logbook error, or the goal locked by another shipit log",
     "",
 ];
 

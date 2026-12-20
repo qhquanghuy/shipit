@@ -33,7 +33,7 @@ pub(crate) fn lock_path(store: &Path, goal: &GoalName) -> PathBuf {
     goal_dir(store, goal).join("logbook.lock")
 }
 
-// A holder that ends in a crash leaves the file: no process is told apart from a dead one here,
+// A holder that was killed leaves the file, and a dead process is not told from a live one here,
 // so the message names the file for the owner to delete.
 fn held(path: &Path, goal: &GoalName) -> Failure {
     let by = fs::read_to_string(path).unwrap_or_default();
@@ -44,8 +44,8 @@ fn held(path: &Path, goal: &GoalName) -> Failure {
         format!(" (process {pid})")
     };
     Failure::usage(format!(
-        "goal {goal} is locked by another shipit command{who}: {} exists; try again, and if no \
-         shipit command is running, delete that file",
+        "goal {goal} is locked by another shipit log{who}: {} exists; try again, and if no \
+         shipit log is running, delete that file",
         path.display()
     ))
 }
@@ -87,7 +87,11 @@ mod tests {
         fs::create_dir_all(goal_dir(&store, &goal)).expect("makes the goal");
         let first = lock_goal(&store, &goal).expect("locks");
         let refused = lock_goal(&store, &goal).expect_err("held");
-        assert!(refused.message.contains("delete that file"), "{}", refused.message);
+        assert!(
+            refused.message.contains("delete that file"),
+            "{}",
+            refused.message
+        );
         drop(first);
         assert!(!lock_path(&store, &goal).exists());
         drop(lock_goal(&store, &goal).expect("locks again"));
