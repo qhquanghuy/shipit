@@ -277,6 +277,13 @@ check_newcomer_list() {
   return "$bad"
 }
 
+@test "docs: the acceptEdits sentence names the drafts folder and the test-drive folder" {
+  local file
+  for file in README.md docs/claude-code.md; do
+    grep -qF 'its worktree, `.shipit/td/` and `.shipit/drive/`, and nothing outside them' "$SHIPIT_SRC/$file"
+  done
+}
+
 @test "docs: the permission list is what a newcomer needs, and no broader" {
   local file
   for file in README.md docs/claude-code.md; do
