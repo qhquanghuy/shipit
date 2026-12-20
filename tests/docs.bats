@@ -6,12 +6,12 @@ load helpers
 # This test reads README.md, every file in docs/ and every skill of skills/ and checks that what they
 # name exists in the code. A new doc or skill is covered without editing this file.
 #
-# Checked, in every one of those files (docs/goal.md included):
+# Checked, in every one of those files:
 #   - each --flag is in the usage or summary of a command that `shipit help` lists, or is one of the git, nix and cargo flags
 #     listed below;
 #   - each backticked setup key path (such as `gate.max_files`) is in the output of `shipit setup`;
 #   - each SHIPIT_ variable is in src/ or in tests/helpers.bash.
-# Checked, in every file except docs/goal.md (which names planned commands and is approved text):
+# Also checked, in every one of those files:
 #   - each `shipit <word>` is a command `shipit help <word>` knows;
 #   - each backticked `shipit: …` message, read across line breaks, has every piece between its
 #     <placeholders> somewhere in the source of src/ (tests and comments included).
@@ -49,10 +49,9 @@ setup_paths() {
 # check_docs <root>: print one line for each thing a doc names that the code does not have;
 # status 1 if there is any.
 check_docs() {
-  local root=$1 files others word name flag path var message piece full_help src paths bad=0
+  local root=$1 files word name flag path var message piece full_help src paths bad=0
   files=$(files_in "$root")
   [[ -n $files ]] || { echo "no docs under $root"; return 1; }
-  others=$(grep -v '/docs/goal\.md$' <<<"$files" || true)
   full_help=$(for name in $("$SHIPIT_BIN" help | awk '/^commands:$/ { on = 1; next } /^$/ { on = 0 } on && /^  [a-z]/ { print $1 }'); do "$SHIPIT_BIN" help "$name" | head -n 2; done)
   src=$(source_text)
   # agents.tiers and agents.effort_cap are keys of the 0.1.0 shape; docs/upgrade.md and
@@ -60,7 +59,7 @@ check_docs() {
   paths=$(setup_paths; printf '%s\n' agents.tiers agents.effort_cap)
 
   # shellcheck disable=SC2086
-  for word in $(grep -ohE 'shipit [a-z][a-z-]*' $others | cut -d' ' -f2 | sort -u); do
+  for word in $(grep -ohE 'shipit [a-z][a-z-]*' $files | cut -d' ' -f2 | sort -u); do
     [[ $word == help ]] && continue
     "$SHIPIT_BIN" help "$word" >/dev/null 2>&1 || { echo "command: shipit $word"; bad=1; }
   done
@@ -97,7 +96,7 @@ check_docs() {
       [[ -z $piece ]] && continue
       grep -qF -- "$piece" <<<"$src" || { echo "message: $piece"; bad=1; }
     done < <(sed -E 's/<[^>]*>/\n/g' <<<"$message")
-  done < <(cat $others | tr '\n' ' ' | grep -ohE '`shipit: [^`]*`' | sed -E 's/  +/ /g')
+  done < <(cat $files | tr '\n' ' ' | grep -ohE '`shipit: [^`]*`' | sed -E 's/  +/ /g')
 
   return "$bad"
 }
@@ -182,19 +181,6 @@ copy_docs() {
   [ "$status" -eq 1 ]
   [[ $output == *"flag: --nope"* ]]
   [[ $output == *"setup key: gate.nothing"* ]]
-}
-
-@test "docs/goal.md is checked for keys, flags and variables, but may name planned commands" {
-  copy_docs "$BATS_TEST_TMPDIR/docs"
-  printf 'The `shipit complete` command, planned, with `gate.max_files`.\n' >>"$BATS_TEST_TMPDIR/docs/docs/goal.md"
-  run check_docs "$BATS_TEST_TMPDIR/docs"
-  [ "$status" -eq 0 ]
-  printf 'Also `gate.max_file` and --no-such-flag and SHIPIT_NOTHING.\n' >>"$BATS_TEST_TMPDIR/docs/docs/goal.md"
-  run check_docs "$BATS_TEST_TMPDIR/docs"
-  [ "$status" -eq 1 ]
-  [[ $output == *"setup key: gate.max_file"* ]]
-  [[ $output == *"flag: --no-such-flag"* ]]
-  [[ $output == *"variable: SHIPIT_NOTHING"* ]]
 }
 
 @test "a command that does not exist in a skill is found" {

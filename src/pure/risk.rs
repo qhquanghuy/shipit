@@ -598,7 +598,7 @@ mod tests {
             let repo = RepoPath::parse(&path).unwrap();
             prop_assert_eq!(risk.touches(name.as_bytes()), repo.touches(name.as_bytes()));
             let docs = RiskPath::parse("docs/").unwrap();
-            prop_assert!(docs.touches(b"docs/goal.md") && docs.touches(b"docs"));
+            prop_assert!(docs.touches(b"docs/design.md") && docs.touches(b"docs"));
             prop_assert!(!docs.touches(b"docs2/x"));
         }
 

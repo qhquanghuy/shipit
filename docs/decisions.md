@@ -8,7 +8,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 ## Enforcement
 
 - **ShipIt enforces only what keeps the proof honest; the rest is advice.**
-  0.1.0 asked the owner too much and was heavy for small changes. 0.2.0 keeps the proof and drops the ceremony.
+  Asking the owner too much makes small changes heavy. ShipIt keeps the proof and drops the ceremony.
   - Replaced: the ship gate that read shell commands, and the author-rule hooks. The ship gate guessed from the
     text of a command whether it shipped, and its own docs said it was not security.
 - **Only the owner ships: by merging the pull request, or by saying yes to a named tag.**
@@ -127,7 +127,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 
 - **The owner's moments are a decision point, verifying, an optional code review, and the merge or the release; nothing else asks the owner.**
   The owner keeps three jobs: critical decisions, final verification, and code review, which is wanted and not mandatory.
-  - Ruled out: tool questions for anything else. 0.1.0 asked the owner too much.
+  - Ruled out: tool questions for anything else. They ask the owner too much.
 - **Every question to the owner is a decision point: a label, What, Context, Recommendation and Next; an example block does not count toward the short limit.**
   The owner may be working on several things at once and may not be a native English speaker. A concrete example helps the owner decide.
   - Ruled out: questions that rely on earlier messages.
@@ -183,7 +183,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   The rule is part of the process. No tool checks it.
   - Ruled out: the lead taking over a maker's work.
 - **Two makers run in parallel, each in its slice's worktree, and a git hook refuses a commit there off the slice branch.**
-  0.1.0 ran slices only one session at a time.
+  One slice at a time is slow when slices own different paths.
   - Replaced: one slice at a time in the lead's session.
 
 ## Records
@@ -207,7 +207,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   They stay local. The full model id lets later runs be compared like with like.
   - Ruled out: typed totals.
 - **`shipit complete` opens one issue for each distinct finding, and a later fix closes it.**
-  A dry run listed 62 issues: duplicates for each review round, findings on code that 0.2.0 removes, and findings fixed later but never closed.
+  A dry run listed 62 issues: duplicates for each review round, findings on code that a later slice removes, and findings fixed later but never closed.
   - Replaced: one issue for each finding in each round.
 - **A completed goal's name stays taken, also with `metrics.keep` false.**
   With `metrics.keep` false, `shipit complete` deletes the sums too, so it leaves a small mark that the name is used.
@@ -237,7 +237,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Claude Code first.**
   Rules are enforced by real hooks. Other harnesses wait.
   - Ruled out: many harnesses from day one. Where hooks are missing, rules would become instructions.
-- **Every 0.2.0 setup has the `skill` and `model` keys of `[packs]`; they are refused, and the owner deletes the two lines.**
+- **A setup key that ShipIt does not know is refused, and the owner deletes the line.**
   A change to the setup is a committed change that the owner reads in the diff; ShipIt never rewrites the setup file.
   - Ruled out: rewriting the owner's setup file.
 - **The tool is written in Rust and built with Nix.**

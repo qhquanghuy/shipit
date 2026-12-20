@@ -29,7 +29,7 @@ goal → roadmap → build plan → make → check → reviews (and a test drive
 
 A goal that one slice meets gets no roadmap, and you get no question on how slices run.
 In Claude Code you type `/shipit:shipit`. Start there; it reads `shipit status` and names the next skill.
-Each slice gets the review of its level: light (one informed review) or full (a reader, an informed review and a blind second opinion); see `docs/goal.md`, Review levels.
+Each slice gets the review of its level: light (one informed review) or full (a reader, an informed review and a blind second opinion); see `docs/design.md`, Review levels.
 A full slice's build plan is reviewed before it starts; a light slice's is not.
 
 ## Who does the work

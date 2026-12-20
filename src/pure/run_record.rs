@@ -1601,7 +1601,7 @@ mod tests {
             } else {
                 BTreeMap::new()
             };
-            let line = run_line(&used, who(), take, shares, "2026-11-29T10:02:00Z", "shipit 0.1.0");
+            let line = run_line(&used, who(), take, shares, "2026-11-29T10:02:00Z", "shipit 0.3.0");
             let text = run_text(&line).expect("serializes");
             prop_assert!(text.ends_with('\n'));
             prop_assert_eq!(text.lines().count(), 1);

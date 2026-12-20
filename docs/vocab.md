@@ -1,4 +1,4 @@
-# ShipIt vocabulary (locked 2026-11-21)
+# ShipIt vocabulary
 
 Framework name: **ShipIt**. Skills: `shipit`, `shipit-roadmap`, `shipit-slice`, `shipit-test-drive`, `shipit-review`.
 
@@ -11,7 +11,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | flow | the fixed order of phases, goal to ship | issue to merged PR |
 | goal | what the owner wants and why, with its done-when | a GitHub issue, or a milestone for a version |
 | done-when | what must be true for the goal to count as met; written before work | "every `--help` example runs" |
-| roadmap | the ordered list of slices: contents, dependencies, parallel groups, which need a test drive | 0.2.0: A+D in parallel, then B, C |
+| roadmap | the ordered list of slices: contents, dependencies, parallel groups, which need a test drive | a release: A+D in parallel, then B, C |
 | slice | one piece complete end to end, under the cap, shippable alone; never a broken piece | one PR that leaves main releasable |
 | cap | size limit per slice; the domain pack says how size is measured | ≤ 60 changed files |
 | build plan | how one slice is made and how each part is checked | steps that name their tests and commands |

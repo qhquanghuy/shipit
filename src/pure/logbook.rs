@@ -593,7 +593,7 @@ mod tests {
         ) {
             let lines: Vec<String> = entries
                 .iter()
-                .map(|entry| line(entry, &slice("beta"), "2026-11-21T10:00:00Z", "shipit 0.1.0"))
+                .map(|entry| line(entry, &slice("beta"), "2026-11-21T10:00:00Z", "shipit 0.3.0"))
                 .collect::<Result<_, _>>()
                 .expect("short entries");
             let logged: Vec<Logged> = entries
@@ -662,10 +662,10 @@ mod tests {
                         &found.entry,
                         &found.slice,
                         "2026-11-21T10:00:00Z",
-                        "shipit 0.1.0",
+                        "shipit 0.3.0",
                     )
                     .expect("short entries"),
-                    Event::Stored(found) => stored_line(found, "2026-11-21T10:00:00Z", "shipit 0.1.0")
+                    Event::Stored(found) => stored_line(found, "2026-11-21T10:00:00Z", "shipit 0.3.0")
                         .expect("a short line"),
                 })
                 .collect();
@@ -680,7 +680,7 @@ mod tests {
         ) {
             let text = json!({
                 "slice": "beta", "event": "started", "branch": branch, "author_rule": mark,
-                "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.1.0",
+                "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.3.0",
             })
             .to_string();
             prop_assert_eq!(
@@ -698,7 +698,7 @@ mod tests {
                 reason: "r".to_owned(),
                 by: "opus:high".to_owned(),
             };
-            match line(&entry, &slice("beta"), "2026-11-21T10:00:00Z", "shipit 0.1.0") {
+            match line(&entry, &slice("beta"), "2026-11-21T10:00:00Z", "shipit 0.3.0") {
                 Ok(text) => {
                     prop_assert!(text.len() <= MAX_LINE);
                     prop_assert_eq!(text.matches('\n').count(), 1);

@@ -54,10 +54,10 @@ owns = ["src/alpha.rs", "docs/"]   # at least one path, no repeats
 test_drive = false
 
 [[proof]]                 # work outside a slice (an owner's live test, another repository)
-name = "firectl-proof"
+name = "live-proof"
 after = ["alpha"]
 meets = ["DW15", "DW16"]
-how = "a pull request to firectl, run from the firectl session"
+how = "a pull request to another repository, run from its session"
 ```
 
 The top level holds exactly `goal` and `slice` (required, at least one) and `proof` (optional). A slice has exactly the
@@ -160,7 +160,7 @@ fences, as above. An item is a line that starts `<n>. ` (a number from 1, no sig
 is the id `DW<n>`.
 
 The goal's aim is the first paragraph under a line that is exactly `## The goal`, or under `## Goal` when the first has
-no paragraph (goal v1 has only the second). Only the fold reads it (Folded coverage file): a goal with neither heading
+no paragraph. Only the fold reads it (Folded coverage file): a goal with neither heading
 is folded with `goal = "<name>"` only, and the fold is not refused.
 
 | Message | When |
@@ -253,7 +253,7 @@ The two goal rows run only on the machine that has the store, for the slice unde
 |---|---|
 | `usage: shipit format map <file>` | other arguments |
 
-`shipit status` reads the coverage record of a slice's current version: an item of the map counts as tested when the record holds it, its key is the version's tree, and the line that wrote it is a `shipit coverage -- ` line of the setup. A record is a local file that anyone on the machine can write: it is a guardrail, and CI's recheck is the gate. The other ways an item is confirmed are in `docs/goal.md` (Slice states).
+`shipit status` reads the coverage record of a slice's current version: an item of the map counts as tested when the record holds it, its key is the version's tree, and the line that wrote it is a `shipit coverage -- ` line of the setup. A record is a local file that anyone on the machine can write: it is a guardrail, and CI's recheck is the gate. The other ways an item is confirmed are in `docs/design.md` (Slice states).
 
 ### Folded coverage file
 
@@ -287,15 +287,12 @@ tests = ["a test name"]
 # The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit
 ```
 
-The key `goal` is `<name>: <aim>`: the aim is the first paragraph under `## The goal` of the newest goal version, or under `## Goal` when it has no paragraph under the first (goal v1 has only the second), with each line break and run of spaces made one space. A goal with neither is only `<name>`. Each item's `text` is its line in the newest goal version: a text that a map holds is never kept. Its `tests` are the tests of every map of the goal that names the item, each once, in the order the maps are read: the folded file of the goal first, when HEAD holds one, then the slice maps in path order. Two gaps stop the fold, and the refusal names every one:
+The key `goal` is `<name>: <aim>`: the aim is the first paragraph under `## The goal` of the newest goal version, or under `## Goal` when it has no paragraph under the first, with each line break and run of spaces made one space. A goal with neither is only `<name>`. Each item's `text` is its line in the newest goal version: a text that a map holds is never kept. Its `tests` are the tests of every map of the goal that names the item, each once, in the order the maps are read: the folded file of the goal first, when HEAD holds one, then the slice maps in path order. Two gaps stop the fold, and the refusal names every one:
 
 | Gap | When |
 |---|---|
 | `DW<n> of <path> has no line in goal v<N>: ask the owner to restore the item, or take it out of <path> in a plain pull request` | the newest goal version has no such item, or its line has no words; `<path>` is the first map that names it |
 | `DW<n> names no test in <path>[, <path>…]: name its tests there, or take it out, in a plain pull request` | the maps that name the item name no test for it |
-
-A ShipIt binary built before this change refuses a folded file (`shipit format map` says `.goal: must be a done-when id such as "DW4"`, and `shipit coverage` stops every slice branch that holds one), so before a project's first fold, update the ShipIt binary that CI runs and rebuild it in every worktree.
-
 ## Test lines
 
 `shipit coverage` reads the output of the test command, stdout and stderr together (nextest prints its `PASS` lines on stderr), line by line and keeps the name of each test that passed. Before a line is read, a Nix log prefix is read away: one word with no space in it, then `> ` (`demo-tests> `), once; a word with a space in it is no prefix, and the line is read whole. Then the spaces around the line are read away. A line counts in one of these forms:
@@ -364,7 +361,7 @@ agree: <kind> <Fn> at <key> by <w>
 dispute: <kind> <Fn> at <key> by <w>: <why>
 ```
 
-Each is a plain `note` in the logbook, so a tool built before proof levels reads it as a note. The newest verdict on a finding counts; an `agree` after a `dispute` is the owner ruling for the reviewer, logged by the lead. Only an open traced must-fix finding of the receipt for the slice's current version takes a verdict. `shipit log <slice> answer` closes a finding that is not a question only when it is traced and its newest verdict is a dispute. A note typed by hand in this exact form (`shipit log <slice> note --text …`) also reads as a verdict, without the checks of `agree` and `dispute`: the logbook is a local file and a guardrail, as the coverage record is.
+Each is a plain `note` in the logbook. The newest verdict on a finding counts; an `agree` after a `dispute` is the owner ruling for the reviewer, logged by the lead. Only an open traced must-fix finding of the receipt for the slice's current version takes a verdict. `shipit log <slice> answer` closes a finding that is not a question only when it is traced and its newest verdict is a dispute. A note typed by hand in this exact form (`shipit log <slice> note --text …`) also reads as a verdict, without the checks of `agree` and `dispute`: the logbook is a local file and a guardrail, as the coverage record is.
 
 | Refusal | When |
 |---|---|
