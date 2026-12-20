@@ -283,9 +283,9 @@ log_events() {
   done_call general-purpose t2 '{"status":"async_launched","agentId":"a2"}'
   done_call shipit:tester t3 '{"status":"completed"}'
   [ "$(wc -l <"$log")" -eq 1 ]
-  done_call shipit:maker t4 '{"status":"async_launched","agentId":"a4"}' '{"isolation":"worktree"}'
-  [ "$(log_events | tail -n 2)" = $'launched t4\nrun t4' ]
-  [ "$(wc -l <"$log")" -eq 3 ]
+  done_call shipit:maker t4 '{"status":"async_launched","agentId":"a4"}'
+  [ "$(log_events | tail -n 1)" = 'run t4' ]
+  [ "$(wc -l <"$log")" -eq 2 ]
 }
 
 # The transcripts of the agents: $T is the project's transcript folder.

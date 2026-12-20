@@ -530,30 +530,23 @@ fn named_goal(record: &MakerRecord) -> Option<String> {
     match record {
         MakerRecord::Admitted(line) => line.goal.clone(),
         MakerRecord::Start { branch, .. } => branch_goal(branch),
-        MakerRecord::Launched { .. }
-        | MakerRecord::Maker { .. }
-        | MakerRecord::Failed { .. }
-        | MakerRecord::Run { .. } => None,
+        MakerRecord::Failed { .. } | MakerRecord::Run { .. } => None,
     }
 }
 
 // A call is one launch; its lines carry the session and the call id.
-fn call_of(record: &MakerRecord) -> Option<(&str, &str)> {
+fn call_of(record: &MakerRecord) -> (&str, &str) {
     match record {
-        MakerRecord::Admitted(line) => Some((&line.session, &line.call)),
+        MakerRecord::Admitted(line) => (&line.session, &line.call),
         MakerRecord::Start { session, call, .. }
-        | MakerRecord::Launched { session, call, .. }
         | MakerRecord::Failed { session, call }
-        | MakerRecord::Run { session, call, .. } => Some((session, call)),
-        MakerRecord::Maker { .. } => None,
+        | MakerRecord::Run { session, call, .. } => (session, call),
     }
 }
 
 fn agent_of(record: &MakerRecord) -> Option<&str> {
     match record {
-        MakerRecord::Launched { agent, .. }
-        | MakerRecord::Maker { agent, .. }
-        | MakerRecord::Run { agent, .. } => Some(agent),
+        MakerRecord::Run { agent, .. } => Some(agent),
         MakerRecord::Admitted(_) | MakerRecord::Start { .. } | MakerRecord::Failed { .. } => None,
     }
 }
@@ -591,9 +584,9 @@ pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName) -> Tri
     let calls: BTreeSet<(&str, &str)> = records
         .iter()
         .filter(|record| named_goal(record).as_deref() == Some(name.as_str()))
-        .filter_map(call_of)
+        .map(call_of)
         .collect();
-    let ours = |record: &MakerRecord| call_of(record).is_some_and(|call| calls.contains(&call));
+    let ours = |record: &MakerRecord| calls.contains(&call_of(record));
     let agents: BTreeSet<String> = records
         .iter()
         .filter(|record| ours(record))
@@ -605,10 +598,7 @@ pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName) -> Tri
         let session = match record {
             MakerRecord::Admitted(line) => Some(line.session.as_str()),
             MakerRecord::Start { session, .. } => Some(session.as_str()),
-            MakerRecord::Launched { .. }
-            | MakerRecord::Maker { .. }
-            | MakerRecord::Failed { .. }
-            | MakerRecord::Run { .. } => None,
+            MakerRecord::Failed { .. } | MakerRecord::Run { .. } => None,
         };
         if let (Some(session), Some(goal)) = (session, named_goal(record)) {
             named.entry(session).or_default().insert(goal);
@@ -620,10 +610,7 @@ pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName) -> Tri
         .map(|(session, _)| *session)
         .collect();
     let makers_out = rewrite(makers, |line| {
-        serde_json::from_str::<MakerRecord>(line).is_ok_and(|record| {
-            ours(&record)
-                || matches!(&record, MakerRecord::Maker { agent, .. } if agents.contains(agent))
-        })
+        serde_json::from_str::<MakerRecord>(line).is_ok_and(|record| ours(&record))
     });
     let sessions_out = rewrite(sessions, |line| {
         serde_json::from_str::<SessionLine>(line)
@@ -1540,17 +1527,12 @@ mod tests {
                 call: call.clone(),
                 branch: format!("slice/{goal}/one"),
             };
-            let launched = MakerRecord::Launched {
-                session: session.clone(),
-                call: call.clone(),
-                agent: agent.clone(),
-            };
             let run = MakerRecord::Run {
                 session,
                 call,
                 agent: agent.clone(),
             };
-            for record in [admitted, start, launched, run] {
+            for record in [admitted, start, run] {
                 text.push_str(&record_line(&record));
             }
             if *which == 0 {
@@ -1586,7 +1568,7 @@ mod tests {
                 &goals,
             );
             prop_assert_eq!(trimmed.agents, agents.into_iter().collect::<BTreeSet<_>>());
-            prop_assert_eq!(trimmed.makers.removed, 4 * entries.iter().filter(|(which, _)| *which == 0).count());
+            prop_assert_eq!(trimmed.makers.removed, 3 * entries.iter().filter(|(which, _)| *which == 0).count());
             prop_assert!(trimmed.makers.kept.starts_with(&foreign));
             prop_assert_eq!(trimmed.makers.kept.lines().count(), 2 + others.lines().count());
             let alone: Vec<usize> = (0..3)

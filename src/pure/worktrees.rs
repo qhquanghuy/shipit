@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::pure::agent_ledger::agent_of_worktree;
+use crate::pure::agent_ledger::safe_id;
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
@@ -231,6 +231,15 @@ pub(crate) fn place_worktree_lines(
     let hidden = lines.split_off(keep).len();
     lines.push(format!("… {hidden} more: shipit status --all"));
     lines
+}
+
+// The worktree Claude Code made for agent <id>: `<anything>/.claude/worktrees/agent-<id>`.
+fn agent_of_worktree(top: &Path) -> Option<String> {
+    let id = top.file_name()?.to_str()?.strip_prefix("agent-")?;
+    let worktrees = top.parent()?;
+    let claude = worktrees.parent()?;
+    (worktrees.file_name()? == "worktrees" && claude.file_name()? == ".claude" && safe_id(id))
+        .then(|| id.to_owned())
 }
 
 // The name becomes a folder and a branch name: plain segments only, so it cannot leave
@@ -731,6 +740,34 @@ mod tests {
                 prop_assert_eq!(kept, &whole[..kept.len()]);
                 let hidden = whole.len() - kept.len();
                 prop_assert_eq!(cut, &format!("… {hidden} more: shipit status --all"));
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn an_agent_worktree_is_read_from_its_path(
+            parent in "(/[a-z]{1,6}){1,3}",
+            id in "[a-zA-Z0-9_-]{1,20}",
+        ) {
+            let top = |rest: &str| PathBuf::from(format!("{parent}/{rest}"));
+            prop_assert_eq!(
+                agent_of_worktree(&top(&format!(".claude/worktrees/agent-{id}"))),
+                Some(id.clone())
+            );
+            for other in [
+                format!(".claude/trees/agent-{id}"),
+                format!("claude/worktrees/agent-{id}"),
+                format!(".claude/worktrees/work-{id}"),
+                format!(".claude/worktrees/agent-{id}."),
+                ".claude/worktrees/agent-".to_owned(),
+            ] {
+                prop_assert_eq!(agent_of_worktree(&top(&other)), None, "{}", other);
             }
         }
     }
