@@ -29,7 +29,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   suite_repo
   st
   [ "$status" -eq 0 ]
-  [ "$(sed -n 1p <<<"$output")" = "open findings: must fix 0, must answer 0, nice to fix 0 · started: 0 of 3" ]
+  [ "$(sed -n 1p <<<"$output")" = "open findings: must fix 0, must answer 0, nice to fix 0 · started: 0 of 5" ]
   [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap needs a review (shipit receipt plan-review roadmap --goal demo). roadmap v1: stored by hand, not recorded." ]
   [ "$(the_line alpha)" = "demo/alpha: planned. Next: planner: write the build plan at $(store)/goals/demo/slices/alpha/build-plan.md" ]
   [ "$(the_line proof)" = "demo/proof: planned. Next: wait for beta, gamma to ship" ]
@@ -46,7 +46,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   mapped_work alpha DW1
   st
   [ "$(the_line alpha)" = "demo/alpha: made. Next: run shipit check on slice/demo/alpha. Claims: plan-review claimed: author, reviewer. Started without shipit start." ]
-  [[ $output == *"started: 1 of 3"* ]]
+  [[ $output == *"started: 1 of 5"* ]]
   check_here
   st
   [ "$(the_line alpha)" = "demo/alpha: checked. Next: missing: informed review. Claims: plan-review claimed: author, reviewer. Started without shipit start." ]
@@ -61,7 +61,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   st --json
   [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | [.branch, has("review")]' <<<"$output")" = '["slice/demo/alpha",false]' ]
   st
-  [[ $output == *"started: 0 of 3"* ]]
+  [[ $output == *"started: 0 of 5"* ]]
   [[ $output == *"shipped (demo): alpha"* ]]
   [ "$(the_line beta)" = "demo/beta: build plan ready. Next: lead: start it with shipit start beta --goal demo. Claims: plan-review claimed: author, reviewer." ]
 }
@@ -310,7 +310,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   [ "$(wc -l <<<"$output")" -eq 6 ]
   st --json
   [ "$status" -eq 0 ]
-  [ "$(jq -c '[.started.cap, .started.over, (.goals[0].slices | length), .goals[0].roadmap.reviewed]' <<<"$output")" = "[3,false,4,false]" ]
+  [ "$(jq -c '[.started.cap, .started.over, (.goals[0].slices | length), .goals[0].roadmap.reviewed]' <<<"$output")" = "[5,false,4,false]" ]
 }
 
 @test "status: a damaged logbook line exits 2 naming it" {
@@ -363,11 +363,11 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   git branch slice/w2/alpha main
   st
   [ "$status" -eq 0 ]
-  [[ $output == *"started: 3 of 3"* ]]
+  [[ $output == *"started: 3 of 5"* ]]
   [[ $output == *"demo/alpha:"* && $output == *"w2/alpha:"* ]]
   st --goal w2
   [ "$status" -eq 0 ]
-  [[ $output == *"started: 3 of 3"* ]]
+  [[ $output == *"started: 3 of 5"* ]]
   [[ $output == *"w2/alpha:"* && $output != *"demo/alpha:"* ]]
 }
 
@@ -392,12 +392,12 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   git branch slice/old-name main
   st
   [ "$status" -eq 0 ]
-  [[ $output == *"started: 1 of 3"* ]]
+  [[ $output == *"started: 1 of 5"* ]]
   [[ $output == *"unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or delete the branch"* ]]
   [[ $output != *"old-name"* ]]
   git branch slice/demo/nowhere main
   st
-  [[ $output == *"started: 2 of 3"* ]]
+  [[ $output == *"started: 2 of 5"* ]]
   [[ $output == *"unknown slice nowhere in goal demo: slice/demo/nowhere. Next: add it to the roadmap, or delete the branch"* ]]
 }
 
@@ -492,7 +492,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   git worktree add -q -b worktree-agent-b2 .claude/worktrees/agent-b2
   head -c 2000000 /dev/zero >"$a1/big.bin"
   mkdir -p "$(store)/goals/demo"
-  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","goal":"demo","slice":"alpha","time":"2026-11-29T10:02:00Z"}' \
     >>"$(store)/goals/demo/runs.jsonl"
   bytes=$(find "$a1" -type f -printf '%s\n' | awk '{ sum += $1 } END { print sum }')
   size=$(awk -v bytes="$bytes" 'BEGIN { printf "%d.%d MB", bytes / 1000000, (bytes % 1000000) / 100000 }')
@@ -512,7 +512,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
 ended_agent() {
   git worktree add -q -b "worktree-agent-$1" ".claude/worktrees/agent-$1"
   mkdir -p "$(store)/goals/demo"
-  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"'"$1"'","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"'"$1"'","role":"maker","goal":"demo","slice":"alpha","time":"2026-11-29T10:02:00Z"}' \
     >>"$(store)/goals/demo/runs.jsonl"
 }
 
@@ -565,7 +565,7 @@ ended_agent() {
   make_work slice/demo/alpha 1
   local dir="$BATS_TEST_TMPDIR/t"
   mkdir -p "$(store)/goals/demo" "$dir/s1/subagents"
-  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","label":null,"goal":"demo","slice":"alpha","models":{},"turns":2,"minutes":1,"unread":0,"take":null,"shares":{},"time":"2026-11-29T10:02:00Z","tool":"shipit 0.3.0"}' \
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","goal":"demo","slice":"alpha","time":"2026-11-29T10:02:00Z"}' \
     >>"$(store)/goals/demo/runs.jsonl"
   printf '%s\n' '{"session":"s1","transcript":"'"$dir"'/s1.jsonl","branch":null,"time":"2026-11-29T10:00:00Z"}' \
     >>"$(store)/sessions.jsonl"
@@ -579,4 +579,76 @@ ended_agent() {
   st
   [ "$status" -eq 0 ]
   [[ $(the_line alpha) == *". Maker: new (context 1502 tokens, limit 1000: input 2, cache write 300, cache read 1200)."* ]]
+}
+
+# run_line <slice>: the line under the slice's line, from $output.
+run_line() {
+  grep -A1 -F "demo/$1:" <<<"$output" | tail -n1
+}
+
+@test "status: an open slice names the one command of its next step under its line" {
+  suite_repo
+  write_build_plan alpha "the plan"
+  st
+  [ "$(run_line alpha)" = "  run: shipit start alpha --goal demo" ]
+  plan_ready alpha
+  mapped_work alpha DW1
+  st
+  [ "$(run_line alpha)" = "  run: shipit check" ]
+  check_here
+  st
+  [ "$(run_line alpha)" = "  run: shipit receipt informed-review alpha --from <file> --goal demo" ]
+  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve >/dev/null
+  "$SHIPIT_BIN" receipt second-opinion alpha --author sonnet:high --by opus:high --result approve >/dev/null
+  st
+  [ "$(run_line alpha)" = "  run: git push -u origin slice/demo/alpha" ]
+  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
+  git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git push -q -u origin slice/demo/alpha
+  st
+  [ "$(run_line alpha)" = "  run: shipit wait alpha --goal demo" ]
+  st --json
+  [ "$(jq -r '.goals[0].slices[] | select(.name == "alpha") | .command' <<<"$output")" = "shipit wait alpha --goal demo" ]
+  [ "$(jq -r '.goals[0].slices[] | select(.name == "proof") | has("command")' <<<"$output")" = false ]
+}
+
+@test "status: a slice merged by squash, merge commit or fast-forward is told as merged with the log command until it is logged shipped" {
+  make_slice_repo
+  reviewed alpha
+  reviewed beta
+  local squash merge fast
+  git merge -q --squash slice/demo/alpha >/dev/null
+  git commit -q -m "alpha (#1)"
+  squash=$(git rev-parse HEAD)
+  git merge -q --no-ff slice/demo/beta -m "merge beta"
+  merge=$(git rev-parse HEAD)
+  reviewed gamma
+  git merge -q --ff-only slice/demo/gamma
+  fast=$(git rev-parse HEAD)
+  st
+  [ "$(the_line alpha)" = "demo/alpha: merged into the base at ${squash:0:12}, not logged shipped. Next: lead: shipit log alpha shipped --merge $squash --goal demo" ]
+  [ "$(the_line beta)" = "demo/beta: merged into the base at ${merge:0:12}, not logged shipped. Next: lead: shipit log beta shipped --merge $merge --goal demo" ]
+  [ "$(the_line gamma)" = "demo/gamma: merged into the base at ${fast:0:12}, not logged shipped. Next: lead: shipit log gamma shipped --merge $fast --goal demo" ]
+  st --json
+  [ "$(jq -r '.goals[0].slices[] | select(.name == "alpha") | [.merged, .command] | join(" | ")' <<<"$output")" = "$squash | shipit log alpha shipped --merge $squash --goal demo" ]
+  lg alpha shipped --merge "$squash"
+  [ "$status" -eq 0 ]
+  lg beta shipped --merge "$merge"
+  [ "$status" -eq 0 ]
+  st
+  [[ $output == *"shipped (demo): alpha, beta"* ]]
+  [[ $(the_line gamma) == "demo/gamma: merged into the base at "* ]]
+}
+
+@test "status: a branch that is not merged, or whose base commit only looks alike, is not told as merged" {
+  make_slice_repo
+  reviewed alpha
+  git checkout -q -b other main
+  printf 'something else\n' >unrelated
+  git add unrelated
+  git commit -q -m "another change"
+  git checkout -q main
+  git merge -q --ff-only other
+  st
+  [[ $(the_line alpha) != *merged* ]]
 }

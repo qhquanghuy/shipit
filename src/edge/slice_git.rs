@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 
-use crate::commands::check::settle_base;
+use crate::edge::base::settle_base;
 use crate::edge::git::Git;
 use crate::edge::records::{build_plan_path, store_dir};
 use crate::edge::store::{check_receipt_path, read_json};
@@ -93,33 +93,43 @@ pub(crate) fn parents(git: &Git, commit: &Oid) -> Result<Vec<Oid>, Failure> {
 }
 
 // Every option is given, so that no setting of the user's (prefixes, renames, an external
-// diff program, colour, a relative path) changes the bytes the id is made from. None for no
-// change at all.
+// diff program, colour, a relative path) changes the bytes the id is made from.
+const PATCH_OPTIONS: [&str; 15] = [
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-relative",
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--submodule=short",
+    "--binary",
+    "--full-index",
+    "-U3",
+    "--inter-hunk-context=0",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
+
+// `git <command> <options> <rest>`, for `diff` or for `log -p`: the ids of both agree.
+pub(crate) fn patch_args<'a, const N: usize>(
+    command: &'a str,
+    rest: [&'a str; N],
+) -> Vec<&'a OsStr> {
+    ["-c", "core.quotePath=true", command]
+        .into_iter()
+        .chain(PATCH_OPTIONS)
+        .chain(rest)
+        .map(OsStr::new)
+        .collect()
+}
+
+// None for no change at all.
 pub(crate) fn patch_id(git: &Git, from: &Oid, to: &Oid) -> Result<Option<Oid>, Failure> {
     let cannot = || Failure::usage(format!("cannot read the change from {from} to {to}"));
     let diff = git
-        .output(&[
-            OsStr::new("-c"),
-            OsStr::new("core.quotePath=true"),
-            OsStr::new("diff"),
-            OsStr::new("--no-ext-diff"),
-            OsStr::new("--no-textconv"),
-            OsStr::new("--no-color"),
-            OsStr::new("--no-relative"),
-            OsStr::new("--no-renames"),
-            OsStr::new("--ignore-submodules=none"),
-            OsStr::new("--submodule=short"),
-            OsStr::new("--binary"),
-            OsStr::new("--full-index"),
-            OsStr::new("-U3"),
-            OsStr::new("--inter-hunk-context=0"),
-            OsStr::new("--diff-algorithm=myers"),
-            OsStr::new("--indent-heuristic"),
-            OsStr::new("--src-prefix=a/"),
-            OsStr::new("--dst-prefix=b/"),
-            OsStr::new(from.as_str()),
-            OsStr::new(to.as_str()),
-        ])
+        .output(&patch_args("diff", [from.as_str(), to.as_str()]))
         .map_err(|_why| cannot())?;
     if diff.is_empty() {
         return Ok(None);

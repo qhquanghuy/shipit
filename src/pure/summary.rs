@@ -5,7 +5,6 @@ use crate::pure::claude_hook::{GateRole, owner_note};
 use crate::pure::finding::Class;
 use crate::pure::goal::QualifiedDoneWhen;
 use crate::pure::logbook::{Entry, Logged};
-use crate::pure::metric::{Fence, MetricName, MetricValue};
 use crate::pure::model_order::Choice;
 use crate::pure::rank::effort_name;
 use crate::pure::review::Claimed;
@@ -71,13 +70,6 @@ pub(crate) struct Unfixed {
 }
 
 #[derive(Debug)]
-pub(crate) struct MetricLine {
-    pub(crate) name: MetricName,
-    pub(crate) value: MetricValue,
-    pub(crate) fence: Option<Fence>,
-}
-
-#[derive(Debug)]
 pub(crate) struct SummaryInput {
     pub(crate) name: SliceName,
     pub(crate) state: String,
@@ -88,7 +80,6 @@ pub(crate) struct SummaryInput {
     pub(crate) rows: Vec<Row>,
     pub(crate) open: Counts,
     pub(crate) owner_runs: Vec<(GateRole, Choice)>,
-    pub(crate) metrics: Vec<MetricLine>,
     pub(crate) known: Vec<Known>,
     pub(crate) unfixed: Vec<Unfixed>,
     pub(crate) answers: Vec<Answered>,
@@ -110,7 +101,8 @@ pub(crate) fn owner_runs(entries: &[Logged], slice: &SliceName) -> Vec<(GateRole
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => None,
         })
         .collect()
 }
@@ -337,24 +329,7 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
         writeln!(out, "{}", plain(&row_line(row))).ok();
     }
     writeln!(out, "\nOpen findings: {}", counts_text(input.open)).ok();
-    writeln!(out, "{}", owner_line(input)).ok();
-    let metrics = if input.metrics.is_empty() {
-        "none".to_owned()
-    } else {
-        input
-            .metrics
-            .iter()
-            .map(|line| match line.fence {
-                Some(fence) => format!(
-                    "{} {} (outlier: above {} from {} slices)",
-                    line.name, line.value, fence.above, fence.from
-                ),
-                None => format!("{} {}", line.name, line.value),
-            })
-            .collect::<Vec<_>>()
-            .join(" · ")
-    };
-    writeln!(out, "Metrics (outliers from local history): {metrics}\n").ok();
+    writeln!(out, "{}\n", owner_line(input)).ok();
     issue_sections(input, &mut out);
     out
 }
@@ -493,21 +468,6 @@ mod tests {
                 nice_to_fix: 1,
             },
             owner_runs: Vec::new(),
-            metrics: vec![
-                MetricLine {
-                    name: MetricName::parse("clone-ratio").expect("a name"),
-                    value: MetricValue::parse("2.1").expect("a number"),
-                    fence: None,
-                },
-                MetricLine {
-                    name: MetricName::parse("cognitive-complexity").expect("a name"),
-                    value: MetricValue::parse("31").expect("a number"),
-                    fence: Some(Fence {
-                        above: 24.0,
-                        from: 12,
-                    }),
-                },
-            ],
             known: vec![Known {
                 kind: "second-opinion".to_owned(),
                 finding: "F1".to_owned(),
@@ -787,7 +747,6 @@ Goal and roadmap versions:
 
 Open findings: must fix 0, must answer 0, nice to fix 1
 Owner's model for one run: none
-Metrics (outliers from local history): clone-ratio 2.1 · cognitive-complexity 31 (outlier: above 24 from 12 slices)
 
 Known issues:
 - second-opinion F1 (must fix), logged by sonnet:high: a problem. Reason: later

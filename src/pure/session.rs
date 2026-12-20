@@ -1,5 +1,5 @@
-// The name of a session: the project, the goal and, for a slice, the slice, joined by `·`. A
-// session answers to that name, so a slice session can write to its lead.
+// The name of the lead session: the project and the goal, joined by `·`. A session answers to
+// that name, so a maker or a slice agent can write to its lead.
 
 use std::path::Path;
 
@@ -33,14 +33,8 @@ pub(crate) fn parse_part(text: &str) -> Result<NamePart, String> {
     }
 }
 
-pub(crate) fn session_name(
-    project: &NamePart,
-    goal: &NamePart,
-    slice: Option<&NamePart>,
-) -> String {
-    let mut parts = vec![project.as_str(), goal.as_str()];
-    parts.extend(slice.map(NamePart::as_str));
-    parts.join(&JOINER.to_string())
+pub(crate) fn session_name(project: &NamePart, goal: &NamePart) -> String {
+    format!("{}{JOINER}{}", project.as_str(), goal.as_str())
 }
 
 // The folder of the repository, from git's common folder: `<project>/.git`, or for a bare
@@ -106,13 +100,10 @@ mod tests {
         })]
 
         #[test]
-        fn names_join_and_split_back(project in part(), goal in part(), slice in proptest::option::of(part())) {
-            let slice_part = slice.as_deref().map(named);
-            let name = session_name(&named(&project), &named(&goal), slice_part.as_ref());
+        fn names_join_and_split_back(project in part(), goal in part()) {
+            let name = session_name(&named(&project), &named(&goal));
             let parts: Vec<&str> = name.split('·').collect();
-            let mut expected = vec![project.as_str(), goal.as_str()];
-            expected.extend(slice.as_deref());
-            prop_assert_eq!(parts, expected);
+            prop_assert_eq!(parts, vec![project.as_str(), goal.as_str()]);
         }
 
         #[test]

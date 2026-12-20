@@ -31,14 +31,14 @@ sh_start() {
   plan_ready alpha
   sh_start alpha
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $(git rev-parse --show-toplevel)/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $(git rev-parse --show-toplevel)/.shipit/wt/demo/alpha" ]
   [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
   [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntests = []' ]
   [ -z "$(git config --get branch.slice/demo/alpha.remote || true)" ]
   [ "$(jq -r 'select(.event == "started") | [.slice, .branch] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "alpha slice/demo/alpha" ]
   st
   [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha. Claims: plan-review claimed: author, reviewer." ]]
-  [[ $output == *"started: 1 of 3"* ]]
+  [[ $output == *"started: 1 of 5"* ]]
 }
 
 @test "start: makes the slice's worktree on its branch and names it" {
@@ -47,7 +47,7 @@ sh_start() {
   top=$(git rev-parse --show-toplevel)
   sh_start alpha
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
   [ "$stderr" = "" ]
   git worktree list --porcelain | grep -qxF "worktree $top/.shipit/wt/demo/alpha"
   [ "$(git -C .shipit/wt/demo/alpha symbolic-ref HEAD)" = refs/heads/slice/demo/alpha ]
@@ -140,6 +140,20 @@ sh_start() {
   sh_start alpha --goal w2
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: 1 slices are started and not shipped, in v1 ([agents.parallel] slices = 1): ship one first" ]
+  [ -z "$(git branch --list slice/w2/alpha)" ]
+}
+
+@test "start: refused while a started slice of another goal owns overlapping paths" {
+  make_slice_repo
+  add_goal v1
+  add_goal w2
+  plan_ready alpha v1
+  plan_ready alpha w2
+  sh_start alpha --goal v1
+  [ "$status" -eq 0 ]
+  sh_start alpha --goal w2
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: w2/alpha and v1/alpha own overlapping paths (docs/alpha, src/alpha.rs): wait for v1/alpha to ship" ]
   [ -z "$(git branch --list slice/w2/alpha)" ]
 }
 
@@ -257,10 +271,10 @@ sh_start() {
   mkdir -p sub/deeper
   run --separate-stderr bash -c 'cd sub/deeper && "$SHIPIT_BIN" start alpha'
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
   run --separate-stderr bash -c 'cd .shipit/wt/demo/alpha && "$SHIPIT_BIN" start gamma'
   [ "$status" -eq 0 ]
-  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma" ]
 }
 
 # in_separate_git_dir <path>: the repo of the current directory with its git folder moved to <path>.
@@ -276,7 +290,7 @@ in_separate_git_dir() {
   plan_ready alpha
   sh_start alpha
   [ "$status" -eq 0 ]
-  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
   [ "$stderr" = "" ]
   [ -d "$top/.shipit/wt/demo/alpha" ]
 }
@@ -292,7 +306,7 @@ in_separate_git_dir() {
   [ "$status" -eq 0 ]
   run --separate-stderr bash -c 'cd .shipit/wt/demo/alpha && "$SHIPIT_BIN" start gamma'
   [ "$status" -eq 0 ]
-  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma (open the slice session there; each isolated maker of the slice works there too)" ]
+  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $top/.shipit/wt/demo/gamma" ]
   [ -d "$top/.shipit/wt/demo/gamma" ]
 }
 

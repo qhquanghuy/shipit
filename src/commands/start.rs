@@ -20,10 +20,11 @@ use crate::pure::flags::{goal_flag, unknown_argument};
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, line};
+use crate::pure::overlap::{Owner, overlap_refusal};
 use crate::pure::review::tool;
-use crate::pure::roadmap::{Element, SliceName, splits};
+use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
 use crate::pure::setup::HEAD;
-use crate::pure::state::{StartFacts, State, carried, start_refusal, waiting_on};
+use crate::pure::state::{StartFacts, State, View, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
 use crate::pure::worktrees::slice_worktree;
 
@@ -33,10 +34,10 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
-    "refused: a split slice, build plan not ready, an earlier slice not shipped, the branch exists, or the cap is reached",
+    "refused: a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, or a started slice owns overlapping paths",
     "usage, setup, goal or roadmap error, or a goal name that is already used",
     "",
 ];
@@ -57,6 +58,32 @@ fn parse_args(args: &[OsString]) -> Result<(String, Option<GoalName>), Failure> 
         [only] => Ok((only.clone(), goal)),
         _ => Err(Failure::usage(USAGE)),
     }
+}
+
+// A started branch whose goal or slice the store no longer lists has no paths to compare.
+fn started_owner<'a>(loaded: &'a [(GoalName, Roadmap)], view: &'a View) -> Option<Owner<'a>> {
+    let (_, roadmap) = loaded.iter().find(|(name, _)| *name == view.goal)?;
+    match element_named(roadmap, &view.name)? {
+        Element::Slice(slice) => Some(Owner {
+            goal: &view.goal,
+            slice: &view.name,
+            owns: &slice.owns,
+        }),
+        Element::Proof(_) => None,
+    }
+}
+
+fn overlap_with_started(
+    loaded: &[(GoalName, Roadmap)],
+    views: &[&View],
+    this: &Owner<'_>,
+) -> Option<String> {
+    let started: Vec<Owner<'_>> = views
+        .iter()
+        .filter(|view| view.started)
+        .filter_map(|view| started_owner(loaded, view))
+        .collect();
+    overlap_refusal(this, &started)
 }
 
 fn refuse_used_goal(git: &Git, store: &Path, goal: &GoalName) -> Result<(), Failure> {
@@ -110,8 +137,7 @@ fn tell_started(
     let told = match ensure_slice_worktree(git, worktree, branch) {
         Ok(path) => writeln!(
             out,
-            "started {slice} on {branch}; its worktree: {} (open the slice session there; each \
-             isolated maker of the slice works there too)",
+            "started {slice} on {branch}; its worktree: {}",
             path.display()
         ),
         Err(failure) => {
@@ -152,8 +178,8 @@ pub(crate) fn run(
         ))
     };
     let slice = SliceName::parse(&typed).ok_or_else(unknown_slice)?;
-    let (after, meets) = match element_named(roadmap, &slice).ok_or_else(unknown_slice)? {
-        Element::Slice(found) => (&found.after, &found.meets),
+    let (after, meets, owns) = match element_named(roadmap, &slice).ok_or_else(unknown_slice)? {
+        Element::Slice(found) => (&found.after, &found.meets, &found.owns),
         Element::Proof(_) => {
             return Err(Failure::usage(format!(
                 "\"{typed}\" is a proof step: it has no branch to start"
@@ -195,6 +221,14 @@ pub(crate) fn run(
         cap,
     };
     if let Some(why) = start_refusal(&facts) {
+        return Err(Failure::no(why));
+    }
+    let this_owner = Owner {
+        goal: &goal,
+        slice: &slice,
+        owns,
+    };
+    if let Some(why) = overlap_with_started(&loaded, &views, &this_owner) {
         return Err(Failure::no(why));
     }
 

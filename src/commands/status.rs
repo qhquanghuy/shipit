@@ -9,10 +9,11 @@ use serde_json::Value;
 use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::merged_commit::merged_commit;
 use crate::edge::records::{
-    build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, kept_metrics,
-    load_goals, metric_records, metrics_path, newest_roadmap, read_history, receipt_doc,
-    receipt_path, runs_path, sessions_path, store_dir, transcript_bytes, used_path,
+    build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
+    metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
+    sessions_path, store_dir, transcript_bytes, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -29,12 +30,12 @@ use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
-use crate::pure::maker_context::{ContextSize, MakerContext, last_maker};
-use crate::pure::metric::{history, outlier, read_record};
+use crate::pure::maker_context::{MakerContext, last_maker};
+use crate::pure::next_command::command_of;
 use crate::pure::receipt::Oid;
 use crate::pure::review::{
-    ReceiptKind, Stored, Verdict, check_base, claimed_of, latest_verdict, open_findings,
-    read_receipt, stored_findings,
+    ReceiptKind, Verdict, check_base, claimed_of, latest_verdict, open_findings, read_receipt,
+    stored_findings,
 };
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
@@ -47,11 +48,13 @@ use crate::pure::state::{
     View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
     started_count, view,
 };
+use crate::pure::status_read::{
+    base_notes, commits_made, counts_of, current_key, merge_is_looked_for, shipped_names, short,
+};
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
-    Answered, CheckRow, Disputed, Known, MetricLine, Row, SummaryInput, Unfixed, owner_runs,
-    summary_md,
+    Answered, CheckRow, Disputed, Known, Row, SummaryInput, Unfixed, owner_runs, summary_md,
 };
 use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
 use crate::pure::worktrees::{place_worktree_lines, removable, removable_line};
@@ -109,22 +112,6 @@ fn check_doc(common: &Path, tree: &Oid) -> Option<Value> {
     read_json(&check_receipt_path(common, tree))?
         .into_iter()
         .next()
-}
-
-// The base branch a check receipt names, with a remote part dropped: origin/main is main.
-fn checked_branch(doc: &Value) -> Option<String> {
-    let full = doc.get("base_ref")?.as_str()?;
-    if let Some(name) = full.strip_prefix("refs/heads/") {
-        return Some(name.to_owned());
-    }
-    let (_remote, name) = full.strip_prefix("refs/remotes/")?.split_once('/')?;
-    Some(name.to_owned())
-}
-
-fn policy_branch(base_ref: &BaseRef) -> String {
-    match base_ref {
-        BaseRef::Local(name) | BaseRef::Origin(name) => name.to_string(),
-    }
 }
 
 // The tests the coverage maps at `rev` name; a map that cannot be listed, read or parsed is
@@ -222,24 +209,11 @@ fn diff_facts(
 ) -> Result<DiffFacts, Failure> {
     let changed = changed_with_status(git, &checked.merge_base, OsStr::new(tip.commit.as_str()))?;
     let doc = check_doc(common, &tip.tree);
-    let base = doc.as_ref().and_then(check_base);
     let files = doc
         .as_ref()
         .and_then(|doc| doc.get("size")?.get("files")?.as_u64())
         .unwrap_or_else(|| u64::try_from(changed.len()).unwrap_or(u64::MAX));
-    let given = doc.as_ref().and_then(|doc| doc.get("base_given")) == Some(&Value::Bool(true));
-    let policy = policy_branch(base_ref);
-    let branch = doc.as_ref().and_then(checked_branch);
-    let other_base = match (&branch, &base) {
-        (Some(branch), Some(base)) if *branch != policy => {
-            Some((base.name.clone(), base_ref.to_string()))
-        }
-        (Some(_) | None, _) => None,
-    };
-    // A base given by hand that names the policy's branch (origin/main for main) changes nothing.
-    let given_base = base
-        .filter(|_| given && branch.as_ref() != Some(&policy))
-        .map(|base| base.name);
+    let (given_base, other_base) = base_notes(doc.as_ref(), base_ref);
     let found = mapped_touched(git, (&checked.merge_base, &tip.commit, base_ref), &changed);
     Ok(DiffFacts {
         names: changed.into_iter().map(|(_, path)| path).collect(),
@@ -292,11 +266,9 @@ fn work_of(
     let pushed =
         git.commit_of(OsStr::new(&format!("refs/remotes/origin/{branch}"))) == Some(commit.clone());
     let beyond = commits_beyond(git, &commit, base_ref)?;
-    let commits = if beyond == 1 && only_the_skeleton(git, base_ref, &commit, (goal, slice)) {
-        0
-    } else {
-        beyond
-    };
+    let commits = commits_made(beyond, || {
+        only_the_skeleton(git, base_ref, &commit, (goal, slice))
+    });
     let tip = tip_of(git, common, commit)?;
     let patch = tip
         .checked
@@ -385,17 +357,16 @@ fn changes_of(
         .collect()
 }
 
-// None when the run has no agent; a session or transcript that cannot be read gives no size.
-fn maker_context(run: &RunLine, sessions: &BTreeMap<String, SessionLine>) -> Option<MakerContext> {
-    let agent = run.agent.clone()?;
+// A session or transcript that cannot be read gives no size.
+fn maker_context(run: &RunLine, sessions: &BTreeMap<String, SessionLine>) -> MakerContext {
     let size = sessions.get(&run.session).and_then(|seen| {
-        let path = agent_transcript(None, Some(&seen.transcript), &run.session, &agent)?;
+        let path = agent_transcript(None, Some(&seen.transcript), &run.session, &run.agent)?;
         last_reply(&transcript_bytes(&path)?)
     });
-    Some(MakerContext {
-        agent,
-        size: size.as_ref().map(ContextSize::of),
-    })
+    MakerContext {
+        agent: run.agent.clone(),
+        size,
+    }
 }
 
 // The facts of every element of a goal, read and not judged.
@@ -476,7 +447,7 @@ pub(crate) fn collect(
             .as_ref()
             .filter(|_| !is_shipped(&entries))
             .and_then(|_| last_maker(&runs, &name))
-            .and_then(|run| maker_context(run, &sessions));
+            .map(|run| maker_context(run, &sessions));
         all.push(Facts {
             goal: goal.clone(),
             name,
@@ -510,12 +481,10 @@ fn roadmap_review_of(git: &Git, common: &Path, policy: &Setup, goal: &GoalName) 
     roadmap_review(receipt.as_ref(), policy, key.as_str())
 }
 
-fn shipped_names(facts: &[Facts]) -> Vec<SliceName> {
-    facts
-        .iter()
-        .filter(|fact| is_shipped(&fact.entries))
-        .map(|fact| fact.name.clone())
-        .collect()
+// Nothing here ends status: a history that cannot be read counts as not merged.
+fn merged_of(git: &Git, base_ref: &BaseRef, fact: &Facts) -> Option<Oid> {
+    let tip = branch_tip(git, &fact.branch).filter(|_| merge_is_looked_for(fact))?;
+    merged_commit(git, base_ref, &tip).ok().flatten()
 }
 
 // Every goal of the store, judged; the cap counts across all of them.
@@ -543,7 +512,12 @@ pub(crate) fn judge_goals(
             splits: &splits,
             proven: &proven,
         };
-        let views = facts.iter().map(|fact| view(fact, &context)).collect();
+        let mut views: Vec<View> = facts.iter().map(|fact| view(fact, &context)).collect();
+        for (fact, judged) in facts.iter().zip(views.iter_mut()) {
+            let merged = merged_of(git, base_ref, fact);
+            judged.command = command_of((fact, &*judged), &context, merged.as_ref());
+            judged.merged = merged.map(|commit| commit.to_string());
+        }
         goals.push(GoalView {
             goal: goal.clone(),
             roadmap: roadmap_review_of(git, common, policy, goal),
@@ -564,7 +538,7 @@ fn worktree_lines(git: &Git, common: &Path, shown: &[&GoalView]) -> Vec<String> 
     let ended: Vec<String> = shown
         .iter()
         .flat_map(|goal| read_runs(&read_text(&runs_path(&store, &goal.goal)).unwrap_or_default()))
-        .filter_map(|run| run.agent)
+        .map(|run| run.agent)
         .collect();
     let shipped: Vec<(GoalName, SliceName)> = shown
         .iter()
@@ -613,10 +587,6 @@ struct Reading<'a> {
     fact: &'a Facts,
 }
 
-fn short(text: &str) -> String {
-    text.get(..12).unwrap_or(text).to_owned()
-}
-
 fn check_row(reading: &Reading<'_>) -> Option<CheckRow> {
     let work = reading
         .fact
@@ -632,26 +602,6 @@ fn check_row(reading: &Reading<'_>) -> Option<CheckRow> {
         cap: size.get("cap")?.as_u64()?,
         base: check_base(&doc)?.name,
     })
-}
-
-fn current_key(fact: &Facts, kind: &str) -> Option<String> {
-    match kind {
-        "plan-review" => fact.plan.as_ref().map(|plan| plan.key.clone()),
-        "informed-review" | "second-opinion" => {
-            let work = fact.work.as_ref()?;
-            work.patch_id.clone()
-        }
-        "test-drive" => fact.work.as_ref().map(|work| work.tree.clone()),
-        _ => None,
-    }
-}
-
-fn counts_of(findings: &[Stored]) -> Counts {
-    let mut counts = Counts::default();
-    for finding in findings {
-        counts.add(finding.class);
-    }
-    counts
 }
 
 fn rows_of(reading: &Reading<'_>) -> Vec<Row> {
@@ -773,7 +723,8 @@ fn known_issues(reading: &Reading<'_>) -> (Vec<Known>, Vec<Answered>) {
             | Entry::ShippedMerge { .. }
             | Entry::ShippedProof { .. }
             | Entry::Started { .. }
-            | Entry::Raise { .. } => {}
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => {}
         }
     }
     (known, answers)
@@ -823,39 +774,6 @@ fn unfixed(fact: &Facts) -> Vec<Unfixed> {
     found
 }
 
-fn metrics_of(reading: &Reading<'_>, goal: &GoalName) -> Vec<MetricLine> {
-    let Some(tree) = reading.fact.work.as_ref().map(|work| work.tree.clone()) else {
-        return Vec::new();
-    };
-    let store = store_dir(reading.common);
-    let records: Vec<_> = metric_records(&store)
-        .iter()
-        .filter_map(read_record)
-        .collect();
-    let (kept, _skipped) = kept_metrics(&store);
-    let mut lines: Vec<MetricLine> = records
-        .iter()
-        .filter(|record| {
-            record.key == tree && record.goal == *goal && record.slice == reading.fact.name
-        })
-        .map(|record| MetricLine {
-            name: record.name.clone(),
-            value: record.value,
-            fence: outlier(
-                record.value,
-                &history(
-                    &records,
-                    &kept,
-                    &record.name,
-                    Some((goal, &reading.fact.name)),
-                ),
-            ),
-        })
-        .collect();
-    lines.sort_by(|a, b| a.name.cmp(&b.name));
-    lines
-}
-
 fn summary_for(
     common: &Path,
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
@@ -884,7 +802,6 @@ fn summary_for(
         rows: rows_of(&reading),
         open: judged.open,
         owner_runs: owner_runs(&fact.entries, &fact.name),
-        metrics: metrics_of(&reading, goal),
         known,
         unfixed: unfixed(fact),
         answers,

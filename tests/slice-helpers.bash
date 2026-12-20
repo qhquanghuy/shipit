@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Helpers for the tests of receipt, log, status, start, coverage, metric and complete.
+# Helpers for the tests of receipt, log, status, start, coverage and complete.
 # Load with: load helpers, then load slice-helpers
 
 # store: the ShipIt store of the current repo.

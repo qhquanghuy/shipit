@@ -1,16 +1,15 @@
-// Which agents a session runs, and which maker worktree belongs to which slice. How many agents a
-// session has running is kept as one entry per agent or per start in flight. The files are the
-// edge's; what an entry means, what each hook event does to the entries, and what a commit in a
-// maker's worktree may do, is decided here.
+// Which agents a session runs, and which slice a maker is started for. How many agents a session
+// has running is kept as one entry per agent or per start in flight. The files are the edge's; what
+// an entry means, what each hook event does to the entries, and what a commit in a slice's
+// worktree may do, is decided here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::pure::branch::{parse_slice_branch, slice_branch};
+use crate::pure::branch::slice_branch;
 use crate::pure::claude_hook::BRANCH_LINE;
-use crate::pure::hooks::{GitHook, already_installed};
 use crate::pure::worktrees::slice_of_worktree;
 
 // A start that never became an agent (another hook may refuse the call) stops counting after
@@ -259,15 +258,6 @@ pub(crate) enum MakerRecord {
         call: String,
         branch: String,
     },
-    Launched {
-        session: String,
-        call: String,
-        agent: String,
-    },
-    Maker {
-        session: String,
-        agent: String,
-    },
     // The call returned an error: nothing was launched, so its start claims no worktree.
     Failed {
         session: String,
@@ -306,11 +296,9 @@ pub(crate) fn admitted(log: &str) -> Vec<Admitted> {
         .into_iter()
         .filter_map(|record| match record {
             MakerRecord::Admitted(line) => Some(line),
-            MakerRecord::Start { .. }
-            | MakerRecord::Launched { .. }
-            | MakerRecord::Maker { .. }
-            | MakerRecord::Failed { .. }
-            | MakerRecord::Run { .. } => None,
+            MakerRecord::Start { .. } | MakerRecord::Failed { .. } | MakerRecord::Run { .. } => {
+                None
+            }
         })
         .collect()
 }
@@ -327,8 +315,6 @@ pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
         } if ran == agent => Some((session, call)),
         MakerRecord::Run { .. }
         | MakerRecord::Start { .. }
-        | MakerRecord::Launched { .. }
-        | MakerRecord::Maker { .. }
         | MakerRecord::Failed { .. }
         | MakerRecord::Admitted(_) => None,
     })?;
@@ -339,40 +325,8 @@ pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
         MakerRecord::Admitted(_)
         | MakerRecord::Run { .. }
         | MakerRecord::Start { .. }
-        | MakerRecord::Launched { .. }
-        | MakerRecord::Maker { .. }
         | MakerRecord::Failed { .. } => None,
     })
-}
-
-// The goals of the admitted lines of one session.
-pub(crate) fn session_goals(log: &str, session: &str) -> BTreeSet<String> {
-    admitted(log)
-        .into_iter()
-        .filter(|line| line.session == session)
-        .filter_map(|line| line.goal)
-        .collect()
-}
-
-// The sessions with an admitted line of the goal, read in one pass over the record.
-pub(crate) fn goal_sessions(log: &str, goal: &str) -> BTreeSet<String> {
-    admitted(log)
-        .into_iter()
-        .filter(|line| line.goal.as_deref() == Some(goal))
-        .map(|line| line.session)
-        .collect()
-}
-
-// The agents whose run a goal's records hold on their own: the run line of a call whose admitted
-// line has a goal. An agent id is unique, and an agent that outlives its session has its run line
-// under the old one, so the lines of every session are read.
-pub(crate) fn recorded_agents(log: &str) -> BTreeSet<String> {
-    agents_admitted_where(log, |line| line.goal.is_some())
-}
-
-// The agents of the run lines whose admitted line names the goal.
-pub(crate) fn goal_agents(log: &str, goal: &str) -> BTreeSet<String> {
-    agents_admitted_where(log, |line| line.goal.as_deref() == Some(goal))
 }
 
 // The goal's agents, each with the admitted line `admitted_of` gives it, from one read of the
@@ -397,10 +351,7 @@ pub(crate) fn goal_runs(log: &str, goal: &str) -> Vec<(String, Option<Admitted>)
                     .entry(agent.as_str())
                     .or_insert((session.as_str(), call.as_str()));
             }
-            MakerRecord::Start { .. }
-            | MakerRecord::Launched { .. }
-            | MakerRecord::Maker { .. }
-            | MakerRecord::Failed { .. } => {}
+            MakerRecord::Start { .. } | MakerRecord::Failed { .. } => {}
         }
     }
     agents_where(&records, |line| line.goal.as_deref() == Some(goal))
@@ -415,10 +366,6 @@ pub(crate) fn goal_runs(log: &str, goal: &str) -> Vec<(String, Option<Admitted>)
         .collect()
 }
 
-fn agents_admitted_where(log: &str, wanted: impl Fn(&Admitted) -> bool) -> BTreeSet<String> {
-    agents_where(&records(log), wanted)
-}
-
 fn agents_where(records: &[MakerRecord], wanted: impl Fn(&Admitted) -> bool) -> BTreeSet<String> {
     let with_goal: BTreeSet<(&str, &str)> = records
         .iter()
@@ -429,8 +376,6 @@ fn agents_where(records: &[MakerRecord], wanted: impl Fn(&Admitted) -> bool) -> 
             MakerRecord::Admitted(_)
             | MakerRecord::Run { .. }
             | MakerRecord::Start { .. }
-            | MakerRecord::Launched { .. }
-            | MakerRecord::Maker { .. }
             | MakerRecord::Failed { .. } => None,
         })
         .collect();
@@ -445,8 +390,6 @@ fn agents_where(records: &[MakerRecord], wanted: impl Fn(&Admitted) -> bool) -> 
             MakerRecord::Run { .. }
             | MakerRecord::Admitted(_)
             | MakerRecord::Start { .. }
-            | MakerRecord::Launched { .. }
-            | MakerRecord::Maker { .. }
             | MakerRecord::Failed { .. } => None,
         })
         .collect()
@@ -467,7 +410,7 @@ fn records(log: &str) -> Vec<MakerRecord> {
     log.lines().filter_map(parse_record).collect()
 }
 
-// The branches an isolated maker of this session is still starting: its start line is written
+// The branches a maker of this session is still starting: its start line is written
 // with its reservation, and a launch that failed has no start to wait for.
 pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String]) -> Vec<String> {
     let records = records(log);
@@ -485,8 +428,6 @@ pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String
                 branch,
             } if s == session && live_calls.contains(call) && !failed(call) => Some(branch.clone()),
             MakerRecord::Start { .. }
-            | MakerRecord::Launched { .. }
-            | MakerRecord::Maker { .. }
             | MakerRecord::Failed { .. }
             | MakerRecord::Admitted(_)
             | MakerRecord::Run { .. } => None,
@@ -494,7 +435,7 @@ pub(crate) fn live_maker_branches(log: &str, session: &str, live_calls: &[String
         .collect()
 }
 
-// The branches of the makers that were launched and have not ended: the launch line of a call
+// The branches of the makers that were launched and have not ended: the run line of a call
 // pairs its start line with the agent, and the ledger keeps the agent until its stop.
 pub(crate) fn running_maker_branches(log: &str, entries: &[Entry]) -> Vec<String> {
     let records = records(log);
@@ -513,15 +454,11 @@ pub(crate) fn running_maker_branches(log: &str, entries: &[Entry]) -> Vec<String
             } => records
                 .iter()
                 .any(|other| {
-                    matches!(other, MakerRecord::Launched { session: s, call: c, agent }
+                    matches!(other, MakerRecord::Run { session: s, call: c, agent }
                         if s == session && c == call && up(agent))
                 })
                 .then(|| branch.clone()),
-            MakerRecord::Launched { .. }
-            | MakerRecord::Maker { .. }
-            | MakerRecord::Failed { .. }
-            | MakerRecord::Admitted(_)
-            | MakerRecord::Run { .. } => None,
+            MakerRecord::Failed { .. } | MakerRecord::Admitted(_) | MakerRecord::Run { .. } => None,
         })
         .collect()
 }
@@ -552,115 +489,12 @@ pub(crate) fn branch_line(prompt: &str) -> Result<Option<&str>, &'static str> {
     }
 }
 
-// The worktree Claude Code made for agent <id>: `<anything>/.claude/worktrees/agent-<id>`.
-pub(crate) fn agent_of_worktree(top: &Path) -> Option<String> {
-    let id = top.file_name()?.to_str()?.strip_prefix("agent-")?;
-    let worktrees = top.parent()?;
-    let claude = worktrees.parent()?;
-    (worktrees.file_name()? == "worktrees" && claude.file_name()? == ".claude" && safe_id(id))
-        .then(|| id.to_owned())
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MakerSlice {
-    NoRecord,
-    Known(String),
-    Unknown,
-}
-
-// The call that launched the agent, and then the start of that same call: the pairing is exact,
-// in any order of the lines.
-pub(crate) fn maker_slice(log: &str, agent: &str) -> MakerSlice {
-    let records = records(log);
-    let launched = records.iter().find_map(|record| match record {
-        MakerRecord::Launched {
-            session,
-            call,
-            agent: launched,
-        } if launched == agent => Some((session, call)),
-        MakerRecord::Launched { .. }
-        | MakerRecord::Start { .. }
-        | MakerRecord::Maker { .. }
-        | MakerRecord::Failed { .. }
-        | MakerRecord::Admitted(_)
-        | MakerRecord::Run { .. } => None,
-    });
-    if let Some((launched_session, launched_call)) = launched {
-        let start = records.iter().find_map(|record| match record {
-            MakerRecord::Start {
-                session,
-                call,
-                branch,
-            } if session == launched_session && call == launched_call => Some(branch),
-            MakerRecord::Start { .. }
-            | MakerRecord::Launched { .. }
-            | MakerRecord::Maker { .. }
-            | MakerRecord::Failed { .. }
-            | MakerRecord::Admitted(_)
-            | MakerRecord::Run { .. } => None,
-        });
-        return start.map_or(MakerSlice::Unknown, |branch| {
-            MakerSlice::Known(branch.clone())
-        });
-    }
-    let started = records
-        .iter()
-        .any(|record| matches!(record, MakerRecord::Maker { agent: made, .. } if made == agent));
-    if started {
-        MakerSlice::Unknown
-    } else {
-        MakerSlice::NoRecord
-    }
-}
-
-// A SubagentStart of an agent the log knows as a launched isolated maker, outside its own
-// worktree and outside the worktree of its slice: a resume. A maker with no launch line may be one
-// that never had a worktree of its own.
-pub(crate) fn resumed_away(log: &str, agent: &str, cwd: &Path) -> bool {
-    records(log).iter().any(
-        |record| matches!(record, MakerRecord::Launched { agent: launched, .. } if launched == agent),
-    ) && agent_of_worktree(cwd).as_deref() != Some(agent)
-        && !in_slice_worktree(log, agent, cwd)
-}
-
-// Only a known slice counts: the launch line comes before or after the start, never both missing.
-fn in_slice_worktree(log: &str, agent: &str, cwd: &Path) -> bool {
-    let here = slice_of_worktree(cwd);
-    match maker_slice(log, agent) {
-        MakerSlice::Known(branch) => here.is_some() && parse_slice_branch(&branch) == here,
-        MakerSlice::NoRecord | MakerSlice::Unknown => false,
-    }
-}
-
-// A start that no launch or failure has claimed: a foreground maker, whose launch is told only
-// when it ends, or a start whose launch line was lost.
-fn unpaired_start(log: &str, branch: &str) -> bool {
-    let records = records(log);
-    records.iter().any(|record| match record {
-        MakerRecord::Start {
-            session,
-            call,
-            branch: named,
-        } if named == branch => !records.iter().any(|other| {
-            matches!(other, MakerRecord::Launched { session: s, call: c, .. } | MakerRecord::Failed { session: s, call: c } if s == session && c == call)
-        }),
-        MakerRecord::Start { .. }
-        | MakerRecord::Launched { .. }
-        | MakerRecord::Maker { .. }
-        | MakerRecord::Failed { .. }
-        | MakerRecord::Admitted(_)
-        | MakerRecord::Run { .. } => false,
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CommitVerdict {
     Pass,
     Warn(String),
     Refuse(String),
 }
-
-const UNKNOWN_SLICE: &str = "not checked: this maker's slice branch is not known; start it again with run_in_background (docs/claude-code.md, Parallel makers)";
 
 fn refusal(branch: &str) -> String {
     format!(
@@ -674,84 +508,27 @@ fn detached(branch: &str) -> String {
     )
 }
 
-const NO_COMMIT_LINE: &str = "not checked: the pre-commit hook of this worktree has no shipit pre-commit line, so a commit here may not be checked (docs/claude-code.md, Parallel makers)";
-
-fn unpaired(branch: &str) -> String {
-    format!(
-        "not checked: no maker record names this worktree, but a maker was started for {branch} (docs/claude-code.md, Parallel makers)"
-    )
-}
-
-// The refusals are a slice's worktree, or a known maker's worktree, on a branch that is not the
-// slice's; every doubt passes, silent or with a warning. A detached HEAD is a rebase stop or an
-// amend, no switch away. A slice's worktree needs no record: its path names its branch.
-pub(crate) fn commit_verdict(top: &Path, branch: Option<&str>, log: Option<&str>) -> CommitVerdict {
-    if let Some((goal, slice)) = slice_of_worktree(top) {
-        let wanted = slice_branch(&goal, &slice);
-        return match branch {
-            Some(named) if named == wanted => CommitVerdict::Pass,
-            Some(_other) => CommitVerdict::Refuse(refusal(&wanted)),
-            None => CommitVerdict::Warn(detached(&wanted)),
-        };
-    }
-    let (Some(agent), Some(log)) = (agent_of_worktree(top), log) else {
+// Only a slice's worktree is held to a branch, and its path names that branch, so no record is
+// needed. A detached HEAD is a rebase stop or an amend, no switch away.
+pub(crate) fn commit_verdict(top: &Path, branch: Option<&str>) -> CommitVerdict {
+    let Some((goal, slice)) = slice_of_worktree(top) else {
         return CommitVerdict::Pass;
     };
-    match maker_slice(log, &agent) {
-        MakerSlice::Known(slice) => match branch {
-            Some(named) if named == slice => CommitVerdict::Pass,
-            Some(_other) => CommitVerdict::Refuse(refusal(&slice)),
-            None => CommitVerdict::Warn(detached(&slice)),
-        },
-        MakerSlice::Unknown => CommitVerdict::Warn(UNKNOWN_SLICE.to_owned()),
-        MakerSlice::NoRecord => match branch.filter(|named| unpaired_start(log, named)) {
-            Some(named) => CommitVerdict::Warn(unpaired(named)),
-            None => CommitVerdict::Pass,
-        },
+    let wanted = slice_branch(&goal, &slice);
+    match branch {
+        Some(named) if named == wanted => CommitVerdict::Pass,
+        Some(_other) => CommitVerdict::Refuse(refusal(&wanted)),
+        None => CommitVerdict::Warn(detached(&wanted)),
     }
-}
-
-// The self-check in an agent worktree finds a hook file that never runs the check: a hooks folder
-// that is generated or not committed is missing there. The pre-commit framework's and lefthook's
-// hook files are generated stubs that never hold the line: the entry is then looked for in the
-// worktree's own config files, which hold what is committed. Any config spelling is read for the
-// line alone (a toml or json lefthook file spells its key differently).
-pub(crate) fn missing_commit_line(
-    top: &Path,
-    hook: Option<&str>,
-    configs: &[String],
-) -> Option<String> {
-    agent_of_worktree(top)?;
-    let runs = match hook {
-        None => false,
-        Some(text) if text.contains("shipit pre-commit") => true,
-        Some(text) if text.contains("pre-commit.com") || text.contains("lefthook") => configs
-            .iter()
-            .any(|config| already_installed(GitHook::Commit, config)),
-        Some(_other) => false,
-    };
-    (!runs).then(|| NO_COMMIT_LINE.to_owned())
-}
-
-pub(crate) fn subagent_context(text: &str) -> String {
-    serde_json::json!({
-        "hookSpecificOutput": {
-            "hookEventName": "SubagentStart",
-            "additionalContext": text,
-        }
-    })
-    .to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
-    use std::path::PathBuf;
 
     use super::*;
     use crate::pure::branch::slice_branch as branch_of;
     use crate::pure::goal::GoalName;
-    use crate::pure::hooks::COMMIT_LINE;
     use crate::pure::roadmap::SliceName;
     use crate::pure::worktrees::slice_worktree;
 
@@ -1007,25 +784,6 @@ mod tests {
         "slice/[a-z]{1,4}/[a-z]{1,6}"
     }
 
-    fn maker_record() -> impl Strategy<Value = MakerRecord> {
-        prop_oneof![
-            (word(), word(), slice_branch()).prop_map(|(session, call, branch)| {
-                MakerRecord::Start {
-                    session,
-                    call,
-                    branch,
-                }
-            }),
-            (word(), word(), word()).prop_map(|(session, call, agent)| MakerRecord::Launched {
-                session,
-                call,
-                agent
-            }),
-            (word(), word()).prop_map(|(session, agent)| MakerRecord::Maker { session, agent }),
-            (word(), word()).prop_map(|(session, call)| MakerRecord::Failed { session, call }),
-        ]
-    }
-
     fn admitted_line() -> impl Strategy<Value = Admitted> {
         (
             (word(), word(), word(), word()),
@@ -1055,9 +813,16 @@ mod tests {
             )
     }
 
-    // The lines the agent gate and the agent count add for every role.
-    fn new_record() -> impl Strategy<Value = MakerRecord> {
+    fn record() -> impl Strategy<Value = MakerRecord> {
         prop_oneof![
+            (word(), word(), slice_branch()).prop_map(|(session, call, branch)| {
+                MakerRecord::Start {
+                    session,
+                    call,
+                    branch,
+                }
+            }),
+            (word(), word()).prop_map(|(session, call)| MakerRecord::Failed { session, call }),
             admitted_line().prop_map(MakerRecord::Admitted),
             (word(), word(), word()).prop_map(|(session, call, agent)| MakerRecord::Run {
                 session,
@@ -1102,82 +867,9 @@ mod tests {
         records.iter().map(record_line).collect()
     }
 
-    // What the hooks wrote for one call of a lead. A decoy is the start of the same call in
-    // another session.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum Line {
-        Start,
-        Decoy,
-        Launched,
-        Maker,
-    }
-
-    #[derive(Debug, Clone)]
-    struct Call {
-        session: &'static str,
-        branch: String,
-        lines: Vec<Line>,
-    }
-
-    impl Call {
-        fn has(&self, line: Line) -> bool {
-            self.lines.contains(&line)
-        }
-    }
-
-    fn call() -> impl Strategy<Value = Call> {
-        (
-            proptest::sample::select(vec!["s1", "s2"]),
-            slice_branch(),
-            proptest::sample::subsequence(
-                vec![Line::Start, Line::Decoy, Line::Launched, Line::Maker],
-                0..=4,
-            ),
-        )
-            .prop_map(|(session, branch, lines)| Call {
-                session,
-                branch,
-                lines,
-            })
-    }
-
-    fn lines_of_calls(calls: &[Call]) -> Vec<MakerRecord> {
-        let mut records = Vec::new();
-        for (at, call) in calls.iter().enumerate() {
-            let (id, agent) = (format!("t{at}"), format!("ag{at}"));
-            let session = call.session.to_owned();
-            let other = if call.session == "s1" { "s2" } else { "s1" };
-            for line in &call.lines {
-                records.push(match line {
-                    Line::Start => MakerRecord::Start {
-                        session: session.clone(),
-                        call: id.clone(),
-                        branch: call.branch.clone(),
-                    },
-                    Line::Decoy => MakerRecord::Start {
-                        session: other.to_owned(),
-                        call: id.clone(),
-                        branch: "slice/zz/decoy".to_owned(),
-                    },
-                    Line::Launched => MakerRecord::Launched {
-                        session: session.clone(),
-                        call: id.clone(),
-                        agent: agent.clone(),
-                    },
-                    Line::Maker => MakerRecord::Maker {
-                        session: session.clone(),
-                        agent: agent.clone(),
-                    },
-                });
-            }
-        }
-        records
-    }
-
     fn small_record() -> impl Strategy<Value = MakerRecord> {
         let session = || proptest::sample::select(vec!["s1", "s2"]).prop_map(str::to_owned);
         let call = || proptest::sample::select(vec!["c1", "c2", "c3"]).prop_map(str::to_owned);
-        let agent = || proptest::sample::select(vec!["a1", "a2"]).prop_map(str::to_owned);
         let branch =
             || proptest::sample::select(vec!["slice/g/x", "slice/g/y"]).prop_map(str::to_owned);
         prop_oneof![
@@ -1186,14 +878,6 @@ mod tests {
                 call,
                 branch
             }),
-            (session(), call(), agent()).prop_map(|(session, call, agent)| {
-                MakerRecord::Launched {
-                    session,
-                    call,
-                    agent,
-                }
-            }),
-            (session(), agent()).prop_map(|(session, agent)| MakerRecord::Maker { session, agent }),
             (session(), call()).prop_map(|(session, call)| MakerRecord::Failed { session, call }),
         ]
     }
@@ -1205,42 +889,30 @@ mod tests {
         })]
 
         #[test]
-        fn maker_records_round_trip(
-            record in maker_record(),
+        fn record_lines_round_trip_and_unknown_lines_are_skipped(
+            record in record(),
             junk in "[a-z ]{0,10}",
-            agent in word(),
         ) {
-            let line = record_line(&record);
-            prop_assert!(line.ends_with('\n'));
-            prop_assert_eq!(line.lines().count(), 1);
-            prop_assert_eq!(parse_record(line.trim_end()), Some(record));
-            // a line that is not a record is not read, and the lines around it still are
-            prop_assert_eq!(parse_record(&junk), None);
-            prop_assert_eq!(
-                maker_slice(&format!("{junk}\n{line}"), &agent),
-                maker_slice(&line, &agent)
-            );
-        }
-
-        #[test]
-        fn new_record_lines_round_trip(record in new_record(), junk in "[a-z ]{0,10}") {
             let text = record_line(&record);
             prop_assert!(text.ends_with('\n'));
             prop_assert_eq!(text.lines().count(), 1);
             prop_assert_eq!(parse_record(text.trim_end()), Some(record.clone()));
-            let unknown = "{\"event\":\"mystery\",\"session\":\"s\"}\n";
+            // the lines of older versions (launched, maker) are unknown now, and read as no line
+            let unknown = "{\"event\":\"mystery\",\"session\":\"s\"}\n\
+                {\"event\":\"launched\",\"session\":\"s\",\"call\":\"c\",\"agent\":\"a\"}\n\
+                {\"event\":\"maker\",\"session\":\"s\",\"agent\":\"a\"}\n";
             let log = format!("{junk}\n{unknown}{text}{unknown}");
+            prop_assert_eq!(records(&log), vec![record.clone()]);
             let wanted = match record {
                 MakerRecord::Admitted(line) => vec![line],
-                MakerRecord::Start { .. }
-                | MakerRecord::Launched { .. }
-                | MakerRecord::Maker { .. }
-                | MakerRecord::Failed { .. }
-                | MakerRecord::Run { .. } => Vec::new(),
+                MakerRecord::Start { .. } | MakerRecord::Failed { .. } | MakerRecord::Run { .. } => {
+                    Vec::new()
+                }
             };
             prop_assert_eq!(admitted(&log), wanted);
-            prop_assert_eq!(parse_record(unknown.trim_end()), None);
+            prop_assert_eq!(parse_record(&junk), None);
         }
+
 
         #[test]
         fn an_agent_gets_the_model_of_the_admitted_line_of_its_call(
@@ -1274,35 +946,6 @@ mod tests {
         }
 
         #[test]
-        fn new_record_lines_change_no_maker_verdict(
-            calls in proptest::collection::vec(call(), 1..6),
-            extra in proptest::collection::vec((new_record(), 0_usize..40), 0..5),
-        ) {
-            let plain = lines_of_calls(&calls);
-            let mut mixed = plain.clone();
-            for (line, at) in extra {
-                let place = at % (mixed.len() + 1);
-                mixed.insert(place, line);
-            }
-            let (plain, mixed) = (log_of(&plain), log_of(&mixed));
-            for (at, call) in calls.iter().enumerate() {
-                let agent = format!("ag{at}");
-                prop_assert_eq!(maker_slice(&mixed, &agent), maker_slice(&plain, &agent));
-                let top = PathBuf::from(format!("/r/.claude/worktrees/agent-{agent}"));
-                for branch in [Some(call.branch.as_str()), Some("main"), None] {
-                    prop_assert_eq!(
-                        commit_verdict(&top, branch, Some(&mixed)),
-                        commit_verdict(&top, branch, Some(&plain))
-                    );
-                }
-                prop_assert_eq!(
-                    resumed_away(&mixed, &agent, Path::new("/r")),
-                    resumed_away(&plain, &agent, Path::new("/r"))
-                );
-            }
-        }
-
-        #[test]
         fn branch_line_reads_one_name(
             free in proptest::collection::vec("[a-z ]{0,10}", 0..3),
             first in "[a-z][a-z/0-9-]{0,10}",
@@ -1333,27 +976,6 @@ mod tests {
         }
 
         #[test]
-        fn a_maker_worktree_is_paired_with_its_start_by_call(
-            (calls, shuffled) in proptest::collection::vec(call(), 1..6).prop_flat_map(|calls| {
-                let records = lines_of_calls(&calls);
-                (Just(calls), Just(records).prop_shuffle())
-            }),
-        ) {
-            let log = log_of(&shuffled);
-            for (at, call) in calls.iter().enumerate() {
-                let expected = if call.has(Line::Launched) && call.has(Line::Start) {
-                    MakerSlice::Known(call.branch.clone())
-                } else if call.has(Line::Launched) || call.has(Line::Maker) {
-                    MakerSlice::Unknown
-                } else {
-                    MakerSlice::NoRecord
-                };
-                prop_assert_eq!(maker_slice(&log, &format!("ag{at}")), expected);
-            }
-            prop_assert_eq!(maker_slice(&log, "nobody"), MakerSlice::NoRecord);
-        }
-
-        #[test]
         fn the_live_makers_are_the_unfailed_starts_of_live_calls_of_the_session(
             calls in proptest::collection::vec(
                 (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()),
@@ -1374,7 +996,7 @@ mod tests {
                 });
                 if *noise {
                     records.push(admitted_of_call(owner, &call, None));
-                    records.push(MakerRecord::Launched {
+                    records.push(MakerRecord::Run {
                         session: owner.to_owned(),
                         call: call.clone(),
                         agent: format!("ag{at}"),
@@ -1397,7 +1019,7 @@ mod tests {
         }
 
         #[test]
-        fn a_running_maker_is_a_start_whose_launched_agent_is_in_the_ledger(
+        fn a_running_maker_is_a_start_whose_run_agent_is_in_the_ledger(
             calls in proptest::collection::vec(
                 (any::<bool>(), any::<bool>(), any::<bool>()),
                 0..6,
@@ -1415,14 +1037,14 @@ mod tests {
                     branch: branch.clone(),
                 });
                 if *launched {
-                    records.push(MakerRecord::Launched {
+                    records.push(MakerRecord::Run {
                         session: "s1".to_owned(),
                         call: call.clone(),
                         agent: agent.clone(),
                     });
                 }
                 if *launched_elsewhere {
-                    records.push(MakerRecord::Launched {
+                    records.push(MakerRecord::Run {
                         session: "s2".to_owned(),
                         call: call.clone(),
                         agent: agent.clone(),
@@ -1439,73 +1061,11 @@ mod tests {
         }
 
         #[test]
-        fn an_agent_worktree_is_read_from_its_path(
-            parent in "(/[a-z]{1,6}){1,3}",
-            id in "[a-zA-Z0-9_-]{1,20}",
-        ) {
-            let top = |rest: &str| PathBuf::from(format!("{parent}/{rest}"));
-            let own = top(&format!(".claude/worktrees/agent-{id}"));
-            prop_assert_eq!(agent_of_worktree(&own), Some(id.clone()));
-            for other in [
-                format!(".claude/trees/agent-{id}"),
-                format!("claude/worktrees/agent-{id}"),
-                format!(".claude/worktrees/work-{id}"),
-                format!(".claude/worktrees/agent-{id}."),
-                ".claude/worktrees/agent-".to_owned(),
-            ] {
-                prop_assert_eq!(agent_of_worktree(&top(&other)), None, "{}", other);
-            }
-            // a resume is a launched maker whose folder is not its own worktree; a maker that only
-            // started is not one: it may be a maker that never had a worktree of its own
-            let launched = [
-                MakerRecord::Start { session: "s".to_owned(), call: "c".to_owned(), branch: "slice/g/x".to_owned() },
-                MakerRecord::Launched { session: "s".to_owned(), call: "c".to_owned(), agent: id.clone() },
-            ];
-            let made = [MakerRecord::Maker { session: "s".to_owned(), agent: id.clone() }];
-            let log = log_of(&launched);
-            prop_assert!(!resumed_away(&log, &id, &own));
-            prop_assert!(resumed_away(&log, &id, Path::new(&parent)));
-            prop_assert!(resumed_away(&log, &id, &top(".claude/worktrees/agent-other.")));
-            prop_assert!(!resumed_away(&log_of(&made), &id, Path::new(&parent)));
-            prop_assert!(!resumed_away("", &id, Path::new(&parent)));
-            prop_assert!(!resumed_away(&log_of(&launched), "nobody", Path::new(&parent)));
-        }
-
-        #[test]
-        fn a_maker_in_its_slice_worktree_is_not_resumed_away(
-            main in "(/[a-z]{1,6}){1,3}",
-            goal in "[a-z][a-z0-9-]{0,8}",
-            slice in "[a-z][a-z0-9-]{0,8}",
-            other in "[a-z][a-z0-9-]{0,8}",
-            id in "[a-zA-Z0-9_-]{1,20}",
-        ) {
-            prop_assume!(slice != "roadmap" && other != "roadmap" && other != slice);
-            let goal = GoalName::parse(&goal).expect("a goal name");
-            let (slice, other) = (
-                SliceName::parse(&slice).expect("a slice name"),
-                SliceName::parse(&other).expect("a slice name"),
-            );
-            let main = Path::new(&main);
-            let launched = [
-                MakerRecord::Start { session: "s".to_owned(), call: "c".to_owned(), branch: branch_of(&goal, &slice) },
-                MakerRecord::Launched { session: "s".to_owned(), call: "c".to_owned(), agent: id.clone() },
-            ];
-            let log = log_of(&launched);
-            prop_assert!(!resumed_away(&log, &id, &slice_worktree(main, &goal, &slice)));
-            prop_assert!(resumed_away(&log, &id, &slice_worktree(main, &goal, &other)));
-            prop_assert!(resumed_away(&log, &id, main));
-            // without its start the maker's slice is not known, so no slice worktree is its own
-            let unpaired = log_of(&launched[1..]);
-            prop_assert!(resumed_away(&unpaired, &id, &slice_worktree(main, &goal, &slice)));
-        }
-
-        #[test]
         fn a_commit_in_a_slice_worktree_is_held_to_its_slice_branch(
             main in "(/[a-z]{1,6}){1,3}",
             goal in "[a-z][a-z0-9-]{0,8}",
             other_goal in "[a-z][a-z0-9-]{0,8}",
             slice in "[a-z][a-z0-9-]{0,8}",
-            records in proptest::option::of(proptest::collection::vec(small_record(), 0..8)),
         ) {
             prop_assume!(slice != "roadmap" && other_goal != goal);
             let (goal, other_goal) = (
@@ -1515,111 +1075,22 @@ mod tests {
             let slice = SliceName::parse(&slice).expect("a slice name");
             let top = slice_worktree(Path::new(&main), &goal, &slice);
             let wanted = branch_of(&goal, &slice);
-            let log = records.as_deref().map(log_of);
-            prop_assert_eq!(commit_verdict(&top, Some(&wanted), log.as_deref()), CommitVerdict::Pass);
+            prop_assert_eq!(commit_verdict(&top, Some(&wanted)), CommitVerdict::Pass);
             for off in [branch_of(&other_goal, &slice), "main".to_owned(), "slice/x".to_owned()] {
                 prop_assert_eq!(
-                    commit_verdict(&top, Some(&off), log.as_deref()),
+                    commit_verdict(&top, Some(&off)),
                     CommitVerdict::Refuse(refusal(&wanted))
                 );
             }
-            prop_assert_eq!(
-                commit_verdict(&top, None, log.as_deref()),
-                CommitVerdict::Warn(detached(&wanted))
-            );
+            prop_assert_eq!(commit_verdict(&top, None), CommitVerdict::Warn(detached(&wanted)));
         }
 
         #[test]
-        fn the_self_check_finds_a_hook_that_has_no_commit_line(
-            parent in "(/[a-z]{1,6}){1,3}",
-            id in "[a-z0-9]{1,8}",
-            text in "[a-z #!/]{0,30}",
+        fn a_commit_outside_a_slice_worktree_passes_on_any_branch(
+            folder in "(/[a-z]{1,6}){1,3}(/\\.claude/worktrees/agent-[a-z0-9]{1,8})?",
+            branch in proptest::option::of("[a-z/]{1,10}"),
         ) {
-            let own = PathBuf::from(format!("{parent}/.claude/worktrees/agent-{id}"));
-            let with_line = format!("{text}\n{COMMIT_LINE}\n");
-            prop_assert_eq!(missing_commit_line(&own, Some(&with_line), &[]), None);
-            prop_assert!(missing_commit_line(&own, Some(&text), &[]).is_some());
-            prop_assert!(missing_commit_line(&own, None, &[]).is_some());
-            prop_assert_eq!(missing_commit_line(Path::new(&parent), None, &[]), None);
-            prop_assert_eq!(missing_commit_line(Path::new(&parent), Some(&text), &[]), None);
-        }
-
-        // The hook files of the pre-commit framework and of lefthook are generated stubs: what
-        // runs is in the committed config, and only there is the line looked for.
-        #[test]
-        fn a_generated_stub_is_judged_by_the_committed_config(
-            id in "[a-z0-9]{1,8}",
-            stub in prop_oneof![
-                Just("#!/usr/bin/env bash\n# File generated by pre-commit: https://pre-commit.com\n"),
-                Just("#!/bin/sh\n# lefthook\ncall_lefthook run \"pre-commit\" \"$@\"\n"),
-            ],
-            other in "[a-z ]{0,10}",
-        ) {
-            let own = PathBuf::from(format!("/r/.claude/worktrees/agent-{id}"));
-            let listed = format!("pre-commit:\n  commands:\n    shipit:\n      run: {COMMIT_LINE}\n");
-            let commented = format!("# {COMMIT_LINE}\nrepos: []\n");
-            prop_assert_eq!(missing_commit_line(&own, Some(stub), &[other.clone(), listed]), None);
-            prop_assert!(missing_commit_line(&own, Some(stub), &[other, commented]).is_some());
-            prop_assert!(missing_commit_line(&own, Some(stub), &[]).is_some());
-            // a hook file that is not a stub is not looked past
-            prop_assert!(missing_commit_line(&own, Some("#!/bin/sh\necho hi\n"), &[COMMIT_LINE.to_owned()]).is_some());
-        }
-
-        #[test]
-        fn the_commit_verdict_refuses_only_a_known_maker_off_its_branch(
-            top in prop_oneof![
-                proptest::sample::select(vec!["a1", "a2", "a3"])
-                    .prop_map(|id| PathBuf::from(format!("/r/.claude/worktrees/agent-{id}"))),
-                Just(PathBuf::from("/r")),
-                Just(PathBuf::from("/r/.claude/worktrees/other")),
-            ],
-            branch in proptest::option::of(proptest::sample::select(vec!["slice/g/x", "slice/g/y", "main"])),
-            records in proptest::option::of(proptest::collection::vec(small_record(), 0..8)),
-        ) {
-            let log = records.as_deref().map(log_of);
-            let verdict = commit_verdict(&top, branch, log.as_deref());
-            let launched_for = |session: &String, call: &String| {
-                records.iter().flatten().any(|other| {
-                    matches!(other, MakerRecord::Launched { session: s, call: c, .. } if s == session && c == call)
-                })
-            };
-            let failed_for = |session: &String, call: &String| {
-                records.iter().flatten().any(|other| {
-                    matches!(other, MakerRecord::Failed { session: s, call: c } if s == session && c == call)
-                })
-            };
-            let names_unpaired = |wanted: &str| {
-                records.iter().flatten().any(|record| {
-                    matches!(record, MakerRecord::Start { session, call, branch }
-                        if branch == wanted && !launched_for(session, call) && !failed_for(session, call))
-                })
-            };
-            let slice = agent_of_worktree(&top)
-                .zip(log.as_deref())
-                .map(|(agent, log)| maker_slice(log, &agent));
-            let refuse = matches!(&slice, Some(MakerSlice::Known(b)) if branch.is_some_and(|named| named != b.as_str()));
-            let detached = matches!(&slice, Some(MakerSlice::Known(_))) && branch.is_none();
-            let warn = match &slice {
-                Some(MakerSlice::Unknown) => true,
-                Some(MakerSlice::NoRecord) => branch.is_some_and(names_unpaired),
-                Some(MakerSlice::Known(_)) => detached,
-                None => false,
-            };
-            match (&verdict, &slice) {
-                (CommitVerdict::Refuse(text), Some(MakerSlice::Known(b))) => {
-                    prop_assert!(refuse);
-                    prop_assert_eq!(text.matches(b.as_str()).count(), 2);
-                }
-                (CommitVerdict::Warn(text), Some(MakerSlice::Known(b))) => {
-                    prop_assert!(detached);
-                    prop_assert!(text.contains(b.as_str()));
-                }
-                (CommitVerdict::Warn(_), _) => prop_assert!(warn),
-                (CommitVerdict::Pass, _) => prop_assert!(!refuse && !warn),
-                (CommitVerdict::Refuse(_), _) => prop_assert!(false, "a refusal without a known maker"),
-            }
-            prop_assert_eq!(matches!(verdict, CommitVerdict::Warn(_)), warn);
-            prop_assert_eq!(matches!(verdict, CommitVerdict::Refuse(_)), refuse);
+            prop_assert_eq!(commit_verdict(Path::new(&folder), branch.as_deref()), CommitVerdict::Pass);
         }
     }
 
@@ -1657,75 +1128,11 @@ mod tests {
         })
     }
 
-    fn run_of_call(session: &str, call: &str) -> MakerRecord {
-        MakerRecord::Run {
-            session: session.to_owned(),
-            call: call.to_owned(),
-            agent: format!("ag-{session}-{call}"),
-        }
-    }
-
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
-
-        #[test]
-        fn a_session_names_the_goals_and_agents_of_its_own_admitted_lines(
-            calls in proptest::collection::btree_map(
-                (0_usize..3, 0_usize..4),
-                (proptest::option::of(0_usize..3), any::<bool>(), any::<bool>()),
-                0..10,
-            ),
-        ) {
-            let goals = ["demo", "w2", "old"];
-            let mut records = Vec::new();
-            let mut wanted_goals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-            let mut wanted_agents = BTreeSet::new();
-            let mut by_goal: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-            for ((session, call), (goal, admitted, ran)) in &calls {
-                let (session, call) = (format!("s{session}"), format!("c{call}"));
-                let goal = goal.map(|at| goals[at]);
-                if *admitted {
-                    records.push(admitted_of_call(&session, &call, goal));
-                    if let Some(goal) = goal {
-                        wanted_goals.entry(session.clone()).or_default().insert(goal.to_owned());
-                    }
-                }
-                if *ran {
-                    records.push(run_of_call(&session, &call));
-                    if *admitted && goal.is_some() {
-                        wanted_agents.insert(format!("ag-{session}-{call}"));
-                        by_goal
-                            .entry(goal.unwrap_or_default())
-                            .or_default()
-                            .insert(format!("ag-{session}-{call}"));
-                    }
-                }
-            }
-            records.reverse();
-            let log = format!("not a record\n{}", log_of(&records));
-            for session in ["s0", "s1", "s2"] {
-                prop_assert_eq!(
-                    session_goals(&log, session),
-                    wanted_goals.get(session).cloned().unwrap_or_default()
-                );
-            }
-            prop_assert_eq!(recorded_agents(&log), wanted_agents);
-            for goal in goals {
-                prop_assert_eq!(
-                    goal_agents(&log, goal),
-                    by_goal.get(goal).cloned().unwrap_or_default()
-                );
-                let naming: BTreeSet<String> = wanted_goals
-                    .iter()
-                    .filter(|(_session, named)| named.contains(goal))
-                    .map(|(session, _named)| session.clone())
-                    .collect();
-                prop_assert_eq!(goal_sessions(&log, goal), naming);
-            }
-        }
 
         #[test]
         fn the_goals_runs_are_its_agents_each_with_its_admitted_line(
@@ -1759,7 +1166,9 @@ mod tests {
         ) {
             let log = format!("not a record\n{}", log_of(&records));
             for goal in ["demo", "w2", "old"] {
-                let wanted: Vec<(String, Option<Admitted>)> = goal_agents(&log, goal)
+                let wanted: Vec<(String, Option<Admitted>)> = agents_where(&records, |line| {
+                    line.goal.as_deref() == Some(goal)
+                })
                     .into_iter()
                     .map(|agent| {
                         let line = admitted_of(&log, &agent);
@@ -1769,44 +1178,6 @@ mod tests {
                 prop_assert_eq!(goal_runs(&log, goal), wanted);
             }
         }
-    }
-
-    #[test]
-    fn an_agent_that_ran_across_a_continuation_is_left_to_its_own_record() {
-        let log = log_of(&[
-            admitted_of_call("s9", "c7", Some("demo")),
-            admitted_of_call("s8", "c8", Some("w2")),
-            admitted_of_call("s9", "c10", None),
-            MakerRecord::Run {
-                session: "s9".to_owned(),
-                call: "c7".to_owned(),
-                agent: "a7".to_owned(),
-            },
-            MakerRecord::Run {
-                session: "s9".to_owned(),
-                call: "c9".to_owned(),
-                agent: "a9".to_owned(),
-            },
-            MakerRecord::Run {
-                session: "s9".to_owned(),
-                call: "c10".to_owned(),
-                agent: "a10".to_owned(),
-            },
-            MakerRecord::Run {
-                session: "s8".to_owned(),
-                call: "c8".to_owned(),
-                agent: "a8".to_owned(),
-            },
-        ]);
-        assert_eq!(
-            session_goals(&log, "s9"),
-            BTreeSet::from(["demo".to_owned()])
-        );
-        assert_eq!(
-            recorded_agents(&log),
-            BTreeSet::from(["a7".to_owned(), "a8".to_owned()])
-        );
-        assert_eq!(goal_agents(&log, "demo"), BTreeSet::from(["a7".to_owned()]));
     }
 
     // Ledger files written while the clock went through chrono still read, to the same second.

@@ -25,7 +25,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **ShipIt guards no install: `shipit doctor` prints one line, to use what the project provides and never install globally, and the permission list decides what runs.**
   A hook that guards the machine does not serve the proof, and it could refuse only a command it could read; the permission list stops any install the owner has not allowed.
   - Replaced: a hook on every shell call that refused a global install it could read and warned about one it could not, and a notes file on each machine that set its list and recipe.
-- **Every command a role file or a skill names is in the one form the permission list accepts: one command per call, with no chain, pipe, variable, `cd`, redirect, heredoc or loop, except the review's link hash, which is piped and asks; a test scans the texts for any other form.** (lead's call)
+- **Every command a role file or a skill names is in the one form the permission list accepts: one command per call, with no chain, pipe, variable, `cd`, redirect, heredoc or loop; the review's link hash is printed by `shipit diff-anchor`, so nothing asks; a test scans the texts for any other form.** (lead's call)
   A headless run refuses any part of a command the permission list does not hold, and an interactive one asks the owner. An agent writes a command in the form its text shows, so the form is fixed in the text and held by a test.
   - Ruled out: a hook that refuses a command for its form; ShipIt refuses no command only for its form.
   - Ruled out: a broader permission list, such as `Bash(*)`, that accepts any form.
@@ -131,10 +131,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Every question to the owner is a decision point: a label, What, Context, Recommendation and Next; an example block does not count toward the short limit.**
   The owner may be working on several things at once and may not be a native English speaker. A concrete example helps the owner decide.
   - Ruled out: questions that rely on earlier messages.
-- **At the start of a goal the lead offers how slices run, with a recommendation, and the owner picks.**
-  There are three ways: same session, subagents, and one session per slice. The owner picks how much to watch: one slice at a time, a wave at once, or one slice in a session of its own.
-  - Ruled out: one fixed way for every goal.
-  - Replaced: a fourth way, a script the lead writes that runs the makers; it was never tried with ShipIt, so it was never recommended.
+- **The lead runs the slices of a wave together as subagents; a single slice is a wave of one.**
+  The owner no longer picks how slices run: the choice cost a decision point, and a session of the owner's own for each slice was too manual.
+  - Ruled out: one session per slice, and a choice of ways at the start of a goal.
+  - Replaced: a script the lead writes that runs the makers; it was never tried with ShipIt.
 - **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
   With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
   - Ruled out: rebasing or force-pushing a reviewed branch.
@@ -180,7 +180,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   The plan review helps only before the make, and a full diff already gets the full work review. The one slice of a goal with no roadmap is light before the work exists; the lead raises it when its build plan names a risky path or more files than `review.light_max_files`.
   - Ruled out: a plan review owed again when the diff is judged full; a roadmap for a goal of one slice.
 - **Only the maker edits and commits slice work; a lead agent never does, so a receipt names who made it. This binds agents, not the owner's own session.**
-  The rule is part of the process. No tool checks it.
+  The pre-commit hook refuses a commit on the base branch, where the lead works; it cannot tell the lead from the owner (`git commit -n` skips it).
   - Ruled out: the lead taking over a maker's work.
 - **Two makers run in parallel, each in its slice's worktree, and a git hook refuses a commit there off the slice branch.**
   One slice at a time is slow when slices own different paths.

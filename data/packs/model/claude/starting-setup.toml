@@ -68,5 +68,5 @@ models = ["sonnet"]
 default = "sonnet:high"
 
 [agents.parallel]
-slices = 3
-agents = 4
+slices = 5
+agents = 10

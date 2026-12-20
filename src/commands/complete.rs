@@ -8,20 +8,25 @@ use crate::commands::status::newest_goal_items;
 use crate::edge::base::base_ref;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
+use crate::edge::goal_leftovers::{self, Belongs};
+use crate::edge::pull_request;
 use crate::edge::records::{
-    goal_runs, kept_files, load_goal, mark_used, metric_records, metrics_path, read_logbook,
-    read_store_text, receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
+    goal_runs, kept_files, load_goal, mark_used, metrics_path, read_logbook, read_store_text,
+    receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
 };
 use crate::pure::base::BranchName;
 use crate::pure::complete::{
-    Ending, done_text, dry_run_text, lost_receipts, maps_refusal, metrics_toml, not_complete_text,
-    owner_decisions, plan, recorded_issues,
+    Ending, PullRequest, coverage_body, coverage_title, done_text, dry_run_text, maps_refusal,
+    metrics_toml, not_complete_text, owner_decisions, plan, recorded_issues,
 };
 use crate::pure::coverage_map::{Folded, fold, folded_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::{GoalName, goal_aim};
-use crate::pure::metric::read_record;
+use crate::pure::goal_pick::element_name;
+use crate::pure::logbook::{Logged, is_shipped_by};
+use crate::pure::roadmap::Roadmap;
+use crate::pure::run_record::RunLine;
 use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::store_path::OwnerFile;
 use crate::pure::tests_ran::MapPlace;
@@ -30,7 +35,7 @@ use crate::pure::text::comma_list;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit complete <goal> [--confirm]";
-pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped (a split slice through its parts or a slice after it, which name each of its items), prints what it would keep, create, fold and delete (on the base branch at its newest commit only); with --confirm (the owner's yes, which the tool cannot check) it folds the goal's coverage maps into .shipit/coverage/<goal>.toml and stages the change in this working copy, keeps the metrics (unless the setup's metrics.keep is false, when it deletes them last), opens one GitHub issue per distinct finding without a fix, then deletes the goal's own files.";
+pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped (a split slice through its parts or a slice after it, which name each of its items), prints what it would keep, create, fold and delete (on the base branch at its newest commit only); with --confirm (the owner's yes, which the tool cannot check) it folds the goal's coverage maps into .shipit/coverage/<goal>.toml and stages the change in this working copy, keeps its record, metrics/<goal>.toml (unless the setup's metrics.keep is false, when it deletes it last), opens one GitHub issue per distinct finding without a fix, then deletes the goal's own files.";
 pub(crate) const EXITS: [&str; 4] = [
     "plan printed, or goal completed",
     "the goal is not complete, its maps cannot be folded, or a GitHub call failed (the goal's files kept; a staged fold stays staged)",
@@ -169,10 +174,44 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
         })
 }
 
+// The goal is already deleted: what cannot be removed is told, and nothing here stops the completion.
+fn remove_leftovers(
+    git: &Git,
+    (common, store): (&Path, &Path),
+    goal: &GoalName,
+    (roadmap, entries, runs): (&Roadmap, &[Logged], &[RunLine]),
+    out: &mut dyn Write,
+) {
+    let shipped: Vec<_> = roadmap
+        .elements
+        .iter()
+        .map(|element| element_name(element).clone())
+        .filter(|name| is_shipped_by(entries, name))
+        .collect();
+    let belongs = Belongs {
+        goal,
+        roadmap,
+        shipped: &shipped,
+        run_agents: runs.iter().map(|run| run.agent.clone()).collect(),
+    };
+    goal_leftovers::remove(git, common, store, &belongs, out);
+}
+
+fn open_coverage_pr(
+    git: &Git,
+    goal: &GoalName,
+    base: &BranchName,
+    maps: usize,
+    urls: &[String],
+) -> PullRequest {
+    let title = coverage_title(goal, maps);
+    pull_request::open(git, goal, base, &title, &coverage_body(goal, maps, urls))
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
-    err: &mut dyn Write,
+    _err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let git = Git::find()?;
     let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
@@ -181,17 +220,9 @@ pub(crate) fn run(
     let store = store_dir(&common);
     let roadmap = load_goal(&common, &goal)?;
     let entries = read_logbook(&store, &goal)?;
-    let records: Vec<_> = metric_records(&store)
-        .iter()
-        .filter_map(read_record)
-        .collect();
-    // The session that runs this command has not ended, so its turns so far are read now.
-    let runs = goal_runs(&common, &store, &goal);
+    let runs = goal_runs(&store, &goal);
     let findings = receipt_findings(&store, &entries);
-    for lost in lost_receipts(&entries, &findings) {
-        writeln!(err, "shipit: {lost}").ok();
-    }
-    let planned = plan(&goal, &roadmap, &entries, &findings, &records, &runs)
+    let planned = plan(&goal, &roadmap, &entries, &findings)
         .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
     let folded = goal_fold(&git, &store, &goal, &head.gate.base)?;
     let maps_folded = folded.as_ref().map_or(0, |(count, _)| *count);
@@ -220,7 +251,6 @@ pub(crate) fn run(
             "{}",
             dry_run_text(
                 &goal,
-                planned.kept.numbers.len(),
                 &titles,
                 (planned.joined, planned.fixed),
                 maps_folded,
@@ -236,13 +266,13 @@ pub(crate) fn run(
     }
     let kept_file = metrics_path(&store, &goal);
     if recorded.is_none() {
-        write_text_atomic(&kept_file, &metrics_toml(&planned.kept, &urls))?;
+        write_text_atomic(&kept_file, &metrics_toml(&urls))?;
     }
     for issue in remaining {
         match create_issue(git.top(), &issue.title, &issue.body) {
             Ok(url) => {
                 urls.push(url);
-                write_text_atomic(&kept_file, &metrics_toml(&planned.kept, &urls))?;
+                write_text_atomic(&kept_file, &metrics_toml(&urls))?;
             }
             Err(why) => {
                 let made = if urls.is_empty() {
@@ -269,6 +299,13 @@ pub(crate) fn run(
         mark_used(&store, &goal)?;
         remove_kept(&store, &goal)?;
     }
-    writeln!(out, "{}", done_text(&goal, &urls, keep, maps_folded)).ok();
+    let book = (&roadmap, entries.as_slice(), runs.as_slice());
+    remove_leftovers(&git, (&common, &store), &goal, book, out);
+    let pull_request = folded
+        .as_ref()
+        .map(|_| open_coverage_pr(&git, &goal, &head.gate.base, maps_folded, &urls));
+    let base = head.gate.base.as_str();
+    let done = done_text(&goal, &urls, keep, maps_folded, base, pull_request.as_ref());
+    writeln!(out, "{done}").ok();
     Ok(())
 }

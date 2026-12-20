@@ -12,7 +12,6 @@ COMMANDS=(
   "status"
   "start alpha"
   "coverage -- true"
-  "metric clone-ratio 1"
   "complete demo"
 )
 

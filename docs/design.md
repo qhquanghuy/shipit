@@ -4,7 +4,7 @@ The aim, the rules and the design of ShipIt. Terms are defined in [vocab.md](voc
 
 ## Aim
 
-Make one way of working reusable across projects, domains and LLMs, so that the owner only sets
+Make one way of working reusable across projects and models, so that the owner only sets
 the goal, answers decision points and ships, and agents do the rest in a way the owner can trust.
 
 ShipIt is a framework, not a how-to. It fixes the flow, the roles, the rules and the receipts.
@@ -298,7 +298,7 @@ as changed files. A pack interface for the tool waits for a second domain.
 
 ShipIt runs on Claude Code and ships as a plugin. The files that only Claude Code needs are
 few and listed in `harness/claude-code.txt`. The tool, the skills' content and the packs do not depend on them,
-so a second harness is an addition, not a rewrite.
+so another harness would not have to change them.
 
 ## Non-goals
 

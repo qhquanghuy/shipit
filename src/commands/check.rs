@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
@@ -5,11 +6,12 @@ use toml::Table;
 
 use crate::commands::coverage::committed_maps;
 use crate::commands::setup::load_setup_table;
-use crate::edge::base::base_ref;
+use crate::edge::base::{read_flow, settle_base};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::red_green::{run_at, slice_commits, word_count};
+use crate::edge::red_memo::{recall, remember};
 use crate::edge::run::run_check;
 use crate::edge::store::{check_receipt_path, write_json_atomic};
 use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_notice};
@@ -23,8 +25,9 @@ use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid};
 use crate::pure::red_green::{
     CommitKind, Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
 };
+use crate::pure::red_memo::{Passed, keys, split};
 use crate::pure::rules::invalid;
-use crate::pure::setup::{CheckCommand, HEAD, SETUP_PATH, Setup, setup_label, toml_table};
+use crate::pure::setup::{CheckCommand, HEAD, Setup, setup_label};
 use crate::pure::size::size_verdict;
 use crate::pure::tests_ran::{MapPlace, is_coverage_line, map_path};
 use crate::pure::text::{comma_list, plain};
@@ -80,8 +83,6 @@ fn head_commit(git: &Git) -> Result<Oid, Failure> {
         .ok_or_else(|| Failure::usage("cannot resolve HEAD to a commit"))
 }
 
-const MAX_HOPS: usize = 5;
-
 fn notice_if_origin_differs(git: &Git, base_ref: &BaseRef, origin: &Oid, err: &mut dyn Write) {
     let BaseRef::Origin(name) = base_ref else {
         return;
@@ -109,64 +110,6 @@ fn refuse_self_base(
             ))
         },
     )
-}
-
-// None when the file is missing.
-fn read_flow(git: &Git, rev: &OsStr, label: &str) -> Result<Option<Flow>, Failure> {
-    if !git.file_exists(rev, SETUP_PATH) {
-        return Ok(None);
-    }
-    let bytes = git
-        .show_file(rev, SETUP_PATH)
-        .ok_or_else(|| Failure::usage(format!("no setup file at {label} (see docs/setup.md)")))?;
-    let table =
-        toml_table(&bytes).map_err(|_why| Failure::usage(format!("{label} is not valid TOML")))?;
-    parse_baseline(&table)
-        .map(Some)
-        .map_err(|problems| Failure::usage(invalid(label, &problems)))
-}
-
-fn load_baseline(
-    git: &Git,
-    base_ref: &BaseRef,
-    err: &mut dyn Write,
-) -> Result<Option<Flow>, Failure> {
-    let name = base_ref.to_string();
-    let flow = read_flow(git, OsStr::new(&base_ref.full()), &setup_label(&name))?;
-    if flow.is_none() {
-        writeln!(err, "shipit: no setup file on {name}; nothing to compare").ok();
-    }
-    Ok(flow)
-}
-
-// The base branch's own setup says which branch is the base. A slice that names another branch
-// (one that holds its own code) is followed to the base that branch's setup names, until a
-// branch names itself: the slice's new value never judges the slice. --base is taken as given.
-pub(crate) fn settle_base(
-    git: &Git,
-    start: BranchName,
-    trusted: bool,
-    err: &mut dyn Write,
-) -> Result<(BranchName, BaseRef, Option<Flow>), Failure> {
-    let mut base = start;
-    for _hop in 0..MAX_HOPS {
-        let base_ref = base_ref(git, &base)?;
-        let tip = load_baseline(git, &base_ref, err)?;
-        let named = match &tip {
-            Some(flow) if !trusted && flow.base() != base.as_str() => flow.base().to_owned(),
-            Some(_) | None => return Ok((base, base_ref, tip)),
-        };
-        base = BranchName::parse(&named).ok_or_else(|| {
-            Failure::usage(format!(
-                "{} names the base \"{named}\", which is not a branch name",
-                setup_label(&base_ref.to_string())
-            ))
-        })?;
-    }
-    Err(Failure::usage(format!(
-        "the base setups lead from branch to branch and no branch names itself as the base \
-         (stopped at \"{base}\")"
-    )))
 }
 
 fn changed_setup(fields: &[String], base: &BranchName) -> Failure {
@@ -385,9 +328,33 @@ fn red_green(
         }
     }
     let prefix = prefix_of(setup);
+    let common = git.common_dir()?;
+    let command = (prefix.as_slice(), commands.as_slice());
+    let groups = runs(&named);
+    let memo: BTreeSet<Passed> = groups
+        .iter()
+        .flat_map(|(commit, _)| recall(&common, commit))
+        .collect();
+    let (to_run, reused) = split(groups, command, &memo);
+    let mut reused_count = 0;
+    for (commit, tests) in &reused {
+        reused_count += tests.len();
+        writeln!(
+            out,
+            "red-green: reused the run at {}, the commit that added: {}; it passed before with the same test command",
+            git.short(commit)?,
+            comma_list(tests.iter().map(|test| plain(&test.test)))
+        )
+        .ok();
+    }
+    let fresh: Vec<Named> = named
+        .iter()
+        .filter(|test| !reused.iter().any(|(_, tests)| tests.contains(test)))
+        .cloned()
+        .collect();
     let mut red_runs = Vec::new();
-    for (commit, tests) in runs(&named) {
-        let short = git.short(&commit)?;
+    for (commit, tests) in &to_run {
+        let short = git.short(commit)?;
         writeln!(
             out,
             "red-green: running the tests at {short}, the commit that added: {}",
@@ -395,14 +362,25 @@ fn red_green(
         )
         .ok();
         out.flush().ok();
-        let output = run_at(git, &commit, (&prefix, &commands), out, err)?;
+        let output = run_at(git, commit, (&prefix, &commands), out, err)?;
         red_runs.push(RedRun {
-            commit,
+            commit: commit.clone(),
             short,
             output,
         });
     }
-    let tally = verdict(&named, &red_runs).map_err(|problems| Failure::no(problems.join("\n")))?;
+    let tally = verdict(&fresh, &red_runs)
+        .map_err(|problems| Failure::no(problems.join("\n")))?
+        .with_reused(reused_count);
+    // Only after a whole pass: a run that failed, or sat beside one that did, is made again.
+    for (commit, tests) in &to_run {
+        remember(
+            &common,
+            commit,
+            keys(&[(commit.clone(), tests.clone())], command),
+        )
+        .ok();
+    }
     for line in tally.lines(&place.label()) {
         writeln!(out, "{line}").ok();
     }

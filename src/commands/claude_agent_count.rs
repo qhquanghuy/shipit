@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Write;
 
@@ -7,30 +6,27 @@ use serde_json::Value;
 use crate::edge::agent_store::{Ledger, remove_stale};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
-use crate::edge::files::read_text;
 use crate::edge::hook_process::{input_folder, read_hook_input, record_text, settle_project};
 use crate::edge::records::{
-    RunNotRecorded, SessionRuns, append_line, append_run, append_session, session_runs, spans_of,
-    store_dir, transcript_bytes,
+    RunNotRecorded, append_line, append_run, append_session, store_dir, transcript_bytes,
 };
 use crate::pure::agent_ledger::{
-    Change, Entry, MAKERS_LOG, MakerRecord, admitted_of, agent_of_worktree, on_failure, on_start,
-    on_stop, reconcile, record_line, resumed_away, seconds, session_goals, subagent_context,
+    Change, Entry, MAKERS_LOG, MakerRecord, admitted_of, on_failure, on_start, on_stop, reconcile,
+    record_line, seconds,
 };
 use crate::pure::claude_hook::{HookInput, MAKER, agent_call, gate_role, parse_input, safe_field};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
-use crate::pure::review::tool;
 use crate::pure::roadmap::SliceName;
 use crate::pure::run_record::{
-    Scope, SessionLine, Who, agent_transcript, run_line, run_text, session_text, split, usage,
+    SessionLine, agent_transcript, last_reply, run_line, run_text, session_text,
 };
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str =
     "usage: shipit claude-agent-count (the hook input is read from stdin)";
-pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin, keeps the count of the agents a session runs, and appends each agent run and each session's tokens per model and kind, turns and minutes to the goal's run records; it prints nothing but a warning to a resumed isolated maker (SubagentStart additionalContext), and it never stops the work.";
+pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin, keeps the count of the agents a session runs, and appends a line for each role agent that ended to the goal's run records; it prints nothing, and it never stops the work.";
 pub(crate) const EXITS: [&str; 4] = [
     "done, or nothing to count (a failure is told on stderr)",
     "",
@@ -94,107 +90,58 @@ fn settle(input: &HookInput) -> Result<(), String> {
     }
 }
 
-fn resume_warning(agent: &str) -> String {
-    format!(
-        "ShipIt: not checked: agent {agent} is an isolated shipit:maker started again outside its worktree; stop and tell the lead to start a new maker (docs/claude-code.md, Parallel makers)"
-    )
-}
-
-// A role's launch is told on its return: the run line pairs the agent with its call.
-fn role_call(input: &HookInput) -> bool {
+fn call_kind(input: &HookInput) -> Option<&str> {
     input
         .tool_input
         .as_ref()
         .filter(|_| agent_call(input))
         .and_then(|tool_input| tool_input.get("subagent_type"))
         .and_then(Value::as_str)
-        .is_some_and(|kind| gate_role(kind, None).is_some())
 }
 
-// The lines the commit hook reads, and the run line of every role, written whether or not the
-// session has a ledger. A start of a launched maker that is not in its own worktree is a resume:
-// it works outside the check's sight, and the warning is the text returned. Only a maker in its
-// own worktree is recorded as one: a maker started in any other folder never had a worktree to
-// check.
-fn record_maker(input: &HookInput) -> Result<Option<String>, String> {
-    let isolated_call = || {
-        let tool_input = input.tool_input.as_ref().filter(|_| agent_call(input))?;
-        let text = |key: &str| tool_input.get(key).and_then(Value::as_str);
-        (text("subagent_type") == Some(MAKER) && text("isolation") == Some("worktree"))
-            .then_some(())
+// A role's launch is told on its return: the run line pairs the agent with its call.
+fn role_call(input: &HookInput) -> bool {
+    call_kind(input).is_some_and(|kind| gate_role(kind, None).is_some())
+}
+
+fn maker_call(input: &HookInput) -> bool {
+    call_kind(input) == Some(MAKER)
+}
+
+// The lines the agent gate reads, and the run line of every role, written whether or not the
+// session has a ledger.
+fn record_maker(input: &HookInput) -> Result<(), String> {
+    let record = match input.event.as_str() {
+        "PostToolUse" if role_call(input) => {
+            let Some(agent) = input.launched_agent.as_deref() else {
+                return Ok(());
+            };
+            MakerRecord::Run {
+                session: safe_field(input.session_id.as_deref(), "session_id")?.to_owned(),
+                call: safe_field(input.tool_use_id.as_deref(), "tool_use_id")?.to_owned(),
+                agent: safe_field(Some(agent), "agentId")?.to_owned(),
+            }
+        }
+        "PostToolUseFailure" if maker_call(input) => MakerRecord::Failed {
+            session: safe_field(input.session_id.as_deref(), "session_id")?.to_owned(),
+            call: safe_field(input.tool_use_id.as_deref(), "tool_use_id")?.to_owned(),
+        },
+        _ => return Ok(()),
     };
-    let wanted = match input.event.as_str() {
-        "PostToolUse" => role_call(input),
-        "PostToolUseFailure" => isolated_call().is_some(),
-        "SubagentStart" => input.agent_type.as_deref() == Some(MAKER),
-        _ => false,
-    };
-    if !wanted {
-        return Ok(None);
-    }
     let Some(git) = input_folder(input) else {
-        return Ok(None);
+        return Ok(());
     };
-    let session = safe_field(input.session_id.as_deref(), "session_id")?;
     let log = git
         .common_dir()
         .map_err(|failure| failure.message)?
         .join(MAKERS_LOG);
-    let append = |record: &MakerRecord| {
-        append_line(&log, &record_line(record)).map_err(|failure| failure.message)
-    };
-    match input.event.as_str() {
-        "PostToolUse" => {
-            let Some(agent) = input.launched_agent.as_deref() else {
-                return Ok(None);
-            };
-            let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id")?;
-            let agent = safe_field(Some(agent), "agentId")?;
-            if isolated_call().is_some() {
-                append(&MakerRecord::Launched {
-                    session: session.to_owned(),
-                    call: call.to_owned(),
-                    agent: agent.to_owned(),
-                })?;
-            }
-            if role_call(input) {
-                append(&MakerRecord::Run {
-                    session: session.to_owned(),
-                    call: call.to_owned(),
-                    agent: agent.to_owned(),
-                })?;
-            }
-            Ok(None)
-        }
-        "PostToolUseFailure" => {
-            append(&MakerRecord::Failed {
-                session: session.to_owned(),
-                call: safe_field(input.tool_use_id.as_deref(), "tool_use_id")?.to_owned(),
-            })?;
-            Ok(None)
-        }
-        "SubagentStart" => {
-            let agent = safe_field(input.agent_id.as_deref(), "agent_id")?;
-            let warning = read_text(&log)
-                .ok()
-                .filter(|text| resumed_away(text, agent, &input.cwd))
-                .map(|_text| resume_warning(agent));
-            if agent_of_worktree(&input.cwd).as_deref() == Some(agent) {
-                append(&MakerRecord::Maker {
-                    session: session.to_owned(),
-                    agent: agent.to_owned(),
-                })?;
-            }
-            Ok(warning)
-        }
-        _ => Ok(None),
-    }
+    append_line(&log, &record_line(&record)).map_err(|failure| failure.message)
 }
 
-// The run line of a role agent, read from its transcript: tokens per model and kind, turns and minutes. A
-// background agent is told at its stop. A foreground one stops before its call returns, when no
-// run line pairs it with its call yet, so its call's return tells it; the return of a background
-// agent's call comes at its launch, when there is nothing to read yet.
+// The run line of a role agent: it tells that the agent ended. A background agent is told at its
+// stop. A foreground one stops before its call returns, when no run line pairs it with its call
+// yet, so its call's return tells it; the return of a background agent's call comes at its
+// launch, when its transcript holds no reply yet.
 fn record_run(input: &HookInput) -> Result<(), String> {
     let launch = match input.event.as_str() {
         "SubagentStop" => false,
@@ -219,47 +166,30 @@ fn record_run(input: &HookInput) -> Result<(), String> {
     let Some(goal) = admitted.goal.as_deref().and_then(GoalName::parse) else {
         return Ok(());
     };
-    let lost = |why: String| if launch { Ok(()) } else { Err(why) };
-    let Some(path) = agent_transcript(
-        input.agent_transcript_path.as_deref(),
-        input.transcript_path.as_deref(),
-        session,
-        agent,
-    ) else {
-        return lost(format!(
-            "the hook input names no transcript; the run of agent {agent} is not recorded"
-        ));
+    let replied = || {
+        agent_transcript(
+            input.agent_transcript_path.as_deref(),
+            input.transcript_path.as_deref(),
+            session,
+            agent,
+        )
+        .and_then(|path| transcript_bytes(&path))
+        .is_some_and(|bytes| last_reply(&bytes).is_some())
     };
-    let Some(bytes) = transcript_bytes(&path) else {
-        return lost(format!(
-            "no transcript at {}; the run of agent {agent} is not recorded",
-            path.display()
-        ));
-    };
-    let used = usage(session, Scope::Agent, &bytes);
-    if used.turns.is_empty() && (launch || used.lines == 0) {
+    if launch && !replied() {
         return Ok(());
     }
     let slice = admitted.slice.as_deref().and_then(SliceName::parse);
-    let common = git.common_dir().map_err(|failure| failure.message)?;
-    let store = store_dir(&common);
-    // A role agent with no slice of its own is shared as a session is, among its one goal.
-    let (take, shares) = if slice.is_none() {
-        let goals = BTreeSet::from([goal.clone()]);
-        let (take, shares) = split(&used, &goal, &goals, &spans_of(&store, &goals));
-        (Some(take), shares)
-    } else {
-        (None, BTreeMap::new())
-    };
-    let who = Who {
-        session: session.to_owned(),
-        agent: Some(agent.to_owned()),
-        role: admitted.role,
-        label: Some(admitted.label),
-        goal: goal.clone(),
-        slice,
-    };
-    let line = run_line(&used, who, take, shares, &now_utc(), &tool());
+    let line = run_line(
+        (session, agent),
+        &admitted.role,
+        (
+            &goal.to_string(),
+            slice.as_ref().map(ToString::to_string).as_deref(),
+        ),
+        &now_utc(),
+    );
+    let store = store_dir(&git.common_dir().map_err(|failure| failure.message)?);
     match append_run(&store, &goal, &run_text(&line)?) {
         Ok(()) | Err(RunNotRecorded::Completed) => Ok(()),
         Err(RunNotRecorded::NotInStore) => Err(format!(
@@ -270,7 +200,7 @@ fn record_run(input: &HookInput) -> Result<(), String> {
 }
 
 // Where a session's transcript is, noted when a session starts and when it runs a role agent, so
-// that a session that has not ended can still be counted. A store that is not there is not made.
+// that the context of its makers can be read while it is open. A store that is not there is not made.
 fn note_session(input: &HookInput) -> Result<(), String> {
     let noted = match input.event.as_str() {
         "SessionStart" => true,
@@ -292,58 +222,9 @@ fn note_session(input: &HookInput) -> Result<(), String> {
     append_session(&store_dir(&common), &session_text(&line)?)
 }
 
-// A session's run line for each goal it names, read from its transcript and from the transcripts
-// of its agents that have no record of their own: their cost is the lead's work.
-fn record_session(input: &HookInput) -> Result<(), String> {
-    if input.event != "SessionEnd" {
-        return Ok(());
-    }
-    let Some(git) = input_folder(input) else {
-        return Ok(());
-    };
-    let session = safe_field(input.session_id.as_deref(), "session_id")?;
-    let record = record_text(&git)?;
-    let named = session_goals(&record, session);
-    // A session that names no goal is not recorded, so a missing transcript is not told for it.
-    let lost = |why: String| if named.is_empty() { Ok(()) } else { Err(why) };
-    let Some(transcript) = input.transcript_path.as_deref() else {
-        return lost(format!(
-            "the hook input names no transcript; the run of session {session} is not recorded"
-        ));
-    };
-    let common = git.common_dir().map_err(|failure| failure.message)?;
-    let store = store_dir(&common);
-    let lines = match session_runs(&store, session, transcript, &record, &now_utc()) {
-        SessionRuns::Unreadable => {
-            return lost(format!(
-                "no transcript at {}; the run of session {session} is not recorded",
-                transcript.display()
-            ));
-        }
-        SessionRuns::Empty => return Ok(()),
-        SessionRuns::Runs(lines) => lines,
-    };
-    // A goal an admitted line names that is not in the store gets the same two answers.
-    let mut told = Vec::new();
-    for (goal, line) in &lines {
-        match append_run(&store, goal, &run_text(line)?) {
-            Ok(()) | Err(RunNotRecorded::Completed) => {}
-            Err(RunNotRecorded::NotInStore) => told.push(format!(
-                "goal {goal} is not in the store; the run of session {session} is not recorded"
-            )),
-            Err(RunNotRecorded::Write(why)) => told.push(why),
-        }
-    }
-    if told.is_empty() {
-        Ok(())
-    } else {
-        Err(told.join("; "))
-    }
-}
-
 pub(crate) fn run(
     args: &[OsString],
-    out: &mut dyn Write,
+    _out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     if !args.is_empty() {
@@ -353,18 +234,13 @@ pub(crate) fn run(
         .and_then(|bytes| parse_input(&bytes))
         .and_then(|input| {
             let settled = settle(&input);
-            let recorded = record_maker(&input).map(|warning| {
-                if let Some(text) = warning {
-                    writeln!(out, "{}", subagent_context(&text)).ok();
-                }
-            });
+            let recorded = record_maker(&input);
             // The ledger before the transcript reads: they can take long, and a hook killed by
             // its timeout must not lose an agent's stop that the cap reads.
             let booked = bookkeep(&input);
             let ran = record_run(&input);
             let noted = note_session(&input);
-            let ended = record_session(&input);
-            let mut told: Vec<String> = [booked, settled, recorded, ran, noted, ended]
+            let mut told: Vec<String> = [booked, settled, recorded, ran, noted]
                 .into_iter()
                 .filter_map(Result::err)
                 .collect();

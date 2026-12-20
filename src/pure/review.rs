@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::pure::finding::{Class, Finding, Outcome, Proof, ResultKind};
 use crate::pure::kinds::kind;
-use crate::pure::logbook::{Entry, Logged};
+use crate::pure::logbook::{Decision, Logged, decisions};
 use crate::pure::rank::{Basis, Rank, Worker, rank_verdict};
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
@@ -201,77 +201,6 @@ pub(crate) enum Verdict {
     Dispute { reason: String },
 }
 
-// The maker's word on a traced finding, kept as a plain note so a tool built before proof levels
-// reads the line as a note.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TraceVerdict {
-    pub(crate) kind: ReceiptKind,
-    pub(crate) finding: String,
-    pub(crate) key: String,
-    pub(crate) by: String,
-    pub(crate) verdict: Verdict,
-}
-
-fn is_word(text: &str) -> bool {
-    !text.is_empty() && !text.contains(' ')
-}
-
-fn is_finding_id(text: &str) -> bool {
-    text.strip_prefix('F').is_some_and(|digits| {
-        digits.chars().all(|c| c.is_ascii_digit()) && !digits.is_empty() && !digits.starts_with('0')
-    })
-}
-
-impl TraceVerdict {
-    pub(crate) fn note(&self) -> String {
-        let head = format!(
-            "{} {} at {} by {}",
-            self.kind.name(),
-            self.finding,
-            self.key,
-            self.by
-        );
-        match &self.verdict {
-            Verdict::Agree => format!("agree: {head}"),
-            Verdict::Dispute { reason } => format!("dispute: {head}: {reason}"),
-        }
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        let (word, rest) = text.split_once(": ")?;
-        let (kind, rest) = rest.split_once(' ')?;
-        let kind = ReceiptKind::parse(kind)?;
-        let (finding, rest) = rest.split_once(" at ")?;
-        let (key, tail) = rest.split_once(" by ")?;
-        if !is_finding_id(finding) || !is_word(key) {
-            return None;
-        }
-        let (by, verdict) = match word {
-            "agree" => (tail, Verdict::Agree),
-            "dispute" => {
-                let (by, reason) = tail.split_once(": ")?;
-                if reason.trim().is_empty() {
-                    return None;
-                }
-                (
-                    by,
-                    Verdict::Dispute {
-                        reason: reason.to_owned(),
-                    },
-                )
-            }
-            _ => return None,
-        };
-        is_word(by).then(|| Self {
-            kind,
-            finding: finding.to_owned(),
-            key: key.to_owned(),
-            by: by.to_owned(),
-            verdict,
-        })
-    }
-}
-
 pub(crate) fn latest_verdict(
     entries: &[Logged],
     slice: &SliceName,
@@ -279,21 +208,30 @@ pub(crate) fn latest_verdict(
     key: &str,
     finding: &str,
 ) -> Option<Verdict> {
-    entries
-        .iter()
-        .filter(|logged| logged.slice == *slice)
-        .filter_map(|logged| match &logged.entry {
-            Entry::Note { text } => TraceVerdict::parse(text),
-            Entry::Receipt { .. }
-            | Entry::KnownIssue { .. }
-            | Entry::Answer { .. }
-            | Entry::ShippedMerge { .. }
-            | Entry::ShippedProof { .. }
-            | Entry::Started { .. }
-            | Entry::Raise { .. } => None,
+    decisions(entries, slice)
+        .filter_map(|decision| match decision {
+            Decision::Agree {
+                kind: k,
+                finding: f,
+                key: x,
+                ..
+            } if k == kind && x == key && f == finding => Some(Verdict::Agree),
+            Decision::Dispute {
+                kind: k,
+                finding: f,
+                key: x,
+                reason,
+                ..
+            } if k == kind && x == key && f == finding => Some(Verdict::Dispute {
+                reason: reason.clone(),
+            }),
+            Decision::Agree { .. }
+            | Decision::Dispute { .. }
+            | Decision::NoWait { .. }
+            | Decision::Same(_)
+            | Decision::Fixed(_) => None,
         })
-        .rfind(|found| found.kind.name() == kind && found.key == key && found.finding == finding)
-        .map(|found| found.verdict)
+        .last()
 }
 
 // What status reads from a receipt file.
@@ -392,6 +330,7 @@ mod tests {
 
     use super::*;
     use crate::pure::finding::parse_finding;
+    use crate::pure::logbook::Entry;
 
     const KINDS: [ReceiptKind; 4] = [
         ReceiptKind::PlanReview,
@@ -399,30 +338,6 @@ mod tests {
         ReceiptKind::SecondOpinion,
         ReceiptKind::TestDrive,
     ];
-
-    #[test]
-    fn a_note_that_is_not_in_the_exact_form_is_no_verdict() {
-        for text in [
-            "agree with the plan",
-            "a note",
-            "agree: informed-review F0 at k by w",
-            "agree: nonsense F1 at k by w",
-            "agree: informed-review F1 at k by w: extra",
-            "agree: informed-review F1 at a key by w",
-            "dispute: informed-review F1 at k by w",
-        ] {
-            assert_eq!(TraceVerdict::parse(text), None, "{text}");
-        }
-        assert_eq!(
-            TraceVerdict::parse(
-                "dispute: second-opinion F1 at 1de9 by sonnet:high: the lock is held"
-            )
-            .map(|found| found.verdict),
-            Some(Verdict::Dispute {
-                reason: "the lock is held".to_owned()
-            })
-        );
-    }
 
     proptest! {
         #![proptest_config(ProptestConfig {
@@ -483,23 +398,35 @@ mod tests {
         }
 
         #[test]
-        fn a_trace_verdict_reads_back_from_its_note(
-            kind in 0..KINDS.len(),
-            finding in "F[1-9][0-9]{0,2}",
-            key in "[0-9a-f]{40}",
-            by in "(haiku|sonnet|opus|fable):(low|medium|high)(@[1-4])?",
-            reason in "[ -~]{1,30}",
-            agree in any::<bool>(),
+        fn the_newest_typed_verdict_on_a_finding_counts_and_a_note_never_does(
+            steps in proptest::collection::vec((0..4_u8, 0..2_u8, any::<bool>()), 0..8),
         ) {
-            prop_assume!(!reason.trim().is_empty());
-            let verdict = TraceVerdict {
-                kind: KINDS.get(kind).copied().expect("a kind"),
-                finding,
-                key,
-                by,
-                verdict: if agree { Verdict::Agree } else { Verdict::Dispute { reason } },
-            };
-            prop_assert_eq!(TraceVerdict::parse(&verdict.note()), Some(verdict));
+            let slice = SliceName::parse("beta").expect("a slice name");
+            let (kind, key) = ("informed-review", "k1");
+            let logged = |entry| Logged { slice: slice.clone(), entry };
+            let mut entries = Vec::new();
+            let mut expected = None;
+            for (what, finding, agree) in &steps {
+                let id = format!("F{}", finding + 1);
+                let (k, x) = (kind.to_owned(), key.to_owned());
+                let by = "opus:high".to_owned();
+                let decision = if *agree {
+                    Decision::Agree { kind: k, finding: id.clone(), key: x, by }
+                } else {
+                    Decision::Dispute { kind: k, finding: id.clone(), key: x, by, reason: "why".to_owned() }
+                };
+                let counted = *what != 0 && *finding == 0;
+                match what {
+                    0 => entries.push(logged(Entry::Note {
+                        text: format!("agree: {kind} {id} at {key} by opus:high"),
+                    })),
+                    _ => entries.push(logged(Entry::Decision(decision))),
+                }
+                if counted {
+                    expected = Some(if *agree { Verdict::Agree } else { Verdict::Dispute { reason: "why".to_owned() } });
+                }
+            }
+            prop_assert_eq!(latest_verdict(&entries, &slice, kind, key, "F1"), expected);
         }
 
         #[test]

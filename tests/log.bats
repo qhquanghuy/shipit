@@ -95,7 +95,7 @@ two_issue_review() {
   lg beta same --kind second-opinion --finding F2 --as second-opinion:F1 --by opus:high
   [ "$status" -eq 0 ]
   [ "$output" = "logged same for beta" ]
-  [ "$(tail -n 1 "$book" | jq -r .text)" = "same: second-opinion F2 at $key as second-opinion F1 at $key by opus:high" ]
+  [ "$(tail -n 1 "$book" | jq -c '[.event, .kind, .finding, .key, .as_kind, .as_finding, .as_key, .by]')" = "[\"same\",\"second-opinion\",\"F2\",\"$key\",\"second-opinion\",\"F1\",\"$key\",\"opus:high\"]" ]
   lg beta same --kind second-opinion --finding F2 --as second-opinion:F1 --by opus:high
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: second-opinion F2 is already joined with second-opinion F1" ]
@@ -114,7 +114,7 @@ two_issue_review() {
   lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in beta"
   [ "$status" -eq 0 ]
   [ "$output" = "logged fixed for beta" ]
-  [ "$(tail -n 1 "$book" | jq -r .text)" = "fixed: second-opinion F1 at $key by opus:high: fixed in beta" ]
+  [ "$(tail -n 1 "$book" | jq -c '[.event, .kind, .finding, .key, .by, .text]')" = "[\"fixed\",\"second-opinion\",\"F1\",\"$key\",\"opus:high\",\"fixed in beta\"]" ]
   lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in beta"
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: second-opinion F1 is already fixed" ]
@@ -132,7 +132,7 @@ two_issue_review() {
   [ "$key" != "$first" ]
   lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in round 2"
   [ "$status" -eq 0 ]
-  [ "$(tail -n 1 "$book" | jq -r .text)" = "fixed: second-opinion F1 at $key by opus:high: fixed in round 2" ]
+  [ "$(tail -n 1 "$book" | jq -c '[.event, .key, .text]')" = "[\"fixed\",\"$key\",\"fixed in round 2\"]" ]
   lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in round 2"
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: second-opinion F1 is already fixed" ]
@@ -779,7 +779,7 @@ shared_file() {
   lg beta dispute --kind second-opinion --finding F1 --reason "the lock is held" --by sonnet:high
   [ "$status" -eq 0 ]
   [ "$output" = "logged dispute for beta" ]
-  [ "$(tail -n 1 "$book" | jq -c '[.slice, .event, .text]')" = "[\"beta\",\"note\",\"dispute: second-opinion F1 at $pid by sonnet:high: the lock is held\"]" ]
+  [ "$(tail -n 1 "$book" | jq -c '[.slice, .event, .kind, .finding, .key, .by, .reason]')" = "[\"beta\",\"dispute\",\"second-opinion\",\"F1\",\"$pid\",\"sonnet:high\",\"the lock is held\"]" ]
   lg beta dispute --kind second-opinion --finding F1 --reason "the lock is held" --by sonnet:high
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: second-opinion F1 is already disputed" ]
@@ -802,22 +802,28 @@ shared_file() {
   [ "$stderr" = "shipit: second-opinion F1 is already closed" ]
 }
 
-@test "log: a hand-typed dispute note opens no answer for a shown or a no-level must fix" {
+@test "log: a note in the form of a verdict is only a note: no dispute, no agree, no no-wait" {
   make_slice_repo
+  plan_ready beta
   make_work slice/demo/beta 1
   check_here
   local pid f
   pid=$(patch_id_of slice/demo/beta)
-  rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
-    --finding "issue (blocking, shown): F1 text" --finding "issue (blocking): F2 text"
+  rec informed-review beta --author sonnet:high --by opus:high --result approve-after-fixes \
+    --finding "issue (blocking, traced): F1 text" --finding "issue (blocking, shown): F2 text" --finding "issue (blocking): F3 text"
   [ "$status" -eq 0 ]
-  for f in F1 F2; do
-    lg beta note --text "dispute: second-opinion $f at $pid by sonnet:high: not a bug"
+  for f in F1 F2 F3; do
+    lg beta note --text "dispute: informed-review $f at $pid by sonnet:high: not a bug"
     [ "$status" -eq 0 ]
-    lg beta answer --kind second-opinion --finding "$f" --text "owner: not a bug" --by opus:high
+    lg beta note --text "no-wait: informed-review $f at $pid by opus:high: breaks the build"
+    [ "$status" -eq 0 ]
+    lg beta answer --kind informed-review --finding "$f" --text "owner: not a bug" --by opus:high
     [ "$status" -eq 1 ]
     [ "$stderr" = "shipit: $f is not a question: fix it, or log it as a known issue" ]
   done
+  st
+  [[ $(the_line beta) == *"maker: "* ]]
+  [[ $(the_line beta) != *"decide informed-review"* ]]
 }
 
 @test "log: a reviewer's no-wait sends its finding to the owner" {
@@ -837,7 +843,7 @@ shared_file() {
   lg beta no-wait --kind informed-review --finding F1 --by opus:high --reason "breaks the build"
   [ "$status" -eq 0 ]
   [ "$output" = "logged no-wait for beta" ]
-  [ "$(tail -n 1 "$book" | jq -c '[.slice, .event, .text]')" = "[\"beta\",\"note\",\"no-wait: informed-review F1 at $pid by opus:high: breaks the build\"]" ]
+  [ "$(tail -n 1 "$book" | jq -c '[.slice, .event, .kind, .finding, .key, .by, .reason]')" = "[\"beta\",\"no-wait\",\"informed-review\",\"F1\",\"$pid\",\"opus:high\",\"breaks the build\"]" ]
   st
   [[ $(the_line beta) == *"owner: decide informed-review F1"* ]]
   lg beta known-issue --kind informed-review --finding F1 --by opus:medium --reason "owner: may wait"
@@ -876,4 +882,88 @@ shared_file() {
   ship_entry alpha-a
   lg proof shipped --note done
   [ "$status" -eq 0 ]
+}
+
+@test "log: fixed and same take --key for an id that is open in two receipts" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  two_issue_review
+  local book first second
+  book="$(store)/goals/demo/logbook.jsonl"
+  lg beta known-issue --kind second-opinion --finding F1 --reason r --by opus:high
+  [ "$status" -eq 0 ]
+  lg beta known-issue --kind second-opinion --finding F2 --reason r --by opus:high
+  [ "$status" -eq 0 ]
+  first=$(jq -r 'select(.event == "known-issue") | .key' "$book" | head -n 1)
+  printf 'more\n' >>beta-1
+  git commit -q -am "a second round"
+  check_here
+  two_issue_review
+  lg beta known-issue --kind second-opinion --finding F1 --reason r --by opus:high
+  [ "$status" -eq 0 ]
+  second=$(jq -r 'select(.event == "known-issue") | .key' "$book" | tail -n 1)
+  lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed later"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F1 is an open known issue at 2 receipts ($first, $second): say which was fixed with --key <key>" ]
+  lg beta fixed --kind second-opinion --finding F1 --key nowhere --by opus:high --text "fixed later"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: second-opinion F1 is not a known issue of beta" ]
+  lg beta same --kind second-opinion --finding F1 --key "$first" --as second-opinion:F2 --by opus:high
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "$book" | jq -c '[.key, .as_key]')" = "[\"$first\",\"$first\"]" ]
+  lg beta fixed --kind second-opinion --finding F1 --key "$first" --by opus:high --text "fixed later"
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "$book" | jq -r .key)" = "$first" ]
+  lg beta fixed --kind second-opinion --finding F1 --by opus:high --text "fixed in round 2"
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "$book" | jq -r .key)" = "$second" ]
+}
+
+@test "log: a goal locked by another command is refused with the way to clear it, and a log leaves no lock" {
+  make_slice_repo
+  local lock
+  lock="$(store)/goals/demo/logbook.lock"
+  lg beta note --text one
+  [ "$status" -eq 0 ]
+  [ ! -e "$lock" ]
+  printf 4242 >"$lock"
+  lg beta note --text two
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: goal demo is locked by another shipit log (process 4242): $lock exists; try again, and if no shipit log is running, delete that file" ]]
+  [ "$(wc -l <"$(store)/goals/demo/logbook.jsonl")" -eq 1 ]
+  rm "$lock"
+  lg beta note --text two
+  [ "$status" -eq 0 ]
+  [ ! -e "$lock" ]
+}
+
+@test "log: a last line cut short is ignored with a warning, and the next entry replaces it" {
+  make_slice_repo
+  local book
+  book="$(store)/goals/demo/logbook.jsonl"
+  lg beta note --text one
+  [ "$status" -eq 0 ]
+  printf '{"slice":"beta","event":"no' >>"$book"
+  lg beta note --text two
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: logbook $book line 2 is cut short (a write that stopped): it is ignored, and the next entry removes it" ]
+  [ "$(wc -l <"$book")" -eq 2 ]
+  [ "$(jq -r .text "$book" | paste -sd' ')" = "one two" ]
+  lg beta note --text three
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  st
+  [ "$status" -eq 0 ]
+}
+
+@test "log: a bad line before the last one stops the command and names its line" {
+  make_slice_repo
+  local book
+  book="$(store)/goals/demo/logbook.jsonl"
+  lg beta note --text one
+  printf '{"slice":"beta","event":"no\n' >>"$book"
+  lg beta note --text two
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: logbook $book line 2 is not a logbook entry; fix that line by hand" ]
 }

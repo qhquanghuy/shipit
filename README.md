@@ -1,7 +1,7 @@
 # ShipIt
 
-A domain-free framework for agent work: roadmap, slices, receipts, independent review,
-test drive, ship.
+Checks and receipts for agent work on code in git: roadmap, slices, receipts, review,
+test drive, ship. It runs on Claude Code.
 
 ShipIt is not a how-to: it fixes the flow, the roles and the rules, and its own skills carry each phase. Superpowers is optional; where its skills and ShipIt's differ, ShipIt's flow wins.
 
@@ -45,6 +45,7 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
       "Bash(git switch -c plain/*)",
       "Bash(git switch slice/*)",
       "Bash(git checkout slice/*)",
+      "Bash(cd .shipit/wt/*)",
       "Bash(git switch --detach *)",
       "Bash(git switch main)",
       "Bash(git merge --ff-only origin/main)",
@@ -59,7 +60,6 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
       "Bash(mkdir -p .shipit/td/*)",
       "Bash(mkdir -p .shipit/drive/*)",
       "Bash(.shipit/drive/*)",
-      "Bash(sha256sum *)",
       "Bash(./test.sh *)",
       "Bash(./greet.sh *)",
       "Read(~/.claude/plugins/cache/shipit/**)"
@@ -68,21 +68,19 @@ The skills run commands and write files. In a headless run (`claude -p`) every q
 }
 ```
 
-A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>` is the slice, or the goal for the roadmap), with `mkdir -p .shipit/td/<name>`, and writes the one line `*` to the `.gitignore` in it, so that git ignores the folder. The path is relative to the working copy the session runs in: a slice session works in the slice's worktree, so its drafts folder is there (`.shipit/wt/<goal>/<slice>/.shipit/td/<slice>`), where `shipit store show --copy` writes too, apart from the main working copy's own. The test drive has its own folder, `.shipit/drive/<slice>`, made the same way with `mkdir -p .shipit/drive/<slice>`, so that the tester sees only the built result, its docs and sample data, not the drafts. A folder inside the project is one the session may read, write and run commands in, so it needs no `--add-dir`.
+A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>` is the slice, or the goal for the roadmap), with `mkdir -p .shipit/td/<name>`, and writes the one line `*` to the `.gitignore` in it, so that git ignores the folder. The test drive has its own folder, `.shipit/drive/<slice>`, made the same way with `mkdir -p .shipit/drive/<slice>`, so that the tester sees only the built result, its docs and sample data, not the drafts. A folder inside the project is one the session may read, write and run commands in, so it needs no `--add-dir`.
 
-**Editing files and branches.** The list has no `Edit` rule. Add `--permission-mode acceptEdits` to each headless run (`claude -p --permission-mode acceptEdits ...`), which lets the session edit the files of the project, its worktree, `.shipit/td/` and `.shipit/drive/`, and nothing outside them; in an interactive session the owner accepts the edits. The list holds `git switch -c adopt/*` and `git switch -c plain/*`, so that an agent can make an adoption branch (`adopt/shipit`, `adopt/hooks`) or the branch of a plain pull request (`plain/<name>`), and no other; `git push -u origin adopt/*` pushes an adoption branch, like every rule of this list only in a trusted folder (Trust and headless runs below); `shipit start` makes the slice branches itself. `git switch slice/*` and `git checkout slice/*` are for an isolated maker: it switches to its slice branch in the slice's worktree, as a check that it landed there, carries the files of a slice that was over the cap onto a new part, and puts back a file it changed. `git switch --detach` is for a work reviewer: it takes the change into its own worktree. `git worktree list`, `git worktree remove .claude/worktrees/*` and `git branch -d worktree-agent-*` let the lead find and free the worktree of an ended agent (`shipit status` names those it knows), with `--force` after the path (`git worktree remove .claude/worktrees/agent-<id> --force`): a reviewer may leave files, and the work of an ended agent is in its commits. `git switch main` and `git merge --ff-only origin/main` let the lead bring the local base up to the owner's merge, which `shipit complete` reads; the merge only moves the local base forward to what the owner merged. `./greet.sh *` lets the planner, the reviewer and the maker run the project's program from their folder.
+**Editing files and branches.** The list has no `Edit` rule. Add `--permission-mode acceptEdits` to each headless run (`claude -p --permission-mode acceptEdits ...`), which lets the session edit the files of the project, its worktree, `.shipit/td/` and `.shipit/drive/`, and nothing outside them; in an interactive session the owner accepts the edits. The list holds `git switch -c adopt/*` and `git switch -c plain/*`, so that an agent can make an adoption branch (`adopt/shipit`, `adopt/hooks`) or the branch of a plain pull request (`plain/<name>`), and no other; `git push -u origin adopt/*` pushes an adoption branch, like every rule of this list only in a trusted folder (Trust and headless runs below); `shipit start` makes the slice branches itself. `cd .shipit/wt/*` takes a maker into its slice's worktree, alone in its call (the form `cd <path> && git ...` is refused headless: issues 96 and 110). `git switch slice/*` and `git checkout slice/*` are for a maker: it switches to its slice branch there, as a check that it landed, carries the files of a slice that was over the cap onto a new part, and puts back a file it changed. `git switch --detach` is for a work reviewer: it takes the change into its own worktree. `git worktree list`, `git worktree remove .claude/worktrees/*` and `git branch -d worktree-agent-*` let the lead find and free the worktree of an ended agent (`shipit status` names those it knows), with `--force` after the path (`git worktree remove .claude/worktrees/agent-<id> --force`): a reviewer may leave files, and the work of an ended agent is in its commits. `git switch main` and `git merge --ff-only origin/main` let the lead bring the local base up to the owner's merge, which `shipit complete` reads; the merge only moves the local base forward to what the owner merged. `./greet.sh *` lets the planner, the reviewer and the maker run the project's program from their folder.
 
 **Running the result.** The tester runs the built program from its own folder as `.shipit/drive/<slice>/<program>`, which the rule `Bash(.shipit/drive/*)` allows for any agent of the session, so the folder holds only the built result that the lead put there; a maker runs the project's own check with a rule like the one for `./test.sh`, for example `Bash(./greet.sh *)` for a program `greet.sh`. A maker runs from the worktree, inside the project.
 
-**The worktree.** `shipit start` makes the slice's worktree and names it, at the absolute path `.shipit/wt/<goal>/<slice>` under the top of the main working copy, whatever folder or worktree it ran in: the worktree sits inside the project, where the session may read, write and run commands, so no `--add-dir` is needed (it needs a folder that exists when the session starts, and the worktree is made after). `shipit start` adds `/.shipit/wt/` to `<git common dir>/info/exclude`, so git, and the search tools that read git's ignore rules, skip it in every working copy; nothing is committed. A tool of the project that walks the folder without git's rules (a test runner, a linter) may still see it: add `.shipit/wt` to its own ignore list. The worktree hook hands this worktree to each isolated maker of the slice, and no other working copy may hold its slice branch (Parallel makers in docs/claude-code.md).
+**The worktree.** `shipit start` makes the slice's worktree and names it, at the absolute path `.shipit/wt/<goal>/<slice>` under the top of the main working copy, whatever folder or worktree it ran in: the worktree sits inside the project, where the session may read, write and run commands, so no `--add-dir` is needed (it needs a folder that exists when the session starts, and the worktree is made after). `shipit start` adds `/.shipit/wt/` to `<git common dir>/info/exclude`, so git, and the search tools that read git's ignore rules, skip it in every working copy; nothing is committed. A tool of the project that walks the folder without git's rules (a test runner, a linter) may still see it: add `.shipit/wt` to its own ignore list. Each maker of the slice works there, named by its prompt, and no other working copy may hold its slice branch (Parallel makers in docs/claude-code.md).
 
 **The store.** The harness asks for a write under the git folder and a headless run refuses it, whatever the allow rules say; `shipit store put` writes build plans, plan reviews and reviews instead, and `Bash(shipit *)` allows it. A goal or roadmap version is the owner's decision: once the owner approves it, the owner or the lead stores it with `shipit store put goal` or `shipit store put roadmap`, and every put is recorded (docs/store.md).
 
 **Trust and headless runs.** Claude Code reads the project's `.claude/settings.json` only in a folder that was trusted, and a headless run never shows the trust question, so there the list above is not read. Trust the folder once in an interactive session (`claude` in the project folder) before the first headless run. The `adopt/*` push rule is read only in a trusted folder too: in an untrusted one the push asks.
 
-These commands are not in the list; they ask:
-
-- Asks: the review's link hash, once per link: its `printf`, piped to the hash, or to `shasum` where the hash program is missing.
+**Link anchors.** The review's link to a line of a file needs the SHA-256 of the file's path. `shipit diff-anchor <path>` prints it, so the review pipes nothing and needs no hash program: no command in the skills or role files asks.
 
 ## Run it
 
@@ -103,7 +101,7 @@ Needs git 2.39 or newer, and bash (only to run the check commands) on the `PATH`
 The receipt is a JSON file in the git common directory, keyed by the commit's tree, so every working copy sees it.
 After each command the work must be as it was (commit, tree, `git status`, no hidden-edit flags); a command that changes it fails the check, naming the command, and no receipt is written.
 A change over the cap also fails and writes no receipt.
-On a slice branch whose done-when map names tests, and with a `shipit coverage --` line among the checks, `shipit check` then runs each of them at the commit of the slice that added it, in a copy of that commit, and refuses one that passes there or does not fail (a build error is not red); no receipt is written. A test older than the slice is not run again.
+On a slice branch whose done-when map names tests, and with a `shipit coverage --` line among the checks, `shipit check` then runs each of them at the commit of the slice that added it, in a copy of that commit, and refuses one that passes there or does not fail (a build error is not red); no receipt is written. A test older than the slice is not run again. A run that passed is remembered in the git folder (`shipit/red-green/`), keyed by the test, the commit that added it and the test command; the next `shipit check` says it reused it and does not run it again. A run that failed is never remembered.
 
 `shipit verify` exits 0 if the current commit (or the one given) has a valid receipt, 1 if not. It needs no setup file:
 a receipt is valid for a tree and nothing else. With no argument it also needs a clean working tree and no hidden-edit flags.
@@ -180,10 +178,11 @@ Needs git 2.39 or newer. Adoption is one command and one pull request (one more 
 5. Make the job a required check in the host's branch rules; otherwise a pull request that deletes the job is rechecked by nothing. With `shipit init --no-recheck` there is no job, and the summary says checked locally, not rechecked.
    In a new clone, `shipit init --hook-only` adds the hook again.
 
-**The hook.** `shipit pre-push` asks for a check receipt only on a `slice/*` branch, that is `slice/<goal>/<slice>` (any name
+**The hook.** `shipit pre-push` asks for a check receipt only on a `slice/*` branch that is `slice/<goal>/<slice>` (any name
 starting `slice/` counts). Every other branch passes with a notice such as
 `shipit: <branch> is not a slice/* branch; not checked`, and a commit with no setup file passes with a notice too.
 A tag or a delete passes silently: it prints nothing.
+On a `slice/*` branch that was pushed before, a push that rewrites it (not a fast-forward) or adds a merge commit is blocked too: the owner brings a pushed branch up to date, and a receipt is keyed by the change.
 
 **Mixed teams.** ShipIt's rules apply only to `slice/*` branches: the pre-push hook asks for a receipt there, and CI holds the size cap, the setup comparison and the coverage map there. Every other branch runs only the base's checks. The hook line `if command -v shipit >/dev/null 2>&1; then exec shipit pre-push "$@"; fi` does nothing
 where ShipIt is not installed, so a teammate without it pushes as before. `shipit init` adds it to a plain `.git/hooks/pre-push`,
@@ -191,7 +190,7 @@ to a husky or `core.hooksPath` hook inside the project, or to lefthook (`lefthoo
 `lefthook install`), and only when that is safe. Otherwise it prints the line with the reason, and for pre-commit it always prints.
 The limit, plainly: coverage proves that a mapped test exists and ran, not what it asserts. A teammate's pull request on a branch that is not `slice/*` is not checked against the coverage maps, so renaming, removing or weakening a mapped test there is caught only later, by the next slice whose map names it.
 
-`.shipit/coverage/` holds, for each done-when item, the tests that prove it: one file per slice while a goal runs and one `<goal>.toml` once the plain pull request with the fold that `shipit complete` stages is merged. When CI fails on a test named there, write its new name there if it was renamed, or name the test that now proves the item if it was removed.
+`.shipit/coverage/` holds, for each done-when item, the tests that prove it: one file per slice while a goal runs and one `<goal>.toml` once the plain pull request that `shipit complete` opens with the fold is merged. When CI fails on a test named there, write its new name there if it was renamed, or name the test that now proves the item if it was removed.
 
 **CI.** `shipit recheck --base <base> --branch <branch>` is what the action runs, and it trusts no receipt. On a `slice/*` branch it
 runs `shipit check` from the start: the size cap, the comparison of the setup with the base's, and the checks, but not the runs of each named test at the commit that added it, and it writes no check receipt; those runs are a guardrail of the local `shipit check` that CI does not repeat. On any other branch it runs only

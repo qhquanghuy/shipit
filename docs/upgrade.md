@@ -54,7 +54,7 @@ Two rules on a tier's `model` stop a 0.1.0 file, and so does a binary newer than
 ### Steps
 
 1. First pull request, with ShipIt 0.2.0 still installed and pinned, of `.config/shipit.toml` alone. Skip it when neither of these applies:
-   - Delete each `gate.check` line that runs `shipit measure clone-ratio` or `shipit measure cognitive-complexity`. The coding pack of 0.2.0 had you add `shipit metric clone-ratio "$(shipit measure clone-ratio)"` and its twin. 0.3.0 has `shipit measure clones` and `shipit measure merge-base` only, and `shipit recheck` on a branch that is not `slice/*` runs the base's check commands, so the lines must be gone from the base before the pin moves.
+   - Delete each `gate.check` line that runs `shipit measure clone-ratio` or `shipit measure cognitive-complexity`. The coding pack of 0.2.0 had you add a line that passed the output of `shipit measure clone-ratio` to the `metric` command of ShipIt, and its twin; that command is gone too. 0.3.0 has `shipit measure clones` and `shipit measure merge-base` only, and `shipit recheck` on a branch that is not `slice/*` runs the base's check commands, so the lines must be gone from the base before the pin moves.
    - If the base's `gate.setup_files` does not list each file that pins ShipIt (the CI workflow, `flake.lock`) and, if the tool of `shipit measure cognitive-complexity` is to leave the dev shell in step 3, the file that holds it (for example `flake.nix`), list them.
 
    0.2.0 judges this pull request, and the owner approves it by merging. A pin pull request of its own does not work this time, unlike step 7 of 0.1.0 to 0.2.0: 0.3.0 reads a pull request's setup whole and refuses the 0.2.0 keys.
@@ -67,7 +67,7 @@ Two rules on a tier's `model` stop a 0.1.0 file, and so does a binary newer than
 
 - A named test fails first, over a stub, and `shipit check` runs it at the commit that added it.
 - `shipit check` prints a notice when no check runs under `shipit coverage`, and then runs no red test.
-- The slice has one worktree, which `shipit start` makes and the plugin hands to each isolated maker. Claude Code no longer removes it and copies no `.worktreeinclude` files into it, and `shipit status` names the worktrees that can go.
+- The slice has one worktree, which `shipit start` makes. Claude Code no longer removes it and copies no `.worktreeinclude` files into it, and `shipit status` names the worktrees that can go.
 - `shipit receipt` takes the models from the agent record, and writes "claimed" for a typed one.
 - A light slice needs no plan review.
 
@@ -75,12 +75,24 @@ Two rules on a tier's `model` stop a 0.1.0 file, and so does a binary newer than
 
 - `.packs.skill: unknown key` or `.packs.model: unknown key`: the setup is a 0.2.0 one. Follow the steps above; the binary is 0.3.0 and the keys are still there.
 - `<label> has the 0.1.0 [agents] tables (tiers or effort_cap), which this ShipIt does not read: rewrite them with ShipIt 0.2.0, as docs/upgrade.md says`: the setup is a 0.1.0 one. Follow "From 0.1.0 to 0.2.0" with ShipIt 0.2.0 first, then this section.
-- `usage: shipit measure <clones|merge-base>`: a `gate.check` line runs a measure that 0.3.0 removed. Delete the line, as step 1 says. `shipit check` and `shipit recheck` themselves exit 1 here, with `check failed (exit 2): <command>` and the line as the command, for example `shipit metric clone-ratio "$(shipit measure clone-ratio)"`.
+- `usage: shipit measure <clones|merge-base>`: a `gate.check` line runs a measure that 0.3.0 removed. Delete the line, as step 1 says. `shipit check` and `shipit recheck` themselves exit 1 here, with `check failed (exit 2): <command>` and the line as the command, for example the `metric` line the coding pack of 0.2.0 had you add.
 
 ### What has no replacement
 
 - The install gate and the machine notes: ShipIt guards the proof, and the harness guards the machine (docs/claude-code.md).
-- Dollars and the price table: a run record holds tokens per model and kind. A run line of 0.2.0 still reads, without its dollars.
+- Dollars, the price table and the run metrics (tokens, turns and minutes of each run, the kept numbers of a goal, the `metric` command and its records): a run line keeps only who ran, for which goal and slice, and when. An older line still reads, without those numbers.
 - The plain forms decision-point, scout-report, model-advice, explanation and known-issue are unknown kinds of `shipit template` and `shipit validate`. The skills give their shape. The logbook entry `known-issue` stays.
 - The measures `clone-ratio` and `cognitive-complexity`.
 - The skill pack.
+
+## From 0.3.0 to the next version
+
+No setup key changes: move the plugin or the binary, then restart every running Claude Code session (a session keeps the hook table it loaded). For a project with an open goal:
+
+- **Logbook verdicts are typed entries.** `shipit log <slice> agree`, `dispute`, `no-wait`, `same` and `fixed` write entries of their own, and the text of a `note` is never read as one: an old `note --text "agree: …"` no longer counts, so its finding is open again. Log the verdict again; `--key` (and `--as-key`) names the receipt when it is not the newest (docs/formats.md, Verdicts).
+- **Metrics are gone.** The `metric` command and the token, turn and minute numbers of run records no longer exist: delete a `gate.check` line that runs `metric`. An older run line still reads, without those numbers.
+- **One way to run slices.** The lead runs the slices of a wave as subagents, each maker started without isolation in `.shipit/wt/<goal>/<slice>`, which its first command enters with `cd`. A maker started with isolation is refused. The permission list gains `Bash(cd .shipit/wt/*)` and loses `Bash(sha256sum *)`: compare `.claude/settings.json` with README.md, Permissions the skills need.
+- **`shipit session-name` takes only the goal.** The slice form and a session for each slice are gone.
+- **New commands.** `shipit wait <slice>` finds the merge, logs the slice shipped, brings the local base up and removes the slice's worktree and branch; `shipit submit` validates, stores and receipts a draft in one call; `shipit diff-anchor <path>` prints the anchor of a file in a pull request diff.
+- **Hooks.** `shipit pre-commit` refuses a commit on the base branch of a ShipIt project (the owner can use `git commit -n`), and `shipit pre-push` refuses a push that rewrites a pushed slice branch or adds a merge commit to it. A repository without the hooks gets them with `shipit init --hook-only`.
+- **Parallel caps.** With no `[agents.parallel]` table the caps are 5 slices and 10 agents (they were 3 and 4); a table you have keeps its numbers. `shipit start` also refuses a slice whose paths overlap a started slice of any goal.

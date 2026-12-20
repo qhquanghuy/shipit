@@ -4,13 +4,12 @@ bats_require_minimum_version 1.5.0
 load helpers
 load slice-helpers
 
-@test "summary: lists every receipt, known issue, done-when item and metric" {
+@test "summary: lists every receipt, known issue and done-when item" {
   suite_repo
   plan_ready beta
   git checkout -q -b slice/demo/beta
   commit_map demo beta 'DW2 = ["one", "receipt: first"]'
   check_here
-  "$SHIPIT_BIN" metric clone-ratio 2.1
   rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
     --finding "issue (blocking): a problem" --finding "nitpick: a detail" --finding "issue (blocking, traced): a race"
   rec informed-review beta --author sonnet:high --by sonnet:high --result approve \
@@ -33,7 +32,6 @@ load slice-helpers
   [[ $output == *"Open findings: must fix 0, must answer 0, nice to fix 1"* ]]
   [[ $output == *"Owner's model for one run: maker opus high (informed-review, second-opinion)"* ]]
   [[ $output == *$'\nReview level: light: one ranked review.\n'* ]]
-  [[ $output == *"Metrics (outliers from local history): clone-ratio 2.1"* ]]
   [[ $output == *$'Known issues:\n- second-opinion F1 (must fix), logged by sonnet:high: a problem. Reason: later\n- second-opinion F3 (must fix), disputed: a race. Dispute: the lock is held. Answered by opus:high: owner: not a bug\n\n'* ]]
   [[ $output == *$'Known issues (not fixed, nice to fix):\n- second-opinion F2: a detail'* ]]
   [[ $output == *$'Answers:\n- informed-review F1, answered by sonnet:high: because'* ]]

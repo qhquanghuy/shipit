@@ -9,8 +9,7 @@ use crate::edge::agent_store::{Ledger, lock_record};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::hook_process::{
-    base_names, exists, gate_folder, is_main_working_copy, on_slice_branch, record_text, run_gate,
-    slice_notes,
+    base_names, exists, gate_folder, record_text, run_gate, slice_notes,
 };
 use crate::edge::records::append_line;
 use crate::edge::slice_git::load_policy;
@@ -22,17 +21,17 @@ use crate::pure::agent_ledger::{
 use crate::pure::base::BranchName;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::claude_hook::{
-    Answer, GateRole, HookInput, MAKER, NO_SLICE_FOLDER, Place, REVIEWER_ISOLATION, Target,
-    Verdict, agent_call, blind_review_unnamed, gate_role, isolated, label_context, label_of,
-    label_role, maker_running, owner_note_left, place_of, review_target, reviewer_not_isolated,
-    role_list, role_refusal, safe_field, start_turn, start_verdict,
+    Answer, GateRole, HookInput, MAKER, MAKER_ISOLATED, Place, REVIEWER_ISOLATION, Target, Verdict,
+    agent_call, blind_review_unnamed, gate_role, isolated, label_context, label_of, label_role,
+    maker_running, owner_note_left, place_of, review_target, reviewer_not_isolated, role_list,
+    role_refusal, safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
 use crate::pure::rank::effort_name;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, HEAD, SETUP_PATH, Setup};
-use crate::pure::worktrees::{maker_place, place_text, slice_worktree};
+use crate::pure::worktrees::{MakerPlace, maker_place, place_text, slice_worktree};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -64,6 +63,12 @@ fn named_branch(git: &Git, branch: &str, bases: &[String]) -> Option<String> {
 fn name_the_slice(role: &str) -> String {
     format!(
         "ShipIt: name the slice: add a line \"shipit-branch: <branch>\" to the prompt of {role}."
+    )
+}
+
+fn name_the_worktree(goal: &GoalName, slice: &SliceName) -> String {
+    format!(
+        "ShipIt: name the slice's worktree: add its path .shipit/wt/{goal}/{slice} to the prompt of {MAKER}."
     )
 }
 
@@ -191,16 +196,10 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
     };
     let policy = policy_of(git).map_err(|failure| deny(cannot_start(failure.message)))?;
     let list = role_list(&policy.agents.roles, role);
-    let in_folder = role == GateRole::Maker && text("isolation") != Some("worktree");
     let line = branch_line(text("prompt").unwrap_or_default())
         .ok()
         .flatten();
-    let place = place_of(
-        in_folder,
-        line,
-        git.current_branch().as_deref(),
-        description,
-    );
+    let place = place_of(line, git.current_branch().as_deref(), description);
     let refusal = role_refusal(agent_type, role, &list, written);
     let by_note = match start_verdict(&list, text("model")) {
         Verdict::Listed | Verdict::Risky => None,
@@ -233,11 +232,10 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
     }))
 }
 
-// Without isolation a maker works in the session's folder, which must be a working copy on a
-// slice branch and not the main working copy;
-// the call's own `cwd` is not read: this Claude Code ignores it. With isolation it works in its
-// slice's worktree, and its prompt names the slice branch: that branch is the Ok of an admitted
-// isolated maker. No other working copy may hold the branch, or the maker could not switch to it.
+// A maker works in its slice's worktree, which the slice start made and its prompt names; its
+// prompt names the slice branch too, and that branch is the Ok of an admitted maker. It starts
+// without isolation: Claude Code cannot tell the worktree hook which slice a new worktree is for.
+// No other working copy may hold the branch, or the maker could not switch to it.
 fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<String>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
@@ -245,11 +243,8 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
     if role != GateRole::Maker {
         return Ok(None);
     }
-    if !isolated(input) {
-        return on_slice_branch(&input.cwd)
-            .filter(|folder| !is_main_working_copy(folder))
-            .map(|_git| None)
-            .ok_or_else(|| deny(NO_SLICE_FOLDER.to_owned()));
+    if isolated(input) {
+        return Err(deny(MAKER_ISOLATED.to_owned()));
     }
     let prompt = tool_input
         .get("prompt")
@@ -266,12 +261,18 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
                 .main_top()
                 .map_err(|failure| deny(cannot_start(failure.message)))?;
             let slice_path = slice_worktree(&top, &place.0, &place.1);
+            if !prompt.contains(&format!(".shipit/wt/{}/{}", place.0, place.1)) {
+                return Err(deny(name_the_worktree(&place.0, &place.1)));
+            }
             let listed = list(git).map_err(|failure| deny(cannot_start(failure.message)))?;
-            match place_text(
-                &maker_place(&listed, branch, &slice_path),
-                branch,
-                &slice_path,
-            ) {
+            let found = maker_place(&listed, branch, &slice_path);
+            if found == MakerPlace::Make {
+                return Err(deny(cannot_start(format!(
+                    "the slice's worktree {} is missing; shipit start makes it, or git worktree add it on {branch}",
+                    slice_path.display()
+                ))));
+            }
+            match place_text(&found, branch, &slice_path) {
                 Some(text) => Err(deny(cannot_start(text))),
                 None => Ok(Some(branch.to_owned())),
             }
@@ -321,17 +322,13 @@ fn admit_start(
     let held = ledger.locked().map_err(cannot_start)?;
     let entries = held.entries();
     admit(&entries, now, cap)?;
-    let calls = live_calls(&entries, now);
     // A record that cannot be read leaves no maker starting or running; the append that follows
-    // refuses.
+    // refuses. Makers of one message are told apart by their start lines, as the ones still
+    // starting; the launched ones are running.
     let record = record_text(git).unwrap_or_default();
-    let maker_starting = !live_maker_branches(&record, session, &calls).is_empty();
-    if let Some(text) = start_turn(maker_branch.is_some(), calls.len(), maker_starting) {
-        return Err(text.to_owned());
-    }
-    if let Some(text) = maker_branch
-        .and_then(|branch| maker_running(branch, &running_maker_branches(&record, &entries)))
-    {
+    let mut busy = live_maker_branches(&record, session, &live_calls(&entries, now));
+    busy.extend(running_maker_branches(&record, &entries));
+    if let Some(text) = maker_branch.and_then(|branch| maker_running(branch, &busy)) {
         return Err(text);
     }
     let _record = match start.and_then(|start| Some((start, start.by_note.as_ref()?))) {
@@ -374,7 +371,7 @@ fn admit_start(
     Ok(())
 }
 
-// The start line is what the turn rule reads while the maker starts, so it is written with the
+// The start line is what holds the slice while its maker starts, so it is written with the
 // reservation, under the ledger's lock.
 fn append_start(git: &Git, session: &str, call: &str, branch: &str) -> Result<(), String> {
     let common = git.common_dir().map_err(|failure| failure.message)?;

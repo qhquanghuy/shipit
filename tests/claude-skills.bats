@@ -76,27 +76,27 @@ forbidden_text() {
 }
 
 @test "claude skills: every command in a role file, a skill or a form is in the one form the permission list accepts" {
-  local doc=$SHIPIT_SRC/docs/claude-code.md copy=$BATS_TEST_TMPDIR/forms span want
-  run form_refusals "$SHIPIT_SRC" "$doc"
+  local copy=$BATS_TEST_TMPDIR/forms span want
+  run form_refusals "$SHIPIT_SRC"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
-  mkdir -p "$copy/docs"
+  mkdir -p "$copy"
   cp -r "$SHIPIT_SRC/skills" "$SHIPIT_SRC/agents" "$SHIPIT_SRC/data" "$copy"/
-  cp "$doc" "$copy/docs/"
   for span in 'cd .shipit/wt/<slice> && shipit check' 'git -C <path> log' 'for f in a b; do shipit validate x; done' \
     './test.sh; echo "exit $?"' 'W=/tmp/x' 'r() { ./test.sh; }' "cat > x.sh <<'EOF'" './test.sh | grep ok' \
     "printf '%s' x > notes.md" "cat <<'EOF' > x.sh" 'cat <<eof > x.sh' 'cat <in.txt >out.txt' './test.sh|grep ok' \
+    "printf '%s' x | sha256sum" '/usr/bin/env x' \
     './test.sh;echo hi' 'git worktree remove --force .claude/worktrees/agent-<id>' 'sleep 30' 'tail -f /dev/null'; do
     printf '\n`%s`\n' "$span" >>"$copy/agents/tester.md"
   done
   printf '\n```\ncd /tmp\n```\n' >>"$copy/agents/scout.md"
   printf '\n`%s`\n' './test.sh | grep ok' >>"$copy/data/templates/review.md"
-  run form_refusals "$copy" "$copy/docs/claude-code.md"
+  run form_refusals "$copy"
   for want in 'agents/tester.md: cd: cd .shipit/wt/<slice> && shipit check' 'agents/tester.md: chain: cd .shipit/wt/<slice> && shipit check' \
     ': git -C: git -C <path> log' ': loop: for f in a b' ': variable: ./test.sh; echo "exit $?"' ': variable: W=/tmp/x' \
     ': function: r() { ./test.sh; }' ": heredoc: cat > x.sh <<'EOF'" ": redirect: cat > x.sh <<'EOF'" ': pipe: ./test.sh | grep ok' \
     ": redirect: printf '%s' x > notes.md" ": heredoc: cat <<'EOF' > x.sh" ': heredoc: cat <<eof > x.sh' ': redirect: cat <<eof > x.sh' \
-    ': redirect: cat <in.txt >out.txt' ': pipe: ./test.sh|grep ok' ': chain: ./test.sh;echo hi' \
+    ': redirect: cat <in.txt >out.txt' ': pipe: ./test.sh|grep ok' ": pipe: printf '%s' x | sha256sum" ': absolute path: /usr/bin/env x' ': chain: ./test.sh;echo hi' \
     ': --force before the path: git worktree remove --force' ': wait: sleep 30' ': wait: tail -f /dev/null' \
     'agents/scout.md: cd: cd /tmp' 'data/templates/review.md: pipe: ./test.sh | grep ok'; do
     [[ $output == *"$want"* ]] || { echo "not refused: $want"; return 1; }
@@ -104,11 +104,11 @@ forbidden_text() {
   [ "$status" -eq 0 ]
   rm -rf "$copy/agents" "$copy/skills" "$copy/data"
   cp -r "$SHIPIT_SRC/skills" "$SHIPIT_SRC/agents" "$SHIPIT_SRC/data" "$copy"/
-  for span in 'git worktree remove .claude/worktrees/agent-<id> --force' "printf '%s' '<path>' | sha256sum" "git log --format='%h > %s'" \
+  for span in 'git worktree remove .claude/worktrees/agent-<id> --force' "git log --format='%h > %s'" \
     'shipit log <slice> agree --kind <kind> --finding <Fn> --by <model>:<effort>' 'cd' '$' 'sleep'; do
     printf '\n`%s`\n' "$span" >>"$copy/agents/tester.md"
   done
-  run form_refusals "$copy" "$copy/docs/claude-code.md"
+  run form_refusals "$copy"
   [ "$output" = "" ]
 }
 
@@ -116,12 +116,6 @@ forbidden_text() {
 allow_rules() {
   awk '/^#+ Permissions the skills need$/ { on = 1; next } /^#+ / { on = 0 } on' "$1" |
     grep -oE '"Bash\([^"]*\)"' | sed -e 's/^"Bash(//' -e 's/)"$//'
-}
-
-# ask_prefixes <doc>: the commands the same part says still ask: the code spans of each "- Asks:" line.
-ask_prefixes() {
-  awk '/^#+ Permissions the skills need$/ { on = 1; next } /^#+ / { on = 0 } on && /^- Asks:/' "$1" |
-    grep -oE '`[^`]*`' | tr -d '`'
 }
 
 # command_spans <root>: one line "<file relative to root><TAB><span>" for each command in the role files,
@@ -134,7 +128,7 @@ command_spans() {
     awk -v rel="${file#"$root"/}" '
       function cmd(t) {
         return t ~ /^(shipit|git|gh|mkdir|cp|mktemp|printf|cd|echo|sleep|tail|sed|cat|grep|ls|head|chmod|rm|for|while|timeout|bash|sh|sha256sum|shasum) / \
-          || t ~ /^\.\// || t ~ /^\.shipit\/drive\// || t ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || t ~ /^[A-Za-z_][A-Za-z0-9_]*\(\)/
+          || t ~ /^\.\// || t ~ /^\/[A-Za-z_.~-]/ || t ~ /^\.shipit\/drive\// || t ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || t ~ /^[A-Za-z_][A-Za-z0-9_]*\(\)/
       }
       /^```/ { fence = !fence; next }
       fence { t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t); if (cmd(t)) print rel "\t" t; next }
@@ -143,24 +137,20 @@ command_spans() {
   done
 }
 
-# form_refusals <root> <doc>: one line "<file>: <form>: <span as written>" for each form a command span holds.
+# form_refusals <root>: one line "<file>: <form>: <span as written>" for each form a command span holds.
 # Placeholders become x first; a quoted string is dropped before the forms that a quote can hide.
 form_refusals() {
-  local root=$1 doc=$2 file span filled bare prefix first asked ph
+  local root=$1 file span filled bare ph
   ph="(^|[^<])<[A-Za-z]([^<>'\"]*[^<>'\"[:space:]])?>"
   while IFS=$'\t' read -r file span; do
     filled=$(sed -E "s/$ph/\\1x/g" <<<"$span")
     bare=$(sed -E -e "s/'[^']*'//g" -e 's/"[^"]*"//g' <<<"$filled")
     refuse() { printf '%s: %s: %s\n' "$file" "$1" "$span"; }
     [[ $bare =~ '&&'|'||'|';' ]] && refuse chain
-    asked=0
-    while IFS= read -r prefix; do
-      [[ -n $prefix ]] || continue
-      first=${prefix%% *}
-      [[ $span == "$first" || $span == "$first "* ]] && asked=1
-    done < <(ask_prefixes "$doc")
-    [[ $asked -eq 0 && ${bare//||/} == *'|'* ]] && refuse pipe
-    [[ $bare =~ (^|[\;\&\|\(])[[:space:]]*cd([[:space:]]|$) ]] && refuse cd
+    [[ ${bare//||/} == *'|'* ]] && refuse pipe
+    [[ $bare == /* ]] && refuse 'absolute path'
+    # a maker's one cd, alone, into its slice's worktree
+    [[ $bare =~ (^|[\;\&\|\(])[[:space:]]*cd([[:space:]]|$) && ! $filled =~ ^cd[[:space:]]+\.shipit/wt/[^[:space:]]+$ ]] && refuse cd
     [[ $filled =~ git[[:space:]]+-C ]] && refuse 'git -C'
     [[ $bare =~ (^|[\;\&\|])[[:space:]]*(for|while|until)[[:space:]] ]] && refuse loop
     [[ $filled == *'$'* || $filled =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && refuse variable
@@ -199,62 +189,41 @@ covered() {
   return 1
 }
 
-# uncovered_commands <root> <doc>: one line for each command a role file or a skill names that no rule allows
-# and the doc does not list as asking, and one for each asking entry that no skill names any more.
-uncovered_commands() {
-  local command prefix commands rules=$BATS_TEST_TMPDIR/rules.$$ asks=$BATS_TEST_TMPDIR/asks.$$
-  allow_rules "$2" >"$rules"
-  ask_prefixes "$2" >"$asks"
-  [[ -s $rules ]] || { echo "no allow rules in $2"; return 0; }
-  commands=$(needed_commands "$1" | sort -u)
-  while IFS= read -r command; do
-    covered "$command" "$rules" && continue
-    while IFS= read -r prefix; do
-      [[ $command == "$prefix" || $command == "$prefix "* ]] && continue 2
-    done <"$asks"
-    echo "no allow rule for: $command"
-  done <<<"$commands"
-  while IFS= read -r prefix; do
-    [[ -n $prefix ]] || continue
-    grep -qxE "$prefix( .*)?" <<<"$commands" || echo "stale asks entry: $prefix"
-  done <"$asks"
+# generated_rules: the Bash rules that `shipit init --test ./test.sh` writes into a fresh project, one per line,
+# and the rule for the project's program, which the docs tell the owner to add.
+generated_rules() {
+  local repo=$BATS_TEST_TMPDIR/generated
+  git init -q -b main "$repo"
+  (cd "$repo" && "$SHIPIT_BIN" init --no-hook --test ./test.sh >/dev/null)
+  jq -r '.permissions.allow[] | select(startswith("Bash(")) | ltrimstr("Bash(") | rtrimstr(")")' "$repo/.claude/settings.json"
+  echo './greet.sh *'
 }
 
-@test "claude skills: every command a skill or role file names is allowed or listed as asking, and both lists are the same" {
-  local doc=$SHIPIT_SRC/docs/claude-code.md broken=$BATS_TEST_TMPDIR/docs/claude-code.md
-  run uncovered_commands "$SHIPIT_SRC" "$doc"
+# uncovered_commands <root> <rules file>: one line for each command a role file or a skill names that no rule allows.
+uncovered_commands() {
+  local command
+  [[ -s $2 ]] || { echo "no allow rules in $2"; return 0; }
+  while IFS= read -r command; do
+    covered "$command" "$2" || echo "no allow rule for: $command"
+  done < <(needed_commands "$1" | sort -u)
+}
+
+@test "claude skills: every command a skill or role file names is allowed by the list shipit init writes, and the docs hold the same list" {
+  local rules=$BATS_TEST_TMPDIR/rules broken=$BATS_TEST_TMPDIR/broken
+  generated_rules >"$rules"
+  run uncovered_commands "$SHIPIT_SRC" "$rules"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
-  diff <(allow_rules "$SHIPIT_SRC/README.md") <(allow_rules "$doc")
-  diff <(ask_prefixes "$SHIPIT_SRC/README.md") <(ask_prefixes "$doc")
-  [ -n "$(allow_rules "$SHIPIT_SRC/README.md")" ]
-  [ -n "$(ask_prefixes "$SHIPIT_SRC/README.md")" ]
-  mkdir -p "$BATS_TEST_TMPDIR/docs"
-  grep -v '"Bash(gh pr create \*)"' "$doc" >"$broken"
+  diff <(allow_rules "$SHIPIT_SRC/README.md") <(allow_rules "$SHIPIT_SRC/docs/claude-code.md")
+  diff <(grep -vxF -e './test.sh *' -e './greet.sh *' <(allow_rules "$SHIPIT_SRC/README.md")) <(grep -vxF -e './test.sh *' -e './greet.sh *' "$rules")
+  local gone
+  for gone in 'gh pr create *' 'shipit *' 'git push -u origin slice/*' 'git push -u origin plain/*' 'git switch main' './greet.sh *' 'git switch --detach *' \
+    'git worktree remove .claude/worktrees/*' '.shipit/drive/*'; do
+    grep -vxF -- "$gone" "$rules" >"$broken"
+    run uncovered_commands "$SHIPIT_SRC" "$broken"
+    [[ $output == *"no allow rule for: "* ]] || { echo "still allowed without: $gone"; return 1; }
+  done
+  : >"$broken"
   run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"no allow rule for: gh pr create"* ]]
-  grep -v '"Bash(shipit \*)"' "$doc" >"$broken"
-  run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"no allow rule for: shipit "* ]]
-  grep -v '"Bash(git push' "$doc" >"$broken"
-  run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"no allow rule for: git push -u origin slice/v1/demo"* ]]
-  grep -vF '"Bash(git push -u origin plain/*)"' "$doc" >"$broken"
-  run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"no allow rule for: git push -u origin plain/sample"* ]]
-  grep -v '^- Asks: the review' "$doc" >"$broken"
-  run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"no allow rule for: printf"* ]]
-  sed 's/its `printf`/its `printf` and `xyzzy`/' "$doc" >"$broken"
-  run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"stale asks entry: xyzzy"* ]]
-  sed 's/"Bash(sha256sum \*)",//' "$doc" >"$broken"
-  run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"no allow rule for: sha256sum"* ]]
-  grep -vF '"Bash(git switch main)"' "$doc" >"$broken"
-  run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"no allow rule for: git switch main"* ]]
-  grep -vF '"Bash(./greet.sh *)"' "$doc" >"$broken"
-  run uncovered_commands "$SHIPIT_SRC" "$broken"
-  [[ $output == *"no allow rule for: ./greet.sh x"* ]]
+  [[ $output == "no allow rules in "* ]]
 }

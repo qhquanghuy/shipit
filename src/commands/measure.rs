@@ -1,8 +1,8 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
-use crate::commands::check::settle_base;
 use crate::commands::setup::load_setup_table;
+use crate::edge::base::settle_base;
 use crate::edge::check_env::given_merge_base;
 use crate::edge::clones::find_clones;
 use crate::edge::git::Git;

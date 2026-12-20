@@ -75,8 +75,8 @@ models = ["sonnet"]
 default = "sonnet:high"
 
 [agents.parallel]
-slices = 3
-agents = 4
+slices = 5
+agents = 10
 
 [packs]
 domain = "coding"
@@ -133,8 +133,8 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 | `agents.roles.scout.retries` | An integer, 0 or more: `.agents.roles.scout.retries: must be an integer of at least 0`. The scout also requires `escalate_to`. |
 | `agents.roles.scout.escalate_to` | A choice: its model is one of the scout's `models` and comes later in `agents.order` than the model of its default. Messages: `.agents.roles.scout.escalate_to: must be written model:effort, like sonnet:medium`, `.agents.roles.scout.escalate_to: must name a model in agents.roles.scout.models`, `.agents.roles.scout.escalate_to: must name a model above the default's in agents.order`. |
 | `agents.parallel` | Optional; when it is missing the defaults below hold. A table with only `slices` and `agents`, both optional. An empty `[agents.parallel]` and a missing one mean the same caps, but `check` counts adding or removing the table as a change of `agents.parallel`. |
-| `agents.parallel.slices` | An integer, 1 or more; default 3: the cap on slices running in parallel. |
-| `agents.parallel.agents` | An integer, 1 or more; default 4: the cap on agents running in parallel. |
+| `agents.parallel.slices` | An integer, 1 or more; default 5: the cap on slices running in parallel. |
+| `agents.parallel.agents` | An integer, 1 or more; default 10: the cap on agents running in parallel, counted in all for the session (two for each slice at the default). |
 | `agents.maker_context_limit` | Optional; default 300000. An integer, 1 or more: the most tokens the context of a slice's last maker may hold for that maker to go on with the next step or fix round; above it a new maker starts. The context is the input, cache write and cache read of the maker's last reply, read from its transcript, and `shipit status` says which ([shipit-slice](../skills/shipit-slice/SKILL.md), step 3). Message: `.agents.maker_context_limit: must be an integer of at least 1`. |
 | `packs` | Exactly `domain`, a non-empty string, and optionally `addons`. Any other key, the `skill` and `model` of 0.2.0 included, is an `unknown key`. |
 | `packs.addons` | Optional; default an empty array (no add-on). An array of the add-on names this binary holds, `functional` and `property-tests`, none twice; each adds rules for the code to the domain pack, and `shipit pack` prints them after it. Adding or removing the key counts as a change of `packs.addons` for `shipit check`, as for `owner.example_max_lines`, although an empty array means no add-on. A binary that does not hold a named add-on refuses the setup, so a project names an add-on only once the binary of its base branch and of its CI holds it. Messages: `.packs.addons: must be an array of add-on names`, `.packs.addons[<i>]: must be an add-on of this binary: functional, property-tests` (also for an item that is not a string), `.packs.addons[<i>]: must not repeat an earlier add-on`. |
@@ -146,7 +146,7 @@ floats: a float, even `60.0`, is the wrong type where an integer is needed. A TO
 | `review.light_max_files` | An integer, 0 or more; default 10. A change of more files than this is full. Message: `.review.light_max_files: must be an integer of at least 0`. |
 | `review.lock_files` | An array of file names, no `/`; default an empty array. A changed file whose last part is one of them is full. They are added to the built-in list: `Cargo.lock`, `flake.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `uv.lock`, `go.sum`, `Gemfile.lock`. Messages: `.review.lock_files: must be an array of file names`, `.review.lock_files[<i>]: must be a file name, written like deps.lock`. |
 | `metrics` | Optional; when it is missing the default below holds. A table with only `keep`, which is optional. An empty `[metrics]` and a missing one mean the same, but `check` counts adding or removing the table as a change of `metrics`. Messages: `.metrics: must be an object`, `.metrics.<key>: unknown key`. |
-| `metrics.keep` | `true` or `false`; default `true`. With `false`, `shipit complete --confirm` deletes `metrics/<goal>.toml` too, last, after the issues are made. Before that delete it writes the empty mark `used/<goal>`, so the name stays taken: `shipit start` refuses it ([store.md](store.md), Kept metrics). Message: `.metrics.keep: must be true or false`. |
+| `metrics.keep` | `true` or `false`; default `true`. With `false`, `shipit complete --confirm` deletes `metrics/<goal>.toml` too, last, after the issues are made. Before that delete it writes the empty mark `used/<goal>`, so the name stays taken: `shipit start` refuses it ([store.md](store.md), Completion record). Message: `.metrics.keep: must be true or false`. |
 
 ## Who reads what
 
