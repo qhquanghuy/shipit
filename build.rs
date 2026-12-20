@@ -50,6 +50,15 @@ impl Folder {
         }
     }
 
+    // Layers point one way: commands use the edge, the edge and commands use pure, pure uses neither.
+    const fn forbidden_paths(self) -> &'static [&'static str] {
+        match self {
+            Self::Pure => &["crate::commands", "crate::edge"],
+            Self::Edge => &["crate::commands"],
+            Self::Commands => &[],
+        }
+    }
+
     const fn rule(self) -> &'static str {
         if self.digits() {
             "^[a-z][a-z0-9_]*\\.rs$"
@@ -127,6 +136,25 @@ fn modules(root: &Path, folder: Folder) -> Result<Vec<Module>, String> {
     Ok(found)
 }
 
+fn refuse_upward_use(folder: Folder, found: &[Module]) -> Result<(), String> {
+    for module in found {
+        let text = fs::read_to_string(&module.path)
+            .map_err(|why| format!("cannot read {}: {why}", module.path))?;
+        if let Some(path) = folder
+            .forbidden_paths()
+            .iter()
+            .find(|path| text.contains(**path))
+        {
+            return Err(format!(
+                "{}: src/{} may not use {path}; layers point one way: commands, then edge, then pure",
+                module.path,
+                folder.dir()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn walk(dir: &Path, prefix: &str, found: &mut Vec<(String, String)>) -> Result<(), String> {
     for path in entries(dir)? {
         let shown = path.display();
@@ -176,7 +204,9 @@ fn render(root: &Path) -> Result<String, String> {
     let fail = |why: std::fmt::Error| why.to_string();
     let mut out = String::new();
     for folder in [Folder::Pure, Folder::Edge] {
-        render_modules(&mut out, folder, &modules(root, folder)?)?;
+        let found = modules(root, folder)?;
+        refuse_upward_use(folder, &found)?;
+        render_modules(&mut out, folder, &found)?;
     }
     let commands = modules(root, Folder::Commands)?;
     render_modules(&mut out, Folder::Commands, &commands)?;
@@ -300,6 +330,30 @@ mod tests {
                 clippy.contains(&format!("{{ path = \"{path}\", ")),
                 "{path}"
             );
+        }
+    }
+
+    #[test]
+    fn a_lower_layer_that_names_a_higher_one_stops_the_build() {
+        let cases = [
+            ("pure", "crate::commands", true),
+            ("pure", "crate::edge", true),
+            ("edge", "crate::commands", true),
+            ("edge", "crate::edge", false),
+            ("edge", "crate::pure", false),
+        ];
+        for (folder, path, refused) in cases {
+            let root = scratch("build-layers");
+            let dir = root.join("src").join(folder);
+            fs::create_dir_all(&dir).expect("makes the folder");
+            fs::write(dir.join("probe.rs"), format!("use {path}::x;\n")).expect("writes");
+            let result = render(&root);
+            fs::remove_dir_all(&root).ok();
+            assert_eq!(result.is_err(), refused, "{folder} uses {path}");
+            if refused {
+                let why = result.expect_err("refused");
+                assert!(why.contains(&format!("may not use {path}")), "{why}");
+            }
         }
     }
 

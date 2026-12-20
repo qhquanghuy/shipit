@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 
-use crate::commands::check::settle_base;
+use crate::edge::base::settle_base;
 use crate::edge::git::Git;
 use crate::edge::records::{build_plan_path, store_dir};
 use crate::edge::store::{check_receipt_path, read_json};

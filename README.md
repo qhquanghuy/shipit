@@ -103,7 +103,7 @@ Needs git 2.39 or newer, and bash (only to run the check commands) on the `PATH`
 The receipt is a JSON file in the git common directory, keyed by the commit's tree, so every working copy sees it.
 After each command the work must be as it was (commit, tree, `git status`, no hidden-edit flags); a command that changes it fails the check, naming the command, and no receipt is written.
 A change over the cap also fails and writes no receipt.
-On a slice branch whose done-when map names tests, and with a `shipit coverage --` line among the checks, `shipit check` then runs each of them at the commit of the slice that added it, in a copy of that commit, and refuses one that passes there or does not fail (a build error is not red); no receipt is written. A test older than the slice is not run again.
+On a slice branch whose done-when map names tests, and with a `shipit coverage --` line among the checks, `shipit check` then runs each of them at the commit of the slice that added it, in a copy of that commit, and refuses one that passes there or does not fail (a build error is not red); no receipt is written. A test older than the slice is not run again. A run that passed is remembered in the git folder (`shipit/red-green/`), keyed by the test, the commit that added it and the test command; the next `shipit check` says it reused it and does not run it again. A run that failed is never remembered.
 
 `shipit verify` exits 0 if the current commit (or the one given) has a valid receipt, 1 if not. It needs no setup file:
 a receipt is valid for a tree and nothing else. With no argument it also needs a clean working tree and no hidden-edit flags.

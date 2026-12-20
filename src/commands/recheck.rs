@@ -2,9 +2,9 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::PathBuf;
 
-use crate::commands::check::{base_argument, settle_base};
+use crate::commands::check::base_argument;
 use crate::commands::setup::load_setup_table;
-use crate::edge::base::base_ref;
+use crate::edge::base::{base_ref, settle_base};
 use crate::edge::git::Git;
 use crate::edge::run::run_check;
 use crate::edge::write::append_text;

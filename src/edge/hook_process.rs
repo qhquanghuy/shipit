@@ -7,12 +7,12 @@ use std::ffi::{OsStr, OsString};
 use std::io::{IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 
-use crate::commands::check::settle_base;
-use crate::commands::setup::load_setup_table;
+use crate::edge::base::settle_base;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::input::read_stdin;
 use crate::edge::records::{read_logbook, store_dir};
+use crate::edge::setup_file::load_setup_table;
 use crate::pure::agent_ledger::MAKERS_LOG;
 use crate::pure::branch::is_slice_branch;
 use crate::pure::claude_hook::{Answer, HookInput, answer_json, parse_input};

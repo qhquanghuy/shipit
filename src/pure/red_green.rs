@@ -49,6 +49,15 @@ pub(crate) struct Tally {
 }
 
 impl Tally {
+    // Tests whose red run passed before count as red without a new run.
+    pub(crate) fn with_reused(self, reused: usize) -> Self {
+        Self {
+            red: self.red + reused,
+            named: self.named + reused,
+            ..self
+        }
+    }
+
     pub(crate) fn lines(&self, label: &str) -> Vec<String> {
         let head = format!(
             "red-green {label}: {} of {} named tests failed at the commit that added them; {} older than the slice",
