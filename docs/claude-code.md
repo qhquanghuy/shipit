@@ -40,8 +40,12 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   `agents.parallel.slices` slice leads (`shipit:slice`) run at once, and at most
   `agents.parallel.agents` agents of any other type, nested ones included. A slice lead waits for the
   agents it starts, so the two never take each other's places. A start in flight counts for 120
-  seconds, also when the main session's turn ends; a `Stop` of the session drops the running agents
-  that the session no longer lists.
+  seconds, also when the main session's turn ends; a `Stop` of the session drops the agents that
+  started longer ago than that and whose id the session does not list (Limits). An agent continued with
+  `SendMessage`, a slice lead too, is counted but never refused, so the number can be passed.
+- **One slice lead for each slice.** A second `shipit:slice` of a slice is refused while the first is
+  starting or running in this session. The goal and the slice come from the call's label, or from a
+  `shipit-branch:` line. A slice lead that has ended does not hold its slice.
 - **Role start.** Every `shipit:` agent starts only on a model of its role's list in the setup
   (`agents.roles.<role>.models`), on the role's risky choice (`risky`), or on the owner's model for
   one run. The lists are read from the base branch's setup, so a slice cannot widen its own. The
@@ -185,7 +189,7 @@ Until the build exists, the launcher `bin/shipit` makes the default worktree wit
 - The printed `git branch -d worktree-agent-<id>` is refused when that branch is not merged into the current one.
 - `shipit status` names the worktree of a shipped slice only: that of a split or abandoned slice is never named, and `git branch -d slice/<goal>/<slice>` is refused while it holds the branch; the owner removes it with `git worktree remove`.
 - The default worktree is made from `HEAD` of the session's folder; which commit Claude Code bases its own worktrees on is not measured.
-- The running-maker rule reads the session's ledger and the record: two sessions that start makers of one slice are not told apart, and git does not stop the second. It does not see a foreground maker once it has started: its `run` line comes when the call ends, and the skills start every maker in the foreground. So the rule holds only while a maker's start is in flight. After that the slice lead itself is the guard: it waits for the maker's call, so it starts no second maker. Two slice leads of one slice are not stopped; the main lead starts one for each slice.
+- The running-maker rule reads the session's ledger and the record: two sessions that start makers of one slice are not told apart, and git does not stop the second. It does not see a foreground maker once it has started: its `run` line comes when the call ends, and the skills start every maker in the foreground. So the rule holds only until the maker's `SubagentStart`. After that two things guard the slice: its slice lead waits for the maker's call, so it starts no second maker, and the gate refuses a second slice lead of the slice in the session. A slice lead started in the foreground, or with a label that names no goal and slice, is not seen by that rule.
 - A worktree that Claude Code left locked is named with `git worktree remove <path> -f -f` (git needs force twice for a locked one; the force after the path fits the permission rule `Bash(git worktree remove .claude/worktrees/*)`).
 - A resumed agent's worktree is locked and has a run line, so `shipit status` may name it while it runs again: check that no agent runs there before removing a locked worktree.
 - The permission list has no rule that removes a worktree under `.shipit/wt`: the command that removes a shipped slice's worktree is for the owner.
@@ -213,11 +217,11 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 - The form scan reads only the text of the role files, the skills and the forms. A form an agent makes up where no text names one is still refused by the harness's own check in a headless run, and asks in an interactive one.
 - Outside a ShipIt session (no plugin loaded) the lead's own agents show as general ones.
 
-**How slices run.** One way: the main lead (the owner's session) starts one slice lead, `shipit:slice`, in the background for each slice of a wave, and a single slice is a wave of one. The slice lead runs its slice from the build plan to the open pull request and starts every agent of it. It ends with one short message: ready, blocked or stopped. The main lead waits for the merge, asks the owner, or settles the cause, and may continue the slice lead with `SendMessage`. Each maker is started without isolation and works in its slice's worktree (Parallel makers). The Agent tool of Claude Code 2.1.327 has no `cwd`: an agent it starts works in the folder the main session was in at that moment (measured), unless it is started with isolation. The maker of a plain pull request is a plain agent in an isolated worktree on `plain/<name>`.
+**How slices run.** One way: the main lead (the owner's session) starts one slice lead, `shipit:slice`, in the background for each slice of a wave, and a single slice is a wave of one. The slice lead runs its slice from the build plan to the open pull request and starts every agent of it. It ends with one short message: ready, blocked or stopped. The main lead waits for the merge, asks the owner, or settles the cause, and may continue the slice lead with `SendMessage`. The gate refuses a second slice lead of a slice while the first still runs. Each maker is started without isolation and works in its slice's worktree (Parallel makers). The Agent tool of Claude Code 2.1.327 has no `cwd`: an agent it starts works in the folder the main session was in at that moment (measured), unless it is started with isolation. The maker of a plain pull request is a plain agent in an isolated worktree on `plain/<name>`.
 
 **Nested agents.** Measured with the plugin loaded:
 - A slice lead starts its agents in the foreground and never continues one. A background agent, and one continued with `SendMessage`, answers the main session once the slice lead has ended its turn, and the slice lead never resumes (headless, 2.1.347). Only the main lead starts agents in the background and continues them.
-- Nested agents carry the `session_id` of the main session, and `SubagentStart` carries the `agent_type`, `shipit:slice` for a slice lead (headless, 2.1.347). So one ledger counts them all, and it knows which are slice leads. A `Stop` of the main session lists its nested agents too (headless, 2.1.347).
+- Nested agents carry the `session_id` of the main session, and `SubagentStart` carries the `agent_type`, `shipit:slice` for a slice lead (headless, 2.1.347). So one ledger counts them all, and it knows which are slice leads. A `Stop` of the main session lists its background agents, each with its id, but not an agent that a slice lead started in the foreground (headless, 2.1.347).
 - The agent cap counts nested agents: an agent started by an agent holds a place. `agents.parallel.agents` is to be sized for the widest moment of a session: at the full level a slice lead runs two reviewers at once. A slice lead whose agent finds no free place ends as stopped.
 - The review gate fires for an agent started by an agent, so the slice lead passes the `shipit-branch:` line.
 - By default Claude Code allows three layers of agents. Only `shipit:slice` has the `Agent` tool; setting `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` to 2 closes the third layer for every other agent too.
@@ -293,9 +297,12 @@ Known, and not caught:
 
 - agents started outside the `Agent` tool, and a reviewer continued after the work changed;
 - resumed agents and teammate messages count towards the cap but are never refused, and Claude
-  Code's own internal agents may count too; whether a `Stop` always lists the background tasks is
-  settled by the live test, and without the list a lost `SubagentStop` stays counted until the
-  session starts again or is resumed;
+  Code's own internal agents may count too; without a list of background tasks at a `Stop`, or with
+  one that misses an id, a lost `SubagentStop` stays counted until the session starts again or is
+  resumed;
+- a `Stop` of the main session does not list the agents that a slice lead started in the foreground,
+  so one that has run for more than 120 seconds is no longer counted after it, and more than
+  `agents.parallel.agents` can run;
 - a session that runs for more than a week loses its count when another session starts;
 - a session started outside a ShipIt project that later works inside one: the gates judge the
   folder of each event, the build and the launcher judge the folder the session started in;

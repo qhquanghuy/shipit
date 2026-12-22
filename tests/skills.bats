@@ -392,7 +392,7 @@ shared_files() {
       for file in "$root"/agents/*.md; do has_tool "$file" Write && echo "$file"; done
       ;;
     # not the maker: it runs the program of its worktree, by a line of its own
-    program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer}.md ;;
+    program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer,planner}.md ;;
     wait) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;
     owner | decision) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md "$root/agents/planner.md" ;;
     scout) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice}/SKILL.md ;;
@@ -437,6 +437,7 @@ decision|A `decision-point` is plain text
 scout|
 store|
 EOF
+  grep -qF "Run the project's program as \`cd .shipit/wt/<goal>/<slice> && ./<program> <args>\`" "$root/agents/maker.md" || { echo "agents/maker.md: no program line for its worktree"; bad=1; }
   while IFS= read -r file; do
     shared_text "$file" decision 'A `decision-point` is plain text' | grep -qF '```example' || { echo "${file#"$root"/}: the decision-point paragraph has no example block"; bad=1; }
   done < <(shared_files "$root" decision)
@@ -611,6 +612,7 @@ check_slice_roles() {
   broken check_shared skills/shipit-slice/SKILL.md 's/^- Read with /- Read it with /' "skills/shipit-slice/SKILL.md: the store paragraph differs from "
   broken check_shared skills/shipit-slice/SKILL.md 's/with no turn limit/with no limit/' "skills/shipit-slice/SKILL.md: the scout paragraph differs from "
   broken check_shared agents/work-reviewer.md "s/^Run the project's program as/Run the program as/" "agents/work-reviewer.md: no program paragraph"
+  broken check_shared agents/maker.md "s/^Run the project's program as .*/Run the project's program./" "agents/maker.md: no program line for its worktree"
   broken check_shared skills/shipit/SKILL.md 's/```` ```example ```` block/block/' "skills/shipit/SKILL.md: the decision-point paragraph has no example block"
 }
 
