@@ -87,7 +87,7 @@ load helpers
 
 @test "inside Claude Code a command in a session the session record does not know prints one notice and still runs, doctor too" {
   local repo plain notice
-  notice="shipit: notice: this Claude Code session is not in ShipIt's session record: the plugin's hooks are not loaded, or they did not see this session begin here (in another folder, before the setup file, or after /clear). Without the hooks the model check, the review gate, the agent cap, the agent record and the run records are off. Load the plugin (claude plugin install shipit@shipit, or claude --plugin-dir <ShipIt folder> where the settings file is read-only) and start a new session."
+  notice="shipit: notice: this Claude Code session is not in ShipIt's session record: the plugin's hooks are not loaded, or they did not see this session begin here (in another folder, before the setup file, or after /clear). Without the hooks the model check, the review gate, the agent cap, the agent record and the run records are off. If this session was started in another folder with the plugin loaded, go on: the notice ends with the first ShipIt agent started here. Otherwise load the plugin (claude plugin install shipit@shipit, or claude --plugin-dir <ShipIt folder> where the settings file is read-only) and start a new session."
   repo=$(make_repo)
   cd "$repo"
   run --separate-stderr "$SHIPIT_BIN" session-name v1

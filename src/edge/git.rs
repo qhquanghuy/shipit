@@ -444,7 +444,9 @@ mod tests {
         let failure = Git::at(&dir).expect_err("not a repository");
         assert_eq!(
             failure,
-            Failure::usage("not inside a git repository; run shipit from inside the project")
+            Failure::usage(
+                "not inside a git repository; go to the project folder first: run \"cd <project folder>\" alone, then run shipit again"
+            )
         );
         fs::remove_dir_all(&dir).ok();
     }

@@ -95,6 +95,10 @@ forbidden_text() {
     printf '\n`%s`\n' "$span" >>"$copy/agents/slice.md"
   done
   printf '\n`%s`\n' './test.sh | grep ok' >>"$copy/data/templates/review.md"
+  for span in 'cd <other>' 'cd <project folder> && shipit status'; do
+    printf '\n`%s`\n' "$span" >>"$copy/skills/shipit/SKILL.md"
+  done
+  printf '\n`%s`\n' 'cd <project folder>' | tee -a "$copy/agents/planner.md" >>"$copy/skills/shipit-slice/SKILL.md"
   run form_refusals "$copy"
   for want in 'agents/tester.md: cd: cd .shipit/wt/<slice> && shipit check' 'agents/tester.md: chain: cd .shipit/wt/<slice> && shipit check' \
     ': git -C: git -C <path> log' ': loop: for f in a b' ': variable: ./test.sh; echo "exit $?"' ': variable: W=/tmp/x' \
@@ -104,7 +108,9 @@ forbidden_text() {
     ': --force before the path: git worktree remove --force' ': wait: sleep 30' ': wait: tail -f /dev/null' \
     'agents/scout.md: cd: cd /tmp' 'agents/reader.md: cd: cd .shipit/wt/<goal>/<slice>' \
     'agents/slice.md: cd: cd .shipit/wt/<goal>/<slice> && git status' 'agents/slice.md: pipe: cd .shipit/wt/<goal>/<slice> && ./test.sh | tee x' \
-    'agents/slice.md: git -C: git -C .shipit/wt/<goal>/<slice>/.. log' 'data/templates/review.md: pipe: ./test.sh | grep ok'; do
+    'agents/slice.md: git -C: git -C .shipit/wt/<goal>/<slice>/.. log' 'data/templates/review.md: pipe: ./test.sh | grep ok' \
+    'skills/shipit/SKILL.md: cd: cd <other>' 'skills/shipit/SKILL.md: cd: cd <project folder> && shipit status' \
+    'agents/planner.md: cd: cd <project folder>' 'skills/shipit-slice/SKILL.md: cd: cd <project folder>'; do
     [[ $output == *"$want"* ]] || { echo "not refused: $want"; return 1; }
   done
   [ "$status" -eq 0 ]
@@ -116,6 +122,8 @@ forbidden_text() {
     'git grep -n <text>' 'grep -rn <text> <path>'; do
     printf '\n`%s`\n' "$span" >>"$copy/agents/tester.md"
   done
+  # a session started in a parent folder goes to the project first, and only the skill that starts it says so
+  printf '\n`%s`\n' 'cd <project folder>' >>"$copy/skills/shipit/SKILL.md"
   run form_refusals "$copy"
   [ "$output" = "" ]
 }
@@ -230,6 +238,9 @@ uncovered_commands() {
     run uncovered_commands "$SHIPIT_SRC" "$broken"
     [[ $output == *"no allow rule for: "* ]] || { echo "still allowed without: $gone"; return 1; }
   done
+  mkdir -p "$BATS_TEST_TMPDIR/spans/skills/shipit" "$BATS_TEST_TMPDIR/spans/agents"
+  printf '`%s`\n' 'cd <project folder>' 'cd <other>' >"$BATS_TEST_TMPDIR/spans/skills/shipit/SKILL.md"
+  [ "$(needed_commands "$BATS_TEST_TMPDIR/spans")" = 'cd x' ]
   echo 'git -C .shipit/wt/* status *' >"$broken"
   run covered 'git -C .shipit/wt/v1/demo status' "$broken"
   [ "$status" -eq 1 ]
