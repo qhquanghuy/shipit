@@ -772,10 +772,17 @@ mod tests {
             }));
             let after = applied(entries.clone(), &reconcile(&entries, Some(&listed), now));
             let unknown = applied(entries.clone(), &reconcile(&entries, None, now));
+            let lead_listed = entries.iter().any(|entry| {
+                matches!(entry, Entry::Running { group: Group::SliceLead, agent_id, .. } if listed.contains(agent_id))
+            });
             for entry in &entries {
-                if let Entry::Running { agent_id, at, .. } = entry {
+                if let Entry::Running { group, agent_id, at } = entry {
                     let young = now - at < 120;
-                    prop_assert_eq!(after.contains(entry), listed.contains(agent_id) || young);
+                    let kept = match group {
+                        Group::SliceLead => false,
+                        Group::Other => lead_listed,
+                    };
+                    prop_assert_eq!(after.contains(entry), listed.contains(agent_id) || young || kept);
                     prop_assert!(unknown.contains(entry));
                 }
             }

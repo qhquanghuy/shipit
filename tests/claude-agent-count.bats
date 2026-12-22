@@ -170,7 +170,7 @@ entries() {
   event Stop '{"session_id":"s1","background_tasks":[
     {"id":"lead1","type":"subagent","status":"running","description":"d","agent_type":"shipit:slice"},
     {"id":"make1","type":"subagent","status":"running","description":"d","agent_type":"shipit:maker"}]}'
-  [ "$(find "$DATA/agents/s1" -name '*a-*' -printf '%f\n' | sort)" = $'a-make1\nsa-lead1' ]
+  [ "$(find "$DATA/agents/s1" -name '*a-*' -printf '%f\n' | sort)" = $'a-make1\na-plan1\nsa-lead1' ]
   lead t2
   [ "$(decision)" = deny ]
   [[ $(reason) == *"([agents.parallel] slices)"* ]]
