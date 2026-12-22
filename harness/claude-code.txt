@@ -5,6 +5,7 @@ hooks/hooks.json
 agents/*
 bin/shipit
 scripts/shipit-build
+scripts/shipit-plugin
 src/commands/claude_*.rs
 src/edge/agent_store.rs
 src/edge/hook_process.rs
@@ -13,3 +14,4 @@ tests/claude-*
 docs/claude-code.md
 CLAUDE.md
 harness/claude-code.txt
+harness/plugin.txt

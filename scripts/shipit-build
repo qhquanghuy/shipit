@@ -2,9 +2,13 @@
 # Builds the shipit tool into this plugin folder (target/plugin/shipit) with nix. It builds when
 # there is no build yet, or when the folder is a checkout whose source changed since the last build;
 # a plugin folder that was installed does not change. A failure is told, and blocks, only in a
-# ShipIt project.
+# ShipIt project. With --is-current it only answers bin/shipit: status 1 when the source changed.
 root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 out=$root/target/plugin/shipit
+# A published plugin comes with its binaries and no sources; bin/shipit tells a system without one.
+if [[ -d $root/libexec ]]; then
+  exit 0
+fi
 in_project() {
   local top
   top=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || return 1
@@ -25,12 +29,20 @@ fi
 source_stamp() {
   [[ -e $root/.git ]] || return 1
   local tree diff
+  # In a git hook these variables name another repository.
+  # shellcheck disable=SC2046 # one variable name per word
+  unset $(git rev-parse --local-env-vars)
   tree=$(git -C "$root" rev-parse 'HEAD^{tree}' 2>/dev/null) || return 1
-  diff=$(git -C "$root" diff --no-ext-diff --no-textconv HEAD 2>/dev/null | git hash-object --stdin) || return 1
+  diff=$(git -C "$root" -c diff.autoRefreshIndex=false diff --no-ext-diff --no-textconv HEAD 2>/dev/null | git hash-object --stdin) || return 1
   printf '%s-%s\n' "$tree" "$diff"
 }
 stamp=$out.stamp
 want=$(source_stamp) || want=
+if [[ ${1:-} == --is-current ]]; then
+  # What cannot be compared (no commit, or a build by hand) counts as current.
+  [[ -z $want || ! -e $stamp || $(<"$stamp") == "$want" ]]
+  exit
+fi
 if [[ -n $want && -x $out/bin/shipit && -e $stamp && $(<"$stamp") == "$want" ]]; then
   exit 0
 fi

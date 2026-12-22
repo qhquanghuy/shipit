@@ -16,7 +16,7 @@ Write and edit files with the Write and Edit tools, never with a command or `sed
 
 Run the project's program as `./<program> <args>`, as the permission list names it, never by an absolute path.
 
-Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
+Questions to the owner use the words of the [guide](../docs/guide.md) and its glossary, and ask only what changes what is built.
 
 A `decision-point` is plain text: the label `[project · slice · phase]`, What, Context, Recommendation and Next (last), within `owner.max_lines` lines, with a ```` ```example ```` block where it helps. It stands on its own, for an owner who has not read the build plan: what is being built, what happens today, what each choice changes; a step, a done-when id or a slice is named only with what it is.
 
