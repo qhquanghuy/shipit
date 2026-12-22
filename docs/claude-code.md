@@ -17,12 +17,15 @@ claude plugin marketplace add qhquanghuy/shipit
 claude plugin install shipit@shipit
 ```
 
-A local folder is loaded with Claude Code's plugin folder option. The plugin needs Nix: at the start
+A local folder is loaded with Claude Code's plugin folder option, in each session:
+`claude --plugin-dir <ShipIt folder>`. The plugin needs Nix: at the start
 of a session it builds ShipIt into its own folder (`target/plugin/shipit`), so that the tool matches
 the plugin's version. The first session waits for the build. Until a build exists, an agent start in
 a ShipIt project is refused with the command to run, and no agent is counted; in other projects the
 launcher makes the default worktree of each isolated agent and nothing else. The tool is on the
-agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that has a `bin/` folder.
+agents' `PATH` as `shipit`. Another `shipit` that comes earlier on the `PATH`, such as one installed on
+the machine, is the one that Bash runs: keep it at the plugin's version. `which shipit` and
+`shipit --version` show it. claude.ai and Cowork do not install a plugin that has a `bin/` folder.
 
 ## The gates
 
@@ -59,7 +62,8 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   `SendMessage`, a slice lead too, is counted but never refused, so the number can be passed.
 - **One slice lead for each slice.** A second `shipit:slice` of a slice is refused while the first is
   starting or running in this session. The goal and the slice come from the call's label, or from a
-  `shipit-branch:` line. A slice lead that has ended does not hold its slice.
+  `shipit-branch:` line, which may name a branch that does not exist yet. A slice lead with no known
+  slice is refused until its prompt has that line. One that has ended does not hold its slice.
 - **Role start.** Every `shipit:` agent starts only on a model of its role's list in the setup
   (`agents.roles.<role>.models`), on the role's risky choice (`risky`), or on the owner's model for
   one run. The lists are read from the base branch's setup, so a slice cannot widen its own. The
@@ -120,7 +124,7 @@ no place it is `<role>·<model>:<effort>`. The place `(goal, slice)` is a slice 
 line. A written label counts when it has four `·` parts whose first is a goal name and whose second is a slice
 name or `roadmap`. `<model>` and `<effort>` are those of the call; a call with no effort, or one off the
 scale, has a label that ends in `<model>`. The gate never changes the call and never refuses
-for the label: when the description is not the true label it answers with context for the lead,
+for the label alone (a slice lead whose slice is unknown is refused, The gates): when the description is not the true label it answers with context for the lead,
 no decision. The record holds the true label whatever the description said.
 
 ## Merging, pushing and tags
@@ -153,11 +157,13 @@ run, so a project with that rule has the owner run the dry run. A prefix rule mi
 
 ## Sessions
 
-Start the lead with `claude -n "$(shipit session-name <goal>)"`. The lead confirms the state of the work with `shipit status`, which is the source of truth. Names with a middle dot must be quoted in a typed `@` mention.
+Start the lead in the project folder with `claude -n "$(shipit session-name <goal>)"` (A parent folder says how from there). The lead confirms the state of the work with `shipit status`, which is the source of truth. Names with a middle dot must be quoted in a typed `@` mention.
 
 ## A parent folder
 
 The owner may start Claude Code in a folder that is in no git repository, with the projects below it. ShipIt then works in the project the session has gone to: the lead runs `cd <project folder>` alone in its own Bash call, and after it the gates judge everything as in a session started there. To work in another project, the lead runs the same command for that one.
+
+Name the skill and the project in the first message, for example `/shipit:shipit Continue the goal in <project folder>`. Without the skill named, the lead explored the folders first (measured). `shipit session-name <goal>` works only inside a project: run it there first and give its output to `claude -n` in the parent folder, or give any name.
 
 1. Copy the `permissions.allow` rules of each project's `.claude/settings.json` into the `.claude/settings.json` of the parent folder, unchanged, and its `permissions.deny` rules too: Claude Code does not read a project's own file in such a session, so a deny rule that is not copied is lost, and nothing says so. In auto mode most commands should run without the allow rules (not measured). `shipit init` writes only the project's file.
 
@@ -173,7 +179,7 @@ The owner may start Claude Code in a folder that is in no git repository, with t
    ```
 
    The joined list holds for the whole session, so each project also gets the other's check commands and deny rules.
-2. Trust the parent folder once: start `claude` there and accept. In an untrusted folder the list is not read.
+2. Trust the parent folder once: start `claude` there and accept. In an untrusted folder the allow rules are not read; a deny rule there still holds.
 3. Trust each project once: start `claude` in it and accept. Claude Code refuses an isolated agent (the work reviewers) in a project that was never trusted.
 
 **What was measured.** Headless on Claude Code 2.1.347; the logs of the owner's interactive sessions agree with the first two.
@@ -181,6 +187,7 @@ The owner may start Claude Code in a folder that is in no git repository, with t
 - A subagent, a nested one too, starts in the folder the main session is in at that moment. Its own `cd` does not hold.
 - An agent continued with `SendMessage` wakes in the folder the main session is in now. The PreToolUse hook sees the call, with the agent's id in `tool_input.to`.
 - The project's `.claude/settings.json` is not read, not after the `cd` and not with `--add-dir`. The same list in the parent's file works unchanged when the parent folder is trusted.
+- A deny rule that is only in the project's file did not stop the command in a session started in the parent folder; copied into the parent's file it did. In an untrusted folder a deny rule held, while the allow rules were not read.
 - An isolated agent is refused by Claude Code in a project that was never trusted.
 
 **Known gaps of a parent folder.**
@@ -238,7 +245,7 @@ Until the build exists, the launcher `bin/shipit` makes the default worktree wit
 - The printed `git branch -d worktree-agent-<id>` is refused when that branch is not merged into the current one.
 - `shipit status` names the worktree of a shipped slice only: that of a split or abandoned slice is never named, and `git branch -d slice/<goal>/<slice>` is refused while it holds the branch; the owner removes it with `git worktree remove`.
 - The default worktree is made from `HEAD` of the session's folder; which commit Claude Code bases its own worktrees on is not measured.
-- The running-maker rule reads the session's ledger and the record: two sessions that start makers of one slice are not told apart, and git does not stop the second. It does not see a foreground maker once it has started: its `run` line comes when the call ends, and the skills start every maker in the foreground. So the rule holds only until the maker's `SubagentStart`. After that two things guard the slice: its slice lead waits for the maker's call, so it starts no second maker, and the gate refuses a second slice lead of the slice in the session. A slice lead started in the foreground, or with a label that names no goal and slice, is not seen by that rule.
+- The running-maker rule reads the session's ledger and the record: two sessions that start makers of one slice are not told apart, and git does not stop the second. It does not see a foreground maker once it has started: its `run` line comes when the call ends, and the skills start every maker in the foreground. So the rule holds only until the maker's `SubagentStart`. After that two things guard the slice: its slice lead waits for the maker's call, so it starts no second maker, and the gate refuses a second slice lead of the slice in the session. A slice lead started in the foreground is not seen by that rule.
 - A worktree that Claude Code left locked is named with `git worktree remove <path> -f -f` (git needs force twice for a locked one; the force after the path fits the permission rule `Bash(git worktree remove .claude/worktrees/*)`).
 - A resumed agent's worktree is locked and has a run line, so `shipit status` may name it while it runs again: check that no agent runs there before removing a locked worktree.
 - The permission list has no rule that removes a worktree under `.shipit/wt`: the command that removes a shipped slice's worktree is for the owner.
@@ -275,7 +282,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 - The review gate fires for an agent started by an agent, so the slice lead passes the `shipit-branch:` line.
 - By default Claude Code allows three layers of agents. Only `shipit:slice` has the `Agent` tool; setting `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` to 2 closes the third layer for every other agent too.
 - A slice lead cannot ask the owner. A decision point ends it as blocked. Its final message carries the decision point, which it also writes to `.shipit/td/<slice>/question.md`, so a closed session does not lose it. The main lead asks the owner and sends the answer to the same slice lead, or to a new one in a new session.
-- Seen in goal v0-2: about 25 slice leads ran planners and reviewers as nested agents. Not yet seen nested: a maker in its slice's worktree, a work reviewer with `isolation: "worktree"` and the freeing of its worktree, the reader and the tester.
+- Seen in goal v0-2: about 25 slice leads ran planners and reviewers as nested agents. Seen on 2.1.347 (headless): a `shipit:planner` that wrote the build plan and returned to its slice lead (twice), and a maker that was started nested, whose end was not seen. Not yet seen nested to its end: a maker in its slice's worktree, a work reviewer with `isolation: "worktree"` and the freeing of its worktree, the reader and the tester.
 
 **Pushes, pull requests and the store.** A skill pushes only `git push -u origin slice/<goal>/<slice>`, and the `shipit` skill's plain pull request `git push -u origin plain/<name>`, each alone in its Bash call, and opens the pull request with `gh pr create --title <title> --body-file <file>` (a plain pull request adds `--head plain/<name>`). No hook stops a gh write: the skills' rule, to post to a pull request only when the owner says yes, is prose. Store files go in with `shipit store put`, because the harness protects the git folder: a file-tool write there, or a Bash command that names a path under it, asks in default mode, goes to the classifier in auto mode, and is refused in a headless run, whatever the allow rules say.
 
