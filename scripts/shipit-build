@@ -39,7 +39,7 @@ source_stamp() {
 stamp=$out.stamp
 want=$(source_stamp) || want=
 if [[ ${1:-} == --is-current ]]; then
-  # What cannot be compared (no commit, or a build by hand) counts as current.
+  # What cannot be compared (no commit, or no stamp) counts as current.
   [[ -z $want || ! -e $stamp || $(<"$stamp") == "$want" ]]
   exit
 fi
