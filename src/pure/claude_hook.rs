@@ -1,7 +1,7 @@
 // What the hooks of Claude Code hand in and expect back: the part of a hook event the gates
 // read, and the one decision object they may print. Only the fields an event needs are read.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -285,6 +285,23 @@ pub(crate) fn gate_role(agent_type: &str, label_role: Option<&str>) -> Option<Ga
         "shipit:slice" => Some(GateRole::SliceLead),
         _ => None,
     }
+}
+
+// What the folder of an agent start is to ShipIt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderKind {
+    NoRepository,
+    Repository,
+    Project,
+}
+
+pub(crate) fn outside_refusal(
+    _agent_type: &str,
+    _role: GateRole,
+    _kind: FolderKind,
+    _cwd: &Path,
+) -> Option<String> {
+    None
 }
 
 // A type that is missing or no role is an ordinary agent.
@@ -1014,6 +1031,22 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn a_role_starts_outside_a_project_only_when_a_repository_is_enough_for_it(
+            role in proptest::sample::select(GateRole::ALL.to_vec()),
+            kind in proptest::sample::select(vec![
+                FolderKind::NoRepository,
+                FolderKind::Repository,
+                FolderKind::Project,
+            ]),
+        ) {
+            let on_a_slice = ["slice_lead", "planner", "maker", "tester"].contains(&role.key());
+            let refused = kind == FolderKind::NoRepository
+                || kind == FolderKind::Repository && on_a_slice;
+            let answer = outside_refusal("shipit:x", role, kind, Path::new("/r"));
+            prop_assert_eq!(answer.is_some(), refused);
+        }
 
         #[test]
         fn an_owner_note_names_its_role_by_key(

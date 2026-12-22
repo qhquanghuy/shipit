@@ -9,7 +9,7 @@ use crate::edge::agent_store::{Ledger, lock_record};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::hook_process::{
-    base_names, exists, gate_folder, record_text, run_gate, slice_notes,
+    base_names, exists, folder_kind, gate_folder, record_text, run_gate, slice_notes,
 };
 use crate::edge::records::append_line;
 use crate::edge::slice_git::load_policy;
@@ -23,7 +23,7 @@ use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::claude_hook::{
     Answer, GateRole, HookInput, MAKER, MAKER_ISOLATED, Place, REVIEWER_ISOLATION, Target, Verdict,
     agent_call, blind_review_unnamed, call_kind, gate_role, group_of, isolated, label_context,
-    label_of, label_role, maker_running, owner_note_left, place_of, review_target,
+    label_of, label_role, maker_running, outside_refusal, owner_note_left, place_of, review_target,
     reviewer_not_isolated, role_list, role_refusal, safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
@@ -389,7 +389,17 @@ fn append_start(git: &Git, session: &str, call: &str, branch: &str) -> Result<()
     append_line(&common.join(MAKERS_LOG), &line).map_err(|failure| failure.message)
 }
 
+// A session can start in a parent folder of its projects, where no other gate judges a role.
+fn outside_answer(input: &HookInput) -> Option<Answer> {
+    let agent_type = call_kind(input)?;
+    let role = gate_role(agent_type, None)?;
+    outside_refusal(agent_type, role, folder_kind(&input.cwd), &input.cwd).map(deny)
+}
+
 fn decide(input: &Result<HookInput, String>) -> Answer {
+    if let Some(answer) = input.as_ref().ok().and_then(outside_answer) {
+        return answer;
+    }
     let Some(git) = gate_folder(input) else {
         return Answer::Pass;
     };
