@@ -16,15 +16,15 @@ use crate::edge::slice_git::load_policy;
 use crate::edge::worktrees::list;
 use crate::pure::agent_ledger::{
     Admitted, Change, Entry, Group, MAKERS_LOG, MakerRecord, admit, admitted, branch_line,
-    live_calls, live_maker_branches, record_line, running_maker_branches, seconds,
+    live_calls, live_maker_branches, record_line, running_maker_branches, seconds, up,
 };
 use crate::pure::base::BranchName;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::claude_hook::{
     Answer, GateRole, HookInput, MAKER, MAKER_ISOLATED, Place, REVIEWER_ISOLATION, Target, Verdict,
     agent_call, blind_review_unnamed, call_kind, gate_role, group_of, isolated, label_context,
-    label_of, label_role, maker_running, outside_refusal, owner_note_left, place_of, review_target,
-    reviewer_not_isolated, role_list, role_refusal, safe_field, start_verdict,
+    label_of, label_role, lead_running, maker_running, outside_refusal, owner_note_left, place_of,
+    review_target, reviewer_not_isolated, role_list, role_refusal, safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
@@ -334,6 +334,12 @@ fn admit_start(
     let mut busy = live_maker_branches(&record, session, &live_calls(&entries, now));
     busy.extend(running_maker_branches(&record, &entries));
     if let Some(text) = maker_branch.and_then(|branch| maker_running(branch, &busy)) {
+        return Err(text);
+    }
+    if let Some(start) = start
+        && let Some(place) = start.place.as_ref()
+        && let Some(text) = lead_running(start.role, place, &up(&record, session, &entries, now))
+    {
         return Err(text);
     }
     let _record = match start.and_then(|start| Some((start, start.by_note.as_ref()?))) {

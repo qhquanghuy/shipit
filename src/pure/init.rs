@@ -129,6 +129,7 @@ const ALLOW_TO_BASE: &[&str] = &[
     "Bash(git -C .shipit/wt/* log *)",
     "Bash(git -C .shipit/wt/* show)",
     "Bash(git -C .shipit/wt/* show *)",
+    "Bash(git -C .shipit/wt/* grep *)",
     "Bash(git -C .shipit/wt/* add *)",
     "Bash(git -C .shipit/wt/* commit *)",
     "Bash(git -C .shipit/wt/* rm *)",

@@ -256,3 +256,9 @@ uncovered_commands() {
   run uncovered_commands "$SHIPIT_SRC" "$broken"
   [[ $output == "no allow rules in "* ]]
 }
+
+@test "claude skills: a maker's git grep in its worktree has an allow rule" {
+  local rules=$BATS_TEST_TMPDIR/rules
+  generated_rules >"$rules"
+  covered 'git -C .shipit/wt/v1/demo grep -n text' "$rules"
+}

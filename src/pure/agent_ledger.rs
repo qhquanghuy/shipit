@@ -315,21 +315,26 @@ pub(crate) fn on_failure(entries: &[Entry], tool_use_id: &str) -> Vec<Change> {
         .collect()
 }
 
-// When the turn ends no more agents run than the session lists as background tasks: the oldest
-// entries beyond that are leaks. A start may still be in flight, because a slice lead starts agents
-// while the main session's turn ends.
-pub(crate) fn reconcile(entries: &[Entry], background_subagents: usize, now: i64) -> Vec<Change> {
-    let mut running: Vec<&Entry> = entries
+// When the turn ends, a running agent that the session does not list is a leak: its stop was lost.
+// A young one stays, because it can start after the list was made, and with no list every one
+// stays. The list leaves out the agents a slice lead started in the foreground, so while it holds a
+// slice lead only an unlisted slice lead is a leak: too few starts are safer than uncounted ones.
+// A start may still be in flight, because a slice lead starts agents while the main session's turn
+// ends.
+pub(crate) fn reconcile(entries: &[Entry], listed: Option<&[String]>, now: i64) -> Vec<Change> {
+    let is_listed = |id: &String| listed.is_none_or(|ids| ids.contains(id));
+    let lead_listed = entries.iter().any(|entry| {
+        matches!(entry, Entry::Running { group: Group::SliceLead, agent_id, .. } if is_listed(agent_id))
+    });
+    entries
         .iter()
-        .filter(|entry| matches!(entry, Entry::Running { .. }))
-        .collect();
-    running.sort_by_key(|entry| (entry.at(), file_name(entry)));
-    let extra = running.len().saturating_sub(background_subagents);
-    let reservations = entries
-        .iter()
-        .filter(|entry| matches!(entry, Entry::Reserved { at, .. } if !in_flight(*at, now)));
-    reservations
-        .chain(running.into_iter().take(extra))
+        .filter(|entry| !in_flight(entry.at(), now))
+        .filter(|entry| match entry {
+            Entry::Reserved { .. } => true,
+            Entry::Running {
+                group, agent_id, ..
+            } => !is_listed(agent_id) && (*group == Group::SliceLead || !lead_listed),
+        })
         .map(|entry| Change::Remove(entry.clone()))
         .collect()
 }
@@ -556,6 +561,20 @@ pub(crate) fn running_maker_branches(log: &str, entries: &[Entry]) -> Vec<String
                 .then(|| branch.clone()),
             MakerRecord::Failed { .. } | MakerRecord::Admitted(_) | MakerRecord::Run { .. } => None,
         })
+        .collect()
+}
+
+// The admitted lines of the agents that are starting or running: a start in flight has its call in
+// the ledger, a running agent is paired with its call by its run line.
+pub(crate) fn up(log: &str, session: &str, entries: &[Entry], now: i64) -> Vec<Admitted> {
+    let starting = live_calls(entries, now);
+    admitted(log)
+        .into_iter()
+        .filter(|line| line.session == session && starting.contains(&line.call))
+        .chain(entries.iter().filter_map(|entry| match entry {
+            Entry::Running { agent_id, .. } => admitted_of(log, agent_id),
+            Entry::Reserved { .. } => None,
+        }))
         .collect()
 }
 
@@ -843,15 +862,33 @@ mod tests {
         }
 
         #[test]
-        fn stop_reconciles_down(
-            entries in proptest::collection::vec(entry(), 0..8).prop_map(unique),
-            background in 0_usize..8,
+        fn a_stop_drops_the_old_agents_the_session_does_not_list(
+            agents in proptest::collection::vec((entry(), any::<bool>()), 0..8),
+            strangers in proptest::collection::vec(id(), 0..3),
             now in 0_i64..1200,
         ) {
-            let after = applied(entries.clone(), &reconcile(&entries, background, now));
-            let running = after.iter().filter(|e| matches!(e, Entry::Running { .. })).count();
-            let before = entries.iter().filter(|e| matches!(e, Entry::Running { .. })).count();
-            prop_assert_eq!(running, before.min(background));
+            let entries = unique(agents.iter().map(|(entry, _)| entry.clone()).collect());
+            let mut listed = strangers;
+            listed.extend(agents.iter().filter_map(|(entry, listed)| match entry {
+                Entry::Running { agent_id, .. } if *listed => Some(agent_id.clone()),
+                Entry::Running { .. } | Entry::Reserved { .. } => None,
+            }));
+            let after = applied(entries.clone(), &reconcile(&entries, Some(&listed), now));
+            let unknown = applied(entries.clone(), &reconcile(&entries, None, now));
+            let lead_listed = entries.iter().any(|entry| {
+                matches!(entry, Entry::Running { group: Group::SliceLead, agent_id, .. } if listed.contains(agent_id))
+            });
+            for entry in &entries {
+                if let Entry::Running { group, agent_id, at } = entry {
+                    let young = now - at < 120;
+                    let kept = match group {
+                        Group::SliceLead => false,
+                        Group::Other => lead_listed,
+                    };
+                    prop_assert_eq!(after.contains(entry), listed.contains(agent_id) || young || kept);
+                    prop_assert!(unknown.contains(entry));
+                }
+            }
             let starting = |entries: &[Entry], oldest: i64| -> Vec<Entry> {
                 entries
                     .iter()
@@ -1244,6 +1281,40 @@ mod tests {
                 }
             }
             prop_assert_eq!(running_maker_branches(&log_of(&records), &entries), expected);
+        }
+
+        #[test]
+        fn the_agents_that_are_up_are_the_admitted_ones_starting_or_running(
+            calls in proptest::collection::vec((0_usize..4, any::<bool>()), 0..6),
+        ) {
+            let mut records = Vec::new();
+            let mut entries = Vec::new();
+            let mut expected = Vec::new();
+            for (at, (phase, mine)) in calls.iter().enumerate() {
+                let (call, agent) = (format!("c{at}"), format!("a{at}"));
+                let session = if *mine { "s1" } else { "s2" };
+                let line = admitted_of_call(session, &call, Some("g"));
+                records.push(line.clone());
+                let reserved = |at| Entry::Reserved { group: Group::SliceLead, tool_use_id: call.clone(), at };
+                let is_up = match phase {
+                    0 => { entries.push(reserved(1000)); *mine }
+                    1 => { entries.push(reserved(0)); false }
+                    _ => {
+                        records.push(MakerRecord::Run { session: session.to_owned(), call: call.clone(), agent: agent.clone() });
+                        if *phase == 2 {
+                            entries.push(Entry::Running { group: Group::SliceLead, agent_id: agent, at: 0 });
+                        }
+                        *phase == 2
+                    }
+                };
+                if is_up {
+                    expected.push(line);
+                }
+            }
+            let found: Vec<MakerRecord> =
+                up(&log_of(&records), "s1", &entries, 1000).into_iter().map(MakerRecord::Admitted).collect();
+            prop_assert_eq!(found.len(), expected.len());
+            prop_assert!(expected.iter().all(|line| found.contains(line)));
         }
 
         #[test]

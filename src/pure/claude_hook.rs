@@ -25,7 +25,7 @@ pub(crate) struct HookInput {
     pub(crate) agent_type: Option<String>,
     pub(crate) launched_agent: Option<String>,
     pub(crate) source: Option<String>,
-    pub(crate) background_subagents: Option<usize>,
+    pub(crate) background_subagents: Option<Vec<String>>,
     pub(crate) transcript_path: Option<PathBuf>,
     pub(crate) agent_transcript_path: Option<PathBuf>,
     pub(crate) name: Option<String>,
@@ -60,11 +60,13 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
         background_subagents: object
             .get("background_tasks")
             .and_then(Value::as_array)
-            .map(|tasks| {
+            // One without an id leaves the whole list unknown.
+            .and_then(|tasks| {
                 tasks
                     .iter()
                     .filter(|task| task.get("type").and_then(Value::as_str) == Some("subagent"))
-                    .count()
+                    .map(|task| task.get("id").and_then(Value::as_str).map(str::to_owned))
+                    .collect()
             }),
         transcript_path: text("transcript_path").map(PathBuf::from),
         agent_transcript_path: text("agent_transcript_path").map(PathBuf::from),
@@ -207,6 +209,22 @@ pub(crate) fn maker_running(branch: &str, running: &[String]) -> Option<String> 
     running.iter().any(|busy| busy == branch).then(|| {
         format!(
             "ShipIt: a maker of {branch} is still running in the slice's worktree; start the next maker of this slice when it has ended (docs/claude-code.md, Parallel makers)."
+        )
+    })
+}
+
+// Makers run in the foreground, so only their slice lead keeps two of them out of one worktree: a
+// slice has one lead at a time.
+pub(crate) fn lead_running(role: GateRole, place: &Place, up: &[Admitted]) -> Option<String> {
+    let same = |line: &Admitted| {
+        line.role == GateRole::SliceLead.key()
+            && line.goal.as_deref() == Some(place.goal.as_str())
+            && line.slice.as_deref() == Some(place.slice.as_str())
+    };
+    (role == GateRole::SliceLead && up.iter().any(same)).then(|| {
+        format!(
+            "ShipIt: a slice lead of slice/{}/{} is still running; wait for it to end, or continue it with SendMessage (docs/claude-code.md, How slices run).",
+            place.goal, place.slice
         )
     })
 }
@@ -745,15 +763,56 @@ mod tests {
         }
 
         #[test]
-        fn background_tasks_count_only_the_subagents(subagents in 0_usize..5, others in 0_usize..5) {
-            let mut tasks = vec![json!({"type": "subagent"}); subagents];
-            tasks.extend(vec![json!({"type": "shell"}); others]);
+        fn background_tasks_list_the_subagents_unless_one_has_no_id(
+            subagents in proptest::collection::vec("[a-z0-9]{1,8}", 0..5),
+            others in 0_usize..5,
+            unnamed in proptest::option::of(proptest::sample::select(vec![
+                json!({"type": "subagent"}),
+                json!({"type": "subagent", "id": 7}),
+            ])),
+        ) {
+            let mut tasks: Vec<Value> =
+                subagents.iter().map(|id| json!({"type": "subagent", "id": id})).collect();
+            tasks.extend(vec![json!({"type": "shell", "id": "b1"}); others]);
+            tasks.push(json!({"type": "shell"}));
             tasks.push(json!("not an object"));
+            let known = unnamed.is_none();
+            tasks.extend(unnamed);
             let text = json!({"cwd": "/r", "background_tasks": tasks}).to_string();
             prop_assert_eq!(
                 parse_input(text.as_bytes()).map(|input| input.background_subagents),
-                Ok(Some(subagents))
+                Ok(known.then_some(subagents))
             );
+        }
+
+        #[test]
+        fn a_slice_lead_is_refused_only_while_a_lead_of_its_slice_is_up(
+            goal in "[ab]",
+            slice in "[ab]",
+            up in proptest::collection::vec(
+                (proptest::sample::select(vec!["slice_lead", "maker"]), "[ab]", "[ab]"),
+                0..4,
+            ),
+        ) {
+            let place = Place { goal: goal.clone(), slice: slice.clone() };
+            let lines: Vec<Admitted> = up
+                .iter()
+                .map(|(role, goal, slice)| Admitted {
+                    session: "s1".to_owned(),
+                    call: "c1".to_owned(),
+                    role: (*role).to_owned(),
+                    model: "sonnet".to_owned(),
+                    effort: None,
+                    label: "l".to_owned(),
+                    goal: Some(goal.clone()),
+                    slice: Some(slice.clone()),
+                    owner_model: false,
+                    time: "2026-11-29T09:00:00Z".to_owned(),
+                })
+                .collect();
+            let busy = up.contains(&("slice_lead", goal, slice));
+            prop_assert_eq!(lead_running(GateRole::SliceLead, &place, &lines).is_some(), busy);
+            prop_assert_eq!(lead_running(GateRole::Planner, &place, &lines), None);
         }
 
         #[test]

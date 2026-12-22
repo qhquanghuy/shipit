@@ -1,5 +1,5 @@
 // The name of the lead session: the project and the goal, joined by `·`. A session answers to
-// that name, so a maker or a slice agent can write to its lead.
+// that name, so a maker or a slice lead can write to its lead.
 
 use std::path::Path;
 
