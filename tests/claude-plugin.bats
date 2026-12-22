@@ -196,6 +196,21 @@ SYSTEMS
   [ ! -e "$STUBS/calls" ]
 }
 
+@test "launcher with a binary that cannot start: the agent gate of a ShipIt project blocks" {
+  plugin_copy
+  mkdir -p "$COPY/libexec/linux-x86_64"
+  printf '\177ELF\000\000' >"$COPY/libexec/linux-x86_64/shipit"
+  chmod +x "$COPY/libexec/linux-x86_64/shipit"
+  fake_uname Linux x86_64
+  local repo
+  repo=$(shipit_repo)
+  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$1" PATH="$2:$PATH" exec "$3" claude-agent-gate <<<"{}"' \
+    _ "$repo" "$STUBS" "$COPY/bin/shipit"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ $stderr == *"ShipIt: this plugin has no shipit for Linux x86_64" ]]
+}
+
 @test "launcher in a checkout: a change since the build is told, and the tool still runs" {
   plugin_copy
   stub_nix 0
