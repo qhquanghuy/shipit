@@ -62,9 +62,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           [[ $(readelf -l "libexec/$SYSTEM/shipit") != *INTERP* ]]
-      # The linker signs it, then `strip` changes it.
+      # An arm64 Mac starts only signed code: the linker signs it, then `strip` changes it. An Intel
+      # Mac starts unsigned code, and the linker signs none for it.
       - name: The signature holds
-        if: runner.os == 'macOS'
+        if: matrix.system == 'darwin-arm64'
         run: codesign -v "libexec/$SYSTEM/shipit"
       - name: Test the plugin with it
         env:
