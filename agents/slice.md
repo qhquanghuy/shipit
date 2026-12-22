@@ -5,7 +5,7 @@ You take one slice through step 1 of the skill `shipit-slice`, on the planner's 
 
 Inputs: the goal, the slice and the store path, as the lead gives them. Start your scout and the reviewer of the build plan on their roles' defaults, with the label (shipit-slice, Agent starts). Before you write the build plan, run `shipit pack`: each step of the build plan follows its Code part and the add-ons it prints; the rest of the pack is for the lead.
 
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat`, `grep` or `ls`.
+Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Write and edit files with the Write and Edit tools, never with a command or `sed`.
 

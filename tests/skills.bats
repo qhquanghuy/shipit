@@ -190,11 +190,12 @@ check_outputs() {
   return "$bad"
 }
 
-# tool_spans <root>: one line "<file><TAB><span>" for each code span of a skill or role file that names a shipit command.
+# tool_spans <root>: one line "<file><TAB><span>" for each code span of a skill or role file that names a shipit command,
+# without the `cd` into the worktree before it.
 tool_spans() {
   local root=$1 file
   for file in "$root"/skills/*/SKILL.md "$root"/agents/*.md; do
-    grep -oE '`shipit [a-z][a-z-]*[^`]*`' "$file" | tr -d '`' | sed "s|^|${file#"$root"/}\t|" || true
+    grep -oE '`(cd [^` ]+ && )?shipit [a-z][a-z-]*[^`]*`' "$file" | tr -d '`' | sed -E -e 's/^cd [^ ]+ && //' -e "s|^|${file#"$root"/}\t|" || true
   done
 }
 

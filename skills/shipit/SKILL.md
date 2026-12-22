@@ -12,7 +12,7 @@ Shows the owner where the project stands and routes to the skill to run next. Th
 One `decision-point` (Effects), whose Context is the status lines and whose Recommendation is the skill to run and its input.
 ## Effects
 Reads only: `shipit status`, `shipit help`, `shipit doctor`, `git show` and `git grep`. The outcomes **small change** and **a slice was merged** do more. Starts `shipit:model-scout` for model advice. Drafts in `.shipit/td/lead` (made with mkdir -p, with a `.gitignore` of the one line `*`; never ask the owner for a folder).
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat`, `grep` or `ls`.
+Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 A background agent's result comes back by itself: wait for it, never with `sleep`, `tail` or the Monitor tool.
 Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
 A `decision-point` is plain text: the label `[project · slice · phase]`, What, Context, Recommendation and Next (last), within `owner.max_lines` lines, with a ```` ```example ```` block where it helps.
@@ -34,7 +34,7 @@ Never: change a project file itself (a plain agent makes a small change), merge 
 6. Write the answer as a `decision-point`. Keep the example within `owner.example_max_lines`, and a status message within `owner.status_update_max_lines`.
 7. For a missing tool tell the owner the `missing tool:` line of `shipit doctor`; never install globally.
 ## Small change
-- The lead starts one `general-purpose` agent with `isolation: "worktree"` on the default of `agents.roles.maker`, with the text of `../../agents/maker.md` at the top of its prompt. Its first command is `git switch -c plain/<name> <base>`; it commits there and runs `shipit check`.
+- The lead starts one `general-purpose` agent with `isolation: "worktree"` on the default of `agents.roles.maker`, with the text of `../../agents/maker.md` at the top of its prompt. Its first command is `git switch -c plain/<name> <base>`; it commits there and runs `shipit check`. Say in the prompt that each call starts in its own worktree, so the two worktree forms of that text do not apply.
 - Then the lead frees its worktree (`git worktree list`, `git worktree remove .claude/worktrees/agent-<id>`, `git branch -d worktree-agent-<id>`, each alone in its call).
 - One reviewer (`shipit-review`, its plain case) only when the change touches a risky path (`[review] full_paths`) or a setup file (`gate.setup_files` or `.config/shipit.toml`).
 - The lead pushes with `git push -u origin plain/<name>`, alone in its call, the branch typed in full, writes the body in `.shipit/td/<name>`, and opens the pull request with `gh pr create --head plain/<name> --title <title> --body-file <file>`. With `gate.recheck` false the body says checked locally, not rechecked. The owner merges.

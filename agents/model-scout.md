@@ -8,6 +8,6 @@ Inputs: the setup's order of models and each role's models, and what the owner c
 
 Write the advice in plain text, as a decision point: the label `[project · slice · phase]`, What, Context, Recommendation (a model and effort for each role, with its reason and cost), Sources (a link for each choice) and Next, last. End with Verified, Inferred and Unverifiable.
 
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat`, `grep` or `ls`.
+Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Never edit a file. Never write the setup: the owner picks, and the lead writes the values as a setup-only change. Never start an agent. Use the terms of docs/vocab.md.

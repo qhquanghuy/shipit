@@ -91,7 +91,24 @@ No setup key changes: move the plugin or the binary, then restart every running 
 
 - **Logbook verdicts are typed entries.** `shipit log <slice> agree`, `dispute`, `no-wait`, `same` and `fixed` write entries of their own, and the text of a `note` is never read as one: an old `note --text "agree: …"` no longer counts, so its finding is open again. Log the verdict again; `--key` (and `--as-key`) names the receipt when it is not the newest (docs/formats.md, Verdicts).
 - **Metrics are gone.** The `metric` command and the token, turn and minute numbers of run records no longer exist: delete a `gate.check` line that runs `metric`. An older run line still reads, without those numbers.
-- **One way to run slices.** The lead runs the slices of a wave as subagents, each maker started without isolation in `.shipit/wt/<goal>/<slice>`, which its first command enters with `cd`. A maker started with isolation is refused. The permission list gains `Bash(cd .shipit/wt/*)` and loses `Bash(sha256sum *)`: compare `.claude/settings.json` with README.md, Permissions the skills need.
+- **One way to run slices.** The lead runs the slices of a wave as subagents, each maker started without isolation in `.shipit/wt/<goal>/<slice>`. Its commands name that folder in each call: `git -C .shipit/wt/<goal>/<slice> <command>` for git, `cd .shipit/wt/<goal>/<slice> && <command>` for the rest. A maker started with isolation is refused. `shipit init` never changes a permission list you have, and without these rules a headless maker is refused. Add them by hand to `permissions.allow` in `.claude/settings.json`, and delete `Bash(sha256sum *)`:
+
+  ```json
+  "Bash(cd .shipit/wt/*)",
+  "Bash(git -C .shipit/wt/* status)",
+  "Bash(git -C .shipit/wt/* status *)",
+  "Bash(git -C .shipit/wt/* diff)",
+  "Bash(git -C .shipit/wt/* diff *)",
+  "Bash(git -C .shipit/wt/* log)",
+  "Bash(git -C .shipit/wt/* log *)",
+  "Bash(git -C .shipit/wt/* show)",
+  "Bash(git -C .shipit/wt/* show *)",
+  "Bash(git -C .shipit/wt/* add *)",
+  "Bash(git -C .shipit/wt/* commit *)",
+  "Bash(git -C .shipit/wt/* rm *)",
+  "Bash(git -C .shipit/wt/* mv *)",
+  "Bash(git -C .shipit/wt/* checkout slice/*)"
+  ```
 - **`shipit session-name` takes only the goal.** The slice form and a session for each slice are gone.
 - **New commands.** `shipit wait <slice>` finds the merge, logs the slice shipped, brings the local base up and removes the slice's worktree and branch; `shipit submit` validates, stores and receipts a draft in one call; `shipit diff-anchor <path>` prints the anchor of a file in a pull request diff.
 - **Hooks.** `shipit pre-commit` refuses a commit on the base branch of a ShipIt project (the owner can use `git commit -n`), and `shipit pre-push` refuses a push that rewrites a pushed slice branch or adds a merge commit to it. A repository without the hooks gets them with `shipit init --hook-only`.

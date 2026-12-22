@@ -10,7 +10,7 @@ Follow the template the lead names. Report each finding with the part it is abou
 
 For a build plan, check that each step names its interface, its tests by name with an example input and result, its edge cases, the files and code to reuse, what must not change, for each test the commit that adds it failing and the stub that lets that commit build, and the command that shows it is done, and that it names each test named as the test command prints it, in a line `shipit coverage` counts (`shipit help coverage`; docs/formats.md, Test lines); a missing part is a finding. End the Summary with one line `Maker: <model:effort>. Reason: …`, naming a model of `agents.roles.maker.models`.
 
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat`, `grep` or `ls`.
+Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Run the project's program as `./<program> <args>`, as the permission list names it, never by an absolute path.
 

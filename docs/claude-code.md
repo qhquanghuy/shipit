@@ -139,11 +139,11 @@ The lead runs the makers of the slices of a wave together, as subagents. A slice
 
 1. The lead runs `shipit start` for each slice. The lead makes no other worktree for a slice: git refuses a branch that two worktrees hold, so no other working copy may hold the slice branch (the gate refuses a maker while one does).
 2. The lead starts each maker without isolation, with `run_in_background: true`, the worktree's path `.shipit/wt/<goal>/<slice>` in the prompt (relative to the top of the main working copy, where the lead runs) and a prompt line `shipit-branch: slice/<goal>/<slice>`.
-3. The maker's first command is `cd .shipit/wt/<goal>/<slice>`, alone in its call: the Bash tool keeps that folder for its later calls. It then runs `git switch slice/<goal>/<slice>`, which fails when another worktree holds the branch, and `shipit pre-commit`, which exits 1 off the slice branch. If one refuses, the maker reports and stops. A headless run refuses `cd <worktree> && git ...` and `git -C <worktree> ...` (issues 96 and 110), so the maker never joins them.
+3. The Bash tool starts each call of a subagent in the session's folder: a `cd` in one call has no effect on the next (measured headless on Claude Code 2.1.332 and 2.1.347; interactive sessions were not measured). So the maker runs git as `git -C .shipit/wt/<goal>/<slice> <command>` and any other command as `cd .shipit/wt/<goal>/<slice> && <command>`, both with this relative path, which the permission list allows. It never runs `cd <worktree> && git ...`: Claude Code refuses that itself (issues 96 and 110). Its first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`, which exits 1 off the slice branch and warns on a detached HEAD. The worktree is already on the branch, so there is no `git switch`. On a refusal or a warning the maker reports and stops.
 4. The maker's last step runs `shipit check` in its worktree.
 5. No worktree is freed between makers: the next maker of the slice, started when the one before has ended, works in the same worktree. `shipit status` names the worktree of each ended agent and of each shipped slice, with its size and the command that removes it.
 
-Never resume a work reviewer, nor a maker that `shipit status` names new: start a new one. A maker it names same is continued with `SendMessage`: a maker continued once stayed in the slice's worktree on Claude Code 2.1.332 (measured for a foreground maker only); one that reports another folder is stopped, and a new one starts.
+Never resume a work reviewer, nor a maker that `shipit status` names new: start a new one. A maker it names same is continued with `SendMessage`: its commands name the worktree, so it does not matter in which folder its calls start.
 
 **The record.** The agent hooks write one append-only file, `<git common dir>/shipit-makers.jsonl`, outside the store folder. Every line is one JSON object, written whole, so parallel writers never mix:
 
@@ -184,7 +184,7 @@ Until the build exists, the launcher `bin/shipit` makes the default worktree wit
 - The running-maker rule reads the session's ledger and the record: two sessions that start makers of one slice are not told apart, and git does not stop the second. It does not see a foreground maker once it has started: its `run` line comes when the call ends. The skills start every maker in the background.
 - A worktree that Claude Code left locked is named with `git worktree remove <path> -f -f` (git needs force twice for a locked one; the force after the path fits the permission rule `Bash(git worktree remove .claude/worktrees/*)`).
 - A resumed agent's worktree is locked and has a run line, so `shipit status` may name it while it runs again: check that no agent runs there before removing a locked worktree.
-- The permission list has no rule for `.shipit/wt`: the command that removes a shipped slice's worktree is for the owner.
+- The permission list has no rule that removes a worktree under `.shipit/wt`: the command that removes a shipped slice's worktree is for the owner.
 
 ## Skills
 
@@ -204,7 +204,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 **Known gaps.**
 - The plain pull request of the `shipit` skill starts one plain agent given the text of `agents/maker.md`, isolated, which makes `plain/<name>`, because the agent gate admits `shipit:maker` only on a slice branch. The agent gate does not see an agent started as a plain agent: that maker is not role-checked against `agents.roles.maker.models`, not recorded, and not held to its branch by the commit hook.
 - Nothing checks what a maker or a work reviewer runs or writes after it has started. The agent gate decides only where it starts. So a started agent can still write outside its worktree, the main working copy included. The lead (the owner's session, with no agent type) is not judged. The permission list is the only check on a call. ShipIt guards the proof, not the working copy, and has no sandbox of its own: confining a started agent is the harness's job, such as Claude Code's own sandbox.
-- The rule `Bash(git checkout slice/*)` holds for every agent of the session: run in the main working copy, `git checkout slice/<goal>/<slice> -- <path>` overwrites the owner's file there. The text names it only for a maker in its slice's worktree.
+- The rule `Bash(git checkout slice/*)` holds for every agent of the session: run in the main working copy, `git checkout slice/<goal>/<slice> -- <path>` overwrites the owner's file there. No skill or role file names that plain form: a maker uses `git -C .shipit/wt/<goal>/<slice> checkout slice/...`.
 - With `--permission-mode acceptEdits` the harness also accepts `mkdir`, `touch`, `mv` and `cp` inside the project with no rule, so an agent with no file tool, such as the reader or the scout, can still overwrite a file of the main working copy; its text forbids it, and nothing checks it.
 - The form scan reads only the text of the role files, the skills and the forms. A form an agent makes up where no text names one is still refused by the harness's own check in a headless run, and asks in an interactive one.
 - Outside a ShipIt session (no plugin loaded) the lead's own agents show as general ones.
@@ -221,7 +221,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 
 ### Permissions the skills need
 
-The same list as in README.md, Permissions the skills need, which says what each rule is for and how a headless run gets it. `shipit init` writes it.
+The same list as in README.md, Permissions the skills need, which says what each rule is for and how a headless run gets it. `shipit init` writes it. Plain `push`, `reset` and `config` in a worktree have no rule. But `*` also matches spaces and `..`, so an odd command can still pass: the list is a guardrail, not a guard.
 
 ```json
 {
@@ -244,6 +244,19 @@ The same list as in README.md, Permissions the skills need, which says what each
       "Bash(git switch slice/*)",
       "Bash(git checkout slice/*)",
       "Bash(cd .shipit/wt/*)",
+      "Bash(git -C .shipit/wt/* status)",
+      "Bash(git -C .shipit/wt/* status *)",
+      "Bash(git -C .shipit/wt/* diff)",
+      "Bash(git -C .shipit/wt/* diff *)",
+      "Bash(git -C .shipit/wt/* log)",
+      "Bash(git -C .shipit/wt/* log *)",
+      "Bash(git -C .shipit/wt/* show)",
+      "Bash(git -C .shipit/wt/* show *)",
+      "Bash(git -C .shipit/wt/* add *)",
+      "Bash(git -C .shipit/wt/* commit *)",
+      "Bash(git -C .shipit/wt/* rm *)",
+      "Bash(git -C .shipit/wt/* mv *)",
+      "Bash(git -C .shipit/wt/* checkout slice/*)",
       "Bash(git switch --detach *)",
       "Bash(git switch main)",
       "Bash(git merge --ff-only origin/main)",

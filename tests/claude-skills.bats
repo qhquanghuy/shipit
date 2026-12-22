@@ -90,6 +90,10 @@ forbidden_text() {
     printf '\n`%s`\n' "$span" >>"$copy/agents/tester.md"
   done
   printf '\n```\ncd /tmp\n```\n' >>"$copy/agents/scout.md"
+  printf '\n`%s`\n' 'cd .shipit/wt/<goal>/<slice>' >>"$copy/agents/reader.md"
+  for span in 'cd .shipit/wt/<goal>/<slice> && git status' 'cd .shipit/wt/<goal>/<slice> && ./test.sh | tee x' 'git -C .shipit/wt/<goal>/<slice>/.. log'; do
+    printf '\n`%s`\n' "$span" >>"$copy/agents/slice.md"
+  done
   printf '\n`%s`\n' './test.sh | grep ok' >>"$copy/data/templates/review.md"
   run form_refusals "$copy"
   for want in 'agents/tester.md: cd: cd .shipit/wt/<slice> && shipit check' 'agents/tester.md: chain: cd .shipit/wt/<slice> && shipit check' \
@@ -98,14 +102,18 @@ forbidden_text() {
     ": redirect: printf '%s' x > notes.md" ": heredoc: cat <<'EOF' > x.sh" ': heredoc: cat <<eof > x.sh' ': redirect: cat <<eof > x.sh' \
     ': redirect: cat <in.txt >out.txt' ': pipe: ./test.sh|grep ok' ": pipe: printf '%s' x | sha256sum" ': absolute path: /usr/bin/env x' ': chain: ./test.sh;echo hi' \
     ': --force before the path: git worktree remove --force' ': wait: sleep 30' ': wait: tail -f /dev/null' \
-    'agents/scout.md: cd: cd /tmp' 'data/templates/review.md: pipe: ./test.sh | grep ok'; do
+    'agents/scout.md: cd: cd /tmp' 'agents/reader.md: cd: cd .shipit/wt/<goal>/<slice>' \
+    'agents/slice.md: cd: cd .shipit/wt/<goal>/<slice> && git status' 'agents/slice.md: pipe: cd .shipit/wt/<goal>/<slice> && ./test.sh | tee x' \
+    'agents/slice.md: git -C: git -C .shipit/wt/<goal>/<slice>/.. log' 'data/templates/review.md: pipe: ./test.sh | grep ok'; do
     [[ $output == *"$want"* ]] || { echo "not refused: $want"; return 1; }
   done
   [ "$status" -eq 0 ]
   rm -rf "$copy/agents" "$copy/skills" "$copy/data"
   cp -r "$SHIPIT_SRC/skills" "$SHIPIT_SRC/agents" "$SHIPIT_SRC/data" "$copy"/
   for span in 'git worktree remove .claude/worktrees/agent-<id> --force' "git log --format='%h > %s'" \
-    'shipit log <slice> agree --kind <kind> --finding <Fn> --by <model>:<effort>' 'cd' '$' 'sleep'; do
+    'shipit log <slice> agree --kind <kind> --finding <Fn> --by <model>:<effort>' 'cd' '$' 'sleep' \
+    'git -C .shipit/wt/<goal>/<slice> commit -m "<message>"' 'cd .shipit/wt/<goal>/<slice> && ./test.sh' \
+    'git grep -n <text>' 'grep -rn <text> <path>'; do
     printf '\n`%s`\n' "$span" >>"$copy/agents/tester.md"
   done
   run form_refusals "$copy"
@@ -138,19 +146,21 @@ command_spans() {
 }
 
 # form_refusals <root>: one line "<file>: <form>: <span as written>" for each form a command span holds.
+# The start of a maker's two worktree forms (agents/maker.md) is dropped, and the rest is judged as a command of its own.
 # Placeholders become x first; a quoted string is dropped before the forms that a quote can hide.
 form_refusals() {
-  local root=$1 file span filled bare ph
+  local root=$1 file span rest filled bare ph
   ph="(^|[^<])<[A-Za-z]([^<>'\"]*[^<>'\"[:space:]])?>"
   while IFS=$'\t' read -r file span; do
-    filled=$(sed -E "s/$ph/\\1x/g" <<<"$span")
+    rest=$(sed -E -e 's#^git -C \.shipit/wt/<goal>/<slice> #git #' \
+      -e '\#^cd \.shipit/wt/<goal>/<slice> && *git( |$)#!s#^cd \.shipit/wt/<goal>/<slice> && ##' <<<"$span")
+    filled=$(sed -E "s/$ph/\\1x/g" <<<"$rest")
     bare=$(sed -E -e "s/'[^']*'//g" -e 's/"[^"]*"//g' <<<"$filled")
     refuse() { printf '%s: %s: %s\n' "$file" "$1" "$span"; }
     [[ $bare =~ '&&'|'||'|';' ]] && refuse chain
     [[ ${bare//||/} == *'|'* ]] && refuse pipe
     [[ $bare == /* ]] && refuse 'absolute path'
-    # a maker's one cd, alone, into its slice's worktree
-    [[ $bare =~ (^|[\;\&\|\(])[[:space:]]*cd([[:space:]]|$) && ! $filled =~ ^cd[[:space:]]+\.shipit/wt/[^[:space:]]+$ ]] && refuse cd
+    [[ $bare =~ (^|[\;\&\|\(])[[:space:]]*cd([[:space:]]|$) ]] && refuse cd
     [[ $filled =~ git[[:space:]]+-C ]] && refuse 'git -C'
     [[ $bare =~ (^|[\;\&\|])[[:space:]]*(for|while|until)[[:space:]] ]] && refuse loop
     [[ $filled == *'$'* || $filled =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && refuse variable
@@ -174,17 +184,14 @@ needed_commands() {
   done < <(command_spans "$1")
 }
 
-# covered <command> <rules file>: succeeds when an allow rule matches the command.
+# covered <command> <rules file>: succeeds when an allow rule matches the command, as Claude Code matches: a `*` stands
+# for any text, and a last ` *` also for none, but only when it is the one `*` of the rule.
 covered() {
-  local command=$1 rule prefix
+  local command=$1 rule
   while IFS= read -r rule; do
-    if [[ $rule == *' *' ]]; then
-      prefix=${rule% \*}
-      [[ $command == "$prefix" || $command == "$prefix "* ]] && return 0
-    else
-      # shellcheck disable=SC2053
-      [[ $command == $rule ]] && return 0
-    fi
+    # shellcheck disable=SC2053
+    [[ $command == $rule ]] && return 0
+    [[ $rule == *' *' && ${rule% \*} != *'*'* && $command == "${rule% \*}" ]] && return 0
   done <"$2"
   return 1
 }
@@ -218,11 +225,14 @@ uncovered_commands() {
   diff <(grep -vxF -e './test.sh *' -e './greet.sh *' <(allow_rules "$SHIPIT_SRC/README.md")) <(grep -vxF -e './test.sh *' -e './greet.sh *' "$rules")
   local gone
   for gone in 'gh pr create *' 'shipit *' 'git push -u origin slice/*' 'git push -u origin plain/*' 'git switch main' './greet.sh *' 'git switch --detach *' \
-    'git worktree remove .claude/worktrees/*' '.shipit/drive/*'; do
+    'git worktree remove .claude/worktrees/*' '.shipit/drive/*' 'cd .shipit/wt/*' 'git -C .shipit/wt/* commit *' 'git -C .shipit/wt/* checkout slice/*'; do
     grep -vxF -- "$gone" "$rules" >"$broken"
     run uncovered_commands "$SHIPIT_SRC" "$broken"
     [[ $output == *"no allow rule for: "* ]] || { echo "still allowed without: $gone"; return 1; }
   done
+  echo 'git -C .shipit/wt/* status *' >"$broken"
+  run covered 'git -C .shipit/wt/v1/demo status' "$broken"
+  [ "$status" -eq 1 ]
   : >"$broken"
   run uncovered_commands "$SHIPIT_SRC" "$broken"
   [[ $output == "no allow rules in "* ]]
