@@ -36,9 +36,12 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   worktree starts with no build output, so a reviewer that builds or tests pays for a full build:
   twice at the full level, and again in each fix round.
   `shipit:plan-reviewer` and `shipit:reader` are not gated by the review gate; the role start checks them.
-- **Agent cap.** At most `agents.parallel.agents` agents run at once in a session, read from the
-  base branch's setup. A start in flight counts for 120 seconds; a `Stop` of the session drops what
-  the session no longer lists as running.
+- **Agent cap.** A session has two limits, read from the base branch's setup. At most
+  `agents.parallel.slices` slice leads (`shipit:slice`) run at once, and at most
+  `agents.parallel.agents` agents of any other type, nested ones included. A slice lead waits for the
+  agents it starts, so the two never take each other's places. A start in flight counts for 120
+  seconds, also when the main session's turn ends; a `Stop` of the session drops the running agents
+  that the session no longer lists.
 - **Role start.** Every `shipit:` agent starts only on a model of its role's list in the setup
   (`agents.roles.<role>.models`), on the role's risky choice (`risky`), or on the owner's model for
   one run. The lists are read from the base branch's setup, so a slice cannot widen its own. The
@@ -47,6 +50,8 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
 
   | `subagent_type` | Role in `agents.roles` |
   |---|---|
+  | `shipit:slice` | `slice_lead` |
+  | `shipit:planner` | `planner` |
   | `shipit:maker` | `maker` |
   | `shipit:plan-reviewer` | `build_plan_reviewer` |
   | `shipit:work-reviewer` | `second_opinion` when the role part of the call's label is `second_opinion`, else `informed_review` |
@@ -54,7 +59,6 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   | `shipit:tester` | `tester` |
   | `shipit:scout` | `scout` |
   | `shipit:model-scout` | `model_scout` |
-  | `shipit:slice` | `planner` |
 
   A work-reviewer's role is the lead's claim, written in the label. Any other type (`general-purpose`,
   `Explore`) is no role: no check, no label, no record line; the agent cap counts it.
@@ -135,15 +139,15 @@ Start the lead with `claude -n "$(shipit session-name <goal>)"`. The lead confir
 
 ## Parallel makers
 
-The lead runs the makers of the slices of a wave together, as subagents. A slice has one worktree, at `.shipit/wt/<goal>/<slice>` under the top of the main working copy: `shipit start` makes it. A maker is started without isolation and its prompt names that worktree, because the worktree hook is given only the name `agent-<id>`: it cannot tell which slice a new worktree is for when starts overlap. A git hook checks the commits made in the worktree against the slice branch.
+The makers of the slices of a wave run at the same time: the main lead starts one slice lead for each slice, and each slice lead starts the makers of its own slice, one after the other. A slice has one worktree, at `.shipit/wt/<goal>/<slice>` under the top of the main working copy: `shipit start` makes it. A maker is started without isolation and its prompt names that worktree, because the worktree hook is given only the name `agent-<id>`: it cannot tell which slice a new worktree is for when starts overlap. A git hook checks the commits made in the worktree against the slice branch.
 
-1. The lead runs `shipit start` for each slice. The lead makes no other worktree for a slice: git refuses a branch that two worktrees hold, so no other working copy may hold the slice branch (the gate refuses a maker while one does).
-2. The lead starts each maker without isolation, with `run_in_background: true`, the worktree's path `.shipit/wt/<goal>/<slice>` in the prompt (relative to the top of the main working copy, where the lead runs) and a prompt line `shipit-branch: slice/<goal>/<slice>`.
+1. The slice lead runs `shipit start` for its slice. Nobody makes another worktree for a slice: git refuses a branch that two worktrees hold, so no other working copy may hold the slice branch (the gate refuses a maker while one does).
+2. The slice lead starts each maker without isolation, in the foreground (`run_in_background: false`; Nested agents says why), with the worktree's path `.shipit/wt/<goal>/<slice>` in the prompt (relative to the top of the main working copy, where the slice lead runs) and a prompt line `shipit-branch: slice/<goal>/<slice>`.
 3. The Bash tool starts each call of a subagent in the session's folder: a `cd` in one call has no effect on the next (measured headless on Claude Code 2.1.332 and 2.1.347; interactive sessions were not measured). So the maker runs git as `git -C .shipit/wt/<goal>/<slice> <command>` and any other command as `cd .shipit/wt/<goal>/<slice> && <command>`, both with this relative path, which the permission list allows. It never runs `cd <worktree> && git ...`: Claude Code refuses that itself (issues 96 and 110). Its first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`, which exits 1 off the slice branch and warns on a detached HEAD. The worktree is already on the branch, so there is no `git switch`. On a refusal or a warning the maker reports and stops.
-4. The maker's last step runs `shipit check` in its worktree.
+4. One maker makes all steps of the build plan and commits step by step. When it ends before the last step, a new maker goes on from the first step that is not done. Its last step runs `shipit check` in its worktree.
 5. No worktree is freed between makers: the next maker of the slice, started when the one before has ended, works in the same worktree. `shipit status` names the worktree of each ended agent and of each shipped slice, with its size and the command that removes it.
 
-Never resume a work reviewer, nor a maker that `shipit status` names new: start a new one. A maker it names same is continued with `SendMessage`: its commands name the worktree, so it does not matter in which folder its calls start.
+A slice lead never continues a maker or a reviewer with `SendMessage`: it starts a new one with what it needs. So the skills do not follow the `Maker: same` and `Maker: new` notes of `shipit status`.
 
 **The record.** The agent hooks write one append-only file, `<git common dir>/shipit-makers.jsonl`, outside the store folder. Every line is one JSON object, written whole, so parallel writers never mix:
 
@@ -181,20 +185,20 @@ Until the build exists, the launcher `bin/shipit` makes the default worktree wit
 - The printed `git branch -d worktree-agent-<id>` is refused when that branch is not merged into the current one.
 - `shipit status` names the worktree of a shipped slice only: that of a split or abandoned slice is never named, and `git branch -d slice/<goal>/<slice>` is refused while it holds the branch; the owner removes it with `git worktree remove`.
 - The default worktree is made from `HEAD` of the session's folder; which commit Claude Code bases its own worktrees on is not measured.
-- The running-maker rule reads the session's ledger and the record: two sessions that start makers of one slice are not told apart, and git does not stop the second. It does not see a foreground maker once it has started: its `run` line comes when the call ends. The skills start every maker in the background.
+- The running-maker rule reads the session's ledger and the record: two sessions that start makers of one slice are not told apart, and git does not stop the second. It does not see a foreground maker once it has started: its `run` line comes when the call ends, and the skills start every maker in the foreground. So the rule holds only while a maker's start is in flight. After that the slice lead itself is the guard: it waits for the maker's call, so it starts no second maker. Two slice leads of one slice are not stopped; the main lead starts one for each slice.
 - A worktree that Claude Code left locked is named with `git worktree remove <path> -f -f` (git needs force twice for a locked one; the force after the path fits the permission rule `Bash(git worktree remove .claude/worktrees/*)`).
 - A resumed agent's worktree is locked and has a run line, so `shipit status` may name it while it runs again: check that no agent runs there before removing a locked worktree.
 - The permission list has no rule that removes a worktree under `.shipit/wt`: the command that removes a shipped slice's worktree is for the owner.
 
 ## Skills
 
-The plugin has five skills. The owner types them as `/shipit:shipit`, `/shipit:shipit-roadmap`, `/shipit:shipit-slice`, `/shipit:shipit-test-drive` and `/shipit:shipit-review` (the bare name works unless another command has it). An agent with the `Skill` tool (the lead, `shipit:slice`) loads them by itself; the tester gets `shipit-test-drive` through the `skills` line of its role file. No skill sets `disable-model-invocation`, because an agent starts each of them at some point. The owner's view is `docs/guide.md`.
+The plugin has five skills. The owner types them as `/shipit:shipit`, `/shipit:shipit-roadmap`, `/shipit:shipit-slice`, `/shipit:shipit-test-drive` and `/shipit:shipit-review` (the bare name works unless another command has it). An agent with the `Skill` tool (the main lead) loads them by itself; the slice lead gets `shipit-slice` and `shipit-review`, and the tester `shipit-test-drive`, through the `skills` line of its role file. No skill sets `disable-model-invocation`, because an agent starts each of them at some point. The owner's view is `docs/guide.md`.
 
 **Roles.** Every agent a skill starts is a named role of the plugin, so the screen shows `shipit:maker` and not a general agent; the one exception is the plain maker of a plain pull request (Known gaps). The `tools` line of each role file is checked by `tests/claude-plugin.bats`:
 
 | Role | `tools` |
 |---|---|
-| `shipit:maker`, `shipit:tester`, `shipit:work-reviewer` | `Read, Grep, Glob, Bash, Write, Edit` |
+| `shipit:planner`, `shipit:maker`, `shipit:tester`, `shipit:work-reviewer` | `Read, Grep, Glob, Bash, Write, Edit` |
 | `shipit:scout`, `shipit:reader`, `shipit:plan-reviewer` | `Read, Grep, Glob, Bash` |
 | `shipit:model-scout` | `Read, Grep, Glob, Bash, WebSearch, WebFetch` |
 | `shipit:slice` | all tools |
@@ -209,13 +213,16 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 - The form scan reads only the text of the role files, the skills and the forms. A form an agent makes up where no text names one is still refused by the harness's own check in a headless run, and asks in an interactive one.
 - Outside a ShipIt session (no plugin loaded) the lead's own agents show as general ones.
 
-**How slices run.** One way: the lead runs the slices of a wave together as subagents, and a single slice is a wave of one. Each maker is started without isolation and works in its slice's worktree (Parallel makers). The Agent tool of Claude Code 2.1.327 has no `cwd`: an agent it starts works in the folder of the session (measured), unless it is started with isolation. The maker of a plain pull request is a plain agent in an isolated worktree on `plain/<name>`. `shipit:slice` writes and reviews a build plan, and ends.
+**How slices run.** One way: the main lead (the owner's session) starts one slice lead, `shipit:slice`, in the background for each slice of a wave, and a single slice is a wave of one. The slice lead runs its slice from the build plan to the open pull request and starts every agent of it. It ends with one short message: ready, blocked or stopped. The main lead waits for the merge, asks the owner, or settles the cause, and may continue the slice lead with `SendMessage`. Each maker is started without isolation and works in its slice's worktree (Parallel makers). The Agent tool of Claude Code 2.1.327 has no `cwd`: an agent it starts works in the folder of the session (measured), unless it is started with isolation. The maker of a plain pull request is a plain agent in an isolated worktree on `plain/<name>`.
 
 **Nested agents.** Measured with the plugin loaded:
-- The agent cap counts nested agents: an agent started by an agent holds a place, and `agents.parallel.agents` is to be sized for the widest moment of a session.
-- The review gate fires for an agent started by an agent, so an agent that starts a gated role passes the `shipit-branch:` line as the lead does.
+- A slice lead starts its agents in the foreground and never continues one. A background agent, and one continued with `SendMessage`, answers the main session once the slice lead has ended its turn, and the slice lead never resumes (headless, 2.1.347). Only the main lead starts agents in the background and continues them.
+- Nested agents carry the `session_id` of the main session, and `SubagentStart` carries the `agent_type`, `shipit:slice` for a slice lead (headless, 2.1.347). So one ledger counts them all, and it knows which are slice leads. A `Stop` of the main session lists its nested agents too (headless, 2.1.347).
+- The agent cap counts nested agents: an agent started by an agent holds a place. `agents.parallel.agents` is to be sized for the widest moment of a session: at the full level a slice lead runs two reviewers at once. A slice lead whose agent finds no free place ends as stopped.
+- The review gate fires for an agent started by an agent, so the slice lead passes the `shipit-branch:` line.
 - By default Claude Code allows three layers of agents. Only `shipit:slice` has the `Agent` tool; setting `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` to 2 closes the third layer for every other agent too.
-- A slice agent cannot ask the owner. A decision point ends it as blocked, its final message carries the decision point, and the lead asks the owner and starts a new slice agent.
+- A slice lead cannot ask the owner. A decision point ends it as blocked. Its final message carries the decision point, which it also writes to `.shipit/td/<slice>/question.md`, so a closed session does not lose it. The main lead asks the owner and sends the answer to the same slice lead, or to a new one in a new session.
+- Seen in goal v0-2: about 25 slice leads ran planners and reviewers as nested agents. Not yet seen nested: a maker in its slice's worktree, a work reviewer with `isolation: "worktree"` and the freeing of its worktree, the reader and the tester.
 
 **Pushes, pull requests and the store.** A skill pushes only `git push -u origin slice/<goal>/<slice>`, and the `shipit` skill's plain pull request `git push -u origin plain/<name>`, each alone in its Bash call, and opens the pull request with `gh pr create --title <title> --body-file <file>` (a plain pull request adds `--head plain/<name>`). No hook stops a gh write: the skills' rule, to post to a pull request only when the owner says yes, is prose. Store files go in with `shipit store put`, because the harness protects the git folder: a file-tool write there, or a Bash command that names a path under it, asks in default mode, goes to the classifier in auto mode, and is refused in a headless run, whatever the allow rules say.
 

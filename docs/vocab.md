@@ -46,10 +46,10 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | Role | Job | Coding-pack example |
 |---|---|---|
 | owner | sets the goal, answers decision points, ships; always a person | the user |
-| lead | runs the flow at the goal level, hands out roles | main session |
-| slice lead | runs one slice | a session or subagent for one slice |
+| lead, main lead | runs the flow at the goal level, writes the roadmap, starts the slice leads, asks the owner | main session |
+| slice lead | runs one slice from build plan to open pull request and starts every agent of it; never asks the owner | subagent `shipit:slice` |
 | scout | collects background facts | haiku agent |
-| planner | writes the roadmap and build plans | usually the lead |
+| planner | writes a build plan as a draft; for the roadmap, the lead is the planner | subagent `shipit:planner` |
 | maker | does make | sonnet, medium effort |
 | reviewer | informed review or second opinion; not ranked below whoever made the thing | Opus reviewing Sonnet |
 | tester | does the test drive | fresh isolated agent |

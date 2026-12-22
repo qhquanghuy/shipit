@@ -101,7 +101,9 @@ Every question to the owner, and every decision point, has the same three parts:
 **Every question stands on its own.** The owner may be working on several things at once. A
 question or decision point starts with a short label of where it belongs (project, slice, phase),
 for example `[shop · slice A · review]`, and its context gives what the owner needs to decide
-without remembering earlier messages.
+without remembering earlier messages and without having read the build plan: what is being built,
+what happens today, and what each choice changes. A step, a done-when id or a slice is named only
+with what it is.
 
 **Always say what is next.** Every message to the owner ends with a short "Next" part: what
 happens next, who does it, and what the owner must do, or "nothing until …". `shipit status` names
@@ -201,7 +203,7 @@ A done-when item is confirmed by the first of: a test the slice's coverage map n
 One committed file per project, `.config/shipit.toml`. It holds the cap (`gate.max_files`), the check commands, the
 fix-round limit (`agents.max_fix_rounds`), the model order (`agents.order`), the roles (each with its models, default and risky choice),
 the packs in use and the limits on messages to the owner. `[agents.parallel]` names
-`slices` and `agents`: how many slices and how many agents may run at once.
+`slices` and `agents`: how many slices, with their slice leads, and how many other agents may run at once.
 
 - There is no environment override. Changing a value means changing the committed file, so the
   change shows up in the diff the owner reviews.
@@ -217,8 +219,8 @@ the packs in use and the limits on messages to the owner. `[agents.parallel]` na
 | Skill | Started by | Input | Output |
 |---|---|---|---|
 | `shipit` | owner or lead | none | Explains the flow, rules, roles and terms. Routes to the others. |
-| `shipit-roadmap` | lead | goal with done-when | A reviewed roadmap: slices under the cap, their order (`after`), which need a test drive. Stops at a decision point for the owner. |
-| `shipit-slice` | lead, once per slice | roadmap, one slice | A slice ready to ship: build plan, its review, the work, receipts, known issues. Stops before ship. |
+| `shipit-roadmap` | lead | goal with done-when | A reviewed roadmap: slices under the cap, their order (`after`), which need a test drive. Stops at a decision point for the owner, then starts a slice lead for each slice of a wave. |
+| `shipit-slice` | slice lead, one per slice | roadmap, one slice | A slice ready to ship: build plan, its review, the work, receipts, known issues. Stops before ship. |
 | `shipit-test-drive` | tester | goal, done-when, the finished result | Findings and a test-drive result. The tester never sees how the work was made. |
 | `shipit-review` | owner, lead, or `shipit-slice` | a pull request or branch; the goal, done-when and build plan when there are any | A review: the reader's teach-back and where it differs from what the change claims, a reading order with the spots to look at first, findings, the security and performance answers, and the outcome. `shipit-slice` uses it for the informed review and the second opinion. Outside a ShipIt project it still runs and says which checks it skipped (rank, receipt, coverage). |
 
@@ -241,7 +243,8 @@ the next phase only after it validates.
 | Role | Output | Outcomes |
 |---|---|---|
 | scout | report | found, partial, not found |
-| planner | roadmap, build plan | ready for review |
+| planner | build plan (the lead plans the roadmap) | ready for review, or a decision point for the owner |
+| slice lead | one short message | ready, blocked, stopped |
 | reviewer | review, or a review of a roadmap or a build plan | approve, approve after fixes, rework |
 | tester | test drive | pass, findings |
 | researcher | model advice | ready for the owner |
