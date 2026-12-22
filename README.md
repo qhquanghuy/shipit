@@ -93,6 +93,8 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 
 **Trust and headless runs.** Claude Code reads the project's `.claude/settings.json` only in a folder that was trusted, and a headless run never shows the trust question, so there the list above is not read. Trust the folder once in an interactive session (`claude` in the project folder) before the first headless run. The `adopt/*` push rule is read only in a trusted folder too: in an untrusted one the push asks.
 
+**Starting in a parent folder.** You can start Claude Code in a folder that is in no git repository, with your projects below it, and the lead goes to a project with `cd <project folder>`. Claude Code does not read the project's `.claude/settings.json` there. So copy the `permissions.allow` rules of each project into the parent folder's `.claude/settings.json`, trust the parent folder once, and trust each project once by starting `claude` in it (the isolated reviewers need it). The steps, what was measured and the known gaps are in docs/claude-code.md, A parent folder.
+
 **Link anchors.** The review's link to a line of a file needs the SHA-256 of the file's path. `shipit diff-anchor <path>` prints it, so the review pipes nothing and needs no hash program: no command in the skills or role files asks.
 
 ## Run it

@@ -42,6 +42,13 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   `shipit:tester` are refused, because they work on a slice; the others start, with no other check. The
   refusal says to run `cd <project folder>` alone in its own Bash call, then start the agent again. An
   ordinary agent starts everywhere.
+- **Messages.** A message wakes an agent in the folder the session is in at that moment, which can be
+  another project. So a `SendMessage` to a `shipit:` agent is refused while the session is in another
+  project than the one the agent started in, or in none; a worktree and a subfolder count as their
+  project. The refusal names the project's main working copy and the `cd` to run. The hook
+  `shipit claude-message-gate` reads the note that `shipit claude-agent-count` writes at the agent's first
+  start, as `p-<agent id>` in the session's ledger folder; it stays when the agent stops and when the
+  session is resumed. A message that cannot be judged is sent (A parent folder).
 - **Agent cap.** A session has two limits, read from the base branch's setup. At most
   `agents.parallel.slices` slice leads (`shipit:slice`) run at once, and at most
   `agents.parallel.agents` agents of any other type, nested ones included. A slice lead waits for the
@@ -142,6 +149,28 @@ run, so a project with that rule has the owner run the dry run. A prefix rule mi
 ## Sessions
 
 Start the lead with `claude -n "$(shipit session-name <goal>)"`. The lead confirms the state of the work with `shipit status`, which is the source of truth. Names with a middle dot must be quoted in a typed `@` mention.
+
+## A parent folder
+
+The owner may start Claude Code in a folder that is in no git repository, with the projects below it. ShipIt then works in the project the session has gone to: the lead runs `cd <project folder>` alone in its own Bash call, and after it the gates judge everything as in a session started there. To work in another project, the lead runs the same command for that one.
+
+1. Copy the `permissions.allow` rules of each project's `.claude/settings.json` into the `.claude/settings.json` of the parent folder, unchanged. Claude Code does not read a project's own file in such a session. In auto mode most commands should run without the list (not measured). `shipit init` writes only the project's file.
+2. Trust the parent folder once: start `claude` there and accept. In an untrusted folder the list is not read.
+3. Trust each project once: start `claude` in it and accept. Claude Code refuses an isolated agent (the work reviewers) in a project that was never trusted.
+
+**What was measured.** Headless on Claude Code 2.1.347; the logs of the owner's interactive sessions agree with the first two.
+- A `cd <project folder>` of the main session, alone in its call, holds for the calls after it, and so does one with a command after `&&`. The `cwd` of a hook event follows it; `CLAUDE_PROJECT_DIR` stays the folder the session started in.
+- A subagent, a nested one too, starts in the folder the main session is in at that moment. Its own `cd` does not hold.
+- An agent continued with `SendMessage` wakes in the folder the main session is in now. The PreToolUse hook sees the call, with the agent's id in `tool_input.to`.
+- The project's `.claude/settings.json` is not read, not after the `cd` and not with `--add-dir`. The same list in the parent's file works unchanged when the parent folder is trusted.
+- An isolated agent is refused by Claude Code in a project that was never trusted.
+
+**Known gaps of a parent folder.**
+- Until the plugin is built, the launcher judges the folder the session started in, so a `shipit:` agent started from a parent folder passes with no gate, also after the `cd`.
+- A message is judged only by an agent id that this session's ledger holds. One to an agent's name passes, and so does one in a session with a new id (a fork), or after another session has started and removed a ledger older than a week.
+- A message that a subagent sends was not measured: the gate judges the folder its hook event names.
+- A session that was already running when the plugin gained this hook does not have it.
+- A session that was never in a project leaves no run records there.
 
 ## Parallel makers
 
@@ -303,7 +332,8 @@ Known, and not caught:
   session starts again or is resumed;
 - a session that runs for more than a week loses its count when another session starts;
 - a session started outside a ShipIt project that later works inside one: the gates judge the
-  folder of each event, the build and the launcher judge the folder the session started in;
+  folder of each event, the build and the launcher judge the folder the session started in (A parent
+  folder);
 - a session run with the bare option skips the plugin's hooks.
 
 For merges, pushes and tags, see Merging, pushing and tags.
