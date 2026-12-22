@@ -4,7 +4,7 @@
 // worktree may do, is decided here.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -169,6 +169,39 @@ pub(crate) fn parse_entry(name: &str, text: &str) -> Option<Entry> {
         agent_id: id.to_owned(),
         at,
     })
+}
+
+// The project an agent was started in. A message wakes an agent in the folder the session is in at
+// that moment, so the note stays when the agent stops and when the session is resumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectNote {
+    pub(crate) common: PathBuf,
+    pub(crate) folder: PathBuf,
+}
+
+pub(crate) fn note_name(agent_id: &str) -> String {
+    format!("p-{agent_id}")
+}
+
+pub(crate) fn note_text(_note: &ProjectNote) -> Option<String> {
+    None
+}
+
+pub(crate) fn parse_note(text: &str) -> Option<ProjectNote> {
+    let (common, folder) = text.strip_suffix('\n')?.split_once('\n')?;
+    Some(ProjectNote {
+        common: PathBuf::from(common),
+        folder: PathBuf::from(folder),
+    })
+}
+
+pub(crate) fn message_refusal(
+    _agent_id: &str,
+    _note: &ProjectNote,
+    _here: Option<&Path>,
+    _cwd: &Path,
+) -> Option<String> {
+    None
 }
 
 fn in_flight(at: i64, now: i64) -> bool {
@@ -717,6 +750,45 @@ mod tests {
             prop_assert_eq!(&calls, &expected);
             let running = entries.iter().filter(|entry| matches!(entry, Entry::Running { .. })).count();
             prop_assert_eq!(live(&entries, now), running + calls.len());
+        }
+
+        #[test]
+        fn a_project_note_is_never_an_entry_and_takes_no_place(
+            entries in proptest::collection::vec(entry(), 0..6).prop_map(unique),
+            agents in proptest::collection::vec(id(), 0..6),
+            at in 0_i64..1000,
+        ) {
+            let folder: Vec<(String, String)> = entries
+                .iter()
+                .map(|entry| (file_name(entry), utc_text(entry.at())))
+                .chain(agents.iter().map(|agent| (note_name(agent), utc_text(at))))
+                .collect();
+            let read: Vec<Entry> = folder
+                .iter()
+                .filter_map(|(name, text)| parse_entry(name, text))
+                .collect();
+            prop_assert_eq!(read, entries);
+        }
+
+        #[test]
+        fn a_project_note_reads_back_unless_a_path_is_no_line(
+            common in "/[a-z .é\n]{0,12}",
+            folder in "/[a-z .é\n]{0,12}",
+        ) {
+            let is_line = !common.contains('\n') && !folder.contains('\n');
+            let note = ProjectNote { common: PathBuf::from(common), folder: PathBuf::from(folder) };
+            let read = note_text(&note).and_then(|text| parse_note(&text));
+            prop_assert_eq!(read, is_line.then_some(note));
+        }
+
+        #[test]
+        fn a_message_is_refused_unless_the_session_is_in_the_agents_project(
+            home in "/[a-c]",
+            here in proptest::option::of("/[a-c]"),
+        ) {
+            let note = ProjectNote { common: PathBuf::from(&home), folder: PathBuf::from("/f") };
+            let refusal = message_refusal("a1", &note, here.as_deref().map(Path::new), Path::new("/c"));
+            prop_assert_eq!(refusal.is_some(), here.as_deref() != Some(home.as_str()));
         }
 
         #[test]
