@@ -261,15 +261,23 @@ pub(crate) fn on_failure(entries: &[Entry], tool_use_id: &str) -> Vec<Change> {
 
 // When the turn ends, a running agent that the session does not list is a leak: its stop was lost.
 // A young one stays, because it can start after the list was made, and with no list every one
-// stays. A start may still be in flight, because a slice lead starts agents while the main
-// session's turn ends.
+// stays. The list leaves out the agents a slice lead started in the foreground, so while it holds a
+// slice lead only an unlisted slice lead is a leak: too few starts are safer than uncounted ones.
+// A start may still be in flight, because a slice lead starts agents while the main session's turn
+// ends.
 pub(crate) fn reconcile(entries: &[Entry], listed: Option<&[String]>, now: i64) -> Vec<Change> {
+    let is_listed = |id: &String| listed.is_none_or(|ids| ids.contains(id));
+    let lead_listed = entries.iter().any(|entry| {
+        matches!(entry, Entry::Running { group: Group::SliceLead, agent_id, .. } if is_listed(agent_id))
+    });
     entries
         .iter()
         .filter(|entry| !in_flight(entry.at(), now))
         .filter(|entry| match entry {
             Entry::Reserved { .. } => true,
-            Entry::Running { agent_id, .. } => listed.is_some_and(|ids| !ids.contains(agent_id)),
+            Entry::Running {
+                group, agent_id, ..
+            } => !is_listed(agent_id) && (*group == Group::SliceLead || !lead_listed),
         })
         .map(|entry| Change::Remove(entry.clone()))
         .collect()

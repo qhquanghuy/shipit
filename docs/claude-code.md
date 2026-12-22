@@ -41,7 +41,8 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   `agents.parallel.agents` agents of any other type, nested ones included. A slice lead waits for the
   agents it starts, so the two never take each other's places. A start in flight counts for 120
   seconds, also when the main session's turn ends; a `Stop` of the session drops the agents that
-  started longer ago than that and whose id the session does not list (Limits). An agent continued with
+  started longer ago than that and whose id the session does not list; while it lists a slice lead, it
+  drops only slice leads (Limits). An agent continued with
   `SendMessage`, a slice lead too, is counted but never refused, so the number can be passed.
 - **One slice lead for each slice.** A second `shipit:slice` of a slice is refused while the first is
   starting or running in this session. The goal and the slice come from the call's label, or from a
@@ -301,8 +302,9 @@ Known, and not caught:
   one that misses an id, a lost `SubagentStop` stays counted until the session starts again or is
   resumed;
 - a `Stop` of the main session does not list the agents that a slice lead started in the foreground,
-  so one that has run for more than 120 seconds is no longer counted after it, and more than
-  `agents.parallel.agents` can run;
+  so while it lists a slice lead, no other agent is dropped: a place held by a lost `SubagentStop`
+  stays taken until a `Stop` that lists no slice lead, and fewer than `agents.parallel.agents` can
+  start until then;
 - a session that runs for more than a week loses its count when another session starts;
 - a session started outside a ShipIt project that later works inside one: the gates judge the
   folder of each event, the build and the launcher judge the folder the session started in;
