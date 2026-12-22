@@ -36,7 +36,9 @@ jobs:
         include:
           - { system: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { system: linux-aarch64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { system: darwin-arm64, runner: macos-latest, target: aarch64-apple-darwin }
+          # Built on an Intel Mac, which cannot run it: GitHub often has no arm64 Mac free, and one
+          # missing job stops the publishing for every system.
+          - { system: darwin-arm64, runner: macos-26-intel, target: aarch64-apple-darwin }
           - { system: darwin-x86_64, runner: macos-26-intel, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.runner }}
     env:
@@ -57,17 +59,22 @@ jobs:
           mkdir -p "libexec/$SYSTEM"
           cp "target/$TARGET/release/shipit" "libexec/$SYSTEM/shipit"
       - name: Start it through the launcher
+        if: matrix.system != 'darwin-arm64'
         run: bin/shipit --version
       - name: The binary needs no library of the machine
         if: runner.os == 'Linux'
         run: |
           [[ $(readelf -l "libexec/$SYSTEM/shipit") != *INTERP* ]]
-      # An arm64 Mac starts only signed code: the linker signs it, then `strip` changes it. An Intel
-      # Mac starts unsigned code, and the linker signs none for it.
-      - name: The signature holds
+      # An arm64 Mac starts only signed code, and an Intel Mac needs no signature. Signed here, after
+      # `strip`, so it does not depend on what the linker of another system signs.
+      - name: The binary is arm64 and signed
         if: matrix.system == 'darwin-arm64'
-        run: codesign -v "libexec/$SYSTEM/shipit"
+        run: |
+          [[ $(lipo -archs "libexec/$SYSTEM/shipit") == arm64 ]]
+          codesign --force --sign - "libexec/$SYSTEM/shipit"
+          codesign -v "libexec/$SYSTEM/shipit"
       - name: Test the plugin with it
+        if: matrix.system != 'darwin-arm64'
         env:
           BATS_COMMIT: eb7f42f8d608ac693d7a4b67474f6714ea68cfc5 # v1.14.0
         run: |
