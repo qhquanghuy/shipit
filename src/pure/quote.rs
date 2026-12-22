@@ -30,7 +30,12 @@ pub(crate) fn shell_word(text: &str) -> String {
 }
 
 pub(crate) fn shell_word_if_needed(text: &str) -> String {
-    text.to_owned()
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-');
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_owned()
+    } else {
+        shell_word(text)
+    }
 }
 
 #[cfg(test)]

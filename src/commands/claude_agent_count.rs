@@ -112,11 +112,15 @@ fn note_project(input: &HookInput) -> Result<(), String> {
     ledger.write_note(agent, &note)
 }
 
-// A start and a resume in a project pin it: see `settle_project`.
+// A start and a resume in a project pin it, and so does a role's call: a session started in a parent
+// folder has no start in the project. See `settle_project`.
 fn settle(input: &HookInput) -> Result<(), String> {
-    if input.event == "SessionStart"
-        && matches!(input.source.as_deref(), Some("startup" | "resume"))
-    {
+    let pins = match input.event.as_str() {
+        "SessionStart" => matches!(input.source.as_deref(), Some("startup" | "resume")),
+        "PostToolUse" => role_call(input),
+        _ => false,
+    };
+    if pins {
         settle_project(&input.cwd)
     } else {
         Ok(())

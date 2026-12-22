@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::edge::agent_store::Ledger;
 use crate::edge::git::Git;
-use crate::edge::hook_process::run_gate;
+use crate::edge::hook_process::{exists, run_gate};
 use crate::pure::agent_ledger::{message_refusal, safe_id};
 use crate::pure::claude_hook::{Answer, HookInput};
 use crate::pure::failure::Failure;
@@ -31,7 +31,11 @@ fn refusal(input: &HookInput) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|to| safe_id(to))?;
     let session = input.session_id.as_deref().filter(|id| safe_id(id))?;
-    let note = Ledger::open(session, false).ok()??.note(to)?;
+    // A project that is gone cannot be gone back to.
+    let note = Ledger::open(session, false)
+        .ok()??
+        .note(to)
+        .filter(|note| exists(&note.folder))?;
     let here = Git::at(&input.cwd)
         .ok()
         .and_then(|git| git.common_dir().ok());
