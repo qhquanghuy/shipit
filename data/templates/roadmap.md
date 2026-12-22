@@ -33,7 +33,7 @@ how = "what the owner does by hand, and where"
 One item per interface that two slices share, written `the interface lands first in slice name`. Write the single item `none` when there is none.
 
 ## Owner decisions
-One item per decision the owner must make, written `the decision, before slice name`: the slice that cannot start without it. Write the single item `none` when there is none.
+One item per decision the owner must make, written `the decision, before slice name`: the slice that cannot start without it. The decision says in plain words what the owner chooses between, for an owner who has read no build plan. Write the single item `none` when there is none.
 
 ## Risks
 One list for the whole roadmap. Each item names the slice or spike that settles it: `the risk, settled by slice name` or `the risk, settled by spike name`. Write the single item `none` when there is none.

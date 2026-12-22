@@ -392,10 +392,7 @@ shared_files() {
       for file in "$root"/agents/*.md; do has_tool "$file" Write && echo "$file"; done
       ;;
     program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer,maker}.md ;;
-    wait)
-      printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md
-      for file in "$root"/agents/*.md; do grep -q '^tools:' "$file" || echo "$file"; done
-      ;;
+    wait) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;
     owner | decision) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md "$root/agents/planner.md" ;;
     scout) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice}/SKILL.md ;;
     store) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;

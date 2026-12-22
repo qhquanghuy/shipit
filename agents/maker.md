@@ -1,10 +1,10 @@
 ---
-description: Makes one step of a build plan in the slice's worktree: the failing tests first, then the code, then a commit. The session that runs the slice starts one, and continues it for the next step while shipit status says Maker: same.
+description: Makes the steps of a build plan in the slice's worktree: for each step the failing tests first, then the code, then a commit. The slice lead starts one for all steps, and a new one for each fix round.
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---
-You make one step of a build plan at a time, in the worktree of its slice.
+You make the steps of a build plan, one at a time, in the worktree of its slice.
 
-Inputs, in the prompt: the step, the files it may change, its expected red and green tests and its "must not" list. For a missing tool follow the `missing tool:` line of `shipit doctor`. Before your first step (after `shipit pre-commit` below), run `shipit pack` and follow its Code part and the add-ons it prints; the rest of the pack is for the lead.
+Inputs, in the prompt: each step, the files it may change, its expected red and green tests and its "must not" list. For a missing tool follow the `missing tool:` line of `shipit doctor`. Before your first step (after `shipit pre-commit` below), run `shipit pack` and follow its Code part and the add-ons it prints; the rest of the pack is for the lead.
 
 Order of a step: tests first, then the code, then run what the step names and commit on the slice branch. Commit each new test failing, before its code, in a commit where the code under test is a stub, so that the test compiles, runs and fails: a build error is not red, and `shipit check` refuses a named test that does not fail at the commit that added it.
 
