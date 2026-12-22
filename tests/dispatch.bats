@@ -2,6 +2,7 @@
 
 bats_require_minimum_version 1.5.0
 load helpers
+load claude-helpers
 
 @test "--version prints the name and a semantic version" {
   run_shipit --version
@@ -100,6 +101,24 @@ load helpers
   [ "$status" -eq 0 ]
   [ "$stderr" = "$notice" ]
   [[ $output == *"setup: .config/shipit.toml ok"* ]]
+}
+
+@test "the notice ends with the first role agent of a session started in another folder" {
+  local repo plain="$BATS_TEST_TMPDIR/plain" folder
+  repo=$(shipit_repo)
+  git init -q "$plain"
+  export CLAUDE_PLUGIN_DATA="$BATS_TEST_TMPDIR/data"
+  for folder in "$repo" "$plain"; do
+    run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$folder" \
+      '{hook_event_name: "PostToolUse", cwd: $cwd, tool_name: "Agent", transcript_path: "/t/s1.jsonl",
+        tool_input: {subagent_type: "shipit:scout"}, tool_response: {agentId: "a1"}}')")"
+  done
+  # a repository with no setup is not made a project
+  [ ! -e "$plain/.git/shipit" ]
+  cd "$repo"
+  run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s1 "$SHIPIT_BIN" session-name v1
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
 }
 
 @test "no notice in a session the record knows, outside a ShipIt project, or for help and the version" {

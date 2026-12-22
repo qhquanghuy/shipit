@@ -55,6 +55,10 @@ message() {
   refused_in "$parent"
   message "$a" a1
   [ -z "$output" ]
+  # a project that is gone cannot be gone back to
+  mv "$a" "$a.gone"
+  message "$parent" a1
+  [ -z "$output" ]
   # the resume dropped the agents
   [ -z "$(find "$CLAUDE_PLUGIN_DATA/agents/s1" -name 'a-*' -o -name 'r-*')" ]
 }

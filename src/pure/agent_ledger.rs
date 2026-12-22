@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::pure::branch::slice_branch;
 use crate::pure::claude_hook::BRANCH_LINE;
+use crate::pure::quote::shell_word_if_needed;
 use crate::pure::worktrees::slice_of_worktree;
 
 // A start that never became an agent (another hook may refuse the call) stops counting after
@@ -219,10 +220,11 @@ pub(crate) fn message_refusal(
     cwd: &Path,
 ) -> Option<String> {
     (here != Some(note.common.as_path())).then(|| {
-        let folder = note.folder.display();
+        let folder = note.folder.display().to_string();
         format!(
-            "ShipIt: agent {agent_id} works in {folder}, and the session is now in {}. Run \"cd {folder}\" alone in its own Bash call, then send the message again.",
-            cwd.display()
+            "ShipIt: agent {agent_id} works in {folder}, and the session is now in {}. Run \"cd {}\" alone in its own Bash call, then send the message again.",
+            cwd.display(),
+            shell_word_if_needed(&folder)
         )
     })
 }
@@ -828,9 +830,12 @@ mod tests {
             home in "/[a-c]",
             here in proptest::option::of("/[a-c]"),
         ) {
-            let note = ProjectNote { common: PathBuf::from(&home), folder: PathBuf::from("/f") };
+            let note = ProjectNote { common: PathBuf::from(&home), folder: PathBuf::from("/my projects/f") };
             let refusal = message_refusal("a1", &note, here.as_deref().map(Path::new), Path::new("/c"));
             prop_assert_eq!(refusal.is_some(), here.as_deref() != Some(home.as_str()));
+            if let Some(text) = refusal {
+                prop_assert!(text.contains("Run \"cd '/my projects/f'\" alone"));
+            }
         }
 
         #[test]
