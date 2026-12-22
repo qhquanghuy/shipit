@@ -252,17 +252,17 @@ STUB
   [[ $stderr == "ShipIt: cannot build the shipit tool."* ]]
 }
 
-@test "the eight agents are named by their files, and the gated ones are in the hook code" {
+@test "the nine agents are named by their files, and the gated ones are in the hook code" {
   local names
-  names=$(cd "$PLUGIN/agents" && printf '%s\n' *.md | sed 's/\.md$//' | sort | tr '\n' ' ')
-  [ "$names" = "maker model-scout plan-reviewer reader scout slice tester work-reviewer " ]
+  names=$(cd "$PLUGIN/agents" && printf '%s\n' *.md | sed 's/\.md$//' | LC_ALL=C sort | tr '\n' ' ')
+  [ "$names" = "maker model-scout plan-reviewer planner reader scout slice tester work-reviewer " ]
   grep -q '"shipit:work-reviewer"' "$PLUGIN/src/pure/claude_hook.rs"
   grep -q '"shipit:tester"' "$PLUGIN/src/pure/claude_hook.rs"
   local n
   for n in $names; do
     grep -q "\"shipit:$n\"" "$PLUGIN/src/pure/claude_hook.rs"
   done
-  run ! grep -q 'const .*"shipit:\(plan-reviewer\|reader\|scout\|model-scout\|slice\)"' "$PLUGIN/src/pure/claude_hook.rs"
+  run ! grep -q 'const .*"shipit:\(plan-reviewer\|planner\|reader\|scout\|model-scout\|slice\)"' "$PLUGIN/src/pure/claude_hook.rs"
 }
 
 @test "an agent file holds a description, no model and no effort, and only the slice agent may start agents" {
@@ -285,6 +285,7 @@ STUB
   grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit$' "$PLUGIN/agents/work-reviewer.md"
   grep -q '^tools: Read, Grep, Glob, Bash, WebSearch, WebFetch$' "$PLUGIN/agents/model-scout.md"
   grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit$' "$PLUGIN/agents/maker.md"
+  grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit$' "$PLUGIN/agents/planner.md"
   grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit$' "$PLUGIN/agents/tester.md"
   grep -qx 'skills:' "$PLUGIN/agents/tester.md"
   grep -qx '  - shipit:shipit-test-drive' "$PLUGIN/agents/tester.md"

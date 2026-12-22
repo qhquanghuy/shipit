@@ -742,7 +742,8 @@ mod tests {
             ("shipit:tester", "tester"),
             ("shipit:scout", "scout"),
             ("shipit:model-scout", "model_scout"),
-            ("shipit:slice", "planner"),
+            ("shipit:planner", "planner"),
+            ("shipit:slice", "slice_lead"),
         ] {
             assert_eq!(keys(agent_type, None), Some(key), "{agent_type}");
         }
