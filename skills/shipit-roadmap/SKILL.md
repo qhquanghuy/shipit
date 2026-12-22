@@ -43,7 +43,7 @@ Never: write code, commit, push, or begin a slice (its slice lead does).
 9. Start a slice lead, `shipit:slice`, for each slice of wave 1 (How slices run).
 ## How slices run
 The main lead starts one `shipit:slice` for each slice of the wave; a single slice is a wave of one. It reads no build plan, diff or review of a slice.
-Start it with `run_in_background: true`, on the default of `agents.roles.slice_lead`, labelled `<goal>·<slice>·slice_lead·<model>:<effort>`, with the goal and the slice in the prompt. New slices at once: at most `agents.parallel.slices` minus `started.count` of `shipit status --json`.
+Start it with `run_in_background: true`, on the default of `agents.roles.slice_lead`, labelled `<goal>·<slice>·slice_lead·<model>:<effort>`, with the goal, slice and line `shipit-branch: slice/<goal>/<slice>` in the prompt. New slices at once: at most `agents.parallel.slices` minus `started.count` of `shipit status --json`.
 
 Its last message says how it ended:
 - **ready**: run `shipit wait <slice>` in the background and give the owner one status line.

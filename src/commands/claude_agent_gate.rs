@@ -204,6 +204,10 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
         .ok()
         .flatten();
     let place = place_of(line, git.current_branch().as_deref(), description);
+    // The rule of one slice lead for each slice reads the place.
+    if role == GateRole::SliceLead && place.is_none() {
+        return Err(deny(name_the_slice(agent_type)));
+    }
     let refusal = role_refusal(agent_type, role, &list, written);
     let by_note = match start_verdict(&list, text("model")) {
         Verdict::Listed | Verdict::Risky => None,
