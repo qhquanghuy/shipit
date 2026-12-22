@@ -120,6 +120,20 @@ const ALLOW_TO_BASE: &[&str] = &[
     "Bash(git switch slice/*)",
     "Bash(git checkout slice/*)",
     "Bash(cd .shipit/wt/*)",
+    // `status *` does not match a plain `status`, so both forms stand here.
+    "Bash(git -C .shipit/wt/* status)",
+    "Bash(git -C .shipit/wt/* status *)",
+    "Bash(git -C .shipit/wt/* diff)",
+    "Bash(git -C .shipit/wt/* diff *)",
+    "Bash(git -C .shipit/wt/* log)",
+    "Bash(git -C .shipit/wt/* log *)",
+    "Bash(git -C .shipit/wt/* show)",
+    "Bash(git -C .shipit/wt/* show *)",
+    "Bash(git -C .shipit/wt/* add *)",
+    "Bash(git -C .shipit/wt/* commit *)",
+    "Bash(git -C .shipit/wt/* rm *)",
+    "Bash(git -C .shipit/wt/* mv *)",
+    "Bash(git -C .shipit/wt/* checkout slice/*)",
     "Bash(git switch --detach *)",
 ];
 
