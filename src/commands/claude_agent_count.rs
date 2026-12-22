@@ -53,12 +53,7 @@ fn bookkeep(input: &HookInput) -> Result<(), String> {
                 entries,
                 safe_field(input.tool_use_id.as_deref(), "tool_use_id")?,
             ),
-            // Without a list of background tasks the agents are left as they are.
-            "Stop" => reconcile(
-                entries,
-                input.background_subagents.unwrap_or(usize::MAX),
-                now,
-            ),
+            "Stop" => reconcile(entries, input.background_subagents.as_deref(), now),
             _ => Vec::new(),
         })
     };
