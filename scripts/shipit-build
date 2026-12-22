@@ -31,7 +31,7 @@ source_stamp() {
   local tree diff
   # In a git hook these variables name another repository.
   # shellcheck disable=SC2046 # one variable name per word
-  unset $(git rev-parse --local-env-vars)
+  unset $(git rev-parse --local-env-vars 2>/dev/null)
   tree=$(git -C "$root" rev-parse 'HEAD^{tree}' 2>/dev/null) || return 1
   diff=$(git -C "$root" -c diff.autoRefreshIndex=false diff --no-ext-diff --no-textconv HEAD 2>/dev/null | git hash-object --stdin) || return 1
   printf '%s-%s\n' "$tree" "$diff"

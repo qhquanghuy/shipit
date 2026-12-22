@@ -239,6 +239,7 @@ SYSTEMS
     mkdir "$binaries/$system"
     cp "$SHIPIT_BIN" "$binaries/$system/shipit"
   done
+  # The files come from HEAD, not from the working copy: commit a change before this test can see it.
   tree=$BATS_TEST_TMPDIR/tree
   "$PLUGIN/scripts/shipit-plugin" "$tree" "$binaries"
   [ "$(cat "$tree/libexec/commit")" = "$(git -C "$PLUGIN" rev-parse HEAD)" ]
@@ -264,6 +265,7 @@ SYSTEMS
   rm "$binaries/darwin-arm64/shipit"
   run "$PLUGIN/scripts/shipit-plugin" "$BATS_TEST_TMPDIR/incomplete" "$binaries"
   [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/incomplete" ]
 }
 
 @test "launcher without a build: the worktree hook makes the default worktree" {

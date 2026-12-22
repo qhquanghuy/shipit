@@ -20,6 +20,8 @@ else
     printf 'ShipIt: %s changed since its shipit tool was built. Start a new session: it builds the tool again\n' "$root" >&2
   fi
 fi
+# A binary that cannot start counts as none: exit 126 would let the agent gate pass.
+shopt -s execfail
 if [[ -x $exe ]]; then
   exec "$exe" "$@"
 fi
