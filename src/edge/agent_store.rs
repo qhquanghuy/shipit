@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use crate::edge::clock::now_utc;
 use crate::pure::agent_ledger::{
-    Change, Entry, file_name, is_stale, parse_entry, seconds, utc_text,
+    Change, Entry, ProjectNote, file_name, is_note, is_stale, note_name, note_text, parse_entry,
+    parse_note, seconds, utc_text,
 };
 
 const LOCK: &str = "lock";
@@ -91,6 +92,43 @@ impl Ledger {
     pub(crate) fn clear(&self) {
         fs::remove_dir_all(&self.dir).ok();
     }
+
+    // A resumed session starts again in the folder it was first started in, where a message to an
+    // agent of a project would go wrong: the notes stay. The start time is new, as in a new ledger.
+    pub(crate) fn clear_agents(&self) -> Result<(), String> {
+        let noted = fs::read_dir(&self.dir).is_ok_and(|mut read| {
+            read.any(|file| file.is_ok_and(|file| file.file_name().to_str().is_some_and(is_note)))
+        });
+        if !noted {
+            self.clear();
+            return Ok(());
+        }
+        let held = self.locked()?;
+        let agents: Vec<Change> = held.entries().into_iter().map(Change::Remove).collect();
+        held.apply(&agents)?;
+        self.put(STARTED, &now_utc())
+    }
+
+    // Read with no lock: a note is moved in whole and is never written again.
+    pub(crate) fn note(&self, agent_id: &str) -> Option<ProjectNote> {
+        let text = fs::read_to_string(self.dir.join(note_name(agent_id))).ok()?;
+        parse_note(&text)
+    }
+
+    pub(crate) fn write_note(&self, agent_id: &str, note: &ProjectNote) -> Result<(), String> {
+        note_text(note).map_or(Ok(()), |text| self.put(&note_name(agent_id), &text))
+    }
+
+    // Written under a temporary name and moved in: no reader sees half a file.
+    fn put(&self, name: &str, text: &str) -> Result<(), String> {
+        let temporary = self.dir.join(format!(".tmp-{}-{name}", std::process::id()));
+        fs::write(&temporary, text)
+            .and_then(|()| fs::rename(&temporary, self.dir.join(name)))
+            .map_err(|why| {
+                fs::remove_file(&temporary).ok();
+                cannot("cannot write the ledger", &why)
+            })
+    }
 }
 
 // Every session of a repository writes one shared record, so its lock is the record file itself;
@@ -137,22 +175,11 @@ impl Locked<'_> {
         Ok(())
     }
 
-    // Written under a temporary name and moved in: no reader sees half an entry.
     fn write(&self, entry: &Entry) -> Result<(), String> {
         let at = match entry {
             Entry::Reserved { at, .. } | Entry::Running { at, .. } => *at,
         };
-        let name = file_name(entry);
-        let temporary = self
-            .ledger
-            .dir
-            .join(format!(".tmp-{}-{name}", std::process::id()));
-        fs::write(&temporary, utc_text(at))
-            .and_then(|()| fs::rename(&temporary, self.ledger.dir.join(&name)))
-            .map_err(|why| {
-                fs::remove_file(&temporary).ok();
-                cannot("cannot write the ledger", &why)
-            })
+        self.ledger.put(&file_name(entry), &utc_text(at))
     }
 }
 

@@ -38,6 +38,18 @@
             "onFailure": "block"
           }
         ]
+      },
+      {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/shipit",
+            "args": ["claude-message-gate"],
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
       }
     ],
     "SubagentStart": [

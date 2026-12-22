@@ -9,7 +9,7 @@ use crate::edge::agent_store::{Ledger, lock_record};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::hook_process::{
-    base_names, exists, gate_folder, record_text, run_gate, slice_notes,
+    base_names, exists, folder_kind, gate_folder, record_text, run_gate, slice_notes,
 };
 use crate::edge::records::append_line;
 use crate::edge::slice_git::load_policy;
@@ -23,8 +23,8 @@ use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::claude_hook::{
     Answer, GateRole, HookInput, MAKER, MAKER_ISOLATED, Place, REVIEWER_ISOLATION, Target, Verdict,
     agent_call, blind_review_unnamed, call_kind, gate_role, group_of, isolated, label_context,
-    label_of, label_role, lead_running, maker_running, owner_note_left, place_of, review_target,
-    reviewer_not_isolated, role_list, role_refusal, safe_field, start_verdict,
+    label_of, label_role, lead_running, maker_running, outside_refusal, owner_note_left, place_of,
+    review_target, reviewer_not_isolated, role_list, role_refusal, safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
@@ -37,7 +37,7 @@ pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str =
     "usage: shipit claude-agent-gate (the hook input is read from stdin)";
-pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin and prints nothing, one deny decision, or an additionalContext note that tells the lead the true label of an agent; it allows everything outside a ShipIt project.";
+pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin and prints nothing, one deny decision, or an additionalContext note that tells the lead the true label of an agent; outside a ShipIt project it refuses only a ShipIt role that cannot work there.";
 pub(crate) const EXITS: [&str; 4] = [
     "no decision, or one decision printed",
     "",
@@ -204,6 +204,10 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
         .ok()
         .flatten();
     let place = place_of(line, git.current_branch().as_deref(), description);
+    // The rule of one slice lead for each slice reads the place.
+    if role == GateRole::SliceLead && place.is_none() {
+        return Err(deny(name_the_slice(agent_type)));
+    }
     let refusal = role_refusal(agent_type, role, &list, written);
     let by_note = match start_verdict(&list, text("model")) {
         Verdict::Listed | Verdict::Risky => None,
@@ -395,7 +399,17 @@ fn append_start(git: &Git, session: &str, call: &str, branch: &str) -> Result<()
     append_line(&common.join(MAKERS_LOG), &line).map_err(|failure| failure.message)
 }
 
+// A session can start in a parent folder of its projects, where no other gate judges a role.
+fn outside_answer(input: &HookInput) -> Option<Answer> {
+    let agent_type = call_kind(input)?;
+    let role = gate_role(agent_type, None)?;
+    outside_refusal(agent_type, role, folder_kind(&input.cwd), &input.cwd).map(deny)
+}
+
 fn decide(input: &Result<HookInput, String>) -> Answer {
+    if let Some(answer) = input.as_ref().ok().and_then(outside_answer) {
+        return answer;
+    }
     let Some(git) = gate_folder(input) else {
         return Answer::Pass;
     };

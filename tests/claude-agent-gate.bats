@@ -243,9 +243,17 @@ starts() {
   [ -z "$output" ]
 }
 
-@test "outside a ShipIt project every agent starts" {
-  local plain="$BATS_TEST_TMPDIR/plain"
+@test "outside a ShipIt project a slice's agents are refused and other agents start" {
+  local plain="$BATS_TEST_TMPDIR/plain" parent="$BATS_TEST_TMPDIR/parent"
+  mkdir "$parent"
+  run_hook claude-agent-gate "$(agent_input "$parent" shipit:maker "Make it.")" "$parent"
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "ShipIt: shipit:maker cannot start in $parent: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, then start it again." ]
+  run_hook claude-agent-gate "$(agent_input "$parent" general-purpose "Look.")" "$parent"
+  [ -z "$output" ]
   git init -q "$plain"
+  run_hook claude-agent-gate "$(agent_input "$plain" shipit:maker "Make it.")" "$plain"
+  [ "$(decision)" = deny ]
   run_hook claude-agent-gate "$(agent_input "$plain" shipit:work-reviewer "Review it.")" "$plain"
   [ -z "$output" ]
   run_hook claude-agent-gate "$(agent_input "$plain" shipit:work-reviewer "Review it." '{"isolation":"worktree"}')" "$plain"

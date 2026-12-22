@@ -15,11 +15,11 @@ setup() {
   write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nagents = 4'
 }
 
-# lead <tool_use_id> [<goal>·<slice>·]: the cap gate on the start of a slice lead, on a listed model and with
-# its true label, so that an admitted start prints nothing.
+# lead <tool_use_id> [<goal>·<slice>·]: the cap gate on the start of a slice lead (of demo·alpha· by default), on a
+# listed model and with its true label, so that an admitted start prints nothing.
 lead() {
   run_hook claude-agent-gate "$(agent_input "$REPO" shipit:slice "Run it." |
-    jq -c --arg id "$1" --arg place "${2:-}" \
+    jq -c --arg id "$1" --arg place "${2:-demo·alpha·}" \
       '.tool_use_id = $id | .tool_input += {model: "sonnet", description: "\($place)slice_lead·sonnet"}')"
 }
 
@@ -193,6 +193,20 @@ entries() {
   event SubagentStop '{"session_id":"s1","agent_id":"a1"}'
   lead t5 demo·alpha·
   admitted
+}
+
+@test "a slice lead whose slice is unknown is refused, and a shipit-branch line names it before the branch exists" {
+  free() {
+    run_hook claude-agent-gate "$(agent_input "$REPO" shipit:slice "$1" '{"model": "sonnet", "description": "Run slice demo/alpha"}')"
+  }
+  free "Run it."
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = 'ShipIt: name the slice: add a line "shipit-branch: <branch>" to the prompt of shipit:slice.' ]
+  [ ! -e "$DATA" ]
+  free "shipit-branch: slice/demo/alpha"
+  [ "$(decision)" != deny ]
+  lead t2 demo·alpha·
+  [[ $(reason) == "ShipIt: a slice lead of slice/demo/alpha is still running;"* ]]
 }
 
 @test "startup clears the ledger and removes ledgers older than 7 days" {

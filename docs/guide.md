@@ -64,7 +64,7 @@ A change that meets no done-when item of a goal goes as a plain pull request on 
 
 ## Slices and sessions
 
-Start the lead with `claude -n "$(shipit session-name <goal>)"`. This session is the main lead. It starts one slice lead for each slice of a wave, and they run at the same time; a single slice is a wave of one (docs/claude-code.md, How slices run). A slice lead starts the planner, the makers and the reviewers of its slice, and tells the main lead only: ready, blocked with a question for you, or stopped. You talk only to the main lead, and you answer decision points and nothing else.
+Start the lead in the project folder with `claude -n "$(shipit session-name <goal>)"`; to start in a folder above your projects, see docs/claude-code.md, A parent folder. This session is the main lead. It starts one slice lead for each slice of a wave, and they run at the same time; a single slice is a wave of one (docs/claude-code.md, How slices run). A slice lead starts the planner, the makers and the reviewers of its slice, and tells the main lead only: ready, blocked with a question for you, or stopped. You talk only to the main lead, and you answer decision points and nothing else.
 
 At adoption, at the start of each goal, and whenever you ask, a `shipit:model-scout` reads current models and prices on the web and gives advice with sources. You pick; the lead writes your pick into the setup as a setup-only pull request.
 

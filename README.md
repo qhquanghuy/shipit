@@ -94,6 +94,8 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 
 **Trust and headless runs.** Claude Code reads the project's `.claude/settings.json` only in a folder that was trusted, and a headless run never shows the trust question, so there the list above is not read. Trust the folder once in an interactive session (`claude` in the project folder) before the first headless run. The `adopt/*` push rule is read only in a trusted folder too: in an untrusted one the push asks.
 
+**Starting in a parent folder.** You can start Claude Code in a folder that is in no git repository, with your projects below it, and the lead goes to a project with `cd <project folder>`. Claude Code does not read the project's `.claude/settings.json` there. So copy the `permissions.allow` rules and the `permissions.deny` rules of each project into the parent folder's `.claude/settings.json` (a deny rule that is not copied is lost, and nothing says so), trust the parent folder once, and trust each project once by starting `claude` in it (the isolated reviewers need it). The steps, what was measured and the known gaps are in docs/claude-code.md, A parent folder.
+
 **Link anchors.** The review's link to a line of a file needs the SHA-256 of the file's path. `shipit diff-anchor <path>` prints it, so the review pipes nothing and needs no hash program: no command in the skills or role files asks.
 
 ## Run it
@@ -213,7 +215,7 @@ the base branch's check commands, never the pull request's own. The job summary 
 **Machine facts.** `shipit doctor` shows the system, the common tools, the setup's health and one line about installs: use
 what the project provides, never install globally. Hooks and CI are guardrails, not security.
 
-**Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start and parallel agents: see `docs/claude-code.md`. In a Claude Code session that the session record does not know, a `shipit` command prints one notice: the plugin's hooks are not loaded or did not see the session begin, what is off, and how to load the plugin; `shipit doctor` prints it too. Nothing is refused.
+**Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start and parallel agents: see `docs/claude-code.md`. In a Claude Code session that the session record does not know, a `shipit` command prints one notice: the plugin's hooks are not loaded or did not see the session begin, what is off, and how to load the plugin; `shipit doctor` prints it too. In a session started in another folder with the plugin loaded it is a false alarm, and it ends after the first ShipIt agent started in the project: when a background one was launched, or a foreground one has returned. Nothing is refused.
 
 Known gaps:
 

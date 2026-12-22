@@ -4,13 +4,14 @@ use std::io::Write;
 use crate::edge::agent_store::{Ledger, remove_stale};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
+use crate::edge::git::Git;
 use crate::edge::hook_process::{input_folder, read_hook_input, record_text, settle_project};
 use crate::edge::records::{
     RunNotRecorded, append_line, append_run, append_session, store_dir, transcript_bytes,
 };
 use crate::pure::agent_ledger::{
-    Change, Entry, MAKERS_LOG, MakerRecord, admitted_of, on_failure, on_start, on_stop, reconcile,
-    record_line, seconds,
+    Change, Entry, MAKERS_LOG, MakerRecord, ProjectNote, admitted_of, on_failure, on_start,
+    on_stop, reconcile, record_line, seconds,
 };
 use crate::pure::claude_hook::{
     HookInput, MAKER, call_kind, gate_role, group_of, parse_input, safe_field,
@@ -64,7 +65,11 @@ fn bookkeep(input: &HookInput) -> Result<(), String> {
         if matches!(source, Some("startup" | "resume"))
             && let Some(ledger) = Ledger::open(session, false)?
         {
-            ledger.clear();
+            if source == Some("resume") {
+                ledger.clear_agents()?;
+            } else {
+                ledger.clear();
+            }
         }
         if source == Some("startup") {
             remove_stale(session)?;
@@ -79,11 +84,43 @@ fn bookkeep(input: &HookInput) -> Result<(), String> {
     held.apply(&changes)
 }
 
-// A start and a resume in a project pin it: see `settle_project`.
+// The first start names the agent's project: a message sent by name is not checked, and can wake the
+// agent in another one.
+fn note_project(input: &HookInput) -> Result<(), String> {
+    let role = input
+        .agent_type
+        .as_deref()
+        .and_then(|kind| gate_role(kind, None));
+    if input.event != "SubagentStart" || role.is_none() {
+        return Ok(());
+    }
+    let session = safe_field(input.session_id.as_deref(), "session_id")?;
+    let agent = safe_field(input.agent_id.as_deref(), "agent_id")?;
+    let Some(ledger) = Ledger::open(session, false)? else {
+        return Ok(());
+    };
+    if ledger.note(agent).is_some() {
+        return Ok(());
+    }
+    let Ok(git) = Git::at(&input.cwd) else {
+        return Ok(());
+    };
+    let note = ProjectNote {
+        common: git.common_dir().map_err(|failure| failure.message)?,
+        folder: git.main_top().map_err(|failure| failure.message)?,
+    };
+    ledger.write_note(agent, &note)
+}
+
+// A start and a resume in a project pin it, and so does a role's call: a session started in a parent
+// folder has no start in the project. See `settle_project`.
 fn settle(input: &HookInput) -> Result<(), String> {
-    if input.event == "SessionStart"
-        && matches!(input.source.as_deref(), Some("startup" | "resume"))
-    {
+    let pins = match input.event.as_str() {
+        "SessionStart" => matches!(input.source.as_deref(), Some("startup" | "resume")),
+        "PostToolUse" => role_call(input),
+        _ => false,
+    };
+    if pins {
         settle_project(&input.cwd)
     } else {
         Ok(())
@@ -229,9 +266,10 @@ pub(crate) fn run(
             // The ledger before the transcript reads: they can take long, and a hook killed by
             // its timeout must not lose an agent's stop that the cap reads.
             let booked = bookkeep(&input);
+            let placed = note_project(&input);
             let ran = record_run(&input);
             let noted = note_session(&input);
-            let mut told: Vec<String> = [booked, settled, recorded, ran, noted]
+            let mut told: Vec<String> = [booked, placed, settled, recorded, ran, noted]
                 .into_iter()
                 .filter_map(Result::err)
                 .collect();

@@ -60,7 +60,8 @@ STUB
     [ -x "$file" ]
   done < <(jq -r '.hooks[][].hooks[].command' "$PLUGIN/hooks/hooks.json" | sort -u)
   jq -e '[.hooks[][].hooks[] | .type == "command" and (.args | type == "array") and (.timeout > 0)] | all' "$PLUGIN/hooks/hooks.json"
-  jq -e '[.hooks.PreToolUse[].hooks[] | .onFailure == "block" and .timeout == 10] | all' "$PLUGIN/hooks/hooks.json"
+  # A start that cannot be judged is refused; a message that cannot be judged is sent.
+  jq -e '[.hooks.PreToolUse[] | .matcher as $on | .hooks[] | [$on, .onFailure, .timeout]] == [["Agent|Task", "block", 10], ["SendMessage", "continue", 10]]' "$PLUGIN/hooks/hooks.json"
   jq -e '[.hooks | to_entries[] | select(.key != "PreToolUse") | .value[].hooks[] | .onFailure == "continue"] | all' "$PLUGIN/hooks/hooks.json"
   # The ledger is cleared at startup and at resume, so the count hook must be run for both.
   jq -e '.hooks.SessionStart | map(select(.hooks[0].args[0] == "claude-agent-count")) | .[0].matcher == "startup|resume"' "$PLUGIN/hooks/hooks.json"
@@ -82,12 +83,12 @@ STUB
       [ -z "$output" ]
     fi
   done < <(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u)
-  [ "$(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u | wc -l)" -eq 3 ]
+  [ "$(jq -r '.hooks[][].hooks[] | select(.command | endswith("/bin/shipit")) | .args[0]' "$PLUGIN/hooks/hooks.json" | sort -u | wc -l)" -eq 4 ]
 }
 
-@test "the agent gate and the agent count refuse an argument with their usage" {
+@test "the gates and the agent count refuse an argument with their usage" {
   local name
-  for name in claude-agent-gate claude-agent-count; do
+  for name in claude-agent-gate claude-message-gate claude-agent-count; do
     run --separate-stderr "$SHIPIT_BIN" "$name" extra <<<"{}"
     [ "$status" -eq 2 ]
     [[ $stderr == *"usage: shipit $name (the hook input is read from stdin)"* ]]
@@ -129,13 +130,13 @@ STUB
     [ -z "$output" ]
     [[ $stderr == "ShipIt: the shipit tool is not built for this plugin yet ($COPY/target/plugin/shipit/bin/shipit). Start a new session, or run: nix build '$COPY#default' --out-link '$COPY/target/plugin/shipit'" ]]
   done
-  for hook in claude-agent-count; do
+  for hook in claude-agent-count claude-message-gate; do
     run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" "$4" <<<"{}"' \
       _ "$BATS_TEST_TMPDIR" "$repo" "$COPY/bin/shipit" "$hook"
     [ "$status" -eq 0 ]
     [ -z "$output$stderr" ]
   done
-  for hook in claude-agent-gate claude-agent-count; do
+  for hook in claude-agent-gate claude-agent-count claude-message-gate; do
     run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" "$4" <<<"{}"' \
       _ "$BATS_TEST_TMPDIR" "$plain" "$COPY/bin/shipit" "$hook"
     [ "$status" -eq 0 ]
@@ -369,9 +370,9 @@ post_tool_use_ok() {
   jq -e '.hooks.PostToolUse == [{matcher: "Agent|Task", hooks: [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/bin/shipit", args: ["claude-agent-count"], timeout: 10, onFailure: "continue"}]}]' "$1"
 }
 
-@test "the hook table holds only the agent gate before a tool runs, and no hook on an event that can refuse" {
+@test "the hook table holds only the agent gate and the message gate before a tool runs, and no hook on an event that can refuse" {
   local hooks=$PLUGIN/hooks/hooks.json broken=$BATS_TEST_TMPDIR/hooks.json
-  [ "$(hook_table)" = '[["Agent|Task",["claude-agent-gate"]]]' ]
+  [ "$(hook_table)" = '[["Agent|Task",["claude-agent-gate"]],["SendMessage",["claude-message-gate"]]]' ]
   # No matcher of any event names Bash or Monitor.
   jq -e '[.hooks[][] | (.matcher // "") | test("Bash|Monitor") | not] | all' "$hooks"
   jq '.hooks.PostToolUseFailure[0].matcher = "Agent|Task|Bash"' "$hooks" >"$broken"
@@ -393,7 +394,7 @@ post_tool_use_ok() {
   jq -e '[.hooks.Stop[], .hooks.SubagentStop[] | .hooks[] | .args[0] == "claude-agent-count" and .onFailure == "continue"] | all' "$hooks"
   # A gate added with no matcher runs on every tool: the table shows it.
   jq '.hooks.PreToolUse += [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
-  [ "$(hook_table "$broken")" != '[["Agent|Task",["claude-agent-gate"]]]' ]
+  [ "$(hook_table "$broken")" != '[["Agent|Task",["claude-agent-gate"]],["SendMessage",["claude-message-gate"]]]' ]
   jq '.hooks.PermissionRequest = [{hooks: [{type: "command", command: "x", args: ["claude-form-gate"], timeout: 10, onFailure: "block"}]}]' "$hooks" >"$broken"
   [ "$(jq -c '.hooks | keys' "$broken")" != '["PostToolUse","PostToolUseFailure","PreToolUse","SessionStart","Stop","SubagentStart","SubagentStop","WorktreeCreate"]' ]
 }

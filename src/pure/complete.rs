@@ -11,6 +11,7 @@ use crate::pure::goal_pick::element_name;
 use crate::pure::logbook::{
     Decision, Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
 };
+use crate::pure::quote::shell_word;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
@@ -690,10 +691,6 @@ pub(crate) fn coverage_body(goal: &GoalName, maps: usize, issues: &[String]) -> 
     format!(
         "shipit complete {goal} folded the {maps} slice maps of goal {goal} into .shipit/coverage/{goal}.toml and removed them; {issues}."
     )
-}
-
-fn shell_word(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 // The commands that do what is left, each to run alone.

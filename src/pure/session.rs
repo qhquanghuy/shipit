@@ -52,8 +52,8 @@ pub(crate) fn project_of(common_dir: &Path) -> Option<String> {
 }
 
 // One line: the notice is true in every session it shows in, so it names each way the hooks
-// can have missed the session and gives the one remedy that holds in all of them.
-pub(crate) const HOOKS_NOT_LOADED: &str = "notice: this Claude Code session is not in ShipIt's session record: the plugin's hooks are not loaded, or they did not see this session begin here (in another folder, before the setup file, or after /clear). Without the hooks the model check, the review gate, the agent cap, the agent record and the run records are off. Load the plugin (claude plugin install shipit@shipit, or claude --plugin-dir <ShipIt folder> where the settings file is read-only) and start a new session.";
+// can have missed the session. A session started in a parent folder may have its hooks: it goes on.
+pub(crate) const HOOKS_NOT_LOADED: &str = "notice: this Claude Code session is not in ShipIt's session record: the plugin's hooks are not loaded, or they did not see this session begin here (in another folder, before the setup file, or after /clear). Without the hooks the model check, the review gate, the agent cap, the agent record and the run records are off. If this session was started in another folder with the plugin loaded, go on: the notice ends after the first ShipIt agent started here. Otherwise load the plugin (claude plugin install shipit@shipit, or claude --plugin-dir <ShipIt folder> where the settings file is read-only) and start a new session.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClaudeSession(String);

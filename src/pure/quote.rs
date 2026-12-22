@@ -25,6 +25,19 @@ pub(crate) fn warning_safe(text: &str) -> String {
         .replace('\n', "%0A")
 }
 
+pub(crate) fn shell_word(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+pub(crate) fn shell_word_if_needed(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-');
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_owned()
+    } else {
+        shell_word(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -42,6 +55,19 @@ mod tests {
             let quoted = json_string(&text);
             prop_assert!(!quoted.contains('\n') && !quoted.contains('\r'));
             prop_assert_eq!(serde_json::from_str::<String>(&quoted).ok(), Some(text));
+        }
+
+        #[test]
+        fn a_shell_word_is_quoted_only_when_it_needs_it_and_reads_back(text in "[a-zA-Z0-9/._ '\"$~&;-]{0,12}") {
+            let plain = !text.is_empty()
+                && text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
+            let word = shell_word_if_needed(&text);
+            let inner = word.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\''));
+            let read = inner.map(|inner| inner.replace("'\\''", "'"));
+            prop_assert_eq!(read, (!plain).then(|| text.clone()));
+            if plain {
+                prop_assert_eq!(word, text);
+            }
         }
 
         #[test]

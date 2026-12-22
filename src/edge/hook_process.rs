@@ -14,7 +14,7 @@ use crate::edge::input::read_stdin;
 use crate::edge::records::{read_logbook, store_dir};
 use crate::edge::setup_file::load_setup_table;
 use crate::pure::agent_ledger::MAKERS_LOG;
-use crate::pure::claude_hook::{Answer, HookInput, answer_json, parse_input};
+use crate::pure::claude_hook::{Answer, FolderKind, HookInput, answer_json, parse_input};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::logbook::Entry;
@@ -114,9 +114,10 @@ pub(crate) fn shipit_project(git: &Git) -> bool {
             .is_ok_and(|common| exists(&store_dir(&common)))
 }
 
-// A session that starts in a project makes the store folder of its repository, so that the
-// repository stays one when a commit, a checkout or a branch no longer shows the setup file. Only
-// the working tree and HEAD count here: a repository whose setup is elsewhere is not made one.
+// A session that starts in a project, or starts a role there, makes the store folder of its
+// repository, so that the repository stays one when a commit, a checkout or a branch no longer
+// shows the setup file. Only the working tree and HEAD count here: a repository whose setup is
+// elsewhere is not made one.
 pub(crate) fn settle_project(dir: &Path) -> Result<(), String> {
     let Ok(git) = Git::at(dir) else {
         return Ok(());
@@ -170,6 +171,14 @@ pub(crate) fn base_names(git: &Git) -> Vec<String> {
     names.sort();
     names.dedup();
     names
+}
+
+pub(crate) fn folder_kind(dir: &Path) -> FolderKind {
+    match Git::at(dir) {
+        Err(_why) => FolderKind::NoRepository,
+        Ok(git) if shipit_project(&git) => FolderKind::Project,
+        Ok(_git) => FolderKind::Repository,
+    }
 }
 
 // The folder a hook judges: the input's own, or for an input that cannot be read the

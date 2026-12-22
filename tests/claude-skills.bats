@@ -95,6 +95,10 @@ forbidden_text() {
     printf '\n`%s`\n' "$span" >>"$copy/agents/slice.md"
   done
   printf '\n`%s`\n' './test.sh | grep ok' >>"$copy/data/templates/review.md"
+  for span in 'cd <other>' 'cd <project folder> && shipit status'; do
+    printf '\n`%s`\n' "$span" >>"$copy/skills/shipit/SKILL.md"
+  done
+  printf '\n`%s`\n' 'cd <project folder>' | tee -a "$copy/agents/planner.md" >>"$copy/skills/shipit-slice/SKILL.md"
   run form_refusals "$copy"
   for want in 'agents/tester.md: cd: cd .shipit/wt/<slice> && shipit check' 'agents/tester.md: chain: cd .shipit/wt/<slice> && shipit check' \
     ': git -C: git -C <path> log' ': loop: for f in a b' ': variable: ./test.sh; echo "exit $?"' ': variable: W=/tmp/x' \
@@ -104,7 +108,9 @@ forbidden_text() {
     ': --force before the path: git worktree remove --force' ': wait: sleep 30' ': wait: tail -f /dev/null' \
     'agents/scout.md: cd: cd /tmp' 'agents/reader.md: cd: cd .shipit/wt/<goal>/<slice>' \
     'agents/slice.md: cd: cd .shipit/wt/<goal>/<slice> && git status' 'agents/slice.md: pipe: cd .shipit/wt/<goal>/<slice> && ./test.sh | tee x' \
-    'agents/slice.md: git -C: git -C .shipit/wt/<goal>/<slice>/.. log' 'data/templates/review.md: pipe: ./test.sh | grep ok'; do
+    'agents/slice.md: git -C: git -C .shipit/wt/<goal>/<slice>/.. log' 'data/templates/review.md: pipe: ./test.sh | grep ok' \
+    'skills/shipit/SKILL.md: cd: cd <other>' 'skills/shipit/SKILL.md: cd: cd <project folder> && shipit status' \
+    'agents/planner.md: cd: cd <project folder>' 'skills/shipit-slice/SKILL.md: cd: cd <project folder>'; do
     [[ $output == *"$want"* ]] || { echo "not refused: $want"; return 1; }
   done
   [ "$status" -eq 0 ]
@@ -116,6 +122,8 @@ forbidden_text() {
     'git grep -n <text>' 'grep -rn <text> <path>'; do
     printf '\n`%s`\n' "$span" >>"$copy/agents/tester.md"
   done
+  # a session started in a parent folder goes to the project first, and only the skill that starts it says so
+  printf '\n`%s`\n' 'cd <project folder>' >>"$copy/skills/shipit/SKILL.md"
   run form_refusals "$copy"
   [ "$output" = "" ]
 }
@@ -145,6 +153,12 @@ command_spans() {
   done
 }
 
+# to_project <file> <span>: succeeds for the one `cd` a skill names on its own: the `shipit` skill goes to the project
+# when the session was started in a parent folder.
+to_project() {
+  [[ $1 == skills/shipit/SKILL.md && $2 == 'cd <project folder>' ]]
+}
+
 # form_refusals <root>: one line "<file>: <form>: <span as written>" for each form a command span holds.
 # The start of a maker's two worktree forms (agents/maker.md) is dropped, and the rest is judged as a command of its own.
 # Placeholders become x first; a quoted string is dropped before the forms that a quote can hide.
@@ -152,6 +166,7 @@ form_refusals() {
   local root=$1 file span rest filled bare ph
   ph="(^|[^<])<[A-Za-z]([^<>'\"]*[^<>'\"[:space:]])?>"
   while IFS=$'\t' read -r file span; do
+    to_project "$file" "$span" && continue
     rest=$(sed -E -e 's#^git -C \.shipit/wt/<goal>/<slice> #git #' \
       -e '\#^cd \.shipit/wt/<goal>/<slice> && *git( |$)#!s#^cd \.shipit/wt/<goal>/<slice> && ##' <<<"$span")
     filled=$(sed -E "s/$ph/\\1x/g" <<<"$rest")
@@ -178,6 +193,7 @@ form_refusals() {
 needed_commands() {
   local file span part
   while IFS=$'\t' read -r file span; do
+    to_project "$file" "$span" && continue
     while IFS= read -r part; do
       printf '%s\n' "$(fill "$part")"
     done < <(sed -e 's/ && /\n/g' -e 's/ | /\n/g' <<<"$span")
@@ -230,6 +246,9 @@ uncovered_commands() {
     run uncovered_commands "$SHIPIT_SRC" "$broken"
     [[ $output == *"no allow rule for: "* ]] || { echo "still allowed without: $gone"; return 1; }
   done
+  mkdir -p "$BATS_TEST_TMPDIR/spans/skills/shipit" "$BATS_TEST_TMPDIR/spans/agents"
+  printf '`%s`\n' 'cd <project folder>' 'cd <other>' >"$BATS_TEST_TMPDIR/spans/skills/shipit/SKILL.md"
+  [ "$(needed_commands "$BATS_TEST_TMPDIR/spans")" = 'cd x' ]
   echo 'git -C .shipit/wt/* status *' >"$broken"
   run covered 'git -C .shipit/wt/v1/demo status' "$broken"
   [ "$status" -eq 1 ]
