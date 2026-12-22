@@ -401,12 +401,13 @@ shared_files() {
 }
 
 # shared_text <file> <kind> <line start>: the shared paragraph of that kind in the file: the first line that
-# starts so; for the scout question its sentences; for the store its section.
+# starts so; for the scout question its sentences; for the store its section. A role file is one folder
+# less deep than a skill, so its link to docs/ is read as a skill writes it.
 shared_text() {
   case $2 in
     scout) grep -oE 'Background facts: .*read the source yourself\.' "$1" | head -n 1 || true ;;
     store) section "$1" 'Store files' ;;
-    *) awk -v start="$3" 'index($0, start) == 1 { print; exit }' "$1" ;;
+    *) awk -v start="$3" 'index($0, start) == 1 { if (FILENAME ~ /\/agents\/[^\/]*$/) gsub(/\(\.\.\/docs\//, "(../../docs/"); print; exit }' "$1" ;;
   esac
 }
 
