@@ -103,6 +103,7 @@ No setup key changes: move the plugin or the binary, then restart every running 
   "Bash(git -C .shipit/wt/* log *)",
   "Bash(git -C .shipit/wt/* show)",
   "Bash(git -C .shipit/wt/* show *)",
+  "Bash(git -C .shipit/wt/* grep *)",
   "Bash(git -C .shipit/wt/* add *)",
   "Bash(git -C .shipit/wt/* commit *)",
   "Bash(git -C .shipit/wt/* rm *)",
