@@ -2,9 +2,10 @@
 
 ShipIt installs as a Claude Code plugin from its own repository. In a ShipIt project (a repository
 whose `.config/shipit.toml` is in the working tree or at `HEAD`) its hooks enforce the gates below. In
-any other project every hook but one gives no decision: the plugin's build and the clean-up of its
-agent ledgers still run, and the WorktreeCreate hook still makes each agent worktree (its limits are
-under The WorktreeCreate hook). The files that only Claude Code needs are listed in `harness/claude-code.txt`.
+any other folder the agent gate refuses only a ShipIt role that cannot work there (The gates, Outside a
+project), and the other hooks give no decision: the plugin's build and the clean-up of its agent
+ledgers still run, and the WorktreeCreate hook still makes each agent worktree (its limits are under
+The WorktreeCreate hook). The files that only Claude Code needs are listed in `harness/claude-code.txt`.
 
 The hooks are guardrails against forgetting, not security. They do not stop a merge, a push or a tag
 (Merging, pushing and tags).
@@ -36,6 +37,11 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   worktree starts with no build output, so a reviewer that builds or tests pays for a full build:
   twice at the full level, and again in each fix round.
   `shipit:plan-reviewer` and `shipit:reader` are not gated by the review gate; the role start checks them.
+- **Outside a project.** In a folder that is in no git repository every `shipit:` agent is refused. In
+  a repository with no ShipIt setup `shipit:slice`, `shipit:planner`, `shipit:maker` and
+  `shipit:tester` are refused, because they work on a slice; the others start, with no other check. The
+  refusal says to run `cd <project folder>` alone in its own Bash call, then start the agent again. An
+  ordinary agent starts everywhere.
 - **Agent cap.** A session has two limits, read from the base branch's setup. At most
   `agents.parallel.slices` slice leads (`shipit:slice`) run at once, and at most
   `agents.parallel.agents` agents of any other type, nested ones included. A slice lead waits for the

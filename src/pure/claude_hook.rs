@@ -295,13 +295,37 @@ pub(crate) enum FolderKind {
     Project,
 }
 
+// A role that works on a slice needs a project. The others also serve a repository with no setup,
+// where `shipit-review` reviews a change.
 pub(crate) fn outside_refusal(
-    _agent_type: &str,
-    _role: GateRole,
-    _kind: FolderKind,
-    _cwd: &Path,
+    agent_type: &str,
+    role: GateRole,
+    kind: FolderKind,
+    cwd: &Path,
 ) -> Option<String> {
-    None
+    let refused = match (kind, role) {
+        (FolderKind::NoRepository, _)
+        | (
+            FolderKind::Repository,
+            GateRole::SliceLead | GateRole::Planner | GateRole::Maker | GateRole::Tester,
+        ) => true,
+        (FolderKind::Project, _)
+        | (
+            FolderKind::Repository,
+            GateRole::BuildPlanReviewer
+            | GateRole::InformedReview
+            | GateRole::SecondOpinion
+            | GateRole::Reader
+            | GateRole::Scout
+            | GateRole::ModelScout,
+        ) => false,
+    };
+    refused.then(|| {
+        format!(
+            "ShipIt: {agent_type} cannot start in {}: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, then start it again.",
+            cwd.display()
+        )
+    })
 }
 
 // A type that is missing or no role is an ordinary agent.
