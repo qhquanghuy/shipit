@@ -70,7 +70,8 @@ jobs:
       - name: The binary is arm64 and signed
         if: matrix.system == 'darwin-arm64'
         run: |
-          [[ $(lipo -archs "libexec/$SYSTEM/shipit") == arm64 ]]
+          # Not [[ ]]: when it fails, the Mac's bash 3.2 goes on.
+          [ "$(lipo -archs "libexec/$SYSTEM/shipit")" = arm64 ]
           codesign --force --sign - "libexec/$SYSTEM/shipit"
           codesign -v "libexec/$SYSTEM/shipit"
       - name: Test the plugin with it
