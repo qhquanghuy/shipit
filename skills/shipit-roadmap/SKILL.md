@@ -13,7 +13,7 @@ Turns one goal into a reviewed roadmap that the owner approves. The lead runs it
 One `roadmap`: `shipit template roadmap`, checked with `shipit validate roadmap <file> --goal <goal>`.
 ## Effects
 Drafts the goal and roadmap versions in `.shipit/td/<goal>` (made with mkdir -p, with a `.gitignore` of the one line `*`; never ask the owner for a folder); once the owner approves in chat, stores them with `shipit store put` (Store files). Also `shipit template`, `shipit validate` and `git log`. Starts `shipit:scout` and `shipit:plan-reviewer`. Runs `shipit receipt plan-review roadmap`. Asks the owner with decision points.
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat`, `grep` or `ls`.
+Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 A background agent's result comes back by itself: wait for it, never with `sleep`, `tail` or the Monitor tool.
 Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
 A `decision-point` is plain text: the label `[project · slice · phase]`, What, Context, Recommendation and Next (last), within `owner.max_lines` lines, with a ```` ```example ```` block where it helps.

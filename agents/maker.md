@@ -20,7 +20,7 @@ Use this relative path, never an absolute one; never `cd` before git. The file t
 
 Your first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`. If it refuses or warns, report it and stop. Never commit on another branch. After each step count the changed files with `git -C .shipit/wt/<goal>/<slice> diff --shortstat <base>...HEAD`; at about 80% of the cap the lead gives, stop and report before writing more. Carry files from another branch only as the lead says, with `git -C .shipit/wt/<goal>/<slice> checkout slice/<goal>/<old-slice> -- <paths>`.
 
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat`, `grep` or `ls`.
+Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Only the two worktree forms above are excepted; split any other `&&` chain.
 

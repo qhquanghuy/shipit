@@ -14,7 +14,7 @@ Takes one slice from its build plan to a pull request that is ready to ship. The
 The pull request body, which has no form (step 7).
 ## Effects
 Writes the build plan and its `plan-review` into the store, drafting in `.shipit/td/<slice>` (made with mkdir -p, with a `.gitignore` of the one line `*`; never ask the owner for a folder). Runs `shipit` commands, starts the agents the steps name, pushes the slice branch and opens the pull request.
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat`, `grep` or `ls`.
+Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 A background agent's result comes back by itself: wait for it, never with `sleep`, `tail` or the Monitor tool.
 Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
 A `decision-point` is plain text: the label `[project · slice · phase]`, What, Context, Recommendation and Next (last), within `owner.max_lines` lines, with a ```` ```example ```` block where it helps.
