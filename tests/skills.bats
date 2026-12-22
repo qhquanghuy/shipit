@@ -22,6 +22,7 @@ WORD_LIMITS=(
   agents/maker.md:690
   agents/model-scout.md:260
   agents/plan-reviewer.md:290
+  agents/planner.md:330
   agents/reader.md:200
   agents/scout.md:210
   agents/slice.md:360

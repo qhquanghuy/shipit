@@ -207,9 +207,10 @@ pub(crate) fn maker_running(branch: &str, running: &[String]) -> Option<String> 
 }
 
 // The agent types are the roles of the setup; the work-reviewer has two, and the lead's own label
-// says which. `lead` and `slice_lead` are sessions, never Agent calls.
+// says which. `lead` is a session, never an Agent call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GateRole {
+    SliceLead,
     Planner,
     BuildPlanReviewer,
     Maker,
@@ -222,7 +223,8 @@ pub(crate) enum GateRole {
 }
 
 impl GateRole {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
+        Self::SliceLead,
         Self::Planner,
         Self::BuildPlanReviewer,
         Self::Maker,
@@ -236,6 +238,7 @@ impl GateRole {
 
     pub(crate) const fn key(self) -> &'static str {
         match self {
+            Self::SliceLead => "slice_lead",
             Self::Planner => "planner",
             Self::BuildPlanReviewer => "build_plan_reviewer",
             Self::Maker => "maker",
@@ -273,7 +276,8 @@ pub(crate) fn gate_role(agent_type: &str, label_role: Option<&str>) -> Option<Ga
         "shipit:reader" => Some(GateRole::Reader),
         "shipit:scout" => Some(GateRole::Scout),
         "shipit:model-scout" => Some(GateRole::ModelScout),
-        "shipit:slice" => Some(GateRole::Planner),
+        "shipit:planner" => Some(GateRole::Planner),
+        "shipit:slice" => Some(GateRole::SliceLead),
         _ => None,
     }
 }
@@ -298,6 +302,7 @@ pub(crate) fn role_list(roles: &Roles, role: GateRole) -> RoleList {
     };
     let plain = |role: &Role| listed(&role.models, &role.default, role.risky.as_ref());
     match role {
+        GateRole::SliceLead => plain(&roles.slice_lead),
         GateRole::Planner => plain(&roles.planner),
         GateRole::BuildPlanReviewer => plain(&roles.build_plan_reviewer),
         GateRole::Maker => plain(&roles.maker),
@@ -1013,7 +1018,7 @@ mod tests {
             let other_role = GateRole::ALL
                 .into_iter()
                 .find(|other| *other != role)
-                .expect("nine roles");
+                .expect("another role");
             let elsewhere = Place { goal: "v1".to_owned(), slice: "x".to_owned() };
             let mut texts = vec![format!("owner model: {} opus:high", role.key()); notes];
             let mut lines = vec![noted(&place, role, "opus", true); used];
