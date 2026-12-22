@@ -46,6 +46,12 @@ impl Entry {
             Self::Reserved { at, .. } | Self::Running { at, .. } => *at,
         }
     }
+
+    const fn group(&self) -> Group {
+        match self {
+            Self::Reserved { group, .. } | Self::Running { group, .. } => *group,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,10 +137,15 @@ pub(crate) fn utc_text(at: i64) -> String {
     }
 }
 
+// An agent that is no slice lead has the name an older build gave it, so its ledger still reads.
 pub(crate) fn file_name(entry: &Entry) -> String {
+    let mark = match entry.group() {
+        Group::SliceLead => "s",
+        Group::Other => "",
+    };
     match entry {
-        Entry::Reserved { tool_use_id, .. } => format!("r-{tool_use_id}"),
-        Entry::Running { agent_id, .. } => format!("a-{agent_id}"),
+        Entry::Reserved { tool_use_id, .. } => format!("{mark}r-{tool_use_id}"),
+        Entry::Running { agent_id, .. } => format!("{mark}a-{agent_id}"),
     }
 }
 
@@ -142,16 +153,19 @@ pub(crate) fn file_name(entry: &Entry) -> String {
 // is not an entry.
 pub(crate) fn parse_entry(name: &str, text: &str) -> Option<Entry> {
     let at = seconds(text.trim())?;
+    let (group, name) = name
+        .strip_prefix('s')
+        .map_or((Group::Other, name), |rest| (Group::SliceLead, rest));
     if let Some(id) = name.strip_prefix("r-").filter(|id| safe_id(id)) {
         return Some(Entry::Reserved {
-            group: Group::Other,
+            group,
             tool_use_id: id.to_owned(),
             at,
         });
     }
     let id = name.strip_prefix("a-").filter(|id| safe_id(id))?;
     Some(Entry::Running {
-        group: Group::Other,
+        group,
         agent_id: id.to_owned(),
         at,
     })
@@ -161,9 +175,9 @@ fn in_flight(at: i64, now: i64) -> bool {
     now.saturating_sub(at) < RESERVATION_SECONDS
 }
 
-pub(crate) fn live(entries: &[Entry], now: i64) -> usize {
+pub(crate) fn live<'a>(entries: impl IntoIterator<Item = &'a Entry>, now: i64) -> usize {
     entries
-        .iter()
+        .into_iter()
         .filter(|entry| match entry {
             Entry::Running { .. } => true,
             Entry::Reserved { at, .. } => in_flight(*at, now),
@@ -184,13 +198,17 @@ pub(crate) fn live_calls(entries: &[Entry], now: i64) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn admit(entries: &[Entry], _group: Group, now: i64, cap: u64) -> Result<(), String> {
-    let running = live(entries, now);
+pub(crate) fn admit(entries: &[Entry], group: Group, now: i64, cap: u64) -> Result<(), String> {
+    let running = live(entries.iter().filter(|entry| entry.group() == group), now);
     if u64::try_from(running).is_ok_and(|running| running < cap) {
         return Ok(());
     }
+    let (agents, key) = match group {
+        Group::SliceLead => ("slice leads", "slices"),
+        Group::Other => ("agents", "agents"),
+    };
     Err(format!(
-        "ShipIt: {running} agents are already running in this session; the setup allows {cap} ([agents.parallel] agents). Wait for one to finish, then start it again."
+        "ShipIt: {running} {agents} are already running in this session; the setup allows {cap} ([agents.parallel] {key}). Wait for one to finish, then start it again."
     ))
 }
 
@@ -213,7 +231,7 @@ pub(crate) fn on_start(entries: &[Entry], group: Group, agent_id: &str, now: i64
         at: now,
     };
     let reservation = oldest(entries.iter().filter(|entry| {
-        matches!(entry, Entry::Reserved { at, .. } if now.saturating_sub(*at) < RESERVATION_SECONDS)
+        matches!(entry, Entry::Reserved { group: of, at, .. } if *of == group && in_flight(*at, now))
     }));
     let mut changes: Vec<Change> = reservation
         .map(|entry| Change::Remove(entry.clone()))
@@ -241,9 +259,10 @@ pub(crate) fn on_failure(entries: &[Entry], tool_use_id: &str) -> Vec<Change> {
         .collect()
 }
 
-// When the turn ends no start is in flight, and no more agents run than the session lists as
-// background tasks: the oldest entries beyond that are leaks.
-pub(crate) fn reconcile(entries: &[Entry], background_subagents: usize, _now: i64) -> Vec<Change> {
+// When the turn ends no more agents run than the session lists as background tasks: the oldest
+// entries beyond that are leaks. A start may still be in flight, because a slice lead starts agents
+// while the main session's turn ends.
+pub(crate) fn reconcile(entries: &[Entry], background_subagents: usize, now: i64) -> Vec<Change> {
     let mut running: Vec<&Entry> = entries
         .iter()
         .filter(|entry| matches!(entry, Entry::Running { .. }))
@@ -252,7 +271,7 @@ pub(crate) fn reconcile(entries: &[Entry], background_subagents: usize, _now: i6
     let extra = running.len().saturating_sub(background_subagents);
     let reservations = entries
         .iter()
-        .filter(|entry| matches!(entry, Entry::Reserved { .. }));
+        .filter(|entry| matches!(entry, Entry::Reserved { at, .. } if !in_flight(*at, now)));
     reservations
         .chain(running.into_iter().take(extra))
         .map(|entry| Change::Remove(entry.clone()))
