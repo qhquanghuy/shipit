@@ -3,8 +3,8 @@
 ShipIt installs as a Claude Code plugin from its own repository. In a ShipIt project (a repository
 whose `.config/shipit.toml` is in the working tree or at `HEAD`) its hooks enforce the gates below. In
 any other folder the agent gate refuses only a ShipIt role that cannot work there (The gates, Outside a
-project), and the other hooks give no decision: the plugin's build and the clean-up of its agent
-ledgers still run, and the WorktreeCreate hook still makes each agent worktree (its limits are under
+project), and the other hooks give no decision: the clean-up of the plugin's agent
+ledgers still runs, and the WorktreeCreate hook still makes each agent worktree (its limits are under
 The WorktreeCreate hook). The files that only Claude Code needs are listed in `harness/claude-code.txt`.
 
 The hooks are guardrails against forgetting, not security. They do not stop a merge, a push or a tag
@@ -17,15 +17,52 @@ claude plugin marketplace add qhquanghuy/shipit
 claude plugin install shipit@shipit
 ```
 
-A local folder is loaded with Claude Code's plugin folder option, in each session:
-`claude --plugin-dir <ShipIt folder>`. The plugin needs Nix: at the start
-of a session it builds ShipIt into its own folder (`target/plugin/shipit`), so that the tool matches
-the plugin's version. The first session waits for the build. Until a build exists, an agent start in
-a ShipIt project is refused with the command to run, and no agent is counted; in other projects the
-launcher makes the default worktree of each isolated agent and nothing else. The tool is on the
-agents' `PATH` as `shipit`. Another `shipit` that comes earlier on the `PATH`, such as one installed on
-the machine, is the one that Bash runs: keep it at the plugin's version. `which shipit` and
-`shipit --version` show it. claude.ai and Cowork do not install a plugin that has a `bin/` folder.
+The plugin brings its own `shipit`, for Linux and macOS on x86_64 and ARM. The machine needs git and
+bash; there is no Nix and nothing to build, so the first session works at once. claude.ai and Cowork
+do not install a plugin that has a `bin/` folder.
+
+Where Claude Code cannot write its settings file (on Nix, for one), put these lines in it yourself:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "shipit": {
+      "source": { "source": "github", "repo": "qhquanghuy/shipit" },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": { "shipit@shipit": true }
+}
+```
+
+**Updates.** Each merge to ShipIt's `main` is a new version of the plugin; its version is a commit id
+of the branch `plugin`, which holds the ready plugin. With auto-update on for the marketplace
+(`autoUpdate` above, or `/plugin`, Marketplaces), Claude Code fetches the new version by itself, 3 to 10
+minutes after the first message of a session, and uses it from the next start. A headless run
+(`claude -p`) fetches nothing. Without auto-update, run `claude plugin update shipit@shipit`. Each
+version is a folder of its own with about 12 MB of binaries; Claude Code keeps an old one for at
+least 14 days.
+
+**One `shipit`.** The plugin's tool is on the `PATH` of Claude's commands as `shipit`, in the last
+place. Another `shipit` on the machine comes first, so the commands would run one version and the
+hooks another. A session that starts in a ShipIt project names that other one; remove it. Nothing is
+refused.
+
+**A system with no binary.** An agent start in a ShipIt project is refused with a message that names the
+system, and no agent is counted; in other projects the launcher makes the default worktree of each
+isolated agent and nothing else.
+
+**A checkout.** To run the plugin from the sources of ShipIt, build its tool with Nix, then load the folder
+with Claude Code's plugin folder option, in each session:
+
+```
+<ShipIt folder>/scripts/shipit-build
+claude --plugin-dir <ShipIt folder>
+```
+
+Without a build the launcher behaves as on a system with no binary, and names the build command. After a
+change of the sources it says that the tool is old. Build between sessions: a running session keeps the
+hook table it loaded.
 
 ## The gates
 
@@ -191,7 +228,7 @@ Name the skill and the project in the first message, for example `/shipit:shipit
 - An isolated agent is refused by Claude Code in a project that was never trusted.
 
 **Known gaps of a parent folder.**
-- Until the plugin is built, the launcher judges the folder the session started in, so a `shipit:` agent started from a parent folder passes with no gate, also after the `cd`.
+- Where the plugin has no `shipit` that runs (Install), the launcher judges the folder the session started in, so a `shipit:` agent started from a parent folder passes with no gate, also after the `cd`.
 - A message is judged only by an agent id that this session's ledger holds. One to an agent's name passes, and so does one in a session with a new id (a fork), or after another session has started and removed a ledger older than a week.
 - A message that a subagent sends was not measured: the gate judges the folder its hook event names.
 - A session that was already running when the plugin gained this hook does not have it.
@@ -236,7 +273,7 @@ In a ShipIt project (a setup file at `HEAD`), a commit on the base branch `gate.
 
 The path (Claude Code's own, measured on 2.1.327, not a contract) is `<top>/.claude/worktrees/<name>` on a new branch `worktree-<name>` from `HEAD`, always under the main working copy, so `shipit status` finds it. A name is plain when it is 1 to 200 bytes of segments of letters, digits, `.`, `_` and `-` separated by `/`, no segment empty, `.` or `..`, and none starting with `.`. The same holds outside a ShipIt project and with `CLAUDE_PLUGIN_DATA` unset. A failure goes to stderr with exit 1 and fails that one start; an event with no `name`, or an argument, is a usage failure (exit 2), and so is a `cwd` outside git.
 
-Until the build exists, the launcher `bin/shipit` makes the default worktree with git alone and prints its path. With no `name` it exits 0 and prints nothing, as every hook without a build.
+Where the plugin has no `shipit` that runs, the launcher `bin/shipit` makes the default worktree with git alone and prints its path. With no `name` it exits 0 and prints nothing, as every other hook then.
 
 **Limits.**
 - `.worktreeinclude` is not processed while the hook is on.
@@ -366,8 +403,8 @@ Known, and not caught:
   `SubagentStart` and its `run` line;
 - a session that runs for more than a week loses its count when another session starts;
 - a session started outside a ShipIt project that later works inside one: the gates judge the
-  folder of each event, the build and the launcher judge the folder the session started in (A parent
-  folder);
+  folder of each event, a launcher with no `shipit` to run judges the folder the session started in (A
+  parent folder);
 - a session run with the bare option skips the plugin's hooks.
 
 For merges, pushes and tags, see Merging, pushing and tags.

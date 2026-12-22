@@ -1,6 +1,6 @@
 #![expect(
     clippy::disallowed_methods,
-    reason = "this is the only module that tests for a file, reads CLAUDE_PROJECT_DIR, makes the store folder and asks whether the input is a terminal for the hooks"
+    reason = "this is the only module that tests for a file, reads CLAUDE_PROJECT_DIR, looks for another shipit, makes the store folder and asks whether the input is a terminal for the hooks"
 )]
 
 use std::ffi::{OsStr, OsString};
@@ -11,10 +11,13 @@ use crate::edge::base::settle_base;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::input::read_stdin;
+use crate::edge::machine::on_path;
 use crate::edge::records::{read_logbook, store_dir};
 use crate::edge::setup_file::load_setup_table;
 use crate::pure::agent_ledger::MAKERS_LOG;
-use crate::pure::claude_hook::{Answer, FolderKind, HookInput, answer_json, parse_input};
+use crate::pure::claude_hook::{
+    Answer, FolderKind, HookInput, answer_json, from_published_plugin, parse_input, plugin_manifest,
+};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::logbook::Entry;
@@ -35,6 +38,19 @@ pub(crate) fn project_dir() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_PROJECT_DIR")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
+}
+
+// The `shipit` that Claude's commands run in place of the one of this published plugin. A hook's PATH
+// is the one Claude Code was started with, without the plugin's own bin folder, which comes last in
+// the commands' PATH. The launcher of a plugin comes from the session that started this one.
+pub(crate) fn other_shipit() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .filter(|exe| from_published_plugin(exe))?;
+    let found = on_path("shipit")?;
+    let real = std::fs::canonicalize(&found).ok()?;
+    let launcher = plugin_manifest(&real).is_some_and(|manifest| exists(&manifest));
+    (!launcher).then_some(found)
 }
 
 // The store folder of a project, made when a session starts in it.

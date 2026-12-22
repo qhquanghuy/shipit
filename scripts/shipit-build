@@ -1,29 +1,9 @@
 #!/usr/bin/env bash
-# Builds the shipit tool into this plugin folder (target/plugin/shipit) with nix. It builds when
-# there is no build yet, or when the folder is a checkout whose source changed since the last build;
-# a plugin folder that was installed does not change. A failure is told, and blocks, only in a
-# ShipIt project. With --is-current it only answers bin/shipit: status 1 when the source changed.
+# Builds the shipit tool of this checkout with nix into target/plugin/shipit, which bin/shipit runs: a
+# developer of ShipIt runs it by hand. It builds only when there is no build yet or the source
+# changed. With --is-current it only answers bin/shipit: status 1 when the source changed.
 root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 out=$root/target/plugin/shipit
-# A published plugin comes with its binaries and no sources; bin/shipit tells a system without one.
-if [[ -d $root/libexec ]]; then
-  exit 0
-fi
-in_project() {
-  local top
-  top=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || return 1
-  [[ -e $top/.config/shipit.toml ]] || git -C "$top" cat-file -e HEAD:.config/shipit.toml 2>/dev/null
-}
-fail() {
-  if in_project; then
-    printf "ShipIt: cannot build the shipit tool. Run: nix build '%s#default' --out-link '%s'\n" "$root" "$out" >&2
-    exit 2
-  fi
-  exit 0
-}
-if [[ -x $out/bin/shipit && ! -e $root/.git ]]; then
-  exit 0
-fi
 # Nix reads the tracked files, so the tree id of HEAD and the diff of the tracked files name the
 # source; untracked files never reach the build. No stamp (no commit yet) means always build.
 source_stamp() {
@@ -46,8 +26,7 @@ fi
 if [[ -n $want && -x $out/bin/shipit && -e $stamp && $(<"$stamp") == "$want" ]]; then
   exit 0
 fi
-command -v nix >/dev/null 2>&1 || fail
-mkdir -p "$root/target/plugin" || fail
-nix build "$root#default" --out-link "$out" --quiet >/dev/null 2>&1 || fail
+mkdir -p "$root/target/plugin" || exit
+nix build "$root#default" --out-link "$out" || exit
 # Written after the build, from the source read before it: a change during the build rebuilds next time.
 if [[ -n $want ]]; then printf '%s\n' "$want" >"$stamp" || true; fi

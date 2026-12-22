@@ -1,6 +1,7 @@
 // What the hooks of Claude Code hand in and expect back: the part of a hook event the gates
 // read, and the one decision object they may print. Only the fields an event needs are read.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -108,6 +109,30 @@ pub(crate) fn answer_json(answer: &Answer) -> Option<String> {
         })
         .to_string(),
     )
+}
+
+// The tool of a published plugin is `<plugin>/libexec/<system>/shipit`; a checkout and an
+// installed tool are elsewhere.
+pub(crate) fn from_published_plugin(exe: &Path) -> bool {
+    exe.ancestors().nth(2).and_then(Path::file_name) == Some(OsStr::new("libexec"))
+}
+
+// The file that makes `<folder>/bin/<tool>` the launcher of a Claude Code plugin.
+pub(crate) fn plugin_manifest(tool: &Path) -> Option<PathBuf> {
+    let bin = tool.parent()?;
+    (bin.file_name() == Some(OsStr::new("bin")))
+        .then(|| bin.with_file_name(".claude-plugin").join("plugin.json"))
+}
+
+// Claude Code shows `systemMessage` to the owner; plain output of the hook reaches only the model.
+pub(crate) fn other_shipit_notice(path: &Path) -> String {
+    json!({
+        "systemMessage": format!(
+            "ShipIt: Claude's commands use {} in place of the plugin's own shipit. Remove it, so that the commands and the plugin are one version",
+            path.display()
+        )
+    })
+    .to_string()
 }
 
 pub(crate) const WORK_REVIEWER: &str = "shipit:work-reviewer";
@@ -605,6 +630,19 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn a_tool_is_the_plugins_binary_or_a_launcher_only_by_the_folder_it_is_in(
+            root in "(/[a-z.]{1,6}[a-z]){0,3}",
+            folder in prop_oneof![Just("libexec"), Just("bin"), Just("target"), Just("libexec2")],
+            system in "[a-z0-9_-]{1,8}",
+        ) {
+            let ready = PathBuf::from(format!("{root}/{folder}/{system}/shipit"));
+            prop_assert_eq!(from_published_plugin(&ready), folder == "libexec");
+            let tool = PathBuf::from(format!("{root}/{folder}/shipit"));
+            let manifest = PathBuf::from(format!("{root}/.claude-plugin/plugin.json"));
+            prop_assert_eq!(plugin_manifest(&tool), (folder == "bin").then_some(manifest));
+        }
 
         #[test]
         fn a_maker_is_refused_only_while_a_maker_of_its_branch_runs(

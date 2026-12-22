@@ -13,7 +13,7 @@ Status: early. Plain `shipit` lists the commands, one short line each, and `ship
 
 ## Start here
 
-1. Install the ShipIt plugin: the commands are in `docs/claude-code.md`. Where Claude Code cannot write its settings file (on Nix, for one), load the plugin from its folder in each session with Claude Code's plugin folder option (`docs/claude-code.md`).
+1. Install the ShipIt plugin: the commands are in `docs/claude-code.md`. The plugin brings its own `shipit`: the machine needs only git and bash. Where Claude Code cannot write its settings file (on Nix, for one), `docs/claude-code.md` has the lines to put in it.
 2. Adopt ShipIt in your project with `shipit init` (see "Adopt ShipIt in a project" below).
 3. Run the `shipit` skill. It shows where the project stands and names the skill to run next.
 

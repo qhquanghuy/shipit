@@ -5,7 +5,9 @@ use crate::edge::agent_store::{Ledger, remove_stale};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
-use crate::edge::hook_process::{input_folder, read_hook_input, record_text, settle_project};
+use crate::edge::hook_process::{
+    input_folder, other_shipit, read_hook_input, record_text, settle_project,
+};
 use crate::edge::records::{
     RunNotRecorded, append_line, append_run, append_session, store_dir, transcript_bytes,
 };
@@ -14,7 +16,7 @@ use crate::pure::agent_ledger::{
     on_stop, reconcile, record_line, seconds,
 };
 use crate::pure::claude_hook::{
-    HookInput, MAKER, call_kind, gate_role, group_of, parse_input, safe_field,
+    HookInput, MAKER, call_kind, gate_role, group_of, other_shipit_notice, parse_input, safe_field,
 };
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
@@ -27,7 +29,7 @@ pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str =
     "usage: shipit claude-agent-count (the hook input is read from stdin)";
-pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin, keeps the count of the agents a session runs, and appends a line for each role agent that ended to the goal's run records; it prints nothing, and it never stops the work.";
+pub(crate) const SUMMARY: &str = "A Claude Code hook; reads one JSON event from stdin, keeps the count of the agents a session runs, and appends a line for each role agent that ended to the goal's run records; it prints only a notice, at the start of a session, about another shipit on the PATH, and it never stops the work.";
 pub(crate) const EXITS: [&str; 4] = [
     "done, or nothing to count (a failure is told on stderr)",
     "",
@@ -112,15 +114,19 @@ fn note_project(input: &HookInput) -> Result<(), String> {
     ledger.write_note(agent, &note)
 }
 
+fn begins(input: &HookInput) -> bool {
+    input.event == "SessionStart" && matches!(input.source.as_deref(), Some("startup" | "resume"))
+}
+
+fn other_tool(input: &HookInput) -> Option<String> {
+    begins(input).then(|| input_folder(input)).flatten()?;
+    other_shipit().map(|path| other_shipit_notice(&path))
+}
+
 // A start and a resume in a project pin it, and so does a role's call: a session started in a parent
 // folder has no start in the project. See `settle_project`.
 fn settle(input: &HookInput) -> Result<(), String> {
-    let pins = match input.event.as_str() {
-        "SessionStart" => matches!(input.source.as_deref(), Some("startup" | "resume")),
-        "PostToolUse" => role_call(input),
-        _ => false,
-    };
-    if pins {
+    if begins(input) || (input.event == "PostToolUse" && role_call(input)) {
         settle_project(&input.cwd)
     } else {
         Ok(())
@@ -252,7 +258,7 @@ fn note_session(input: &HookInput) -> Result<(), String> {
 
 pub(crate) fn run(
     args: &[OsString],
-    _out: &mut dyn Write,
+    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     if !args.is_empty() {
@@ -261,6 +267,9 @@ pub(crate) fn run(
     let done = read_hook_input(INPUT_LIMIT)
         .and_then(|bytes| parse_input(&bytes))
         .and_then(|input| {
+            if let Some(notice) = other_tool(&input) {
+                writeln!(out, "{notice}").ok();
+            }
             let settled = settle(&input);
             let recorded = record_maker(&input);
             // The ledger before the transcript reads: they can take long, and a hook killed by
