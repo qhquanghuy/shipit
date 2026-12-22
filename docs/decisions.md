@@ -131,10 +131,19 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Every question to the owner is a decision point: a label, What, Context, Recommendation and Next; an example block does not count toward the short limit.**
   The owner may be working on several things at once and may not be a native English speaker. A concrete example helps the owner decide.
   - Ruled out: questions that rely on earlier messages.
-- **The lead runs the slices of a wave together as subagents; a single slice is a wave of one.**
-  The owner no longer picks how slices run: the choice cost a decision point, and a session of the owner's own for each slice was too manual.
-  - Ruled out: one session per slice, and a choice of ways at the start of a goal.
-  - Replaced: a script the lead writes that runs the makers; it was never tried with ShipIt.
+- **A question stands on its own: it says what is being built, what happens today and what each choice changes, and names a build-plan step or a done-when id only with what it is.**
+  The owner does not read build plans, so a question about "step 3" could not be answered without asking back.
+  - Ruled out: the main lead explaining a slice lead's question in its own words. It has not read the build plan and would guess.
+- **The main lead starts one slice lead for each slice of a wave; the slice lead runs the whole slice and ends with one short message. A single slice is a wave of one.**
+  The reports of planners, makers and reviewers filled the main lead's context: they were 41% of its text in the one goal that was measured. Now they stay with the slice lead. The owner does not pick how slices run.
+  - Ruled out: one session per slice, which was too manual, and a choice of ways at the start of a goal, which cost a decision point.
+  - Replaced: the lead ran every slice itself and started each maker and reviewer.
+- **A slice lead starts its agents in the foreground and never continues one; only the main lead uses background agents.**
+  A background or continued agent answers the main session once the slice lead's turn has ended, and the slice lead never resumes (measured, docs/claude-code.md, Nested agents).
+  - Replaced: one maker continued from step to step. Now one maker makes all steps, and each fix round starts a new one.
+- **Slice leads and all other agents have separate limits.**
+  A slice lead waits for the agents it starts. In one shared limit, slice leads could take every place and wait for each other forever.
+  - Replaced: one limit for all agents of a session.
 - **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
   With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
   - Ruled out: rebasing or force-pushing a reviewed branch.

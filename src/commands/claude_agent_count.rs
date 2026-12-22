@@ -1,8 +1,6 @@
 use std::ffi::OsString;
 use std::io::Write;
 
-use serde_json::Value;
-
 use crate::edge::agent_store::{Ledger, remove_stale};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
@@ -14,7 +12,9 @@ use crate::pure::agent_ledger::{
     Change, Entry, MAKERS_LOG, MakerRecord, admitted_of, on_failure, on_start, on_stop, reconcile,
     record_line, seconds,
 };
-use crate::pure::claude_hook::{HookInput, MAKER, agent_call, gate_role, parse_input, safe_field};
+use crate::pure::claude_hook::{
+    HookInput, MAKER, call_kind, gate_role, group_of, parse_input, safe_field,
+};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
@@ -44,6 +44,7 @@ fn bookkeep(input: &HookInput) -> Result<(), String> {
         Ok(match input.event.as_str() {
             "SubagentStart" => on_start(
                 entries,
+                group_of(input.agent_type.as_deref()),
                 safe_field(input.agent_id.as_deref(), "agent_id")?,
                 now,
             ),
@@ -52,8 +53,7 @@ fn bookkeep(input: &HookInput) -> Result<(), String> {
                 entries,
                 safe_field(input.tool_use_id.as_deref(), "tool_use_id")?,
             ),
-            // Without a list of background tasks the agents are left as they are.
-            "Stop" => reconcile(entries, input.background_subagents.unwrap_or(usize::MAX)),
+            "Stop" => reconcile(entries, input.background_subagents.as_deref(), now),
             _ => Vec::new(),
         })
     };
@@ -88,15 +88,6 @@ fn settle(input: &HookInput) -> Result<(), String> {
     } else {
         Ok(())
     }
-}
-
-fn call_kind(input: &HookInput) -> Option<&str> {
-    input
-        .tool_input
-        .as_ref()
-        .filter(|_| agent_call(input))
-        .and_then(|tool_input| tool_input.get("subagent_type"))
-        .and_then(Value::as_str)
 }
 
 // A role's launch is told on its return: the run line pairs the agent with its call.

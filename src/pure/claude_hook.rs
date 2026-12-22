@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::pure::agent_ledger::{Admitted, branch_line, safe_id};
+use crate::pure::agent_ledger::{Admitted, Group, branch_line, safe_id};
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
 use crate::pure::model_order::{Choice, Model};
@@ -22,9 +22,10 @@ pub(crate) struct HookInput {
     pub(crate) session_id: Option<String>,
     pub(crate) tool_use_id: Option<String>,
     pub(crate) agent_id: Option<String>,
+    pub(crate) agent_type: Option<String>,
     pub(crate) launched_agent: Option<String>,
     pub(crate) source: Option<String>,
-    pub(crate) background_subagents: Option<usize>,
+    pub(crate) background_subagents: Option<Vec<String>>,
     pub(crate) transcript_path: Option<PathBuf>,
     pub(crate) agent_transcript_path: Option<PathBuf>,
     pub(crate) name: Option<String>,
@@ -49,6 +50,7 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
         session_id: text("session_id"),
         tool_use_id: text("tool_use_id"),
         agent_id: text("agent_id"),
+        agent_type: text("agent_type"),
         launched_agent: object
             .get("tool_response")
             .and_then(|response| response.get("agentId"))
@@ -58,11 +60,13 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
         background_subagents: object
             .get("background_tasks")
             .and_then(Value::as_array)
-            .map(|tasks| {
+            // One without an id leaves the whole list unknown.
+            .and_then(|tasks| {
                 tasks
                     .iter()
                     .filter(|task| task.get("type").and_then(Value::as_str) == Some("subagent"))
-                    .count()
+                    .map(|task| task.get("id").and_then(Value::as_str).map(str::to_owned))
+                    .collect()
             }),
         transcript_path: text("transcript_path").map(PathBuf::from),
         agent_transcript_path: text("agent_transcript_path").map(PathBuf::from),
@@ -174,14 +178,17 @@ pub(crate) fn isolated(input: &HookInput) -> bool {
         == Some("worktree")
 }
 
+pub(crate) fn call_kind(input: &HookInput) -> Option<&str> {
+    input
+        .tool_input
+        .as_ref()
+        .filter(|_| agent_call(input))
+        .and_then(|value| value.get("subagent_type"))
+        .and_then(Value::as_str)
+}
+
 fn started_as(input: &HookInput, role: &str) -> bool {
-    agent_call(input)
-        && input
-            .tool_input
-            .as_ref()
-            .and_then(|value| value.get("subagent_type"))
-            .and_then(Value::as_str)
-            == Some(role)
+    call_kind(input) == Some(role)
 }
 
 pub(crate) const REVIEWER_ISOLATION: &str = "ShipIt: start shipit:work-reviewer with isolation \"worktree\": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, The gates).";
@@ -206,10 +213,27 @@ pub(crate) fn maker_running(branch: &str, running: &[String]) -> Option<String> 
     })
 }
 
+// Makers run in the foreground, so only their slice lead keeps two of them out of one worktree: a
+// slice has one lead at a time.
+pub(crate) fn lead_running(role: GateRole, place: &Place, up: &[Admitted]) -> Option<String> {
+    let same = |line: &Admitted| {
+        line.role == GateRole::SliceLead.key()
+            && line.goal.as_deref() == Some(place.goal.as_str())
+            && line.slice.as_deref() == Some(place.slice.as_str())
+    };
+    (role == GateRole::SliceLead && up.iter().any(same)).then(|| {
+        format!(
+            "ShipIt: a slice lead of slice/{}/{} is still running; wait for it to end, or continue it with SendMessage (docs/claude-code.md, How slices run).",
+            place.goal, place.slice
+        )
+    })
+}
+
 // The agent types are the roles of the setup; the work-reviewer has two, and the lead's own label
-// says which. `lead` and `slice_lead` are sessions, never Agent calls.
+// says which. `lead` is a session, never an Agent call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GateRole {
+    SliceLead,
     Planner,
     BuildPlanReviewer,
     Maker,
@@ -222,7 +246,8 @@ pub(crate) enum GateRole {
 }
 
 impl GateRole {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
+        Self::SliceLead,
         Self::Planner,
         Self::BuildPlanReviewer,
         Self::Maker,
@@ -236,6 +261,7 @@ impl GateRole {
 
     pub(crate) const fn key(self) -> &'static str {
         match self {
+            Self::SliceLead => "slice_lead",
             Self::Planner => "planner",
             Self::BuildPlanReviewer => "build_plan_reviewer",
             Self::Maker => "maker",
@@ -273,8 +299,18 @@ pub(crate) fn gate_role(agent_type: &str, label_role: Option<&str>) -> Option<Ga
         "shipit:reader" => Some(GateRole::Reader),
         "shipit:scout" => Some(GateRole::Scout),
         "shipit:model-scout" => Some(GateRole::ModelScout),
-        "shipit:slice" => Some(GateRole::Planner),
+        "shipit:planner" => Some(GateRole::Planner),
+        "shipit:slice" => Some(GateRole::SliceLead),
         _ => None,
+    }
+}
+
+// A type that is missing or no role is an ordinary agent.
+pub(crate) fn group_of(agent_type: Option<&str>) -> Group {
+    if agent_type.and_then(|kind| gate_role(kind, None)) == Some(GateRole::SliceLead) {
+        Group::SliceLead
+    } else {
+        Group::Other
     }
 }
 
@@ -298,6 +334,7 @@ pub(crate) fn role_list(roles: &Roles, role: GateRole) -> RoleList {
     };
     let plain = |role: &Role| listed(&role.models, &role.default, role.risky.as_ref());
     match role {
+        GateRole::SliceLead => plain(&roles.slice_lead),
         GateRole::Planner => plain(&roles.planner),
         GateRole::BuildPlanReviewer => plain(&roles.build_plan_reviewer),
         GateRole::Maker => plain(&roles.maker),
@@ -493,6 +530,7 @@ mod tests {
             session_id: None,
             tool_use_id: None,
             agent_id: None,
+            agent_type: None,
             launched_agent: None,
             source: None,
             background_subagents: None,
@@ -684,15 +722,56 @@ mod tests {
         }
 
         #[test]
-        fn background_tasks_count_only_the_subagents(subagents in 0_usize..5, others in 0_usize..5) {
-            let mut tasks = vec![json!({"type": "subagent"}); subagents];
-            tasks.extend(vec![json!({"type": "shell"}); others]);
+        fn background_tasks_list_the_subagents_unless_one_has_no_id(
+            subagents in proptest::collection::vec("[a-z0-9]{1,8}", 0..5),
+            others in 0_usize..5,
+            unnamed in proptest::option::of(proptest::sample::select(vec![
+                json!({"type": "subagent"}),
+                json!({"type": "subagent", "id": 7}),
+            ])),
+        ) {
+            let mut tasks: Vec<Value> =
+                subagents.iter().map(|id| json!({"type": "subagent", "id": id})).collect();
+            tasks.extend(vec![json!({"type": "shell", "id": "b1"}); others]);
+            tasks.push(json!({"type": "shell"}));
             tasks.push(json!("not an object"));
+            let known = unnamed.is_none();
+            tasks.extend(unnamed);
             let text = json!({"cwd": "/r", "background_tasks": tasks}).to_string();
             prop_assert_eq!(
                 parse_input(text.as_bytes()).map(|input| input.background_subagents),
-                Ok(Some(subagents))
+                Ok(known.then_some(subagents))
             );
+        }
+
+        #[test]
+        fn a_slice_lead_is_refused_only_while_a_lead_of_its_slice_is_up(
+            goal in "[ab]",
+            slice in "[ab]",
+            up in proptest::collection::vec(
+                (proptest::sample::select(vec!["slice_lead", "maker"]), "[ab]", "[ab]"),
+                0..4,
+            ),
+        ) {
+            let place = Place { goal: goal.clone(), slice: slice.clone() };
+            let lines: Vec<Admitted> = up
+                .iter()
+                .map(|(role, goal, slice)| Admitted {
+                    session: "s1".to_owned(),
+                    call: "c1".to_owned(),
+                    role: (*role).to_owned(),
+                    model: "sonnet".to_owned(),
+                    effort: None,
+                    label: "l".to_owned(),
+                    goal: Some(goal.clone()),
+                    slice: Some(slice.clone()),
+                    owner_model: false,
+                    time: "2026-11-29T09:00:00Z".to_owned(),
+                })
+                .collect();
+            let busy = up.contains(&("slice_lead", goal, slice));
+            prop_assert_eq!(lead_running(GateRole::SliceLead, &place, &lines).is_some(), busy);
+            prop_assert_eq!(lead_running(GateRole::Planner, &place, &lines), None);
         }
 
         #[test]
@@ -742,7 +821,8 @@ mod tests {
             ("shipit:tester", "tester"),
             ("shipit:scout", "scout"),
             ("shipit:model-scout", "model_scout"),
-            ("shipit:slice", "planner"),
+            ("shipit:planner", "planner"),
+            ("shipit:slice", "slice_lead"),
         ] {
             assert_eq!(keys(agent_type, None), Some(key), "{agent_type}");
         }
@@ -758,7 +838,9 @@ mod tests {
         }
         for agent_type in ["general-purpose", "Explore", "shipit:nobody", ""] {
             assert_eq!(gate_role(agent_type, None), None, "{agent_type}");
+            assert_eq!(group_of(Some(agent_type)), Group::Other, "{agent_type}");
         }
+        assert_eq!(group_of(None), Group::Other);
         let table = serde_json::to_value(&ranges_with(&[]).agents.roles).expect("JSON");
         for role in GateRole::ALL {
             assert!(table.get(role.key()).is_some(), "{}", role.key());
@@ -899,7 +981,7 @@ mod tests {
             assert_eq!(parsed.launched_agent.as_deref(), agent, "{response}");
         }
         let event = parse_input(
-            br#"{"cwd":"/r","hook_event_name":"SubagentStart","session_id":"s","tool_use_id":"t","agent_id":"a","source":"startup"}"#,
+            br#"{"cwd":"/r","hook_event_name":"SubagentStart","session_id":"s","tool_use_id":"t","agent_id":"a","agent_type":"shipit:slice","source":"startup"}"#,
         )
         .expect("reads");
         assert_eq!(event.event, "SubagentStart");
@@ -908,12 +990,14 @@ mod tests {
                 event.session_id,
                 event.tool_use_id,
                 event.agent_id,
+                event.agent_type,
                 event.source
             ),
             (
                 Some("s".to_owned()),
                 Some("t".to_owned()),
                 Some("a".to_owned()),
+                Some("shipit:slice".to_owned()),
                 Some("startup".to_owned())
             )
         );
@@ -1012,7 +1096,7 @@ mod tests {
             let other_role = GateRole::ALL
                 .into_iter()
                 .find(|other| *other != role)
-                .expect("nine roles");
+                .expect("another role");
             let elsewhere = Place { goal: "v1".to_owned(), slice: "x".to_owned() };
             let mut texts = vec![format!("owner model: {} opus:high", role.key()); notes];
             let mut lines = vec![noted(&place, role, "opus", true); used];

@@ -115,7 +115,7 @@ const fn affected(role: GateRole) -> &'static [&'static str] {
         GateRole::InformedReview => &["informed-review"],
         GateRole::SecondOpinion => &["second-opinion"],
         GateRole::Tester => &["test-drive"],
-        GateRole::Reader | GateRole::Scout | GateRole::ModelScout => &[],
+        GateRole::SliceLead | GateRole::Reader | GateRole::Scout | GateRole::ModelScout => &[],
     }
 }
 

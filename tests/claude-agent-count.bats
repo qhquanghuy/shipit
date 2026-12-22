@@ -15,6 +15,20 @@ setup() {
   write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nagents = 4'
 }
 
+# lead <tool_use_id> [<goal>·<slice>·]: the cap gate on the start of a slice lead, on a listed model and with
+# its true label, so that an admitted start prints nothing.
+lead() {
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:slice "Run it." |
+    jq -c --arg id "$1" --arg place "${2:-}" \
+      '.tool_use_id = $id | .tool_input += {model: "sonnet", description: "\($place)slice_lead·sonnet"}')"
+}
+
+# older <entry>: a running agent that started before any start still in flight.
+older() {
+  [ -e "$DATA/agents/s1/$1" ]
+  date -u -d '10 minutes ago' +%Y-%m-%dT%H:%M:%SZ >"$DATA/agents/s1/$1"
+}
+
 # call <tool_use_id> [session]: the cap gate on an Agent call (a role that needs no receipt).
 call() {
   run_hook claude-agent-gate "$(agent_input "$REPO" general-purpose "Do it." |
@@ -105,6 +119,27 @@ entries() {
   refused
 }
 
+@test "slice leads and other agents have a limit each" {
+  write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nagents = 1\nslices = 1'
+  lead t1
+  admitted
+  call t2
+  admitted
+  lead t3
+  [ "$(decision)" = deny ]
+  [[ $(reason) == *"1 slice leads are already running"*"([agents.parallel] slices)"* ]]
+  call t4
+  refused
+  event SubagentStart '{"session_id":"s1","agent_id":"a1","agent_type":"shipit:slice"}'
+  lead t5
+  [ "$(decision)" = deny ]
+  event SubagentStop '{"session_id":"s1","agent_id":"a1"}'
+  lead t6
+  admitted
+  call t7
+  refused
+}
+
 @test "Stop drops what background_tasks does not list" {
   fill 3
   event SubagentStart '{"session_id":"s1","agent_id":"a1"}'
@@ -113,11 +148,51 @@ entries() {
   call t4
   admitted
   [ "$(entries | grep -c '^a-')" -eq 3 ]
-  event Stop '{"session_id":"s1","background_tasks":[{"type":"subagent"},{"type":"shell"}]}'
-  [ "$(entries | grep -c '^a-')" -eq 1 ]
-  [ "$(entries | grep -c '^r-')" -eq 0 ]
+  older a-a1
+  older a-a2
+  event Stop '{"session_id":"s1","background_tasks":[{"type":"subagent","id":"a1"},{"type":"shell","id":"b1"}]}'
+  [ "$(entries | grep '^a-')" = $'a-a1\na-a3' ]
+  [ "$(entries | grep -c '^r-')" -eq 1 ]
   event Stop '{"session_id":"s1"}'
-  [ "$(entries | grep -c '^a-')" -eq 1 ]
+  [ "$(entries | grep -c '^a-')" -eq 2 ]
+}
+
+@test "a Stop after a lost SubagentStop keeps the slice lead that still runs" {
+  write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nslices = 1'
+  lead t1
+  admitted
+  event SubagentStart '{"session_id":"s1","agent_id":"lead1","agent_type":"shipit:slice"}'
+  event SubagentStart '{"session_id":"s1","agent_id":"plan1","agent_type":"shipit:planner"}'
+  event SubagentStart '{"session_id":"s1","agent_id":"make1","agent_type":"shipit:maker"}'
+  older sa-lead1
+  older a-plan1
+  older a-make1
+  event Stop '{"session_id":"s1","background_tasks":[
+    {"id":"lead1","type":"subagent","status":"running","description":"d","agent_type":"shipit:slice"},
+    {"id":"make1","type":"subagent","status":"running","description":"d","agent_type":"shipit:maker"}]}'
+  [ "$(find "$DATA/agents/s1" -name '*a-*' -printf '%f\n' | sort)" = $'a-make1\na-plan1\nsa-lead1' ]
+  lead t2
+  [ "$(decision)" = deny ]
+  [[ $(reason) == *"([agents.parallel] slices)"* ]]
+}
+
+@test "a second slice lead of a slice is refused until the first has ended" {
+  local text="ShipIt: a slice lead of slice/demo/alpha is still running; wait for it to end, or continue it with SendMessage (docs/claude-code.md, How slices run)."
+  add_goal demo
+  lead t1 demo·alpha·
+  admitted
+  lead t2 demo·alpha·
+  [ "$(reason)" = "$text" ]
+  lead t3 demo·beta·
+  admitted
+  event PostToolUseFailure '{"session_id":"s1","tool_use_id":"t3"}'
+  event SubagentStart '{"session_id":"s1","agent_id":"a1","agent_type":"shipit:slice"}'
+  done_call shipit:slice t1 '{"status":"async_launched","agentId":"a1"}'
+  lead t4 demo·alpha·
+  [ "$(reason)" = "$text" ]
+  event SubagentStop '{"session_id":"s1","agent_id":"a1"}'
+  lead t5 demo·alpha·
+  admitted
 }
 
 @test "startup clears the ledger and removes ledgers older than 7 days" {
@@ -155,7 +230,7 @@ entries() {
   event SubagentStart '{"session_id":"s1","agent_id":"a1"}'
   [ "$(entries | grep -c '^a-a1')" -eq 1 ]
   [ -z "$stderr" ]
-  event Stop '{"session_id":"s1","background_tasks":[{"type":"subagent"}]}'
+  event Stop '{"session_id":"s1","background_tasks":[{"type":"subagent","id":"a1"}]}'
   [ "$(entries | grep -c '^a-a1')" -eq 1 ]
   event PostToolUseFailure '{"session_id":"s1","tool_use_id":"t9"}'
   event SubagentStop '{"session_id":"s1","agent_id":"a1"}'

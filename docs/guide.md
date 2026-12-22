@@ -23,7 +23,7 @@ goal → roadmap → build plan → make → check → reviews (and a test drive
 |---|---|---|
 | where are we, what next, model advice | `shipit` | you or the lead |
 | goal into a roadmap you approve | `shipit-roadmap` | the lead |
-| one slice, from build plan to pull request | `shipit-slice` | the lead, once for each slice |
+| one slice, from build plan to pull request | `shipit-slice` | a slice lead, one for each slice |
 | using the result as its audience would | `shipit-test-drive` | the tester |
 | review of any pull request or branch | `shipit-review` | you, the lead, or `shipit-slice` |
 
@@ -37,15 +37,17 @@ A reviewer is not below the one who made the work: rank is the model's place in 
 
 ## Decision points
 
-Every question to you is a decision point: a label, then What, Context, Recommendation and Next.
+Every question to you is a decision point: a label, then What, Context, Recommendation and Next. You can answer it without reading a build plan: it says what is being built, what happens today and what each choice changes.
 
 ```
 [shop · pay · review]
 
-**What:** ship the pay slice now, or fix one finding first?
-**Context:** the review found one small bug in the refund path. Tests pass.
-**Recommendation:** fix it first: one more round, about an hour.
-**Next:** if you say fix, I start a fix round; if you say ship, you merge the pull request.
+**What:** when a customer cancels an order, does the money go back at once, or after a person checks it?
+**Context:** we are building refunds for the shop. Today a customer writes an email and you pay back by hand.
+- At once: the customer waits for nobody. A wrong refund cannot be taken back.
+- After a check: nothing is paid back by mistake. Someone must look at a list every day.
+**Recommendation:** at once for orders under 50 euros, after a check above that. Most orders are small.
+**Next:** you pick one; then the slice lead changes the build plan and the work goes on.
 ```
 
 ## What you ship
@@ -62,7 +64,7 @@ A change that meets no done-when item of a goal goes as a plain pull request on 
 
 ## Slices and sessions
 
-Start the lead with `claude -n "$(shipit session-name <goal>)"`. The lead runs the slices of a wave together, each maker as a subagent in its slice's worktree; a single slice is a wave of one (docs/claude-code.md, Parallel makers). You answer decision points and nothing else.
+Start the lead with `claude -n "$(shipit session-name <goal>)"`. This session is the main lead. It starts one slice lead for each slice of a wave, and they run at the same time; a single slice is a wave of one (docs/claude-code.md, How slices run). A slice lead starts the planner, the makers and the reviewers of its slice, and tells the main lead only: ready, blocked with a question for you, or stopped. You talk only to the main lead, and you answer decision points and nothing else.
 
 At adoption, at the start of each goal, and whenever you ask, a `shipit:model-scout` reads current models and prices on the web and gives advice with sources. You pick; the lead writes your pick into the setup as a setup-only pull request.
 

@@ -182,6 +182,7 @@ pub(crate) fn remove_stale(own: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::edge::testing::scratch;
+    use crate::pure::agent_ledger::Group;
 
     #[test]
     fn written_entries_are_read_back_and_removed() {
@@ -192,10 +193,12 @@ mod tests {
             .expect("a ledger");
         let held = ledger.locked().expect("locks");
         let reserved = Entry::Reserved {
+            group: Group::SliceLead,
             tool_use_id: "t1".to_owned(),
             at: 1_700_000_000,
         };
         let running = Entry::Running {
+            group: Group::Other,
             agent_id: "a1".to_owned(),
             at: 1_700_000_005,
         };

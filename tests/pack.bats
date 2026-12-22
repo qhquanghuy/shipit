@@ -36,7 +36,7 @@ repo_with() {
 }
 
 @test "pack: the maker and the planner run shipit pack before their first step" {
-  for agent in maker slice; do
+  for agent in maker planner; do
     grep -qF '`shipit pack`' "$SHIPIT_SRC/agents/$agent.md"
     grep -qF 'Code part' "$SHIPIT_SRC/agents/$agent.md"
   done
