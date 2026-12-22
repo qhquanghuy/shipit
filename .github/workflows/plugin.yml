@@ -1,0 +1,139 @@
+name: plugin
+
+# Builds shipit for each system and publishes the ready plugin as the one commit of the branch
+# `plugin` (scripts/shipit-plugin puts it together).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # Proves the four builds and the assembling. A pull request never publishes.
+  pull_request:
+    paths:
+      - .github/workflows/plugin.yml
+      - bin/**
+      - scripts/**
+      - harness/plugin.txt
+
+permissions:
+  contents: read
+
+# The runs of main go one at a time, in the order of the pushes, and only the newest one waits, so
+# an older run cannot take the place of a newer one.
+concurrency:
+  group: plugin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      # Each system shows its own result; one that fails still stops the publishing.
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { system: linux-aarch64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { system: darwin-arm64, runner: macos-latest, target: aarch64-apple-darwin }
+          - { system: darwin-x86_64, runner: macos-26-intel, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.runner }}
+    env:
+      SYSTEM: ${{ matrix.system }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner's own cargo, as in action.yml: a newer compiler's new warning must not stop it.
+      - name: Build
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          RUSTFLAGS: --cap-lints=warn
+        run: |
+          rustup target add "$TARGET"
+          cargo build --release --locked --target "$TARGET"
+          mkdir -p "libexec/$SYSTEM"
+          cp "target/$TARGET/release/shipit" "libexec/$SYSTEM/shipit"
+      - name: Start it through the launcher
+        run: bin/shipit --version
+      - name: The binary needs no library of the machine
+        if: runner.os == 'Linux'
+        run: |
+          [[ $(readelf -l "libexec/$SYSTEM/shipit") != *INTERP* ]]
+      # The linker signs it, then `strip` changes it.
+      - name: The signature holds
+        if: runner.os == 'macOS'
+        run: codesign -v "libexec/$SYSTEM/shipit"
+      - name: Test the plugin with it
+        env:
+          BATS_COMMIT: eb7f42f8d608ac693d7a4b67474f6714ea68cfc5 # v1.14.0
+        run: |
+          git init -q "$RUNNER_TEMP/bats"
+          git -C "$RUNNER_TEMP/bats" fetch -q --depth 1 https://github.com/bats-core/bats-core "$BATS_COMMIT"
+          git -C "$RUNNER_TEMP/bats" checkout -q FETCH_HEAD
+          # The Mac's own temporary folder is behind a symlink, and the tests compare paths.
+          export TMPDIR=$RUNNER_TEMP SHIPIT_BIN=$PWD/libexec/$SYSTEM/shipit
+          "$RUNNER_TEMP/bats/bin/bats" tests/claude-plugin.bats
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.system }}
+          path: libexec/${{ matrix.system }}/shipit
+          if-no-files-found: error
+          retention-days: 1
+
+  assemble:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Each artifact comes in a folder of its name: <system>/shipit.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/binaries
+      # A tar, since an artifact keeps no executable bit and leaves hidden files out.
+      - name: Put the plugin together
+        run: |
+          scripts/shipit-plugin "$RUNNER_TEMP/plugin" "$RUNNER_TEMP/binaries"
+          "$RUNNER_TEMP/plugin/bin/shipit" --version
+          tar -c -f plugin.tar -C "$RUNNER_TEMP/plugin" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin
+          path: plugin.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  # The only job that can write. It checks nothing out and runs no code of the repository.
+  publish:
+    needs: assemble
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin
+      - name: Replace the one commit of the branch plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b plugin tree
+          tar -x -f plugin.tar -C tree
+          cd tree
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --all --force
+          git commit -q -m "ShipIt plugin of $GITHUB_SHA"
+          gh auth setup-git
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ $tip != "$GITHUB_SHA" ]]; then
+            echo "::notice::main moved on to $tip: its own run publishes the plugin"
+            exit 0
+          fi
+          git push -q --force origin HEAD:refs/heads/plugin
