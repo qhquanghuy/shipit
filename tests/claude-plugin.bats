@@ -330,17 +330,31 @@ STUB
   done < <(cd "$PLUGIN" && find .claude-plugin hooks agents bin scripts src/commands -type f \( -path 'src/commands/*' -name 'claude_*.rs' -o -not -path 'src/commands/*' \) | sed 's|^\./||' | sort)
 }
 
+# Every warning of `claude plugin validate` that is accepted. The versions of Claude Code word the one about bin/ in two
+# ways, and only the newer ones print the one about the icon.
+ACCEPTED_WARNINGS='^(plugins\[0\] plugin\.json → version: No version specified|version: No version specified|root: CLAUDE\.md at the plugin root is not loaded|bin: claude\.ai refuses a plugin with files in its bin/ folder|Claude Code loads plugins with files in bin/, but claude\.ai refuses them|\.claude-plugin/plugin\.json icon: No icon)'
+
+# warnings <validate output>: its warnings, one for each line; what it lists as provided or advised is none.
+warnings() {
+  awk '/^(Validating |⚠ Found )/ { on = 1 } /^(Provides:|About these checks:|ℹ Advice)/ { on = 0 } on && sub(/^ *❯ /, "")' <<<"$1"
+}
+
 @test "validate prints only the accepted warnings" {
   command -v claude >/dev/null || skip "claude is not on the PATH"
   run claude plugin validate "$PLUGIN"
   [ "$status" -eq 0 ]
   [[ $output == *"Validation passed with warnings"* ]]
   [[ $output != *"✘ Found"*"problems"*"Validating"* ]]
-  [ "$(grep -c '❯ version:\|❯ plugins\[0\] plugin.json → version:' <<<"$output")" -eq 2 ]
-  [ "$(grep -c '❯ root: CLAUDE.md at the plugin root' <<<"$output")" -eq 1 ]
-  [ "$(grep -c 'Found [0-9]* warning:' <<<"$output")" -eq 4 ]
-  [ "$(grep -c '❯ bin: claude.ai refuses a plugin with files in its bin/ folder' <<<"$output")" -eq 1 ]
   grep -q 'agents: shipit:work-reviewer' <<<"$output"
+  local found
+  found=$(warnings "$output")
+  run ! grep -vE "$ACCEPTED_WARNINGS" <<<"$found"
+  [ "$(grep -c 'version: No version specified' <<<"$found")" -eq 2 ]
+  [ "$(grep -c '^root: CLAUDE.md' <<<"$found")" -eq 1 ]
+  [ "$(grep -c 'claude.ai refuses' <<<"$found")" -eq 1 ]
+  # A warning that is not on the list is found.
+  found=$(warnings $'⚠ Found 1 warning:\n\n  ❯ agents/x.md: No description\n\nProvides:\n\n  ❯ bin: shipit')
+  [ "$(grep -vE "$ACCEPTED_WARNINGS" <<<"$found")" = 'agents/x.md: No description' ]
 }
 
 # hook_table [hooks file]: the PreToolUse table, one line: each matcher with the gates it runs.
