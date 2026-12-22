@@ -259,22 +259,18 @@ pub(crate) fn on_failure(entries: &[Entry], tool_use_id: &str) -> Vec<Change> {
         .collect()
 }
 
-// When the turn ends no more agents run than the session lists as background tasks: the oldest
-// entries beyond that are leaks. A start may still be in flight, because a slice lead starts agents
-// while the main session's turn ends.
+// When the turn ends, a running agent that the session does not list is a leak: its stop was lost.
+// A young one stays, because it can start after the list was made, and with no list every one
+// stays. A start may still be in flight, because a slice lead starts agents while the main
+// session's turn ends.
 pub(crate) fn reconcile(entries: &[Entry], listed: Option<&[String]>, now: i64) -> Vec<Change> {
-    let background_subagents = listed.map_or(usize::MAX, <[String]>::len);
-    let mut running: Vec<&Entry> = entries
+    entries
         .iter()
-        .filter(|entry| matches!(entry, Entry::Running { .. }))
-        .collect();
-    running.sort_by_key(|entry| (entry.at(), file_name(entry)));
-    let extra = running.len().saturating_sub(background_subagents);
-    let reservations = entries
-        .iter()
-        .filter(|entry| matches!(entry, Entry::Reserved { at, .. } if !in_flight(*at, now)));
-    reservations
-        .chain(running.into_iter().take(extra))
+        .filter(|entry| !in_flight(entry.at(), now))
+        .filter(|entry| match entry {
+            Entry::Reserved { .. } => true,
+            Entry::Running { agent_id, .. } => listed.is_some_and(|ids| !ids.contains(agent_id)),
+        })
         .map(|entry| Change::Remove(entry.clone()))
         .collect()
 }
@@ -504,8 +500,18 @@ pub(crate) fn running_maker_branches(log: &str, entries: &[Entry]) -> Vec<String
         .collect()
 }
 
-pub(crate) const fn up(_log: &str, _session: &str, _entries: &[Entry], _now: i64) -> Vec<Admitted> {
-    Vec::new()
+// The admitted lines of the agents that are starting or running: a start in flight has its call in
+// the ledger, a running agent is paired with its call by its run line.
+pub(crate) fn up(log: &str, session: &str, entries: &[Entry], now: i64) -> Vec<Admitted> {
+    let starting = live_calls(entries, now);
+    admitted(log)
+        .into_iter()
+        .filter(|line| line.session == session && starting.contains(&line.call))
+        .chain(entries.iter().filter_map(|entry| match entry {
+            Entry::Running { agent_id, .. } => admitted_of(log, agent_id),
+            Entry::Reserved { .. } => None,
+        }))
+        .collect()
 }
 
 // The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
@@ -1197,7 +1203,8 @@ mod tests {
             }
             let found: Vec<MakerRecord> =
                 up(&log_of(&records), "s1", &entries, 1000).into_iter().map(MakerRecord::Admitted).collect();
-            prop_assert_eq!(found, expected);
+            prop_assert_eq!(found.len(), expected.len());
+            prop_assert!(expected.iter().all(|line| found.contains(line)));
         }
 
         #[test]

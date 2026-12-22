@@ -60,12 +60,12 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
         background_subagents: object
             .get("background_tasks")
             .and_then(Value::as_array)
-            .map(|tasks| {
+            // One without an id leaves the whole list unknown.
+            .and_then(|tasks| {
                 tasks
                     .iter()
                     .filter(|task| task.get("type").and_then(Value::as_str) == Some("subagent"))
-                    .filter_map(|task| task.get("id").and_then(Value::as_str))
-                    .map(str::to_owned)
+                    .map(|task| task.get("id").and_then(Value::as_str).map(str::to_owned))
                     .collect()
             }),
         transcript_path: text("transcript_path").map(PathBuf::from),
@@ -213,8 +213,20 @@ pub(crate) fn maker_running(branch: &str, running: &[String]) -> Option<String> 
     })
 }
 
-pub(crate) fn lead_running(_role: GateRole, _place: &Place, _up: &[Admitted]) -> Option<String> {
-    None
+// Makers run in the foreground, so only their slice lead keeps two of them out of one worktree: a
+// slice has one lead at a time.
+pub(crate) fn lead_running(role: GateRole, place: &Place, up: &[Admitted]) -> Option<String> {
+    let same = |line: &Admitted| {
+        line.role == GateRole::SliceLead.key()
+            && line.goal.as_deref() == Some(place.goal.as_str())
+            && line.slice.as_deref() == Some(place.slice.as_str())
+    };
+    (role == GateRole::SliceLead && up.iter().any(same)).then(|| {
+        format!(
+            "ShipIt: a slice lead of slice/{}/{} is still running; wait for it to end, or continue it with SendMessage (docs/claude-code.md, How slices run).",
+            place.goal, place.slice
+        )
+    })
 }
 
 // The agent types are the roles of the setup; the work-reviewer has two, and the lead's own label
