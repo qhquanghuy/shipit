@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use crate::edge::clock::now_utc;
 use crate::pure::agent_ledger::{
-    Change, Entry, ProjectNote, file_name, is_stale, note_name, note_text, parse_entry, parse_note,
-    seconds, utc_text,
+    Change, Entry, ProjectNote, file_name, is_note, is_stale, note_name, note_text, parse_entry,
+    parse_note, seconds, utc_text,
 };
 
 const LOCK: &str = "lock";
@@ -91,6 +91,22 @@ impl Ledger {
 
     pub(crate) fn clear(&self) {
         fs::remove_dir_all(&self.dir).ok();
+    }
+
+    // A resumed session starts again in the folder it was first started in, where a message to an
+    // agent of a project would go wrong: the notes stay. The start time is new, as in a new ledger.
+    pub(crate) fn clear_agents(&self) -> Result<(), String> {
+        let noted = fs::read_dir(&self.dir).is_ok_and(|mut read| {
+            read.any(|file| file.is_ok_and(|file| file.file_name().to_str().is_some_and(is_note)))
+        });
+        if !noted {
+            self.clear();
+            return Ok(());
+        }
+        let held = self.locked()?;
+        let agents: Vec<Change> = held.entries().into_iter().map(Change::Remove).collect();
+        held.apply(&agents)?;
+        self.put(STARTED, &now_utc())
     }
 
     // Read with no lock: a note is moved in whole and is never written again.

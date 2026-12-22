@@ -179,12 +179,28 @@ pub(crate) struct ProjectNote {
     pub(crate) folder: PathBuf,
 }
 
+const NOTE_MARK: &str = "p-";
+
 pub(crate) fn note_name(agent_id: &str) -> String {
-    format!("p-{agent_id}")
+    format!("{NOTE_MARK}{agent_id}")
 }
 
-pub(crate) fn note_text(_note: &ProjectNote) -> Option<String> {
-    None
+pub(crate) fn is_note(name: &str) -> bool {
+    name.starts_with(NOTE_MARK)
+}
+
+// One line for each path; a path that is no line of text gets no note.
+pub(crate) fn note_text(note: &ProjectNote) -> Option<String> {
+    let line = |path: &Path| {
+        path.to_str()
+            .filter(|text| !text.contains('\n'))
+            .map(str::to_owned)
+    };
+    Some(format!(
+        "{}\n{}\n",
+        line(&note.common)?,
+        line(&note.folder)?
+    ))
 }
 
 pub(crate) fn parse_note(text: &str) -> Option<ProjectNote> {
@@ -195,13 +211,20 @@ pub(crate) fn parse_note(text: &str) -> Option<ProjectNote> {
     })
 }
 
+// `here` is the git folder of the session's project: a worktree and a subfolder have the same one.
 pub(crate) fn message_refusal(
-    _agent_id: &str,
-    _note: &ProjectNote,
-    _here: Option<&Path>,
-    _cwd: &Path,
+    agent_id: &str,
+    note: &ProjectNote,
+    here: Option<&Path>,
+    cwd: &Path,
 ) -> Option<String> {
-    None
+    (here != Some(note.common.as_path())).then(|| {
+        let folder = note.folder.display();
+        format!(
+            "ShipIt: agent {agent_id} works in {folder}, and the session is now in {}. Run \"cd {folder}\" alone in its own Bash call, then send the message again.",
+            cwd.display()
+        )
+    })
 }
 
 fn in_flight(at: i64, now: i64) -> bool {

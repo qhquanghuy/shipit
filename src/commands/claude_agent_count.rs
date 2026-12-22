@@ -70,7 +70,11 @@ fn bookkeep(input: &HookInput) -> Result<(), String> {
         if matches!(source, Some("startup" | "resume"))
             && let Some(ledger) = Ledger::open(session, false)?
         {
-            ledger.clear();
+            if source == Some("resume") {
+                ledger.clear_agents()?;
+            } else {
+                ledger.clear();
+            }
         }
         if source == Some("startup") {
             remove_stale(session)?;
