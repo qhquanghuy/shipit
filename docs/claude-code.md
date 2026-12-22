@@ -221,7 +221,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 
 ### Permissions the skills need
 
-The same list as in README.md, Permissions the skills need, which says what each rule is for and how a headless run gets it. `shipit init` writes it.
+The same list as in README.md, Permissions the skills need, which says what each rule is for and how a headless run gets it. `shipit init` writes it. Plain `push`, `reset` and `config` in a worktree have no rule. But `*` also matches spaces and `..`, so an odd command can still pass: the list is a guardrail, not a guard.
 
 ```json
 {
@@ -244,6 +244,19 @@ The same list as in README.md, Permissions the skills need, which says what each
       "Bash(git switch slice/*)",
       "Bash(git checkout slice/*)",
       "Bash(cd .shipit/wt/*)",
+      "Bash(git -C .shipit/wt/* status)",
+      "Bash(git -C .shipit/wt/* status *)",
+      "Bash(git -C .shipit/wt/* diff)",
+      "Bash(git -C .shipit/wt/* diff *)",
+      "Bash(git -C .shipit/wt/* log)",
+      "Bash(git -C .shipit/wt/* log *)",
+      "Bash(git -C .shipit/wt/* show)",
+      "Bash(git -C .shipit/wt/* show *)",
+      "Bash(git -C .shipit/wt/* add *)",
+      "Bash(git -C .shipit/wt/* commit *)",
+      "Bash(git -C .shipit/wt/* rm *)",
+      "Bash(git -C .shipit/wt/* mv *)",
+      "Bash(git -C .shipit/wt/* checkout slice/*)",
       "Bash(git switch --detach *)",
       "Bash(git switch main)",
       "Bash(git merge --ff-only origin/main)",
