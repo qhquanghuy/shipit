@@ -290,6 +290,8 @@ STUB
   grep -qx 'skills:' "$PLUGIN/agents/tester.md"
   grep -qx '  - shipit:shipit-test-drive' "$PLUGIN/agents/tester.md"
   grep -qF 'if its text is not in your context, say so and stop' "$PLUGIN/agents/tester.md"
+  [ "$(sed -n '/^skills:$/,/^---$/p' "$PLUGIN/agents/slice.md" | grep '^  - ' | tr -d '\n')" = '  - shipit:shipit-slice  - shipit:shipit-review' ]
+  grep -qF 'if its text is not in your context, say so and stop' "$PLUGIN/agents/slice.md"
 }
 
 @test "the agent files pass the lint" {

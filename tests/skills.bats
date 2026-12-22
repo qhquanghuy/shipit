@@ -358,7 +358,7 @@ check_plain_forms() {
   for name in shipit shipit-roadmap shipit-slice shipit-review; do
     found=0
     while IFS= read -r line; do
-      has_all "$line" '[project · slice · phase]' What Context Recommendation Next && found=1
+      has_all "$line" '[project · slice · phase]' What Context Recommendation Next 'stands on its own' && found=1
     done <"$(skill_file "$root" "$name")"
     [[ $found -eq 1 ]] || { echo "$name: does not name the parts of a decision-point"; bad=1; }
   done
@@ -391,12 +391,12 @@ shared_files() {
     write)
       for file in "$root"/agents/*.md; do has_tool "$file" Write && echo "$file"; done
       ;;
-    program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer,slice,maker}.md ;;
+    program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer,maker}.md ;;
     wait)
       printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md
       for file in "$root"/agents/*.md; do grep -q '^tools:' "$file" || echo "$file"; done
       ;;
-    owner | decision) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;
+    owner | decision) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md "$root/agents/planner.md" ;;
     scout) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice}/SKILL.md ;;
     store) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;
   esac
@@ -513,6 +513,34 @@ check_no_stale() {
   return "$bad"
 }
 
+# check_slice_roles: the main lead starts slice leads in the background and no other agent of a slice; a slice lead starts
+# the planner and every other agent of its slice in the foreground, because a background one answers the main session.
+check_slice_roles() {
+  local root=$1 file roadmap=skills/shipit-roadmap/SKILL.md want bad=0
+  five_skills "$root" || return 1
+  for file in agents/slice.md skills/shipit-slice/SKILL.md; do
+    for want in 'shipit:planner' 'run_in_background: false'; do
+      grep -qF "$want" "$root/$file" || { echo "$file: does not name $want"; bad=1; }
+    done
+    if grep -qF 'run_in_background: true' "$root/$file"; then echo "$file: starts an agent in the background"; bad=1; fi
+  done
+  for want in 'shipit:slice' 'agents.roles.slice_lead' 'run_in_background: true'; do
+    grep -qF "$want" "$root/$roadmap" || { echo "$roadmap: does not name $want"; bad=1; }
+  done
+  for want in 'shipit:planner' 'shipit:maker' 'shipit:work-reviewer'; do
+    if grep -qF "$want" "$root/$roadmap"; then echo "$roadmap: names $want, which a slice lead starts"; bad=1; fi
+  done
+  return "$bad"
+}
+
+@test "skills: the main lead starts the slice leads, and a slice lead starts every agent of its slice" {
+  holds check_slice_roles
+  broken check_slice_roles agents/slice.md 's/shipit:planner/planner/g' "agents/slice.md: does not name shipit:planner"
+  broken check_slice_roles skills/shipit-slice/SKILL.md 's/run_in_background: false/run_in_background: true/' "skills/shipit-slice/SKILL.md: starts an agent in the background"
+  broken check_slice_roles skills/shipit-roadmap/SKILL.md 's/agents\.roles\.slice_lead/agents.roles.planner/g' "skills/shipit-roadmap/SKILL.md: does not name agents.roles.slice_lead"
+  appended check_slice_roles skills/shipit-roadmap/SKILL.md 'Start `shipit:maker`.' "skills/shipit-roadmap/SKILL.md: names shipit:maker, which a slice lead starts"
+}
+
 @test "skills: the five skills exist, each named by its folder" {
   holds check_frontmatter
   broken check_frontmatter skills/shipit-slice/SKILL.md 's/^name: shipit-slice$/name: shipit-slices/' "shipit-slice: name is not the folder name"
@@ -573,6 +601,7 @@ check_no_stale() {
   holds check_plain_forms
   appended check_plain_forms agents/scout.md 'Then run `shipit validate scout-report out.md`.' "agents/scout.md:"
   broken check_plain_forms skills/shipit-review/SKILL.md 's/Recommendation/Advice/g' "shipit-review: does not name the parts of a decision-point"
+  broken check_plain_forms skills/shipit-roadmap/SKILL.md 's/stands on its own/is clear/' "shipit-roadmap: does not name the parts of a decision-point"
   broken check_plain_forms agents/scout.md 's/(source: /(from: /g' "agents/scout.md: does not name the parts of its report"
   broken check_plain_forms skills/shipit-slice/SKILL.md 's/who found it/who saw it/g' "shipit-slice: does not name the parts of a known issue"
 }
