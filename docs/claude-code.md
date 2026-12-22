@@ -45,8 +45,14 @@ least 14 days.
 
 **One `shipit`.** The plugin's tool is on the `PATH` of Claude's commands as `shipit`, in the last
 place. Another `shipit` on the machine comes first, so the commands would run one version and the
-hooks another. A session that starts in a ShipIt project names that other one; remove it. Nothing is
-refused.
+hooks another. A session that starts in a ShipIt project names that other one to the owner, as
+`SessionStart:startup says: ...`; remove it. Nothing is refused. Measured on 2.1.347: a SessionStart
+hook gets the `PATH` that Claude Code was started with, without the plugin's `bin/`, and its
+`systemMessage` is shown to the owner, while its plain output goes to the model only.
+
+The price of removing it: the git hooks that `shipit init` installs run `shipit` only when it is on the
+`PATH`, and do nothing otherwise. With only the plugin they work when Claude commits or pushes, and not
+in your own terminal.
 
 **A system with no binary.** An agent start in a ShipIt project is refused with a message that names the
 system, and no agent is counted; in other projects the launcher makes the default worktree of each

@@ -41,8 +41,8 @@ pub(crate) fn project_dir() -> Option<PathBuf> {
 }
 
 // The `shipit` that Claude's commands run in place of the one of this published plugin. A hook's PATH
-// is the one Claude Code was started with, without the plugin's own bin folder, which comes last in
-// the commands' PATH. The launcher of a plugin comes from the session that started this one.
+// is the one Claude Code was started with, without the plugin's own bin folder (measured on 2.1.347),
+// which comes last in the commands' PATH. The launcher of a plugin comes from the session that started this one.
 pub(crate) fn other_shipit() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
