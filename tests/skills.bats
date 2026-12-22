@@ -390,7 +390,8 @@ shared_files() {
     write)
       for file in "$root"/agents/*.md; do has_tool "$file" Write && echo "$file"; done
       ;;
-    program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer,slice,maker}.md ;;
+    # not the maker: it runs the program of its worktree, by a line of its own
+    program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer,slice}.md ;;
     wait)
       printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md
       for file in "$root"/agents/*.md; do grep -q '^tools:' "$file" || echo "$file"; done

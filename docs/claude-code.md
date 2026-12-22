@@ -63,7 +63,7 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   stays when the maker's `start` line after it cannot be written.
 
   A maker works in its slice's worktree (`.shipit/wt/<goal>/<slice>`, which `shipit start` made). It
-  starts without isolation, in the folder of the session, and its prompt names the worktree and has a
+  starts without isolation, in the folder the main session is in then, and its prompt names the worktree and has a
   line `shipit-branch: <local slice branch>` (Parallel makers). Makers of different slices may start
   in one message. A maker start is refused when:
   - it has isolation (the worktree hook is given only the name `agent-<id>`, never the slice);
@@ -139,7 +139,7 @@ The lead runs the makers of the slices of a wave together, as subagents. A slice
 
 1. The lead runs `shipit start` for each slice. The lead makes no other worktree for a slice: git refuses a branch that two worktrees hold, so no other working copy may hold the slice branch (the gate refuses a maker while one does).
 2. The lead starts each maker without isolation, with `run_in_background: true`, the worktree's path `.shipit/wt/<goal>/<slice>` in the prompt (relative to the top of the main working copy, where the lead runs) and a prompt line `shipit-branch: slice/<goal>/<slice>`.
-3. The Bash tool starts each call of a subagent in the session's folder: a `cd` in one call has no effect on the next (measured headless on Claude Code 2.1.332 and 2.1.347; interactive sessions were not measured). So the maker runs git as `git -C .shipit/wt/<goal>/<slice> <command>` and any other command as `cd .shipit/wt/<goal>/<slice> && <command>`, both with this relative path, which the permission list allows. It never runs `cd <worktree> && git ...`: Claude Code refuses that itself (issues 96 and 110). Its first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`, which exits 1 off the slice branch and warns on a detached HEAD. The worktree is already on the branch, so there is no `git switch`. On a refusal or a warning the maker reports and stops.
+3. The Bash tool starts each call of a subagent in the folder the main session was in when it started the agent, which is not always the folder the session was started in, and a `cd` of the agent does not hold for its next call (measured headless on Claude Code 2.1.332 and 2.1.347; logs of interactive sessions agree with both). So the lead starts a maker from the top of the main working copy. So the maker runs git as `git -C .shipit/wt/<goal>/<slice> <command>` and any other command as `cd .shipit/wt/<goal>/<slice> && <command>`, both with this relative path, which the permission list allows. It never runs `cd <worktree> && git ...`: Claude Code refuses that itself (issues 96 and 110). Its first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`, which exits 1 off the slice branch and warns on a detached HEAD. The worktree is already on the branch, so there is no `git switch`. On a refusal or a warning the maker reports and stops.
 4. The maker's last step runs `shipit check` in its worktree.
 5. No worktree is freed between makers: the next maker of the slice, started when the one before has ended, works in the same worktree. `shipit status` names the worktree of each ended agent and of each shipped slice, with its size and the command that removes it.
 
@@ -209,7 +209,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 - The form scan reads only the text of the role files, the skills and the forms. A form an agent makes up where no text names one is still refused by the harness's own check in a headless run, and asks in an interactive one.
 - Outside a ShipIt session (no plugin loaded) the lead's own agents show as general ones.
 
-**How slices run.** One way: the lead runs the slices of a wave together as subagents, and a single slice is a wave of one. Each maker is started without isolation and works in its slice's worktree (Parallel makers). The Agent tool of Claude Code 2.1.327 has no `cwd`: an agent it starts works in the folder of the session (measured), unless it is started with isolation. The maker of a plain pull request is a plain agent in an isolated worktree on `plain/<name>`. `shipit:slice` writes and reviews a build plan, and ends.
+**How slices run.** One way: the lead runs the slices of a wave together as subagents, and a single slice is a wave of one. Each maker is started without isolation and works in its slice's worktree (Parallel makers). The Agent tool of Claude Code 2.1.327 has no `cwd`: an agent it starts works in the folder the main session was in at that moment (measured), unless it is started with isolation. The maker of a plain pull request is a plain agent in an isolated worktree on `plain/<name>`. `shipit:slice` writes and reviews a build plan, and ends.
 
 **Nested agents.** Measured with the plugin loaded:
 - The agent cap counts nested agents: an agent started by an agent holds a place, and `agents.parallel.agents` is to be sized for the widest moment of a session.
@@ -221,7 +221,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 
 ### Permissions the skills need
 
-The same list as in README.md, Permissions the skills need, which says what each rule is for and how a headless run gets it. `shipit init` writes it. Plain `push`, `reset` and `config` in a worktree have no rule. But `*` also matches spaces and `..`, so an odd command can still pass: the list is a guardrail, not a guard.
+The same list as in README.md, Permissions the skills need, which says what each rule is for and how a headless run gets it. `shipit init` writes it. Plain `push`, `reset` and `config` in a worktree have no rule. But `*` also matches spaces and `..`, so an odd command can still pass, for example a push that hides behind an allowed word (`git -C .shipit/wt/v1/demo push origin HEAD:main --repo status`): the list is a guardrail, and branch protection of the base is the real guard.
 
 ```json
 {

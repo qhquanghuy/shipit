@@ -16,7 +16,7 @@ The prompt names your slice's worktree, `.shipit/wt/<goal>/<slice>`, and has a l
 - git: `git -C .shipit/wt/<goal>/<slice> commit -m "<message>"`;
 - any other command: `cd .shipit/wt/<goal>/<slice> && ./test.sh`.
 
-Use this relative path, never an absolute one; never `cd` before git. The file tools take the worktree's files by their full path.
+Use this relative path, never an absolute one; never `cd` before git. The file tools take a file's full path: `<main folder>/.shipit/wt/<goal>/<slice>/<file>`.
 
 Your first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`. If it refuses or warns, report it and stop. Never commit on another branch. After each step count the changed files with `git -C .shipit/wt/<goal>/<slice> diff --shortstat <base>...HEAD`; at about 80% of the cap the lead gives, stop and report before writing more. Carry files from another branch only as the lead says, with `git -C .shipit/wt/<goal>/<slice> checkout slice/<goal>/<old-slice> -- <paths>`.
 
@@ -26,7 +26,7 @@ Only the two worktree forms above are excepted; split any other `&&` chain.
 
 Write and edit files with the Write and Edit tools, never with a command or `sed`.
 
-Run the project's program as `./<program> <args>`, as the permission list names it, never by an absolute path.
+Run the project's program as `cd .shipit/wt/<goal>/<slice> && ./<program> <args>`, never by an absolute path.
 
 Undo your own edit with the Edit tool, or put back the committed file with `git -C .shipit/wt/<goal>/<slice> checkout slice/<goal>/<slice> -- <path>`. Read the build plan with `cd .shipit/wt/<goal>/<slice> && shipit store show build-plan --goal <goal> --slice <slice> --copy` and the Read tool.
 
