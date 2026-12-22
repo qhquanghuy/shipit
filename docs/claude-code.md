@@ -48,7 +48,7 @@ agents' `PATH` as `shipit`. claude.ai and Cowork do not install a plugin that ha
   project. The refusal names the project's main working copy and the `cd` to run. The hook
   `shipit claude-message-gate` reads the note that `shipit claude-agent-count` writes at the agent's first
   start, as `p-<agent id>` in the session's ledger folder; it stays when the agent stops and when the
-  session is resumed. A message that cannot be judged is sent (A parent folder).
+  session is resumed. A message that cannot be judged, or whose project folder is gone, is sent (A parent folder).
 - **Agent cap.** A session has two limits, read from the base branch's setup. At most
   `agents.parallel.slices` slice leads (`shipit:slice`) run at once, and at most
   `agents.parallel.agents` agents of any other type, nested ones included. A slice lead waits for the
@@ -159,7 +159,20 @@ Start the lead with `claude -n "$(shipit session-name <goal>)"`. The lead confir
 
 The owner may start Claude Code in a folder that is in no git repository, with the projects below it. ShipIt then works in the project the session has gone to: the lead runs `cd <project folder>` alone in its own Bash call, and after it the gates judge everything as in a session started there. To work in another project, the lead runs the same command for that one.
 
-1. Copy the `permissions.allow` rules of each project's `.claude/settings.json` into the `.claude/settings.json` of the parent folder, unchanged. Claude Code does not read a project's own file in such a session. In auto mode most commands should run without the list (not measured). `shipit init` writes only the project's file.
+1. Copy the `permissions.allow` rules of each project's `.claude/settings.json` into the `.claude/settings.json` of the parent folder, unchanged, and its `permissions.deny` rules too: Claude Code does not read a project's own file in such a session, so a deny rule that is not copied is lost, and nothing says so. In auto mode most commands should run without the allow rules (not measured). `shipit init` writes only the project's file.
+
+   For two projects, one with the check `./test.sh` and one with `npm test` and a deny rule (the other rules of the list are left out here):
+
+   ```json
+   {
+     "permissions": {
+       "allow": ["Bash(shipit *)", "Bash(git status *)", "Bash(./test.sh *)", "Bash(npm test *)"],
+       "deny": ["Bash(gh pr merge *)"]
+     }
+   }
+   ```
+
+   The joined list holds for the whole session, so each project also gets the other's check commands and deny rules.
 2. Trust the parent folder once: start `claude` there and accept. In an untrusted folder the list is not read.
 3. Trust each project once: start `claude` in it and accept. Claude Code refuses an isolated agent (the work reviewers) in a project that was never trusted.
 
