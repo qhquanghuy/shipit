@@ -15,6 +15,8 @@ use crate::pure::receipt::Oid;
 use crate::pure::setup::HEAD;
 use crate::pure::worktrees::main_working_copy;
 
+const NOT_A_REPOSITORY: &str = "not inside a git repository; go to the project folder first: run \"cd <project folder>\" alone, then run shipit again";
+
 #[derive(Debug)]
 pub(crate) struct GitFailed;
 
@@ -96,8 +98,7 @@ impl Git {
     }
 
     pub(crate) fn at(dir: &Path) -> Result<Self, Failure> {
-        let not_a_repository =
-            || Failure::usage("not inside a git repository; run shipit from inside the project");
+        let not_a_repository = || Failure::usage(NOT_A_REPOSITORY);
         let output = git_in(dir)
             .args(["rev-parse", "--show-toplevel"])
             .stdin(Stdio::null())
@@ -218,9 +219,7 @@ impl Git {
     pub(crate) fn common_dir(&self) -> Result<PathBuf, Failure> {
         self.run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
             .map(|bytes| path_of(&bytes))
-            .map_err(|_why| {
-                Failure::usage("not inside a git repository; run shipit from inside the project")
-            })
+            .map_err(|_why| Failure::usage(NOT_A_REPOSITORY))
     }
 
     pub(crate) fn main_top(&self) -> Result<PathBuf, Failure> {
@@ -228,9 +227,7 @@ impl Git {
         let git_dir = self
             .run(&["rev-parse", "--path-format=absolute", "--git-dir"])
             .map(|bytes| path_of(&bytes))
-            .map_err(|_why| {
-                Failure::usage("not inside a git repository; run shipit from inside the project")
-            })?;
+            .map_err(|_why| Failure::usage(NOT_A_REPOSITORY))?;
         let linked = git_dir != common;
         // Unset reads as not bare, like git's own default.
         let bare = linked

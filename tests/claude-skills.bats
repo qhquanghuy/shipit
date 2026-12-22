@@ -153,6 +153,12 @@ command_spans() {
   done
 }
 
+# to_project <file> <span>: succeeds for the one `cd` a skill names on its own: the `shipit` skill goes to the project
+# when the session was started in a parent folder.
+to_project() {
+  [[ $1 == skills/shipit/SKILL.md && $2 == 'cd <project folder>' ]]
+}
+
 # form_refusals <root>: one line "<file>: <form>: <span as written>" for each form a command span holds.
 # The start of a maker's two worktree forms (agents/maker.md) is dropped, and the rest is judged as a command of its own.
 # Placeholders become x first; a quoted string is dropped before the forms that a quote can hide.
@@ -160,6 +166,7 @@ form_refusals() {
   local root=$1 file span rest filled bare ph
   ph="(^|[^<])<[A-Za-z]([^<>'\"]*[^<>'\"[:space:]])?>"
   while IFS=$'\t' read -r file span; do
+    to_project "$file" "$span" && continue
     rest=$(sed -E -e 's#^git -C \.shipit/wt/<goal>/<slice> #git #' \
       -e '\#^cd \.shipit/wt/<goal>/<slice> && *git( |$)#!s#^cd \.shipit/wt/<goal>/<slice> && ##' <<<"$span")
     filled=$(sed -E "s/$ph/\\1x/g" <<<"$rest")
@@ -186,6 +193,7 @@ form_refusals() {
 needed_commands() {
   local file span part
   while IFS=$'\t' read -r file span; do
+    to_project "$file" "$span" && continue
     while IFS= read -r part; do
       printf '%s\n' "$(fill "$part")"
     done < <(sed -e 's/ && /\n/g' -e 's/ | /\n/g' <<<"$span")
