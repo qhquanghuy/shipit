@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::pure::agent_ledger::{Admitted, branch_line, safe_id};
+use crate::pure::agent_ledger::{Admitted, Group, branch_line, safe_id};
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
 use crate::pure::model_order::{Choice, Model};
@@ -22,6 +22,7 @@ pub(crate) struct HookInput {
     pub(crate) session_id: Option<String>,
     pub(crate) tool_use_id: Option<String>,
     pub(crate) agent_id: Option<String>,
+    pub(crate) agent_type: Option<String>,
     pub(crate) launched_agent: Option<String>,
     pub(crate) source: Option<String>,
     pub(crate) background_subagents: Option<usize>,
@@ -49,6 +50,7 @@ pub(crate) fn parse_input(bytes: &[u8]) -> Result<HookInput, String> {
         session_id: text("session_id"),
         tool_use_id: text("tool_use_id"),
         agent_id: text("agent_id"),
+        agent_type: text("agent_type"),
         launched_agent: object
             .get("tool_response")
             .and_then(|response| response.get("agentId"))
@@ -174,14 +176,17 @@ pub(crate) fn isolated(input: &HookInput) -> bool {
         == Some("worktree")
 }
 
+pub(crate) fn call_kind(input: &HookInput) -> Option<&str> {
+    input
+        .tool_input
+        .as_ref()
+        .filter(|_| agent_call(input))
+        .and_then(|value| value.get("subagent_type"))
+        .and_then(Value::as_str)
+}
+
 fn started_as(input: &HookInput, role: &str) -> bool {
-    agent_call(input)
-        && input
-            .tool_input
-            .as_ref()
-            .and_then(|value| value.get("subagent_type"))
-            .and_then(Value::as_str)
-            == Some(role)
+    call_kind(input) == Some(role)
 }
 
 pub(crate) const REVIEWER_ISOLATION: &str = "ShipIt: start shipit:work-reviewer with isolation \"worktree\": it reviews in a worktree of its own and takes the change there with git switch --detach <commit> (docs/claude-code.md, The gates).";
@@ -279,6 +284,15 @@ pub(crate) fn gate_role(agent_type: &str, label_role: Option<&str>) -> Option<Ga
         "shipit:planner" => Some(GateRole::Planner),
         "shipit:slice" => Some(GateRole::SliceLead),
         _ => None,
+    }
+}
+
+// A type that is missing or no role is an ordinary agent.
+pub(crate) fn group_of(agent_type: Option<&str>) -> Group {
+    if agent_type.and_then(|kind| gate_role(kind, None)) == Some(GateRole::SliceLead) {
+        Group::SliceLead
+    } else {
+        Group::Other
     }
 }
 
@@ -498,6 +512,7 @@ mod tests {
             session_id: None,
             tool_use_id: None,
             agent_id: None,
+            agent_type: None,
             launched_agent: None,
             source: None,
             background_subagents: None,
@@ -764,7 +779,9 @@ mod tests {
         }
         for agent_type in ["general-purpose", "Explore", "shipit:nobody", ""] {
             assert_eq!(gate_role(agent_type, None), None, "{agent_type}");
+            assert_eq!(group_of(Some(agent_type)), Group::Other, "{agent_type}");
         }
+        assert_eq!(group_of(None), Group::Other);
         let table = serde_json::to_value(&ranges_with(&[]).agents.roles).expect("JSON");
         for role in GateRole::ALL {
             assert!(table.get(role.key()).is_some(), "{}", role.key());
@@ -905,7 +922,7 @@ mod tests {
             assert_eq!(parsed.launched_agent.as_deref(), agent, "{response}");
         }
         let event = parse_input(
-            br#"{"cwd":"/r","hook_event_name":"SubagentStart","session_id":"s","tool_use_id":"t","agent_id":"a","source":"startup"}"#,
+            br#"{"cwd":"/r","hook_event_name":"SubagentStart","session_id":"s","tool_use_id":"t","agent_id":"a","agent_type":"shipit:slice","source":"startup"}"#,
         )
         .expect("reads");
         assert_eq!(event.event, "SubagentStart");
@@ -914,12 +931,14 @@ mod tests {
                 event.session_id,
                 event.tool_use_id,
                 event.agent_id,
+                event.agent_type,
                 event.source
             ),
             (
                 Some("s".to_owned()),
                 Some("t".to_owned()),
                 Some("a".to_owned()),
+                Some("shipit:slice".to_owned()),
                 Some("startup".to_owned())
             )
         );

@@ -15,6 +15,13 @@ setup() {
   write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nagents = 4'
 }
 
+# lead <tool_use_id>: the cap gate on the start of a slice lead, on a listed model and with its true
+# label, so that an admitted start prints nothing.
+lead() {
+  run_hook claude-agent-gate "$(agent_input "$REPO" shipit:slice "Run it." \
+    '{"model": "sonnet", "description": "slice_lead·sonnet"}' | jq -c --arg id "$1" '.tool_use_id = $id')"
+}
+
 # call <tool_use_id> [session]: the cap gate on an Agent call (a role that needs no receipt).
 call() {
   run_hook claude-agent-gate "$(agent_input "$REPO" general-purpose "Do it." |
@@ -105,6 +112,27 @@ entries() {
   refused
 }
 
+@test "slice leads and other agents have a limit each" {
+  write_setup "$(fixture_with 'gate.check=[]')"$'\n[agents.parallel]\nagents = 1\nslices = 1'
+  lead t1
+  admitted
+  call t2
+  admitted
+  lead t3
+  [ "$(decision)" = deny ]
+  [[ $(reason) == *"1 slice leads are already running"*"([agents.parallel] slices)"* ]]
+  call t4
+  refused
+  event SubagentStart '{"session_id":"s1","agent_id":"a1","agent_type":"shipit:slice"}'
+  lead t5
+  [ "$(decision)" = deny ]
+  event SubagentStop '{"session_id":"s1","agent_id":"a1"}'
+  lead t6
+  admitted
+  call t7
+  refused
+}
+
 @test "Stop drops what background_tasks does not list" {
   fill 3
   event SubagentStart '{"session_id":"s1","agent_id":"a1"}'
@@ -115,7 +143,7 @@ entries() {
   [ "$(entries | grep -c '^a-')" -eq 3 ]
   event Stop '{"session_id":"s1","background_tasks":[{"type":"subagent"},{"type":"shell"}]}'
   [ "$(entries | grep -c '^a-')" -eq 1 ]
-  [ "$(entries | grep -c '^r-')" -eq 0 ]
+  [ "$(entries | grep -c '^r-')" -eq 1 ]
   event Stop '{"session_id":"s1"}'
   [ "$(entries | grep -c '^a-')" -eq 1 ]
 }

@@ -18,10 +18,26 @@ const RESERVATION_SECONDS: i64 = 120;
 const STALE_SECONDS: i64 = 7 * 24 * 60 * 60;
 const MAX_ID: usize = 100;
 
+// The two limits of a session: a slice lead waits for the agents it starts, so it must not take
+// their places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Group {
+    SliceLead,
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Entry {
-    Reserved { tool_use_id: String, at: i64 },
-    Running { agent_id: String, at: i64 },
+    Reserved {
+        group: Group,
+        tool_use_id: String,
+        at: i64,
+    },
+    Running {
+        group: Group,
+        agent_id: String,
+        at: i64,
+    },
 }
 
 impl Entry {
@@ -128,12 +144,14 @@ pub(crate) fn parse_entry(name: &str, text: &str) -> Option<Entry> {
     let at = seconds(text.trim())?;
     if let Some(id) = name.strip_prefix("r-").filter(|id| safe_id(id)) {
         return Some(Entry::Reserved {
+            group: Group::Other,
             tool_use_id: id.to_owned(),
             at,
         });
     }
     let id = name.strip_prefix("a-").filter(|id| safe_id(id))?;
     Some(Entry::Running {
+        group: Group::Other,
         agent_id: id.to_owned(),
         at,
     })
@@ -158,13 +176,15 @@ pub(crate) fn live_calls(entries: &[Entry], now: i64) -> Vec<String> {
     entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Reserved { tool_use_id, at } if in_flight(*at, now) => Some(tool_use_id.clone()),
+            Entry::Reserved {
+                tool_use_id, at, ..
+            } if in_flight(*at, now) => Some(tool_use_id.clone()),
             Entry::Reserved { .. } | Entry::Running { .. } => None,
         })
         .collect()
 }
 
-pub(crate) fn admit(entries: &[Entry], now: i64, cap: u64) -> Result<(), String> {
+pub(crate) fn admit(entries: &[Entry], _group: Group, now: i64, cap: u64) -> Result<(), String> {
     let running = live(entries, now);
     if u64::try_from(running).is_ok_and(|running| running < cap) {
         return Ok(());
@@ -180,7 +200,7 @@ fn oldest<'a>(entries: impl Iterator<Item = &'a Entry>) -> Option<&'a Entry> {
 
 // A start that was admitted turns its reservation into an agent. One with no reservation (an
 // agent that was resumed, or a teammate's message) is counted too, if it is not counted yet.
-pub(crate) fn on_start(entries: &[Entry], agent_id: &str, now: i64) -> Vec<Change> {
+pub(crate) fn on_start(entries: &[Entry], group: Group, agent_id: &str, now: i64) -> Vec<Change> {
     let counted = entries
         .iter()
         .any(|entry| matches!(entry, Entry::Running { agent_id: id, .. } if id == agent_id));
@@ -188,6 +208,7 @@ pub(crate) fn on_start(entries: &[Entry], agent_id: &str, now: i64) -> Vec<Chang
         return Vec::new();
     }
     let running = Entry::Running {
+        group,
         agent_id: agent_id.to_owned(),
         at: now,
     };
@@ -222,7 +243,7 @@ pub(crate) fn on_failure(entries: &[Entry], tool_use_id: &str) -> Vec<Change> {
 
 // When the turn ends no start is in flight, and no more agents run than the session lists as
 // background tasks: the oldest entries beyond that are leaks.
-pub(crate) fn reconcile(entries: &[Entry], background_subagents: usize) -> Vec<Change> {
+pub(crate) fn reconcile(entries: &[Entry], background_subagents: usize, _now: i64) -> Vec<Change> {
     let mut running: Vec<&Entry> = entries
         .iter()
         .filter(|entry| matches!(entry, Entry::Running { .. }))
@@ -540,11 +561,35 @@ mod tests {
         "[a-z0-9_-]{1,8}"
     }
 
+    const GROUPS: [Group; 2] = [Group::SliceLead, Group::Other];
+
+    fn group() -> impl Strategy<Value = Group> {
+        proptest::sample::select(GROUPS.to_vec())
+    }
+
     fn entry() -> impl Strategy<Value = Entry> {
         prop_oneof![
-            (id(), 0_i64..1000).prop_map(|(tool_use_id, at)| Entry::Reserved { tool_use_id, at }),
-            (id(), 0_i64..1000).prop_map(|(agent_id, at)| Entry::Running { agent_id, at }),
+            (group(), id(), 0_i64..1000).prop_map(|(group, tool_use_id, at)| Entry::Reserved {
+                group,
+                tool_use_id,
+                at
+            }),
+            (group(), id(), 0_i64..1000).prop_map(|(group, agent_id, at)| Entry::Running {
+                group,
+                agent_id,
+                at
+            }),
         ]
+    }
+
+    fn live_of(entries: &[Entry], wanted: Group, now: i64) -> usize {
+        entries
+            .iter()
+            .filter(|entry| match entry {
+                Entry::Running { group, .. } => *group == wanted,
+                Entry::Reserved { group, at, .. } => *group == wanted && now - at < 120,
+            })
+            .count()
     }
 
     // A ledger holds one entry per file name.
@@ -578,13 +623,15 @@ mod tests {
         })]
 
         #[test]
-        fn never_admits_at_cap(
+        fn slice_leads_and_other_agents_never_take_each_others_places(
             entries in proptest::collection::vec(entry(), 0..8),
             now in 0_i64..1200,
-            cap in 1_u64..8,
+            caps in (1_usize..6, 1_usize..6),
         ) {
-            let counted = live(&entries, now);
-            prop_assert_eq!(admit(&entries, now, cap).is_ok(), u64::try_from(counted).is_ok_and(|n| n < cap));
+            for (group, cap) in [(Group::SliceLead, caps.0), (Group::Other, caps.1)] {
+                let admitted = admit(&entries, group, now, u64::try_from(cap).expect("a small cap"));
+                prop_assert_eq!(admitted.is_ok(), live_of(&entries, group, now) < cap);
+            }
         }
 
         #[test]
@@ -593,20 +640,26 @@ mod tests {
                 let turns: Vec<usize> = (0..n).flat_map(|i| [i, i, i]).collect();
                 Just(turns).prop_shuffle()
             }),
+            groups in proptest::collection::vec(group(), 6),
             at in 0_i64..1000,
         ) {
             let mut seen = [0_u8; 6];
             let mut entries: Vec<Entry> = Vec::new();
             for who in order {
                 let phase = seen.get_mut(who).expect("an id below six");
+                let group = *groups.get(who).expect("a group for each id");
                 let name = format!("x{who}");
                 let changes = match *phase {
-                    0 => vec![Change::Write(Entry::Reserved { tool_use_id: name, at })],
-                    1 => on_start(&entries, &name, at),
+                    0 => vec![Change::Write(Entry::Reserved { group, tool_use_id: name, at })],
+                    1 => on_start(&entries, group, &name, at),
                     _ => on_stop(&entries, &name),
                 };
                 *phase += 1;
                 entries = applied(entries, &changes);
+                for group in GROUPS {
+                    let up = groups.iter().zip(seen).filter(|(of, phase)| **of == group && matches!(phase, 1 | 2));
+                    prop_assert_eq!(live_of(&entries, group, at), up.count());
+                }
             }
             prop_assert_eq!(live(&entries, at), 0);
             prop_assert_eq!(entries, Vec::<Entry>::new());
@@ -615,11 +668,16 @@ mod tests {
         #[test]
         fn a_started_agent_is_counted_once(
             entries in proptest::collection::vec(entry(), 0..6).prop_map(unique),
+            groups in (group(), group()),
             agent in id(),
             now in 0_i64..1000,
         ) {
-            let once = applied(entries, &on_start(&[], &agent, now));
-            prop_assert!(on_start(&once, &agent, now + 1).is_empty());
+            let others = entries
+                .into_iter()
+                .filter(|e| !matches!(e, Entry::Running { agent_id, .. } if *agent_id == agent))
+                .collect();
+            let once = applied(others, &on_start(&[], groups.0, &agent, now));
+            prop_assert!(on_start(&once, groups.1, &agent, now + 1).is_empty());
             let running = once.iter().filter(|e| matches!(e, Entry::Running { agent_id, .. } if *agent_id == agent)).count();
             prop_assert_eq!(running, 1);
         }
@@ -633,7 +691,7 @@ mod tests {
             let expected: Vec<String> = entries
                 .iter()
                 .filter_map(|entry| match entry {
-                    Entry::Reserved { tool_use_id, at } if now - at < 120 => Some(tool_use_id.clone()),
+                    Entry::Reserved { tool_use_id, at, .. } if now - at < 120 => Some(tool_use_id.clone()),
                     Entry::Reserved { .. } | Entry::Running { .. } => None,
                 })
                 .collect();
@@ -643,22 +701,31 @@ mod tests {
         }
 
         #[test]
-        fn leaked_reservations_expire(tool_use_id in id(), at in 0_i64..1000, age in 0_i64..400) {
-            let entries = [Entry::Reserved { tool_use_id, at }];
+        fn leaked_reservations_expire(
+            group in group(),
+            tool_use_id in id(),
+            at in 0_i64..1000,
+            age in 0_i64..400,
+        ) {
+            let entries = [Entry::Reserved { group, tool_use_id, at }];
             prop_assert_eq!(live(&entries, at + age), usize::from(age < 120));
         }
 
         #[test]
         fn a_failed_call_frees_its_reservation(
             entries in proptest::collection::vec(entry(), 0..6).prop_map(unique),
+            group in group(),
             tool_use_id in id(),
             now in 0_i64..1000,
         ) {
-            let reserved = Entry::Reserved { tool_use_id: tool_use_id.clone(), at: now };
-            let before = applied(entries, &[Change::Write(reserved.clone())]);
+            let reserved = Entry::Reserved { group, tool_use_id: tool_use_id.clone(), at: now };
+            let before = applied(entries, &[Change::Write(reserved)]);
             let after = applied(before.clone(), &on_failure(&before, &tool_use_id));
-            prop_assert!(!after.contains(&reserved));
-            prop_assert_eq!(after.len(), before.len() - 1);
+            let others: Vec<Entry> = before
+                .into_iter()
+                .filter(|e| !matches!(e, Entry::Reserved { tool_use_id: id, .. } if *id == tool_use_id))
+                .collect();
+            prop_assert_eq!(after, others);
         }
 
         #[test]
@@ -667,13 +734,18 @@ mod tests {
             background in 0_usize..8,
             now in 0_i64..1200,
         ) {
-            let after = applied(entries.clone(), &reconcile(&entries, background));
-            prop_assert!(live(&after, now) <= live(&entries, now));
+            let after = applied(entries.clone(), &reconcile(&entries, background, now));
             let running = after.iter().filter(|e| matches!(e, Entry::Running { .. })).count();
             let before = entries.iter().filter(|e| matches!(e, Entry::Running { .. })).count();
             prop_assert_eq!(running, before.min(background));
-            let only_running = after.iter().all(|e| matches!(e, Entry::Running { .. }));
-            prop_assert!(only_running);
+            let starting = |entries: &[Entry], oldest: i64| -> Vec<Entry> {
+                entries
+                    .iter()
+                    .filter(|e| matches!(e, Entry::Reserved { at, .. } if *at > oldest))
+                    .cloned()
+                    .collect()
+            };
+            prop_assert_eq!(starting(&after, i64::MIN), starting(&entries, now - 120));
         }
 
         #[test]
@@ -681,7 +753,7 @@ mod tests {
             let text = utc_text(at);
             prop_assert_eq!(seconds(&text), Some(at));
             prop_assert_eq!(seconds(&format!("{text}\n")), None);
-            prop_assert_eq!(parse_entry("a-x", &format!("{text}\n")), Some(Entry::Running { agent_id: "x".to_owned(), at }));
+            prop_assert_eq!(parse_entry("a-x", &format!("{text}\n")), Some(Entry::Running { group: Group::Other, agent_id: "x".to_owned(), at }));
         }
 
         #[test]
@@ -1026,7 +1098,7 @@ mod tests {
             ),
         ) {
             let mut records = Vec::new();
-            let mut entries = vec![Entry::Reserved { tool_use_id: "c0".to_owned(), at: 0 }];
+            let mut entries = vec![Entry::Reserved { group: Group::Other, tool_use_id: "c0".to_owned(), at: 0 }];
             let mut expected = Vec::new();
             for (at, (launched, up, launched_elsewhere)) in calls.iter().enumerate() {
                 let (call, agent) = (format!("c{at}"), format!("a{at}"));
@@ -1051,7 +1123,7 @@ mod tests {
                     });
                 }
                 if *up {
-                    entries.push(Entry::Running { agent_id: agent, at: 0 });
+                    entries.push(Entry::Running { group: Group::Other, agent_id: agent, at: 0 });
                 }
                 if *launched && *up {
                     expected.push(branch);
@@ -1096,21 +1168,21 @@ mod tests {
 
     #[test]
     fn the_cap_message_is_exact() {
-        let entries = [
-            Entry::Running {
-                agent_id: "a".to_owned(),
+        let two = |group: Group| {
+            ["a", "b"].map(|id| Entry::Running {
+                group,
+                agent_id: id.to_owned(),
                 at: 0,
-            },
-            Entry::Running {
-                agent_id: "b".to_owned(),
-                at: 0,
-            },
-        ];
+            })
+        };
         assert_eq!(
-            admit(&entries, 5, 2),
+            admit(&two(Group::Other), Group::Other, 5, 2),
             Err("ShipIt: 2 agents are already running in this session; the setup allows 2 ([agents.parallel] agents). Wait for one to finish, then start it again.".to_owned())
         );
-        assert_eq!(admit(&entries, 5, 3), Ok(()));
+        assert_eq!(
+            admit(&two(Group::SliceLead), Group::SliceLead, 5, 2),
+            Err("ShipIt: 2 slice leads are already running in this session; the setup allows 2 ([agents.parallel] slices). Wait for one to finish, then start it again.".to_owned())
+        );
     }
 
     fn admitted_of_call(session: &str, call: &str, goal: Option<&str>) -> MakerRecord {
