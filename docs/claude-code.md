@@ -302,9 +302,13 @@ Known, and not caught:
   one that misses an id, a lost `SubagentStop` stays counted until the session starts again or is
   resumed;
 - a `Stop` of the main session does not list the agents that a slice lead started in the foreground,
-  so while it lists a slice lead, no other agent is dropped: a place held by a lost `SubagentStop`
+  so while it lists a slice lead that is counted, no other agent is dropped: a place held by a lost `SubagentStop`
   stays taken until a `Stop` that lists no slice lead, and fewer than `agents.parallel.agents` can
   start until then;
+- if a slice lead's own `SubagentStart` is lost, the slice lead stops counting after 120 seconds: a
+  second slice lead of its slice can start, and a `Stop` can drop the agents of the first one;
+- a second slice lead of a slice also passes in the short time between the first one's
+  `SubagentStart` and its `run` line;
 - a session that runs for more than a week loses its count when another session starts;
 - a session started outside a ShipIt project that later works inside one: the gates judge the
   folder of each event, the build and the launcher judge the folder the session started in;
