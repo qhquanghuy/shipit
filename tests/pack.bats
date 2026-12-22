@@ -40,7 +40,7 @@ repo_with() {
     grep -qF '`shipit pack`' "$SHIPIT_SRC/agents/$agent.md"
     grep -qF 'Code part' "$SHIPIT_SRC/agents/$agent.md"
   done
-  grep -qF 'after the switch' "$SHIPIT_SRC/agents/maker.md"
+  grep -qF 'after `shipit pre-commit`' "$SHIPIT_SRC/agents/maker.md"
 }
 
 @test "pack: the slice skill tells the planner to run shipit pack before the build plan" { grep -qF '`shipit pack`' "$SHIPIT_SRC/skills/shipit-slice/SKILL.md"; }
