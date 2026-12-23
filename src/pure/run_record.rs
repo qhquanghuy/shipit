@@ -58,8 +58,8 @@ pub(crate) fn read_runs(text: &str) -> Vec<RunLine> {
         .collect()
 }
 
-// One line of `sessions.jsonl`: where a session's transcript is, so that the transcripts of its
-// agents can be found while it is open.
+// One line of `sessions.jsonl`: a session the record knows. The notice that a session is not in
+// the record reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SessionLine {
     pub(crate) session: String,
@@ -147,7 +147,6 @@ fn reply_of(message: Option<&Value>) -> Reply {
         return Reply::Unread;
     };
     let count = |key: &str| usage.get(key).and_then(Value::as_u64);
-    // A message without all four counts cannot say whether it holds a reply.
     let (Some(input), Some(output), Some(written), Some(read)) = (
         count("input_tokens"),
         count("output_tokens"),

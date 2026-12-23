@@ -233,8 +233,8 @@ fn record_run(input: &HookInput) -> Result<(), String> {
     }
 }
 
-// Where a session's transcript is, noted when a session starts and when it runs a role agent, so
-// that the transcripts of its agents can be found while it is open. A store that is not there is not made.
+// A session is noted when it starts and when it runs a role agent, so that the notice that a session
+// is not in the record can tell. A store that is not there is not made.
 fn note_session(input: &HookInput) -> Result<(), String> {
     let noted = match input.event.as_str() {
         "SessionStart" => true,
