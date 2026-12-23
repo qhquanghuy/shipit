@@ -207,8 +207,8 @@ mod tests {
     }
 
     // Only what a slice can be: a proof step has no branch and no build plan, a split slice does
-    // not count as started, and a slice that waits has no branch. Weighted so that any two of the
-    // rows 2 to 7 often meet in one goal: a swap in their order must fail every run.
+    // not count as started, and what waits is open and has no branch. Weighted so that any two of
+    // the rows 2 to 7 often meet in one goal: a swap in their order must fail every run.
     fn given() -> impl Strategy<Value = Given> {
         let states = prop_oneof![
             1 => Just(State::Planned),
@@ -256,8 +256,7 @@ mod tests {
                     State::Planned | State::BuildPlanReady => branch,
                     State::Shipped | State::Split => false,
                 };
-            let may_wait =
-                (proof && state != State::Shipped) || (state == State::BuildPlanReady && !started);
+            let may_wait = !started && !matches!(state, State::Shipped | State::Split);
             Given {
                 state,
                 proof,
@@ -370,7 +369,9 @@ mod tests {
         let (name, command) = (slice(index), command(index));
         [
             (
-                given.state == State::Shipped || (split && !given.unnamed) || given.waits,
+                given.state == State::Shipped
+                    || (split && !given.unnamed)
+                    || (given.waits && (given.proof || given.state == State::BuildPlanReady)),
                 String::new(),
             ),
             (
@@ -400,7 +401,7 @@ mod tests {
         .enumerate()
         .find(|(_, (fits, _))| *fits)
         .map(|(row, (_, text))| (row, text))
-        .filter(|(row, _)| *row > 0)
+        .filter(|(row, _)| *row > 0 && !(*row == 7 && given.waits))
     }
 
     proptest! {
@@ -458,7 +459,7 @@ mod tests {
         #[test]
         fn over_all_goals_the_unstarted_slices_named_fit_the_free_places_and_started_ones_are_always_named(
             drawn in proptest::collection::vec(
-                proptest::collection::vec((any::<bool>(), any::<bool>()), 0..4), 1..4,
+                proptest::collection::vec(any::<[bool; 3]>(), 0..4), 1..4,
             ),
             unknown in 0..3_usize,
             cap in 1..8_u64,
@@ -468,10 +469,10 @@ mod tests {
                 .map(|slices| {
                     let slices: Vec<Given> = slices
                         .iter()
-                        .map(|(started, planned)| Given {
+                        .map(|[started, planned, waits]| Given {
                             state: State::Planned,
                             proof: false,
-                            waits: false,
+                            waits: *waits && !started,
                             started: *started,
                             planned: *planned,
                             merged: false,
@@ -497,6 +498,9 @@ mod tests {
                 let (started, new): (Vec<&View>, Vec<&View>) =
                     goal.views.iter().partition(|view| view.started);
                 prop_assert!(started.iter().all(named));
+                let (waiting, new): (Vec<&View>, Vec<&View>) =
+                    new.into_iter().partition(|view| view.lead.waits);
+                prop_assert!(!waiting.iter().any(named));
                 let (taken, passed): (Vec<&View>, Vec<&View>) = new.iter().partition(|view| named(view));
                 prop_assert_eq!(taken.len(), new.len().min(left));
                 left -= taken.len();

@@ -1817,8 +1817,9 @@ mod tests {
             }
             let shipped = if alpha_shipped { vec![name("alpha")] } else { Vec::new() };
             let seen = judged(&facts, &shipped);
-            prop_assert_eq!(seen.lead.waits, seen.next.to_string().starts_with("wait for "));
-            prop_assert!(!(seen.lead.waits && seen.started));
+            let open = !given.shipped && (is_proof || !(given.made || split));
+            prop_assert_eq!(seen.lead.waits, open && !alpha_shipped);
+            prop_assert!(seen.lead.waits || !seen.next.to_string().starts_with("wait for "));
             prop_assert_eq!(seen.lead.planned, given.plan_file);
             prop_assert_eq!(seen.lead.pushed, given.made && !is_proof);
             prop_assert_eq!(seen.lead.unnamed, facts.unnamed);
