@@ -207,18 +207,20 @@ mod tests {
     }
 
     // Only what a slice can be: a proof step has no branch and no build plan, a split slice does
-    // not count as started, and a slice that waits has no branch.
+    // not count as started, and a slice that waits has no branch. Weighted so that any two of the
+    // rows 2 to 7 often meet in one goal: a swap in their order must fail every run.
     fn given() -> impl Strategy<Value = Given> {
-        let states = vec![
-            State::Planned,
-            State::BuildPlanReady,
-            State::Made,
-            State::Checked,
-            State::ReadyToShip,
-            State::Shipped,
-            State::Split,
+        let states = prop_oneof![
+            1 => Just(State::Planned),
+            1 => Just(State::BuildPlanReady),
+            1 => Just(State::Made),
+            1 => Just(State::Checked),
+            4 => Just(State::ReadyToShip),
+            1 => Just(State::Shipped),
+            4 => Just(State::Split),
         ];
-        (proptest::sample::select(states), any::<[bool; 8]>()).prop_map(|(state, flags)| {
+        let flags = [0.3, 0.3, 0.5, 0.5, 0.25, 0.25, 0.7, 0.7].map(proptest::bool::weighted);
+        (states, flags).prop_map(|(state, flags)| {
             let [
                 proof,
                 waits,
@@ -409,9 +411,9 @@ mod tests {
 
         #[test]
         fn each_open_slice_gives_the_lead_at_most_one_act_and_the_first_that_fits(
-            drawn in proptest::collection::vec(given(), 1..5),
-            no_roadmap in any::<bool>(),
-            finished in any::<bool>(),
+            drawn in proptest::collection::vec(given(), 1..7),
+            no_roadmap in proptest::bool::weighted(0.2),
+            finished in proptest::bool::weighted(0.1),
         ) {
             // A goal with no roadmap is one slice.
             let slices = if no_roadmap { drawn.get(..1).unwrap_or_default() } else { &drawn };
