@@ -243,7 +243,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   - Ruled out: a contract that each project builds, where every project rebuilds the same thing.
 - **The plugin comes with its binary: the branch `plugin`, written only by CI after a merge to `main`, holds the plugin's files and one binary for each system: Linux on x86_64 and ARM.**
   The plugin must work on a machine with no Nix and nothing to build. One copy of the tool also means that the rules in the skills and the commands they name are one version. The branch holds one commit, replaced each time, so the repository does not grow by all binaries at each merge, and no version number is written, so each merge is a new version for Claude Code.
-  Only the workflow `.github/workflows/plugin.yml` writes to the branch `plugin`, and no GitHub rule protects it while the owner is the only one with write access. Add a rule before a second person gets write access. The workflow then needs a key of its own (a deploy key or a GitHub App), because the built-in token of a workflow cannot be let through a rule.
+  Only the workflow `.github/workflows/plugin.yml` writes to the branch `plugin`, and no GitHub rule protects it while the owner is the only one with write access. Add a rule before a second person gets write access. The workflow then needs a key of its own (a deploy key or a GitHub App), because, by community reports (not measured here), a rule cannot let the built-in token of a workflow through.
   - Replaced: a `nix build` at the first start of a session, which needed Nix and made that session wait.
   - Ruled out for now: binaries for macOS.
   - Ruled out: the tool as an installation of its own. Two copies become two versions; a session start names a second one.
