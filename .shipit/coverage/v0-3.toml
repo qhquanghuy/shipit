@@ -23,14 +23,6 @@ tests = ["a_valid_form_gives_its_outcome_and_its_findings_in_order", "receipt: a
 text = "`shipit measure` has `clones` and `merge-base` only, and lizard is named in no file. Proof: bats, and `nix flake check`. [13]"
 tests = ["measure: an unknown word is a usage error", "measure: the removed complexity tool is named in no file"]
 
-[DW6]
-text = "No price table and no dollars: no record, metric or message holds a dollar value, and a message in fast mode counts its tokens like any other. Proof: a property test, and bats on `shipit metric --runs`. [14a]"
-tests = ["a_message_at_another_speed_tier_or_region_counts_its_tokens_like_any_other", "a_run_line_keeps_tokens_per_model_and_kind_and_no_dollars", "the_run_metrics_name_each_model_and_kind_and_never_one_sum", "a_kept_file_drops_the_retired_run_names", "metric: --runs reads a completed goal from its kept file", "metric: --runs prints each slice's tokens per model and kind, models and findings per proof level"]
-
-[DW7]
-text = "Run records and `shipit metric --runs` show tokens per model and per kind, never one sum. Proof: a property test, and bats. [14a]"
-tests = ["a_run_line_keeps_tokens_per_model_and_kind_and_no_dollars", "the_run_metrics_name_each_model_and_kind_and_never_one_sum", "each_turn_goes_to_its_slice_branch_or_is_shared_among_the_slices_open_then", "metric: --runs prints each slice's tokens per model and kind, models and findings per proof level", "agent count: a role agent's run is recorded from its transcript in runs.jsonl"]
-
 [DW8]
 text = "`[packs]` holds `domain` and `addons` only. The skill pack file and its citation tests are gone, the maker and the tester have no Skill tool, and `shipit init` still writes the starting `[agents]` values. Proof: a property test of the setup, and bats. [14]"
 tests = ["the_packs_table_holds_domain_and_addons_only", "starting_setup_parses_for_any_base", "the_pack_values_reach_the_setup", "init in a new repository with no commits writes the starting setup and the hook", "setup: a setup that names packs.skill or packs.model gives exit 2 and one unknown key line each", "pack: no skill, role file, embedded file or the README names packs.skill, packs.model, a skill pack or a model pack, and the README says ShipIt's flow wins", "an agent file holds a description, no model and no effort, and only the slice agent may start agents"]
@@ -38,10 +30,6 @@ tests = ["the_packs_table_holds_domain_and_addons_only", "starting_setup_parses_
 [DW9]
 text = "A setup in the 0.1.0 shape gives exit 2 and one line that sends the user to ShipIt 0.2.0 and docs/upgrade.md. `shipit setup` prints no upgrade notice. A version 1 review receipt still reads. Proof: bats, and the existing receipt tests unchanged. [20]"
 tests = ["setup: a 0.1.0 setup gives exit 2 and one line that sends the user to ShipIt 0.2.0 and docs/upgrade.md", "status: a 0.1.0 setup on the base branch gives exit 2 and the same one line", "a_0_1_0_setup_gets_one_line_that_sends_the_user_to_shipit_0_2_0", "setup: a setup in the model-order shape is printed as compact JSON with no notice", "a_version_1_receipt_reads_by_its_model"]
-
-[DW10]
-text = "The roadmap skill and the docs offer three ways to run slices and do not name the Claude Code workflow. Proof: the run-modes test in tests/skills.bats, set to three. [20]"
-tests = ["skills: the lead offers three ways to run slices, recommends exactly one, and the owner picks"]
 
 [DW11]
 text = "`shipit start` accepts a light slice whose build plan has no plan-review receipt. A full slice is still refused with today's line. Proof: a property test, and one bats test. [15]"
@@ -101,11 +89,11 @@ tests = ["the_permission_list_is_the_main_list_with_the_base_and_the_test_rule",
 
 [DW31]
 text = "When a slice is ready to ship and not pushed, `shipit status` names the push command. The permission list holds `git push -u origin adopt/*`, and no text says \"the owner pushes\". Proof: a property test, and bats. [22]"
-tests = ["a_ready_slice_names_the_push_command_until_it_is_pushed", "status: a ready slice names the push command until its branch is pushed", "docs: the permission list is what a newcomer needs, and no broader", "the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "docs: no text says the owner pushes"]
+tests = ["a_ready_slice_names_the_push_command_until_it_is_pushed", "status: a ready slice names the push command until its branch is pushed", "the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "docs: no text says the owner pushes"]
 
 [DW32]
 text = "A work reviewer may write a test of its own: it has the Write tool, writes only in its own worktree, runs the test with the project's test command and never commits it. Its role file and the three review templates say \"try a test of your own, then the project's program with an input of your own, then a search, before a trace\". Proof: the test that scans the role files and the forms for refused command forms, and tests/docs.bats on the wording. [22, 24]"
-tests = ["an agent file holds a description, no model and no effort, and only the slice agent may start agents", "skills: every role and skill that runs commands names the one form, and the file tools for reading and writing", "claude skills: every command in a role file, a skill or a form is in the one form the permission list accepts", "docs: the reviewer's role and the review forms give one order of proof and never a small script"]
+tests = ["an agent file holds a description, no model and no effort, and only the slice agent may start agents", "skills: the paragraphs that many files hold are the same in every file that needs them", "claude skills: every command in a role file, a skill or a form is in the one form the permission list accepts", "docs: the reviewer's role and the review forms give one order of proof and never a small script"]
 
 [DW33]
 text = "docs/decisions.md holds the three owed records, docs/vocab.md defines \"scratch worktree\", and no doc says an OS sandbox comes. Proof: tests/docs.bats. [23, 24]"
