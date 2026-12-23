@@ -14,8 +14,8 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # One limit for each skill and role file: its words when the limit was set, plus about 5%. A file
 # over its limit is cut, not given a higher limit.
 WORD_LIMITS=(
-  skills/shipit/SKILL.md:1220
-  skills/shipit-roadmap/SKILL.md:1520
+  skills/shipit/SKILL.md:1100
+  skills/shipit-roadmap/SKILL.md:1480
   skills/shipit-slice/SKILL.md:2160
   skills/shipit-review/SKILL.md:2180
   skills/shipit-test-drive/SKILL.md:710
@@ -472,6 +472,16 @@ check_line_words() {
   return "$bad"
 }
 
+# check_stays_small: the roadmap skill, its form and the plan reviewer all name the line of a small slice that stays small.
+check_stays_small() {
+  local root=$1 file bad=0
+  five_skills "$root" || return 1
+  for file in skills/shipit-roadmap/SKILL.md data/templates/roadmap.md agents/plan-reviewer.md; do
+    grep -qF 'stays small' "$root/$file" || { echo "$file: no stays small line"; bad=1; }
+  done
+  return "$bad"
+}
+
 # check_drafts_in_project: no text names a /tmp/shipit folder; each skill that drafts names its folder inside the
 # project, and the test drive's folder is not the drafts folder.
 check_drafts_in_project() {
@@ -632,6 +642,11 @@ check_slice_roles() {
   printf 'x\n' >"$copy/agents/extra.md"
   run check_word_limits "$copy"
   [[ $output == *"agents/extra.md: no word limit"* ]]
+}
+
+@test "skills: a small slice that stays small says why, and the skill, the form and the plan reviewer name that line" {
+  holds check_stays_small
+  broken check_stays_small data/templates/roadmap.md 's/stays small/stays little/g' "data/templates/roadmap.md: no stays small line"
 }
 
 @test "skills: every drafts and test-drive folder is inside the project, and the two are apart" {
