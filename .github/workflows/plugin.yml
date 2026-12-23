@@ -5,14 +5,8 @@ name: plugin
 on:
   push:
     branches: [main]
+  # By hand on a branch it builds and assembles, and publishes nothing.
   workflow_dispatch:
-  # Proves the four builds and the assembling. A pull request never publishes.
-  pull_request:
-    paths:
-      - .github/workflows/plugin.yml
-      - bin/**
-      - scripts/**
-      - harness/plugin.txt
 
 permissions:
   contents: read
@@ -21,7 +15,6 @@ permissions:
 # an older run cannot take the place of a newer one.
 concurrency:
   group: plugin-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -119,7 +112,7 @@ jobs:
   # The only job that can write. It checks nothing out and runs no code of the repository.
   publish:
     needs: assemble
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
