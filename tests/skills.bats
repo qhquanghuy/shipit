@@ -644,6 +644,11 @@ check_slice_roles() {
   [[ $output == *"agents/extra.md: no word limit"* ]]
 }
 
+@test "skills: no list item is joined into the line before it" {
+  run git -C "$SHIPIT_SRC" grep -n -E '[^ ]   - ' -- skills agents
+  [ "$status" -eq 1 ]
+}
+
 @test "skills: a small slice that stays small says why, and the skill, the form and the plan reviewer name that line" {
   holds check_stays_small
   broken check_stays_small data/templates/roadmap.md 's/stays small/stays little/g' "data/templates/roadmap.md: no stays small line"
