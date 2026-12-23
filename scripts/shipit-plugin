@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# shipit-plugin <new folder> <binaries>: puts the published plugin together from the files of HEAD
+# that harness/plugin.txt lists, the binaries (<binaries>/<system>/shipit) and the commit id.
+set -euo pipefail
+out=${1:?the new folder is missing} binaries=${2:?the folder of the binaries is missing}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+commit=$(git -C "$root" rev-parse HEAD)
+paths=()
+while IFS= read -r path; do
+  [[ -z $path || $path == '#'* ]] || paths+=("$path")
+done < <(git -C "$root" show "$commit:harness/plugin.txt")
+# Every system or no plugin; bin/shipit makes the same names from uname.
+systems=(linux-x86_64 linux-aarch64 darwin-arm64 darwin-x86_64)
+for system in "${systems[@]}"; do
+  [[ -f $binaries/$system/shipit ]] || { printf 'shipit-plugin: no binary for %s\n' "$system" >&2; exit 1; }
+done
+# It fails on a folder that is there, so no file of an older plugin stays.
+mkdir "$out"
+git -C "$root" archive --format=tar "$commit" -- "${paths[@]}" | tar -x -f - -C "$out"
+for system in "${systems[@]}"; do
+  mkdir -p "$out/libexec/$system"
+  cp "$binaries/$system/shipit" "$out/libexec/$system/shipit"
+  chmod 755 "$out/libexec/$system/shipit"
+done
+printf '%s\n' "$commit" >"$out/libexec/commit"

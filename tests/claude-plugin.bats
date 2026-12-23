@@ -40,11 +40,20 @@ STUB
   chmod +x "$STUBS/nix"
 }
 
+# fake_uname <os> <arch>: a uname in $STUBS, a new PATH folder unless stub_nix made one.
+fake_uname() {
+  STUBS=${STUBS:-$(mktemp -d "$BATS_TEST_TMPDIR/stubs.XXXXXX")}
+  printf '#!/bin/sh\ncase $1 in -s) echo %s ;; -m) echo %s ;; esac\n' "$1" "$2" >"$STUBS/uname"
+  chmod +x "$STUBS/uname"
+}
+
 @test "the manifests parse and hold their fields" {
-  jq -e '.name == "shipit" and (has("version") | not) and .license == "MIT" and (.keywords | length > 0) and (.author.name | length > 0) and (.description | length > 0)' \
+  jq -e '.name == "shipit" and .license == "MIT" and (.keywords | length > 0) and (.author.name | length > 0) and (.description | length > 0)' \
     "$PLUGIN/.claude-plugin/plugin.json"
   jq -e '.name == "shipit" and (.owner.name | length > 0) and (.description | length > 0) and (.plugins | length == 1) and .plugins[0].name == "shipit" and .plugins[0].source == "./"' \
     "$PLUGIN/.claude-plugin/marketplace.json"
+  # With a version, Claude Code would not take a new commit as an update.
+  run ! grep -q '"version"' "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.claude-plugin/marketplace.json"
 }
 
 @test "the plugin texts name no removed gate" {
@@ -148,6 +157,115 @@ STUB
   run --separate-stderr "$COPY/bin/shipit" check
   [ "$status" -eq 2 ]
   [[ $stderr == "ShipIt: the shipit tool is not built for this plugin yet"* ]]
+}
+
+@test "launcher with ready binaries: each system runs its own" {
+  plugin_copy
+  local os arch system
+  while read -r os arch system; do
+    mkdir -p "$COPY/libexec/$system"
+    printf '#!/bin/sh\necho "%s $*"\n' "$system" >"$COPY/libexec/$system/shipit"
+    chmod +x "$COPY/libexec/$system/shipit"
+    fake_uname "$os" "$arch"
+    run --separate-stderr env PATH="$STUBS:$PATH" "$COPY/bin/shipit" status --all
+    [ "$output$stderr" = "$system status --all" ]
+  done <<'SYSTEMS'
+Linux x86_64 linux-x86_64
+Linux aarch64 linux-aarch64
+Darwin arm64 darwin-arm64
+Darwin x86_64 darwin-x86_64
+SYSTEMS
+}
+
+@test "launcher with ready binaries but none for the system: the message names the system, and nothing is built" {
+  plugin_copy
+  mkdir -p "$COPY/libexec/linux-x86_64"
+  local repo
+  repo=$(shipit_repo)
+  stub_nix 0
+  fake_uname FreeBSD amd64
+  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$1" PATH="$2:$PATH" exec "$3" claude-agent-gate <<<"{}"' \
+    _ "$repo" "$STUBS" "$COPY/bin/shipit"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = "ShipIt: this plugin has no shipit for FreeBSD amd64" ]
+  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$1" PATH="$2:$PATH" exec "$3"' \
+    _ "$repo" "$STUBS" "$COPY/scripts/shipit-build"
+  [ "$status" -eq 0 ]
+  [ -z "$output$stderr" ]
+  [ ! -e "$STUBS/calls" ]
+}
+
+@test "launcher with a binary that cannot start: the agent gate of a ShipIt project blocks" {
+  plugin_copy
+  mkdir -p "$COPY/libexec/linux-x86_64"
+  printf '\177ELF\000\000' >"$COPY/libexec/linux-x86_64/shipit"
+  chmod +x "$COPY/libexec/linux-x86_64/shipit"
+  fake_uname Linux x86_64
+  local repo
+  repo=$(shipit_repo)
+  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$1" PATH="$2:$PATH" exec "$3" claude-agent-gate <<<"{}"' \
+    _ "$repo" "$STUBS" "$COPY/bin/shipit"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ $stderr == *"ShipIt: this plugin has no shipit for Linux x86_64" ]]
+}
+
+@test "launcher in a checkout: a change since the build is told, and the tool still runs" {
+  plugin_copy
+  stub_nix 0
+  git init -q "$COPY"
+  git -C "$COPY" add -A
+  git -C "$COPY" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m base
+  PATH="$STUBS:$PATH" "$COPY/scripts/shipit-build"
+  # A git hook of another repository sets GIT_DIR: the checkout is still compared with itself.
+  local other
+  other=$(make_repo)
+  run --separate-stderr env GIT_DIR="$other/.git" "$COPY/bin/shipit" status
+  [ "$status" -eq 0 ]
+  [ -z "$output$stderr" ]
+  printf '# edit\n' >>"$COPY/scripts/shipit-build"
+  run --separate-stderr env PATH="$STUBS:$PATH" "$COPY/bin/shipit" status
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$stderr" = "ShipIt: $COPY changed since its shipit tool was built. Start a new session: it builds the tool again" ]
+  [ "$(wc -l <"$STUBS/calls")" -eq 1 ]
+}
+
+@test "the assembled plugin runs with only git and bash, and holds every file its texts and hooks name" {
+  local binaries system tools tool tree file link command total=0
+  binaries=$(mktemp -d "$BATS_TEST_TMPDIR/binaries.XXXXXX")
+  for system in linux-x86_64 linux-aarch64 darwin-arm64 darwin-x86_64; do
+    mkdir "$binaries/$system"
+    cp "$SHIPIT_BIN" "$binaries/$system/shipit"
+  done
+  # The files come from HEAD, not from the working copy: commit a change before this test can see it.
+  tree=$BATS_TEST_TMPDIR/tree
+  "$PLUGIN/scripts/shipit-plugin" "$tree" "$binaries"
+  [ "$(cat "$tree/libexec/commit")" = "$(git -C "$PLUGIN" rev-parse HEAD)" ]
+
+  tools=$(mktemp -d "$BATS_TEST_TMPDIR/tools.XXXXXX")
+  for tool in bash dirname readlink uname git; do
+    ln -s "$(command -v "$tool")" "$tools/$tool"
+  done
+  run --separate-stderr env PATH="$tools" "$tree/bin/shipit" --version
+  [ "$status" -eq 0 ]
+  [ "$output" = "$("$SHIPIT_BIN" --version)" ]
+
+  while IFS= read -r command; do
+    [ -x "$tree/${command#'${CLAUDE_PLUGIN_ROOT}/'}" ]
+  done < <(jq -r '.hooks[][].hooks[].command' "$tree/hooks/hooks.json" | sort -u)
+  while IFS=: read -r file link; do
+    total=$((total + 1))
+    [ -e "$tree/${file%/*}/${link%.}" ] || { echo "$file: not in the plugin: $link"; return 1; }
+  done < <(cd "$tree" && grep -roE '(\.\./)+[A-Za-z0-9_./-]*' skills agents)
+  [ "$total" -gt 0 ]
+
+  # A system without its binary: no plugin.
+  rm "$binaries/darwin-arm64/shipit"
+  run "$PLUGIN/scripts/shipit-plugin" "$BATS_TEST_TMPDIR/incomplete" "$binaries"
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/incomplete" ]
 }
 
 @test "launcher without a build: the worktree hook makes the default worktree" {

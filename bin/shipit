@@ -1,9 +1,27 @@
 #!/usr/bin/env bash
-# Runs the shipit tool built for this plugin folder (scripts/shipit-build). Without a build, the
-# agent gate of a ShipIt project blocks with the fix (exit 2), the worktree hook makes the
-# default worktree, and every other hook allows.
+# Runs the shipit tool of this plugin folder: the ready binary of this system (libexec/), or in a
+# folder without libexec/ the one scripts/shipit-build built. Without a tool, the agent gate of a
+# ShipIt project blocks with the reason (exit 2), the worktree hook makes the default worktree, and
+# every other hook allows.
 root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
-exe=$root/target/plugin/shipit/bin/shipit
+if [[ -d $root/libexec ]]; then
+  os=$(uname -s) arch=$(uname -m)
+  case $os in
+    Linux) exe=$root/libexec/linux-$arch/shipit ;;
+    Darwin) exe=$root/libexec/darwin-$arch/shipit ;;
+    *) exe=$root/libexec/$os-$arch/shipit ;;
+  esac
+  missing="this plugin has no shipit for $os $arch"
+else
+  exe=$root/target/plugin/shipit/bin/shipit
+  missing="the shipit tool is not built for this plugin yet ($exe). Start a new session, or run: nix build '$root#default' --out-link '$root/target/plugin/shipit'"
+  # An old tool does not know a new hook command, so a checkout says when its tool is old.
+  if [[ -x $exe && -e $root/.git ]] && ! "$root/scripts/shipit-build" --is-current; then
+    printf 'ShipIt: %s changed since its shipit tool was built. Start a new session: it builds the tool again\n' "$root" >&2
+  fi
+fi
+# A binary that cannot start counts as none: exit 126 would let the agent gate pass.
+shopt -s execfail
 if [[ -x $exe ]]; then
   exec "$exe" "$@"
 fi
@@ -42,5 +60,5 @@ case ${1:-} in
   claude-worktree-create) default_worktree; exit $? ;;
   claude-*) exit 0 ;;
 esac
-printf "ShipIt: the shipit tool is not built for this plugin yet (%s). Start a new session, or run: nix build '%s#default' --out-link '%s/target/plugin/shipit'\n" "$exe" "$root" "$root" >&2
+printf 'ShipIt: %s\n' "$missing" >&2
 exit 2

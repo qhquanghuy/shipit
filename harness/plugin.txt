@@ -1,0 +1,13 @@
+# The files of the published plugin, one path per line; a folder means every file in it.
+# scripts/shipit-plugin takes them from HEAD and adds the binaries.
+.claude-plugin/plugin.json
+LICENSE
+README.md
+agents
+bin/shipit
+data/packs
+data/templates
+docs
+hooks/hooks.json
+scripts/shipit-build
+skills
