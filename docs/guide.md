@@ -28,6 +28,7 @@ goal → roadmap → build plan → make → check → reviews (and a test drive
 | review of any pull request or branch | `shipit-review` | you, the lead, or `shipit-slice` |
 
 A goal that one slice meets gets no roadmap. In Claude Code you type `/shipit:shipit`. Start there; it reads `shipit status` and names the next skill.
+The lead joins small slices into one, so a roadmap holds few slices; a slice that stays small says why in one line, and the roadmap review checks it.
 Each slice gets the review of its level: light (one informed review) or full (a reader, an informed review and a blind second opinion), see `docs/design.md`, Review levels.
 
 ## Who does the work

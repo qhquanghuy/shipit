@@ -170,6 +170,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A slice is complete on its own, under the cap; work is never split into broken pieces.**
   The owner reviews every change, so each change must stay small enough to review. Parallel slices run in separate working copies.
   - Ruled out: a slice that leaves the base broken.
+- **The planner joins small slices; a slice that stays small says why in one line, and the roadmap reviewer checks it.**
+  Each slice costs a build plan, a review and a pull request for the owner to read, so many small slices cost the owner and the main lead more than they give.
+  - Ruled out: a tool check of the size of a slice, and a join of a setup change with code, which ships alone.
+  - Accepted cost: two light slices joined above `review.light_max_files` get the full review.
 - **A slice over the cap is split with `split_into` into new slices, and a started slice can change in no other way.**
   Each part is complete, tested and under the cap. The old slice is closed, and its parts take over its done-when items.
   - Ruled out: removing or editing a started slice.
