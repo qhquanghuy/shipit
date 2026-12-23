@@ -37,12 +37,13 @@ Where Claude Code cannot write its settings file (on Nix, for one), put these li
 ```
 
 **Updates.** Each merge to ShipIt's `main` is a new version of the plugin; its version is a commit id
-of the branch `plugin`, which holds the ready plugin. With auto-update on for the marketplace
-(`autoUpdate` above, or `/plugin`, Marketplaces), Claude Code fetches the new version by itself, 3 to 10
-minutes after the first message of a session, and uses it from the next start. A headless run
-(`claude -p`) fetches nothing. Without auto-update, run `claude plugin update shipit@shipit`. Each
-version is a folder of its own with about 6 MB of binaries; Claude Code keeps an old one for at
-least 14 days.
+of the branch `plugin`, which holds the ready plugin. The two install commands leave auto-update off;
+`"autoUpdate": true` above, or `/plugin`, Marketplaces, turns it on. Claude Code then fetches the new
+version by itself, within about ten minutes after the first message of a session, and uses it from the
+next start or after `/reload-plugins`. A headless run (`claude -p`) fetches nothing. Without
+auto-update, run `claude plugin marketplace update shipit`, then `claude plugin update shipit@shipit`,
+then restart Claude Code. Each version is a folder of its own with about 6 MB of binaries; Claude Code
+keeps an old one for at least 14 days.
 
 **One `shipit`.** The plugin's tool is on the `PATH` of Claude's commands as `shipit`, in the last
 place. Another `shipit` on the machine comes first, so the commands would run one version and the
