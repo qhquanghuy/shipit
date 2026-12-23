@@ -226,16 +226,21 @@ pub(crate) fn newest_goal_items(
     Ok(Some((version, items)))
 }
 
-// Every goal of the store with its newest roadmap, by goal name.
-pub(crate) fn load_goals(common: &Path) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
-    let names = goal_names(&store_dir(common));
-    if names.is_empty() {
-        return Err(Failure::usage("no goal in the store"));
-    }
-    names
+// Every goal of the store with its newest roadmap, by goal name; none in an empty store.
+pub(crate) fn stored_goals(common: &Path) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
+    goal_names(&store_dir(common))
         .into_iter()
         .map(|goal| load_goal(common, &goal).map(|roadmap| (goal, roadmap)))
         .collect()
+}
+
+// For what needs a goal: an empty store is an error.
+pub(crate) fn load_goals(common: &Path) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
+    let goals = stored_goals(common)?;
+    if goals.is_empty() {
+        return Err(Failure::usage("no goal in the store"));
+    }
+    Ok(goals)
 }
 
 #[derive(Debug, PartialEq, Eq)]

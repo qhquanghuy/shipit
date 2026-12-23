@@ -2,11 +2,11 @@ use std::fmt;
 
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::roadmap::SliceName;
-use crate::pure::state::{GoalView, Kind};
+use crate::pure::state::{GoalView, Kind, RoadmapReview, State, View};
+use crate::pure::text::comma_list;
 
 // What only the main lead's line needs to know of a slice.
 #[derive(Debug)]
-#[expect(dead_code, reason = "a stub: the next commit reads them")]
 pub(crate) struct LeadFacts {
     pub(crate) kind: Kind,
     // Its line says `wait for … to ship`, which a slice with a branch never does.
@@ -16,9 +16,8 @@ pub(crate) struct LeadFacts {
     pub(crate) unnamed: Vec<QualifiedDoneWhen>,
 }
 
-// What the main lead does next. No slice lead may run these, so they stay out of the slice's lines.
+// What the main lead does next; a slice lead runs none of these.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(dead_code, reason = "a stub: the next commit makes them")]
 pub(crate) enum LeadAct {
     ReviewRoadmap(GoalName),
     NewRoadmap,
@@ -38,13 +37,144 @@ pub(crate) fn question_path(slice: &SliceName) -> String {
 }
 
 impl fmt::Display for LeadAct {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ReviewRoadmap(goal) => write!(
+                f,
+                "shipit receipt plan-review roadmap --from <file> --goal {goal}"
+            ),
+            Self::NewRoadmap => f.write_str("store a new roadmap version, then review it"),
+            Self::NewRoadmapText => f.write_str(
+                "store a new roadmap version with a changed text (a second receipt for the same \
+                 text is refused), then review it with a reviewer whose rank counts",
+            ),
+            Self::Decide => f.write_str(
+                "decide: one slice or a roadmap (shipit-roadmap, step 3); for one slice, start or \
+                 continue its slice lead (shipit:slice), if none runs",
+            ),
+            Self::LogShipped(command) => f.write_str(command),
+            Self::Ask(slice) => write!(f, "ask the owner: {}", question_path(slice)),
+            Self::Wait(command) => write!(f, "in the background, if none runs: {command}"),
+            Self::Prove(slice, command) => {
+                write!(f, "show {slice} as the roadmap says, then {command}")
+            }
+            Self::NameItems(slice, items) => write!(
+                f,
+                "new roadmap version: no part of {slice} takes over {}",
+                comma_list(items)
+            ),
+            Self::SliceLeads(slices) => write!(
+                f,
+                "start or continue the slice lead (shipit:slice), if none runs: {}",
+                comma_list(slices)
+            ),
+        }
     }
 }
 
-pub(crate) fn lead_acts(goals: &[GoalView], _asked: &[SliceName], _free: u64) -> Vec<Vec<LeadAct>> {
-    goals.iter().map(|_goal| Vec::new()).collect()
+impl LeadAct {
+    // The place in the line: what frees a slice or a person comes before new work.
+    const fn place(&self) -> u8 {
+        match self {
+            Self::ReviewRoadmap(_) | Self::NewRoadmap | Self::NewRoadmapText => 0,
+            Self::Decide => 1,
+            Self::LogShipped(_) => 2,
+            Self::Ask(_) => 3,
+            Self::Wait(_) => 4,
+            Self::Prove(..) => 5,
+            Self::NameItems(..) => 6,
+            Self::SliceLeads(_) => 7,
+        }
+    }
+}
+
+// The slice leads of a goal share one act, so theirs is made after every slice is read.
+enum Turn {
+    Nothing,
+    Act(LeadAct),
+    SliceLead,
+}
+
+// The first that fits: the order is the rule. A step with no command has no act.
+fn turn_of(goal: &GoalView, view: &View, asked: &[SliceName]) -> Turn {
+    let lead = &view.lead;
+    let name = || view.name.clone();
+    let command = view.command.clone();
+    let turn = |act: Option<LeadAct>| act.map_or(Turn::Nothing, Turn::Act);
+    let split = view.state == State::Split;
+    if view.state == State::Shipped || (split && lead.unnamed.is_empty()) || lead.waits {
+        Turn::Nothing
+    } else if goal.roadmap == RoadmapReview::NoRoadmap && !lead.planned && !view.started {
+        Turn::Act(LeadAct::Decide)
+    } else if view.merged.is_some() {
+        turn(command.map(LeadAct::LogShipped))
+    } else if asked.contains(&view.name) {
+        Turn::Act(LeadAct::Ask(name()))
+    } else if view.state == State::ReadyToShip && lead.pushed {
+        turn(command.map(LeadAct::Wait))
+    } else if matches!(lead.kind, Kind::Proof) {
+        turn(command.map(|command| LeadAct::Prove(name(), command)))
+    } else if split {
+        Turn::Act(LeadAct::NameItems(name(), lead.unnamed.clone()))
+    } else {
+        Turn::SliceLead
+    }
+}
+
+fn roadmap_act(goal: &GoalView) -> Option<LeadAct> {
+    match &goal.roadmap {
+        RoadmapReview::Missing => Some(LeadAct::ReviewRoadmap(goal.goal.clone())),
+        RoadmapReview::NotApproved(_) => Some(LeadAct::NewRoadmap),
+        RoadmapReview::Below(_) => Some(LeadAct::NewRoadmapText),
+        RoadmapReview::Reviewed(_) | RoadmapReview::NoRoadmap => None,
+    }
+}
+
+// The acts of one goal and how many of the free places they take. A started slice holds its
+// place already; a goal whose roadmap has no counting approval starts no new slice.
+fn goal_acts(goal: &GoalView, asked: &[SliceName], free: usize) -> (Vec<LeadAct>, usize) {
+    if goal.unfinished.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let roadmap = roadmap_act(goal);
+    let places = if roadmap.is_some() { 0 } else { free };
+    let mut acts: Vec<LeadAct> = roadmap.into_iter().collect();
+    let mut leads: Vec<&View> = Vec::new();
+    for view in &goal.views {
+        match turn_of(goal, view, asked) {
+            Turn::Nothing => {}
+            Turn::Act(act) => acts.push(act),
+            Turn::SliceLead => leads.push(view),
+        }
+    }
+    let (started, new): (Vec<&View>, Vec<&View>) = leads.into_iter().partition(|view| view.started);
+    let (planned, bare): (Vec<&View>, Vec<&View>) =
+        new.into_iter().partition(|view| view.lead.planned);
+    let new: Vec<&View> = planned.into_iter().chain(bare).take(places).collect();
+    let taken = new.len();
+    let names: Vec<SliceName> = started
+        .into_iter()
+        .chain(new)
+        .map(|view| view.name.clone())
+        .collect();
+    if !names.is_empty() {
+        acts.push(LeadAct::SliceLeads(names));
+    }
+    acts.sort_by_key(LeadAct::place);
+    (acts, taken)
+}
+
+// The acts of each goal, in the order given: the free places go to the first goals first.
+pub(crate) fn lead_acts(goals: &[GoalView], asked: &[SliceName], free: u64) -> Vec<Vec<LeadAct>> {
+    let free = usize::try_from(free).unwrap_or(usize::MAX);
+    goals
+        .iter()
+        .scan(free, |left, goal| {
+            let (acts, taken) = goal_acts(goal, asked, *left);
+            *left = left.saturating_sub(taken);
+            Some(acts)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -55,7 +185,6 @@ mod tests {
     use crate::pure::finding::Outcome;
     use crate::pure::review::Claimed;
     use crate::pure::state::{Facts, Open, Policy, started_count, view};
-    use crate::pure::state::{RoadmapReview, State, View};
     use crate::pure::testing::setup_with;
 
     const DECIDE: &str = "decide: one slice or a roadmap (shipit-roadmap, step 3); for one slice, start or continue its slice lead (shipit:slice), if none runs";

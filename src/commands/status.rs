@@ -13,7 +13,7 @@ use crate::edge::merged_commit::merged_commit;
 use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
     metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path, store_dir,
-    used_path,
+    stored_goals, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -62,7 +62,7 @@ pub(crate) use crate::edge::records::newest_goal_items;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; under the first line of each open goal, a `main lead:` line names what the main lead does next, which no slice lead does; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -897,7 +897,11 @@ pub(crate) fn run(
     let args = parse_args(args)?;
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
-    let loaded = load_goals(&common)?;
+    let loaded = if args.goal.is_some() || args.summary.is_some() {
+        load_goals(&common)?
+    } else {
+        stored_goals(&common)?
+    };
     if let Some(goal) = &args.goal
         && !loaded.iter().any(|(name, _)| name == goal)
     {

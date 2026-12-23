@@ -361,7 +361,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   git branch slice/demo/alpha main
   git branch slice/demo/beta main
   git branch slice/w2/alpha main
-  st
+  st --all
   [ "$status" -eq 0 ]
   [[ $output == *"started: 3 of 5"* ]]
   [[ $output == *"demo/alpha:"* && $output == *"w2/alpha:"* ]]

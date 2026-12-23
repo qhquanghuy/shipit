@@ -52,8 +52,8 @@ impl Serialize for State {
     }
 }
 
-// The owner is named only through these, the moments `shipit status` can see: a new line that
-// names the owner needs a new variant.
+// The owner is named only through these, the moments `shipit status` can see, and through
+// `LeadAct::Ask` in the main lead's line: a new line that names the owner needs a new variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OwnerAct {
     Answer {
@@ -270,10 +270,6 @@ pub(crate) struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) review: Option<Risk>,
     #[serde(skip)]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "a stub: the next commit reads it")
-    )]
     pub(crate) lead: LeadFacts,
 }
 
@@ -863,6 +859,16 @@ fn review_of(facts: &Facts, setup: &Setup) -> Risk {
     }
 }
 
+fn lead_facts(facts: &Facts, waits: bool) -> LeadFacts {
+    LeadFacts {
+        kind: facts.kind,
+        waits,
+        planned: facts.plan.is_some(),
+        pushed: facts.work.as_ref().is_some_and(|work| work.pushed),
+        unnamed: facts.unnamed.clone(),
+    }
+}
+
 // The chain of conditions, each reached only with all before it; `shipped` overrides.
 #[expect(
     clippy::too_many_lines,
@@ -934,9 +940,16 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .entries
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
+    // A slice with a branch is started, whatever it follows.
+    let waiting = wait_for(facts, policy).filter(|_| {
+        !shipped
+            && (matches!(facts.kind, Kind::Proof)
+                || (state == State::BuildPlanReady && work.is_none()))
+    });
+    let waits = waiting.is_some();
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
-        (Kind::Proof, _) => wait_for(facts, policy).unwrap_or_else(|| {
+        (Kind::Proof, _) => waiting.unwrap_or_else(|| {
             Next::one(Part::Lead(format!(
                 "show it as the roadmap says, then shipit log {} shipped --note <evidence> --goal {}",
                 facts.name, facts.goal
@@ -947,7 +960,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             Next::one(Part::Maker(format!("make the slice on {}", facts.branch)))
         }
         (Kind::Slice { .. }, State::BuildPlanReady) => {
-            wait_for(facts, policy).unwrap_or_else(|| {
+            waiting.unwrap_or_else(|| {
                 Next::one(Part::Lead(format!(
                     "start it with shipit start {} --goal {}",
                     facts.name, facts.goal
@@ -1008,13 +1021,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         items,
         unconfirmed,
         review,
-        lead: LeadFacts {
-            kind: facts.kind,
-            waits: false,
-            planned: false,
-            pushed: false,
-            unnamed: Vec::new(),
-        },
+        lead: lead_facts(facts, waits),
     }
 }
 
@@ -1056,13 +1063,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
         items: Vec::new(),
         unconfirmed: Vec::new(),
         review: None,
-        lead: LeadFacts {
-            kind: facts.kind,
-            waits: false,
-            planned: false,
-            pushed: false,
-            unnamed: Vec::new(),
-        },
+        lead: lead_facts(facts, false),
     }
 }
 
@@ -1395,7 +1396,7 @@ pub(crate) struct GoalView {
     pub(crate) flags: Vec<String>,
     pub(crate) views: Vec<View>,
     pub(crate) unfinished: Vec<Open>,
-    #[expect(dead_code, reason = "a stub: the next commit prints them")]
+    // Filled by `shipit status` alone, which knows the free places over every goal.
     pub(crate) acts: Vec<LeadAct>,
 }
 
@@ -1450,6 +1451,10 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         write!(head, ". {}.", plain(&goal.flags.join("; "))).ok();
     }
     lines.push(head);
+    if !goal.acts.is_empty() {
+        let acts: Vec<String> = goal.acts.iter().map(ToString::to_string).collect();
+        lines.push(format!("  main lead: {}", acts.join("; ")));
+    }
     for view in goal
         .views
         .iter()
@@ -1519,6 +1524,9 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     }
 }
 
+const NO_GOAL: &str =
+    "no goal in the store. Next: main lead: write the goal with the owner (skill shipit-roadmap)";
+
 pub(crate) fn render(
     shown: &[&GoalView],
     others: &[String],
@@ -1528,6 +1536,9 @@ pub(crate) fn render(
         .iter()
         .fold(Counts::default(), |all, goal| all.sum(goal.open()));
     let mut lines = vec![header(open, started, cap)];
+    if shown.is_empty() {
+        lines.push(NO_GOAL.to_owned());
+    }
     for goal in shown {
         goal_lines(goal, &mut lines);
     }
