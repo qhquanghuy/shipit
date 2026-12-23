@@ -215,7 +215,7 @@ mod tests {
     // the rows 2 to 7 often meet in one goal: a swap in their order must fail every run.
     fn given() -> impl Strategy<Value = Given> {
         let states = prop_oneof![
-            1 => Just(State::Planned),
+            4 => Just(State::Planned),
             1 => Just(State::BuildPlanReady),
             1 => Just(State::Made),
             1 => Just(State::Checked),
@@ -223,7 +223,7 @@ mod tests {
             1 => Just(State::Shipped),
             4 => Just(State::Split),
         ];
-        let flags = [0.3, 0.3, 0.5, 0.5, 0.25, 0.25, 0.7, 0.7].map(proptest::bool::weighted);
+        let flags = [0.3, 0.5, 0.5, 0.5, 0.25, 0.4, 0.7, 0.7].map(proptest::bool::weighted);
         (states, flags).prop_map(|(state, flags)| {
             let [
                 proof,
