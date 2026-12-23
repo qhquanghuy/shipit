@@ -29,6 +29,7 @@ use crate::pure::finding::Class;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
+use crate::pure::lead_action::{lead_acts, question_path};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
 use crate::pure::next_command::command_of;
 use crate::pure::receipt::Oid;
@@ -500,9 +501,26 @@ pub(crate) fn judge_goals(
             flags,
             views,
             unfinished,
+            acts: Vec::new(),
         });
     }
     Ok(goals)
+}
+
+// The slices whose question file holds text; one that is missing or cannot be read asks nothing.
+fn asked_of(git: &Git, goals: &[GoalView]) -> Vec<SliceName> {
+    let Ok(top) = git.main_top() else {
+        return Vec::new();
+    };
+    goals
+        .iter()
+        .flat_map(|goal| goal.views.iter())
+        .map(|view| &view.name)
+        .filter(|name| {
+            read_text(&top.join(question_path(name))).is_ok_and(|text| !text.trim().is_empty())
+        })
+        .cloned()
+        .collect()
 }
 
 // A worktree that cannot be listed adds no line and refuses nothing.
@@ -900,6 +918,13 @@ pub(crate) fn run(
     let all_views: Vec<_> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
     let started = started_count(&all_views, unknown.len());
     let cap = u64::from(&policy.agents.parallel.slices);
+    // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
+    let acts = lead_acts(&goals, &asked_of(&git, &goals), cap.saturating_sub(started));
+    let goals: Vec<GoalView> = goals
+        .into_iter()
+        .zip(acts)
+        .map(|(goal, acts)| GoalView { acts, ..goal })
+        .collect();
     let shown: Vec<&GoalView> = goals
         .iter()
         .filter(|goal| args.goal.as_ref().is_none_or(|wanted| *wanted == goal.goal))

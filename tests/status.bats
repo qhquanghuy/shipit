@@ -305,9 +305,9 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   st
   [ "$status" -eq 0 ]
   [ "$(wc -l <<<"$output")" -eq 2 ]
-  [ "$(sed -n 2p <<<"$output")" = "… 5 more: shipit status --all" ]
+  [ "$(sed -n 2p <<<"$output")" = "… 6 more: shipit status --all" ]
   st --all
-  [ "$(wc -l <<<"$output")" -eq 6 ]
+  [ "$(wc -l <<<"$output")" -eq 7 ]
   st --json
   [ "$status" -eq 0 ]
   [ "$(jq -c '[.started.cap, .started.over, (.goals[0].slices | length), .goals[0].roadmap.reviewed]' <<<"$output")" = "[5,false,4,false]" ]
@@ -369,6 +369,65 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   [ "$status" -eq 0 ]
   [[ $output == *"started: 3 of 5"* ]]
   [[ $output == *"w2/alpha:"* && $output != *"demo/alpha:"* ]]
+}
+
+# roadmap_ready [goal]: a review of the goal's roadmap that counts.
+roadmap_ready() {
+  "$SHIPIT_BIN" receipt plan-review roadmap --goal "${1:-demo}" --author opus:high --by fable:high --result approve >/dev/null
+}
+
+SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
+
+@test "status: a question file with text is an ask for the main lead, an emptied one is not" {
+  make_slice_repo
+  roadmap_ready
+  mkdir -p .shipit/td/beta
+  printf 'Which of the two?\n' >.shipit/td/beta/question.md
+  git worktree add -q --detach "$BATS_TEST_TMPDIR/linked"
+  local top=$PWD folder
+  for folder in "$top" "$BATS_TEST_TMPDIR/linked"; do
+    cd "$folder"
+    st
+    [ "$status" -eq 0 ]
+    [ "$(sed -n 3p <<<"$output")" = "  main lead: ask the owner: .shipit/td/beta/question.md; $SLICE_LEADS alpha, gamma" ]
+  done
+  cd "$top"
+  printf ' \n' >.shipit/td/beta/question.md
+  st
+  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS alpha, beta, gamma" ]
+}
+
+@test "status: the free places go to the goals in order, and --goal shows the same main lead line" {
+  make_slice_repo
+  write_setup "$(fixture_with 'gate.check=[]'; printf '\n[agents.parallel]\nslices = 4\n')"
+  add_goal w2
+  roadmap_ready demo
+  roadmap_ready w2
+  st --all
+  [ "$(grep '^  main lead: ' <<<"$output")" = "  main lead: $SLICE_LEADS alpha, beta, gamma"$'\n'"  main lead: $SLICE_LEADS alpha" ]
+  st --goal w2
+  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS alpha" ]
+}
+
+@test "status: a store with no goal names the next step and exits 0" {
+  make_slice_repo
+  rm -r "$(store)/goals"
+  git branch slice/ghost/one main
+  st
+  [ "$status" -eq 0 ]
+  [ "$output" = "open findings: must fix 0, must answer 0, nice to fix 0 · started: 1 of 5
+no goal in the store. Next: main lead: write the goal with the owner (skill shipit-roadmap)
+unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or delete the branch" ]
+  st --json
+  [ "$status" -eq 0 ]
+  [ "$(jq -c .goals <<<"$output")" = "[]" ]
+  local args
+  for args in "--goal demo" "--summary alpha"; do
+    # shellcheck disable=SC2086
+    st $args
+    [ "$status" -eq 2 ]
+    [ "$stderr" = "shipit: no goal in the store" ]
+  done
 }
 
 @test "status: a roadmap whose goal differs from its folder exits 2" {
