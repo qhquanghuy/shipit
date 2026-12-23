@@ -142,6 +142,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A slice lead starts its agents in the foreground and never continues one; only the main lead uses background agents.**
   A background or continued agent answers the main session once the slice lead's turn has ended, and the slice lead never resumes (measured, docs/claude-code.md, Nested agents).
   - Replaced: one maker continued from step to step. Now one maker makes all steps, and each fix round starts a new one.
+  - Replaced: the `Maker: same` and `Maker: new` note of `shipit status`, and the `maker_context_limit` key of `[agents]` that sized it. No skill followed the note.
 - **Slice leads and all other agents have separate limits.**
   A slice lead waits for the agents it starts. In one shared limit, slice leads could take every place and wait for each other forever.
   - Replaced: one limit for all agents of a session.
