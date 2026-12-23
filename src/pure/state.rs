@@ -941,11 +941,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
     // A slice with a branch is started, whatever it follows.
-    let waiting = wait_for(facts, policy).filter(|_| {
-        !shipped
-            && (matches!(facts.kind, Kind::Proof)
-                || (state == State::BuildPlanReady && work.is_none()))
-    });
+    let waiting = wait_for(facts, policy).filter(|_| !shipped && !started);
     let waits = waiting.is_some();
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),

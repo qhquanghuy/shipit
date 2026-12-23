@@ -9,7 +9,7 @@ use crate::pure::text::comma_list;
 #[derive(Debug)]
 pub(crate) struct LeadFacts {
     pub(crate) kind: Kind,
-    // Its line says `wait for … to ship`, which a slice with a branch never does.
+    // It has no branch, and what it follows has not shipped.
     pub(crate) waits: bool,
     pub(crate) planned: bool,
     pub(crate) pushed: bool,
@@ -102,7 +102,9 @@ fn turn_of(goal: &GoalView, view: &View, asked: &[SliceName]) -> Turn {
     let command = view.command.clone();
     let turn = |act: Option<LeadAct>| act.map_or(Turn::Nothing, Turn::Act);
     let split = view.state == State::Split;
-    if view.state == State::Shipped || (split && lead.unnamed.is_empty()) || lead.waits {
+    let proof = matches!(lead.kind, Kind::Proof);
+    let shut = lead.waits && (proof || view.state == State::BuildPlanReady);
+    if view.state == State::Shipped || (split && lead.unnamed.is_empty()) || shut {
         Turn::Nothing
     } else if goal.roadmap == RoadmapReview::NoRoadmap && !lead.planned && !view.started {
         Turn::Act(LeadAct::Decide)
@@ -112,10 +114,12 @@ fn turn_of(goal: &GoalView, view: &View, asked: &[SliceName]) -> Turn {
         Turn::Act(LeadAct::Ask(name()))
     } else if view.state == State::ReadyToShip && lead.pushed {
         turn(command.map(LeadAct::Wait))
-    } else if matches!(lead.kind, Kind::Proof) {
+    } else if proof {
         turn(command.map(|command| LeadAct::Prove(name(), command)))
     } else if split {
         Turn::Act(LeadAct::NameItems(name(), lead.unnamed.clone()))
+    } else if lead.waits {
+        Turn::Nothing
     } else {
         Turn::SliceLead
     }
