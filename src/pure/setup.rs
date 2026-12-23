@@ -1681,6 +1681,13 @@ mod tests {
 
     }
 
+    #[test]
+    fn the_agents_table_holds_no_maker_context_limit() {
+        let mut old = ranges();
+        put(&mut old, "/agents/maker_context_limit", int(300_000));
+        assert_eq!(lines_of(&old), [".agents.maker_context_limit: unknown key"]);
+    }
+
     fn arb_effort() -> impl Strategy<Value = Effort> {
         proptest::sample::select(vec![
             Effort::Low,
