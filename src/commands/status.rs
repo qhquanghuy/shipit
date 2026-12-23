@@ -12,8 +12,8 @@ use crate::edge::git::Git;
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
-    metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
-    store_dir, used_path,
+    metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path, store_dir,
+    used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
