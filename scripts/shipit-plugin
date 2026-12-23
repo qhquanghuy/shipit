@@ -10,7 +10,7 @@ while IFS= read -r path; do
   [[ -z $path || $path == '#'* ]] || paths+=("$path")
 done < <(git -C "$root" show "$commit:harness/plugin.txt")
 # Every system or no plugin; bin/shipit makes the same names from uname.
-systems=(linux-x86_64 linux-aarch64 darwin-arm64 darwin-x86_64)
+systems=(linux-x86_64 linux-aarch64)
 for system in "${systems[@]}"; do
   [[ -f $binaries/$system/shipit ]] || { printf 'shipit-plugin: no binary for %s\n' "$system" >&2; exit 1; }
 done
