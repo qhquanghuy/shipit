@@ -252,7 +252,7 @@ The makers of the slices of a wave run at the same time: the main lead starts on
 4. One maker makes all steps of the build plan and commits step by step. When it ends before the last step, a new maker goes on from the first step that is not done. Its last step runs `shipit check` in its worktree.
 5. No worktree is freed between makers: the next maker of the slice, started when the one before has ended, works in the same worktree. `shipit status` names the worktree of each ended agent and of each shipped slice, with its size and the command that removes it.
 
-A slice lead never continues a maker or a reviewer with `SendMessage`: it starts a new one with what it needs. So the skills do not follow the `Maker: same` and `Maker: new` notes of `shipit status`.
+A slice lead never continues a maker or a reviewer with `SendMessage`: it starts a new one with what it needs.
 
 **The record.** The agent hooks write one append-only file, `<git common dir>/shipit-makers.jsonl`, outside the store folder. Every line is one JSON object, written whole, so parallel writers never mix:
 

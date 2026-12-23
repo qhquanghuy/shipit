@@ -163,7 +163,6 @@ mod tests {
             owns: Vec::new(),
             parts: Vec::new(),
             unnamed: Vec::new(),
-            maker: None,
         }
     }
 

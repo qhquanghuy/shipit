@@ -31,7 +31,7 @@ const DEFAULT_LIGHT_FILES: u64 = 10;
 pub(crate) const GATE_KEYS: [&str; 4] = ["base", "max_files", "check", "environment"];
 pub(crate) const GATE_OPTIONAL: [&str; 2] = ["setup_files", "recheck"];
 pub(crate) const AGENTS_KEYS: [&str; 3] = ["max_fix_rounds", "order", "roles"];
-pub(crate) const AGENTS_OPTIONAL: [&str; 3] = ["other_vendors", "parallel", "maker_context_limit"];
+pub(crate) const AGENTS_OPTIONAL: [&str; 2] = ["other_vendors", "parallel"];
 pub(crate) const PACKS_KEYS: [&str; 1] = ["domain"];
 pub(crate) const PACKS_OPTIONAL: [&str; 1] = ["addons"];
 pub(crate) const OWNER_KEYS: [&str; 2] = ["max_lines", "status_update_max_lines"];
@@ -41,7 +41,6 @@ const PARALLEL_OPTIONAL: [&str; 2] = ["slices", "agents"];
 // Two agents for each slice: a maker and a reviewer.
 const DEFAULT_SLICES: u64 = 5;
 const DEFAULT_AGENTS: u64 = 10;
-const DEFAULT_MAKER_CONTEXT: u64 = 300_000;
 const ROLE_NAMES: [&str; 11] = [
     "lead",
     "slice_lead",
@@ -179,16 +178,6 @@ impl LightFiles {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub(crate) struct ContextLimit(u64);
-
-impl ContextLimit {
-    pub(crate) const fn get(self) -> u64 {
-        self.0
-    }
-}
-
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Review {
     pub(crate) full_paths: Vec<RiskPath>,
@@ -273,7 +262,6 @@ pub(crate) struct Agents {
     pub(crate) other_vendors: Vec<Model>,
     pub(crate) roles: Roles,
     pub(crate) parallel: Parallel,
-    pub(crate) maker_context_limit: ContextLimit,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -773,9 +761,6 @@ fn parse_agents(value: &Value) -> Parsed<Agents> {
         parse_order_roles(value, order.as_ref())
     }));
     let parallel = problems.take(optional(object, "parallel", parse_parallel));
-    let maker_context_limit = problems.take(optional(object, "maker_context_limit", |value| {
-        at_least_one(value, ".agents.maker_context_limit", ContextLimit)
-    }));
     problems.finish(|| {
         Some(Agents {
             max_fix_rounds: max_fix_rounds?,
@@ -783,8 +768,6 @@ fn parse_agents(value: &Value) -> Parsed<Agents> {
             other_vendors: other_vendors?.unwrap_or_default(),
             roles: roles?,
             parallel: parallel?.unwrap_or_default(),
-            maker_context_limit: maker_context_limit?
-                .unwrap_or(ContextLimit(DEFAULT_MAKER_CONTEXT)),
         })
     })
 }
@@ -1093,7 +1076,6 @@ mod tests {
         );
         put(&mut expected, "/agents/parallel/slices", int(5));
         put(&mut expected, "/agents/parallel/agents", int(10));
-        put(&mut expected, "/agents/maker_context_limit", int(300_000));
         put(&mut expected, "/owner/example_max_lines", int(15));
         put(&mut expected, "/packs/addons", Value::Array(Vec::new()));
         put(&mut expected, "/gate/setup_files", Value::Array(Vec::new()));
@@ -1681,6 +1663,13 @@ mod tests {
 
     }
 
+    #[test]
+    fn the_agents_table_holds_no_maker_context_limit() {
+        let mut old = ranges();
+        put(&mut old, "/agents/maker_context_limit", int(300_000));
+        assert_eq!(lines_of(&old), [".agents.maker_context_limit: unknown key"]);
+    }
+
     fn arb_effort() -> impl Strategy<Value = Effort> {
         proptest::sample::select(vec![
             Effort::Low,
@@ -1865,7 +1854,6 @@ mod tests {
                             slices: SliceCap(slices),
                             agents: AgentCap(agents),
                         },
-                        maker_context_limit: ContextLimit(DEFAULT_MAKER_CONTEXT),
                     },
                     packs: Packs {
                         domain: NonEmpty(domain),
@@ -2178,34 +2166,6 @@ mod tests {
                 vec![".owner.example_max_lines: must be an integer of at least 1".to_owned()]
             };
             prop_assert_eq!(lines_of(&value), expected);
-        }
-
-        #[test]
-        fn the_maker_context_limit_is_accepted_iff_whole_at_least_1_and_defaults_to_300000(
-            limit in proptest::option::of(
-                prop_oneof![integer().prop_map(int), proptest::sample::select(kinds())],
-            ),
-        ) {
-            let mut value = ranges();
-            if let Some(limit) = &limit {
-                put(&mut value, "/agents/maker_context_limit", limit.clone());
-            }
-            let accepted = limit.as_ref().is_none_or(|n| whole(n).is_some_and(|n| n >= 1));
-            let expected = if accepted {
-                Vec::new()
-            } else {
-                vec![".agents.maker_context_limit: must be an integer of at least 1".to_owned()]
-            };
-            prop_assert_eq!(lines_of(&value), expected);
-            if accepted {
-                let setup = parse_setup(value.as_table().unwrap()).unwrap();
-                let json = serde_json::to_value(&setup).unwrap();
-                let want = limit.as_ref().and_then(whole).unwrap_or(300_000);
-                prop_assert_eq!(
-                    json.pointer("/agents/maker_context_limit").and_then(serde_json::Value::as_u64),
-                    Some(want)
-                );
-            }
         }
 
         #[test]

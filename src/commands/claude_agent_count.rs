@@ -22,7 +22,7 @@ use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
 use crate::pure::run_record::{
-    SessionLine, agent_transcript, last_reply, run_line, run_text, session_text,
+    SessionLine, agent_transcript, holds_reply, run_line, run_text, session_text,
 };
 
 pub(crate) const HIDDEN: bool = true;
@@ -208,7 +208,7 @@ fn record_run(input: &HookInput) -> Result<(), String> {
             agent,
         )
         .and_then(|path| transcript_bytes(&path))
-        .is_some_and(|bytes| last_reply(&bytes).is_some())
+        .is_some_and(|bytes| holds_reply(&bytes))
     };
     if launch && !replied() {
         return Ok(());
@@ -233,8 +233,8 @@ fn record_run(input: &HookInput) -> Result<(), String> {
     }
 }
 
-// Where a session's transcript is, noted when a session starts and when it runs a role agent, so
-// that the context of its makers can be read while it is open. A store that is not there is not made.
+// A session is noted when it starts and when it runs a role agent, so that the notice that a session
+// is not in the record can tell. A store that is not there is not made.
 fn note_session(input: &HookInput) -> Result<(), String> {
     let noted = match input.event.as_str() {
         "SessionStart" => true,
