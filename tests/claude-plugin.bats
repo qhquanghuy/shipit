@@ -223,10 +223,11 @@ session_start() {
   # The bin folder of a plugin is on the PATH of a session that another session started.
   session_start "$repo" startup "$plugin/bin:$tools"
   [ -z "$output" ]
-  # A checkout runs its own build: the developer has the tool on the PATH on purpose.
+  # A checkout runs its own build: the developer has the tool on the PATH on purpose. A copy, not a
+  # link: the plugin's workflow tests a binary that is in a libexec folder.
   rm -r "$COPY/libexec"
   mkdir -p "$COPY/target/plugin/shipit/bin"
-  ln -s "$SHIPIT_BIN" "$COPY/target/plugin/shipit/bin/shipit"
+  cp "$SHIPIT_BIN" "$COPY/target/plugin/shipit/bin/shipit"
   session_start "$repo" startup "$other:$tools"
   [ -z "$output" ]
 }
