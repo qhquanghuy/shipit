@@ -17,9 +17,10 @@ claude plugin marketplace add qhquanghuy/shipit
 claude plugin install shipit@shipit
 ```
 
-The plugin brings its own `shipit`, for Linux and macOS on x86_64 and ARM. The machine needs git and
-bash; there is no Nix and nothing to build, so the first session works at once. claude.ai and Cowork
-do not install a plugin that has a `bin/` folder.
+The plugin brings its own `shipit`, for Linux on x86_64 and ARM. The machine needs git and bash; there
+is no Nix and nothing to build, so the first session works at once. On a Mac the plugin has no `shipit`
+for now: it says so, and blocks every agent start in a ShipIt project. A Mac with Apple silicon and Nix
+can run a checkout (below). claude.ai and Cowork do not install a plugin that has a `bin/` folder.
 
 Where Claude Code cannot write its settings file (on Nix, for one), put these lines in it yourself:
 
@@ -40,7 +41,7 @@ of the branch `plugin`, which holds the ready plugin. With auto-update on for th
 (`autoUpdate` above, or `/plugin`, Marketplaces), Claude Code fetches the new version by itself, 3 to 10
 minutes after the first message of a session, and uses it from the next start. A headless run
 (`claude -p`) fetches nothing. Without auto-update, run `claude plugin update shipit@shipit`. Each
-version is a folder of its own with about 12 MB of binaries; Claude Code keeps an old one for at
+version is a folder of its own with about 6 MB of binaries; Claude Code keeps an old one for at
 least 14 days.
 
 **One `shipit`.** The plugin's tool is on the `PATH` of Claude's commands as `shipit`, in the last
