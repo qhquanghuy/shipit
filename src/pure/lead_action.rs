@@ -41,7 +41,7 @@ impl fmt::Display for LeadAct {
         match self {
             Self::ReviewRoadmap(goal) => write!(
                 f,
-                "shipit receipt plan-review roadmap --from <file> --goal {goal}"
+                "shipit receipt plan-review roadmap --author <model>:<effort> --from <file> --goal {goal}"
             ),
             Self::NewRoadmap => f.write_str("store a new roadmap version, then review it"),
             Self::NewRoadmapText => f.write_str(
@@ -512,7 +512,7 @@ mod tests {
             (roadmap, said) in proptest::sample::select(vec![
                 (
                     RoadmapReview::Missing,
-                    "shipit receipt plan-review roadmap --from <file> --goal demo",
+                    "shipit receipt plan-review roadmap --author <model>:<effort> --from <file> --goal demo",
                 ),
                 (
                     RoadmapReview::NotApproved(Outcome::Rework),

@@ -3333,7 +3333,7 @@ mod tests {
         let head = [
             "open findings: must fix 1, must answer 0, nice to fix 2 · started: 1 of 3",
             "goal demo: roadmap needs a review (shipit receipt plan-review roadmap --goal demo). goal v3: stored by hand, not recorded.",
-            "  main lead: shipit receipt plan-review roadmap --from <file> --goal demo; ask the owner: .shipit/td/beta/question.md",
+            "  main lead: shipit receipt plan-review roadmap --author <model>:<effort> --from <file> --goal demo; ask the owner: .shipit/td/beta/question.md",
         ];
         let line = "demo/beta: made. Next: run shipit check on slice/demo/beta. Open: must fix 1, nice to fix 2. Changed: goal v1 -> v3 since start: DW2 reworded, DW3 removed.";
         assert_eq!(
