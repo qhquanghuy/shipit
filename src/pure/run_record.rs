@@ -1,5 +1,5 @@
 // What the agent hooks leave for the commands that read them later: the line of an agent that
-// ran, the file of a session's transcript, and the context its last reply held. Nothing here
+// ran, the file of a session's transcript, and whether a transcript holds a reply. Nothing here
 // reads a file or the clock: the transcript and the time come in as text.
 
 use std::collections::BTreeMap;
@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-use crate::pure::maker_context::ContextSize;
 
 // One line of `goals/<goal>/runs.jsonl`: an agent of a role that ran for the goal. A line of an
 // older version with more keys still reads; one of a session has no agent and is not read.
@@ -60,8 +58,8 @@ pub(crate) fn read_runs(text: &str) -> Vec<RunLine> {
         .collect()
 }
 
-// One line of `sessions.jsonl`: where a session's transcript is, so that the context of its
-// agents can be read while it is open.
+// One line of `sessions.jsonl`: where a session's transcript is, so that the transcripts of its
+// agents can be found while it is open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SessionLine {
     pub(crate) session: String,
@@ -111,8 +109,8 @@ pub(crate) fn agent_transcript(
 }
 
 enum Reply {
-    Counted(ContextSize),
-    // Claude Code's own messages (a model id that starts with `<`) hold no context.
+    Counted,
+    // Claude Code's own messages (a model id that starts with `<`) hold no counts.
     Synthetic,
     Unread,
 }
@@ -149,7 +147,7 @@ fn reply_of(message: Option<&Value>) -> Reply {
         return Reply::Unread;
     };
     let count = |key: &str| usage.get(key).and_then(Value::as_u64);
-    // Without the cache counts the cache reads, most of the tokens, would be lost unsaid.
+    // A message without all four counts cannot say whether it holds a reply.
     let (Some(input), Some(output), Some(written), Some(read)) = (
         count("input_tokens"),
         count("output_tokens"),
@@ -165,17 +163,13 @@ fn reply_of(message: Option<&Value>) -> Reply {
     if all == 0 && counted_in_iterations(usage.get("iterations")) {
         return Reply::Unread;
     }
-    Reply::Counted(ContextSize {
-        input,
-        cache_write: written,
-        cache_read: read,
-    })
+    Reply::Counted
 }
 
-// The context of the last assistant message of an agent's own file; a synthetic message, a torn
-// line and a line of another type are skipped. A newest message that cannot be counted gives
-// none: an older reply would understate the context.
-pub(crate) fn last_reply(transcript: &[u8]) -> Option<ContextSize> {
+// Whether the newest assistant message of an agent's own file can be counted; a synthetic message,
+// a torn line and a line of another type are skipped. A newest message that cannot be counted
+// says no: an older reply would hide that the agent has not answered yet.
+pub(crate) fn holds_reply(transcript: &[u8]) -> bool {
     transcript
         .split(|byte| *byte == b'\n')
         .rev()
@@ -186,12 +180,12 @@ pub(crate) fn last_reply(transcript: &[u8]) -> Option<ContextSize> {
                 return None;
             }
             match reply_of(value.get("message")) {
-                Reply::Counted(size) => Some(Some(size)),
-                Reply::Unread => Some(None),
+                Reply::Counted => Some(true),
+                Reply::Unread => Some(false),
                 Reply::Synthetic => None,
             }
         })
-        .flatten()
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -222,35 +216,43 @@ mod tests {
         })]
 
         #[test]
-        fn the_last_reply_is_the_last_counted_message_of_the_transcript(
+        fn the_newest_counted_message_says_whether_the_transcript_holds_a_reply(
             sent in proptest::collection::vec(
-                (0_u8..5, (0_u32..1_000_000, 0_u32..1_000_000, 0_u32..1_000_000)),
+                (0_u8..6, (0_u32..1_000_000, 0_u32..1_000_000, 0_u32..1_000_000)),
                 0..12,
             ),
         ) {
             let mut lines = Vec::new();
-            let mut wanted = None;
+            let mut wanted = false;
             for (kind, (input, written, read)) in sent {
                 match kind {
                     0 => {
                         lines.push(assistant("claude-sonnet-5-5", &counts(input, written, read)));
-                        wanted = Some(ContextSize {
-                            input: u64::from(input),
-                            cache_write: u64::from(written),
-                            cache_read: u64::from(read),
-                        });
+                        wanted = true;
                     }
                     1 => lines.push(assistant("<synthetic>", &counts(input, written, read))),
                     2 => lines.push(json!({"type": "user"}).to_string()),
                     3 => lines.push("{\"type\":\"assistant\"".to_owned()),
                     // A message that cannot be counted leaves no reply, not an older one.
-                    _ => {
+                    4 => {
                         lines.push(assistant("claude-sonnet-5-5", &json!({"input_tokens": input})));
-                        wanted = None;
+                        wanted = false;
+                    }
+                    // Its counts are only in its iterations: not read, so no reply either.
+                    _ => {
+                        let usage = json!({
+                            "input_tokens": 0,
+                            "output_tokens": 0,
+                            "cache_creation_input_tokens": 0,
+                            "cache_read_input_tokens": 0,
+                            "iterations": [{"input_tokens": input.max(1)}],
+                        });
+                        lines.push(assistant("claude-sonnet-5-5", &usage));
+                        wanted = false;
                     }
                 }
             }
-            prop_assert_eq!(last_reply(lines.join("\n").as_bytes()), wanted);
+            prop_assert_eq!(holds_reply(lines.join("\n").as_bytes()), wanted);
         }
 
         #[test]

@@ -83,10 +83,6 @@ tests = ["the_author_is_the_highest_run_and_the_reviewer_the_newest", "receipt: 
 text = "A `shipit` command that runs inside Claude Code, in a session the session record does not know, prints one notice: the plugin's hooks are not loaded, what is off, and how to load the plugin. `shipit doctor` reports the same. Nothing is refused. Proof: bats. [owner, 2026-12-12: B]"
 tests = ["inside Claude Code a command in a session the session record does not know prints one notice and still runs, doctor too", "no notice in a session the record knows, outside a ShipIt project, or for help and the version", "the_notice_is_due_iff_the_record_does_not_name_the_session", "a_session_is_checked_only_inside_claude_code_with_an_id_and_for_no_hook_command"]
 
-[DW25]
-text = "Before each step: when the slice's last maker has a context of at most the limit in the setup (a token number, default 300,000), the same maker goes on; above it, the step starts a new maker. `shipit status` says which, with the measured size: input, cache write and cache read of the maker's last reply, read from its transcript. Proof: a property test of the rule; proof step: the status lines of a v0-3 slice made after this ships. [25] Open, not confirmed by the owner: whether a fix round always starts a new maker."
-tests = ["the_same_maker_goes_on_iff_its_context_is_within_the_limit", "the_last_reply_is_the_last_counted_message_of_the_transcript", "the_maker_context_limit_is_accepted_iff_whole_at_least_1_and_defaults_to_300000", "the_maker_note_shows_only_while_a_maker_may_run_next", "status: says whether the slice's last maker goes on, with the context of its last reply"]
-
 [DW27]
 text = "`shipit status` shows the worktrees of ended agents with their size and the command that removes them. Proof: bats. [25, confirmed by the owner 2026-12-12]"
 tests = ["a_removable_worktree_is_an_ended_agents_or_a_shipped_slices", "a_size_is_told_in_the_largest_unit_that_keeps_it_at_least_one", "status: names each worktree of an ended agent with its size and the command that removes it"]
