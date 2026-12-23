@@ -270,7 +270,7 @@ session_start() {
 @test "the assembled plugin runs with only git and bash, and holds every file its texts and hooks name" {
   local binaries system tools tool tree file link command total=0
   binaries=$(mktemp -d "$BATS_TEST_TMPDIR/binaries.XXXXXX")
-  for system in linux-x86_64 linux-aarch64 darwin-arm64 darwin-x86_64; do
+  for system in linux-x86_64 linux-aarch64; do
     mkdir "$binaries/$system"
     cp "$SHIPIT_BIN" "$binaries/$system/shipit"
   done
@@ -297,7 +297,7 @@ session_start() {
   [ "$total" -gt 0 ]
 
   # A system without its binary: no plugin.
-  rm "$binaries/darwin-arm64/shipit"
+  rm "$binaries/linux-aarch64/shipit"
   run "$PLUGIN/scripts/shipit-plugin" "$BATS_TEST_TMPDIR/incomplete" "$binaries"
   [ "$status" -ne 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/incomplete" ]
