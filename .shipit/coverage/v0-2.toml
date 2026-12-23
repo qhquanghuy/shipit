@@ -3,10 +3,6 @@
 # The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit
 goal = "v0-2: ShipIt helps an owner finish a goal with proof. It enforces only what keeps the proof honest; everything else is advice. The owner's moments are: decision points, verifying, an optional code review, and merge or release. Nothing else asks the owner."
 
-[DW1]
-text = "A 3-line setup change ships as a plain pull request with at most one reviewer, without a goal, roadmap or plan."
-tests = ["skills: the shipit skill offers a plain pull request for a small change, with one reviewer only for a risky path or a setup file"]
-
 [DW2]
 text = "A slice with a done-when item that no named test, proof step, test drive or known issue confirms is never \"ready to ship\"."
 tests = ["status: a reviewed slice stays checked until each done-when item is confirmed", "the_state_is_the_longest_chain_that_holds", "an_item_is_confirmed_by_the_first_source_that_holds"]

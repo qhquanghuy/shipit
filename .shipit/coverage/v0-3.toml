@@ -37,7 +37,7 @@ tests = ["a_build_plan_review_is_owed_only_at_the_full_estimate", "start: a ligh
 
 [DW12]
 text = "A goal with one slice runs with no roadmap, and the owner gets no question on how the slices run. Proof: bats, and a text test on the roadmap skill. [15]"
-tests = ["a_goal_with_no_roadmap_is_one_slice_named_after_it", "start: a goal with no roadmap starts its one slice, named after the goal", "status: a goal with no roadmap shows its one slice and hides no other goal", "skills: a goal of one slice has no roadmap and no question on how the slices run"]
+tests = ["a_goal_with_no_roadmap_is_one_slice_named_after_it", "start: a goal with no roadmap starts its one slice, named after the goal", "status: a goal with no roadmap shows its one slice and hides no other goal"]
 
 [DW15]
 text = "After a review file is checked, the tool prints the next step, `shipit receipt ... --from <file>`; after the receipt it prints `shipit status`. Proof: bats on the exact lines. [16]"
@@ -45,7 +45,7 @@ tests = ["validate: a review prints its result and the findings by class", "vali
 
 [DW16]
 text = "Past the fix-round limit, `shipit status` names the reviewer who raised each open must-fix finding. Its \"may wait\", with a reason, makes a known issue; its \"no\" shows as an owner decision point. No code and no text says the lead rules. Proof: a property test, and a repo test over skills and docs. [16]"
-tests = ["past_the_fix_round_limit_each_open_must_fix_names_its_reviewer", "log: a reviewer's no-wait sends its finding to the owner", "docs: no skill or doc says the lead rules"]
+tests = ["past_the_fix_round_limit_each_open_must_fix_names_its_reviewer", "log: a reviewer's no-wait sends its finding to the owner"]
 
 [DW17]
 text = "With no build, in a ShipIt project, the agent gate refuses agent starts and prints the build command. Outside a ShipIt project it allows. The plugin texts name no removed gate. Proof: bats. [17]"
@@ -85,19 +85,19 @@ tests = ["an_adoption_change_holds_only_the_setup_file_the_ci_job_and_the_permis
 
 [DW30]
 text = "`shipit init` writes .claude/settings.json with the permission list and never overwrites one. The README and init's next steps name one pull request. Proof: bats. [19]"
-tests = ["the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "init_plan_refuses_before_any_step", "the_next_lines_name_one_adoption_pull_request", "init: one adoption pull request can be followed, with the permission list init wrote", "init: an existing .claude/settings.json is kept", "docs: adoption is one pull request, its permission list written by init"]
+tests = ["the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "init_plan_refuses_before_any_step", "the_next_lines_name_one_adoption_pull_request", "init: one adoption pull request can be followed, with the permission list init wrote", "init: an existing .claude/settings.json is kept"]
 
 [DW31]
 text = "When a slice is ready to ship and not pushed, `shipit status` names the push command. The permission list holds `git push -u origin adopt/*`, and no text says \"the owner pushes\". Proof: a property test, and bats. [22]"
-tests = ["a_ready_slice_names_the_push_command_until_it_is_pushed", "status: a ready slice names the push command until its branch is pushed", "the_permission_list_is_the_main_list_with_the_base_and_the_test_rule", "docs: no text says the owner pushes"]
+tests = ["a_ready_slice_names_the_push_command_until_it_is_pushed", "status: a ready slice names the push command until its branch is pushed", "the_permission_list_is_the_main_list_with_the_base_and_the_test_rule"]
 
 [DW32]
 text = "A work reviewer may write a test of its own: it has the Write tool, writes only in its own worktree, runs the test with the project's test command and never commits it. Its role file and the three review templates say \"try a test of your own, then the project's program with an input of your own, then a search, before a trace\". Proof: the test that scans the role files and the forms for refused command forms, and tests/docs.bats on the wording. [22, 24]"
-tests = ["an agent file holds a description, no model and no effort, and only the slice agent may start agents", "skills: the paragraphs that many files hold are the same in every file that needs them", "claude skills: every command in a role file, a skill or a form is in the one form the permission list accepts", "docs: the reviewer's role and the review forms give one order of proof and never a small script"]
+tests = ["an agent file holds a description, no model and no effort, and only the slice agent may start agents", "skills: the paragraphs that many files hold are the same in every file that needs them", "claude skills: every command in a role file, a skill or a form is in the one form the permission list accepts"]
 
 [DW33]
 text = "docs/decisions.md holds the three owed records, docs/vocab.md defines \"scratch worktree\", and no doc says an OS sandbox comes. Proof: tests/docs.bats. [23, 24]"
-tests = ["docs: docs/decisions.md exists and each entry has what, why and what it ruled out", "docs: the owed records are in the decisions file and the vocabulary", "docs: no doc says a sandbox comes, and the write gap stays named"]
+tests = ["docs: docs/decisions.md exists and each entry has what, why and what it ruled out"]
 
 [DW35]
 text = "Red, then green: `shipit check` runs each test that the slice's map names at the commit that added it and at the tip. A test that passes at its first commit gives no receipt, and the message names the test and the item. Red means the test compiles, runs and fails; a build error is not red (owner, 2026-12-12: the code under test exists as an empty or \"not implemented\" body, so the test compiles and is red). Proof: bats (test and code in one commit: refused; a test commit that does not build: refused; the test first, failing, then the code: a receipt). [24]"

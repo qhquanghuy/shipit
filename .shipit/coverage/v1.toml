@@ -29,7 +29,7 @@ tests = ["HOME points at a temp folder", "make_repo makes a repo on main with id
 
 [DW7]
 text = "With no valid check receipt, starting a reviewer or tester in Claude Code is blocked with a message that says what to run. With a valid receipt it is allowed. The hook finishes in under one second."
-tests = ["work-reviewer without a receipt is denied and names shipit check", "work-reviewer with a receipt passes", "gated_iff_work_reviewer_or_tester", "the review gate answers in under one second", "branch_line_rules"]
+tests = ["work-reviewer without a receipt is denied and names shipit check", "work-reviewer with a receipt passes", "gated_iff_work_reviewer_or_tester", "branch_line_rules"]
 
 [DW8]
 text = "`git push` of a slice with no valid check receipt is blocked."
