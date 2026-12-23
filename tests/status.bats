@@ -409,6 +409,26 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
   [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS alpha" ]
 }
 
+@test "status: the roadmap receipt command of the main lead line runs as printed when the planner has no recorded run" {
+  make_slice_repo
+  admitted_run r1 build_plan_reviewer fable high roadmap
+  local review="$BATS_TEST_TMPDIR/review.md" act
+  printf '%s\n' '## Form' '' '```toml' 'kind = "plan-review"' 'outcome = "approve"' 'input = "the roadmap and its goal"' '```' '' \
+    '## Summary' 'The roadmap covers the goal.' '' '## Done-when' '- [covered] DW1: slice alpha' '' \
+    '## Findings' '- nitpick: one word could be shorter' '' '## Verified' '- none' '' '## Inferred' '- none' '' \
+    '## Unverifiable' '- none' >"$review"
+  st
+  act=$(sed -n 's/^  main lead: //p' <<<"$output")
+  [[ $act == "shipit receipt plan-review roadmap "* ]]
+  act=${act/<file>/$review}
+  act=${act/<model>:<effort>/opus:high}
+  # shellcheck disable=SC2086
+  run --separate-stderr "$SHIPIT_BIN" ${act#shipit }
+  [ "$status" -eq 0 ]
+  st
+  [[ $(sed -n 2p <<<"$output") == "goal demo: roadmap reviewed"* ]]
+}
+
 @test "status: a store with no goal names the next step and exits 0" {
   make_slice_repo
   rm -r "$(store)/goals"
