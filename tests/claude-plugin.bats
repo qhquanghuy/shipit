@@ -7,8 +7,8 @@ load claude-helpers
 # The repository root is the plugin root.
 PLUGIN=$SHIPIT_SRC
 
-# plugin_copy: a copy of the launcher, the build script and the hooks, as an installed plugin
-# folder; its path is in $COPY. Without a build, as the plugin is when first installed.
+# plugin_copy: a copy of the launcher, the build script and the hooks, as a folder of the sources
+# with no build; its path is in $COPY.
 plugin_copy() {
   COPY=$(mktemp -d "$BATS_TEST_TMPDIR/plugin.XXXXXX")
   COPY=$(cd -P "$COPY" && pwd)
@@ -18,29 +18,26 @@ plugin_copy() {
   cp "$PLUGIN/hooks/hooks.json" "$COPY/hooks/hooks.json"
 }
 
-# stub_nix <exit status>: a nix on a new PATH folder ($STUBS) that records its arguments in
-# $STUBS/calls and, when it succeeds, makes the build the --out-link names.
+# stub_nix: a nix on a new PATH folder ($STUBS) that records its arguments in $STUBS/calls and
+# makes the build the --out-link names.
 stub_nix() {
   STUBS=$(mktemp -d "$BATS_TEST_TMPDIR/stubs.XXXXXX")
   cat >"$STUBS/nix" <<STUB
 #!/bin/sh
 printf '%s\n' "\$*" >>"$STUBS/calls"
-if [ $1 -eq 0 ]; then
-  while [ \$# -gt 0 ]; do
-    if [ "\$1" = --out-link ]; then
-      mkdir -p "\$2/bin"
-      printf '#!/bin/sh\n' >"\$2/bin/shipit"
-      chmod +x "\$2/bin/shipit"
-    fi
-    shift
-  done
-fi
-exit $1
+while [ \$# -gt 0 ]; do
+  if [ "\$1" = --out-link ]; then
+    mkdir -p "\$2/bin"
+    printf '#!/bin/sh\n' >"\$2/bin/shipit"
+    chmod +x "\$2/bin/shipit"
+  fi
+  shift
+done
 STUB
   chmod +x "$STUBS/nix"
 }
 
-# fake_uname <os> <arch>: a uname in $STUBS, a new PATH folder unless stub_nix made one.
+# fake_uname <os> <arch>: a uname in $STUBS, a PATH folder made at the first call.
 fake_uname() {
   STUBS=${STUBS:-$(mktemp -d "$BATS_TEST_TMPDIR/stubs.XXXXXX")}
   printf '#!/bin/sh\ncase $1 in -s) echo %s ;; -m) echo %s ;; esac\n' "$1" "$2" >"$STUBS/uname"
@@ -50,7 +47,7 @@ fake_uname() {
 @test "the manifests parse and hold their fields" {
   jq -e '.name == "shipit" and .license == "MIT" and (.keywords | length > 0) and (.author.name | length > 0) and (.description | length > 0)' \
     "$PLUGIN/.claude-plugin/plugin.json"
-  jq -e '.name == "shipit" and (.owner.name | length > 0) and (.description | length > 0) and (.plugins | length == 1) and .plugins[0].name == "shipit" and .plugins[0].source == "./"' \
+  jq -e '.name == "shipit" and (.owner.name | length > 0) and (.description | length > 0) and (.plugins | length == 1) and .plugins[0].name == "shipit" and .plugins[0].source == {source: "url", url: "https://github.com/qhquanghuy/shipit.git", ref: "plugin"}' \
     "$PLUGIN/.claude-plugin/marketplace.json"
   # With a version, Claude Code would not take a new commit as an update.
   run ! grep -q '"version"' "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.claude-plugin/marketplace.json"
@@ -61,13 +58,9 @@ fake_uname() {
   jq -e '[.description, .plugins[].description] | map(ascii_downcase | test("install|shipping|ships") | not) | all' "$PLUGIN/.claude-plugin/marketplace.json"
 }
 
-@test "every hook is in exec form and runs an executable file of the plugin" {
-  local command file
-  while IFS= read -r command; do
-    [[ $command == '${CLAUDE_PLUGIN_ROOT}/'* ]]
-    file="$PLUGIN/${command#'${CLAUDE_PLUGIN_ROOT}/'}"
-    [ -x "$file" ]
-  done < <(jq -r '.hooks[][].hooks[].command' "$PLUGIN/hooks/hooks.json" | sort -u)
+@test "every hook is in exec form and runs the launcher" {
+  [ -x "$PLUGIN/bin/shipit" ]
+  jq -e '[.hooks[][].hooks[].command] | unique == ["${CLAUDE_PLUGIN_ROOT}/bin/shipit"]' "$PLUGIN/hooks/hooks.json"
   jq -e '[.hooks[][].hooks[] | .type == "command" and (.args | type == "array") and (.timeout > 0)] | all' "$PLUGIN/hooks/hooks.json"
   # A start that cannot be judged is refused; a message that cannot be judged is sent.
   jq -e '[.hooks.PreToolUse[] | .matcher as $on | .hooks[] | [$on, .onFailure, .timeout]] == [["Agent|Task", "block", 10], ["SendMessage", "continue", 10]]' "$PLUGIN/hooks/hooks.json"
@@ -137,7 +130,7 @@ fake_uname() {
       _ "$BATS_TEST_TMPDIR" "$repo" "$COPY/bin/shipit" "$hook"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
-    [[ $stderr == "ShipIt: the shipit tool is not built for this plugin yet ($COPY/target/plugin/shipit/bin/shipit). Start a new session, or run: nix build '$COPY#default' --out-link '$COPY/target/plugin/shipit'" ]]
+    [[ $stderr == "ShipIt: the shipit tool is not built for this plugin yet ($COPY/target/plugin/shipit/bin/shipit). Run: '$COPY/scripts/shipit-build'" ]]
   done
   for hook in claude-agent-count claude-message-gate; do
     run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" "$4" <<<"{}"' \
@@ -177,23 +170,66 @@ Darwin x86_64 darwin-x86_64
 SYSTEMS
 }
 
-@test "launcher with ready binaries but none for the system: the message names the system, and nothing is built" {
+@test "launcher with ready binaries but none for the system: the message names the system" {
   plugin_copy
   mkdir -p "$COPY/libexec/linux-x86_64"
   local repo
   repo=$(shipit_repo)
-  stub_nix 0
   fake_uname FreeBSD amd64
   run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$1" PATH="$2:$PATH" exec "$3" claude-agent-gate <<<"{}"' \
     _ "$repo" "$STUBS" "$COPY/bin/shipit"
   [ "$status" -eq 2 ]
   [ -z "$output" ]
   [ "$stderr" = "ShipIt: this plugin has no shipit for FreeBSD amd64" ]
-  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$1" PATH="$2:$PATH" exec "$3"' \
-    _ "$repo" "$STUBS" "$COPY/scripts/shipit-build"
+}
+
+# session_start <cwd> <source> <PATH>: the count hook on the start of a session, through the launcher of $COPY.
+session_start() {
+  # shellcheck disable=SC2016 # the script is for the inner bash, which expands it
+  run --separate-stderr bash -c 'PATH=$1 exec "$2" claude-agent-count <<<"$3"' _ "$3" "$COPY/bin/shipit" \
+    "$(jq -cn --arg cwd "$1" --arg source "$2" '{hook_event_name: "SessionStart", session_id: "s1", cwd: $cwd, source: $source}')"
   [ "$status" -eq 0 ]
-  [ -z "$output$stderr" ]
-  [ ! -e "$STUBS/calls" ]
+  [ -z "$stderr" ]
+}
+
+@test "a session start in a ShipIt project names a shipit on the PATH that is not the plugin's" {
+  export CLAUDE_PLUGIN_DATA="$BATS_TEST_TMPDIR/data"
+  plugin_copy
+  mkdir -p "$COPY/libexec/linux-x86_64"
+  cp "$SHIPIT_BIN" "$COPY/libexec/linux-x86_64/shipit"
+  fake_uname Linux x86_64
+  local tool tools=$STUBS other=$BATS_TEST_TMPDIR/other plugin=$BATS_TEST_TMPDIR/outer plain=$BATS_TEST_TMPDIR/plain repo source
+  # A PATH of its own: the machine that runs the tests may have a shipit.
+  for tool in bash dirname readlink git; do
+    ln -s "$(command -v "$tool")" "$tools/$tool"
+  done
+  mkdir -p "$other" "$plugin/bin" "$plugin/.claude-plugin"
+  printf '#!/bin/sh\n' >"$other/shipit"
+  chmod +x "$other/shipit"
+  cp "$other/shipit" "$plugin/bin/shipit"
+  printf '{}\n' >"$plugin/.claude-plugin/plugin.json"
+  repo=$(shipit_repo)
+  git init -q "$plain"
+  for source in startup resume; do
+    session_start "$repo" "$source" "$other:$tools"
+    [ "$(jq -r .systemMessage <<<"$output")" = "ShipIt: Claude's commands use $other/shipit in place of the plugin's own shipit. Remove it, so that the commands and the plugin are one version" ]
+  done
+  session_start "$repo" compact "$other:$tools"
+  [ -z "$output" ]
+  session_start "$plain" startup "$other:$tools"
+  [ -z "$output" ]
+  session_start "$repo" startup "$tools"
+  [ -z "$output" ]
+  # The bin folder of a plugin is on the PATH of a session that another session started.
+  session_start "$repo" startup "$plugin/bin:$tools"
+  [ -z "$output" ]
+  # A checkout runs its own build: the developer has the tool on the PATH on purpose. A copy, not a
+  # link: the plugin's workflow tests a binary that is in a libexec folder.
+  rm -r "$COPY/libexec"
+  mkdir -p "$COPY/target/plugin/shipit/bin"
+  cp "$SHIPIT_BIN" "$COPY/target/plugin/shipit/bin/shipit"
+  session_start "$repo" startup "$other:$tools"
+  [ -z "$output" ]
 }
 
 @test "launcher with a binary that cannot start: the agent gate of a ShipIt project blocks" {
@@ -213,7 +249,7 @@ SYSTEMS
 
 @test "launcher in a checkout: a change since the build is told, and the tool still runs" {
   plugin_copy
-  stub_nix 0
+  stub_nix
   git init -q "$COPY"
   git -C "$COPY" add -A
   git -C "$COPY" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m base
@@ -228,7 +264,7 @@ SYSTEMS
   run --separate-stderr env PATH="$STUBS:$PATH" "$COPY/bin/shipit" status
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ "$stderr" = "ShipIt: $COPY changed since its shipit tool was built. Start a new session: it builds the tool again" ]
+  [ "$stderr" = "ShipIt: $COPY changed since its shipit tool was built. Run: '$COPY/scripts/shipit-build'" ]
   [ "$(wc -l <"$STUBS/calls")" -eq 1 ]
 }
 
@@ -291,84 +327,50 @@ SYSTEMS
   [ ! -e "$repo/.claude/x" ]
 }
 
-@test "shipit-build with a stub nix builds once, outside a ShipIt project too" {
-  plugin_copy
-  stub_nix 0
-  local plain="$BATS_TEST_TMPDIR/plain"
-  git init -q "$plain"
-  run --separate-stderr bash -c 'cd "$1" && PATH="$2:$PATH" exec "$3"' _ "$plain" "$STUBS" "$COPY/scripts/shipit-build"
-  [ "$status" -eq 0 ]
-  [ -z "$output$stderr" ]
-  [ "$(cat "$STUBS/calls")" = "build $COPY#default --out-link $COPY/target/plugin/shipit --quiet" ]
-  [ -x "$COPY/target/plugin/shipit/bin/shipit" ]
-  run --separate-stderr bash -c 'cd "$1" && PATH="$2:$PATH" exec "$3"' _ "$plain" "$STUBS" "$COPY/scripts/shipit-build"
-  [ "$status" -eq 0 ]
-  [ "$(wc -l <"$STUBS/calls")" -eq 1 ]
+# build: scripts/shipit-build of $COPY with the nix of $STUBS.
+build() {
+  run --separate-stderr env PATH="$STUBS:$PATH" "$COPY/scripts/shipit-build"
 }
 
-@test "shipit-build of a checkout with no commit builds again" {
+@test "shipit-build of a folder with no commit builds each time" {
   plugin_copy
-  stub_nix 0
+  stub_nix
+  build
+  [ "$status" -eq 0 ]
+  [ "$(cat "$STUBS/calls")" = "build $COPY#default --out-link $COPY/target/plugin/shipit" ]
+  [ -x "$COPY/target/plugin/shipit/bin/shipit" ]
   git init -q "$COPY"
-  local i
-  for i in 1 2; do
-    run --separate-stderr bash -c 'cd "$1" && PATH="$2:$PATH" exec "$3"' _ "$BATS_TEST_TMPDIR" "$STUBS" "$COPY/scripts/shipit-build"
-    [ "$status" -eq 0 ]
-  done
+  build
+  [ "$status" -eq 0 ]
   [ "$(wc -l <"$STUBS/calls")" -eq 2 ]
 }
 
 @test "shipit-build of a committed checkout builds again only when the tracked source changed" {
   plugin_copy
-  stub_nix 0
+  stub_nix
   git init -q "$COPY"
   git -C "$COPY" add -A
   git -C "$COPY" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m base
-  build() {
-    run --separate-stderr bash -c 'cd "$1" && PATH="$2:$PATH" exec "$3"' _ "$BATS_TEST_TMPDIR" "$STUBS" "$COPY/scripts/shipit-build"
-    [ "$status" -eq 0 ]
-  }
   build
   build
+  [ "$status" -eq 0 ]
   [ "$(wc -l <"$STUBS/calls")" -eq 1 ]
   printf 'new\n' >"$COPY/untracked"
   build
   [ "$(wc -l <"$STUBS/calls")" -eq 1 ]
   printf '# edit\n' >>"$COPY/scripts/shipit-build"
+  # A build that failed is not the build of the new source: its status is nix's, and the next run builds.
+  mv "$STUBS/nix" "$STUBS/good"
+  printf '#!/bin/sh\necho broken >&2\nexit 3\n' >"$STUBS/nix"
+  chmod +x "$STUBS/nix"
+  build
+  [ "$status" -eq 3 ]
+  [ "$stderr" = broken ]
+  mv "$STUBS/good" "$STUBS/nix"
   build
   build
-  [ "$(wc -l <"$STUBS/calls")" -eq 2 ]
-}
-
-@test "a failed build says so in a ShipIt project and is silent elsewhere" {
-  plugin_copy
-  stub_nix 1
-  local repo plain
-  repo=$(shipit_repo)
-  plain="$BATS_TEST_TMPDIR/plain"
-  git init -q "$plain"
-  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" PATH="$3:$PATH" exec "$4"' _ "$BATS_TEST_TMPDIR" "$repo" "$STUBS" "$COPY/scripts/shipit-build"
-  [ "$status" -eq 2 ]
-  [ -z "$output" ]
-  [ "$(wc -l <<<"$stderr")" -eq 1 ]
-  [[ $stderr == "ShipIt: cannot build the shipit tool. Run: nix build '$COPY#default' --out-link '$COPY/target/plugin/shipit'" ]]
-  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" PATH="$3:$PATH" exec "$4"' _ "$BATS_TEST_TMPDIR" "$plain" "$STUBS" "$COPY/scripts/shipit-build"
   [ "$status" -eq 0 ]
-  [ -z "$output$stderr" ]
-}
-
-@test "without nix a build fails the same way" {
-  plugin_copy
-  local repo tools tool
-  repo=$(shipit_repo)
-  tools=$(mktemp -d "$BATS_TEST_TMPDIR/tools.XXXXXX")
-  for tool in dirname readlink git mkdir; do
-    ln -s "$(command -v "$tool")" "$tools/$tool"
-  done
-  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" PATH="$3" exec "$4" "$5"' \
-    _ "$BATS_TEST_TMPDIR" "$repo" "$tools" "$(command -v bash)" "$COPY/scripts/shipit-build"
-  [ "$status" -eq 2 ]
-  [[ $stderr == "ShipIt: cannot build the shipit tool."* ]]
+  [ "$(wc -l <"$STUBS/calls")" -eq 2 ]
 }
 
 @test "the nine agents are named by their files, and the gated ones are in the hook code" {
@@ -453,7 +455,7 @@ SYSTEMS
 
 # Every warning of `claude plugin validate` that is accepted. The versions of Claude Code word the one about bin/ in two
 # ways, and only the newer ones print the one about the icon.
-ACCEPTED_WARNINGS='^(plugins\[0\] plugin\.json → version: No version specified|version: No version specified|root: CLAUDE\.md at the plugin root is not loaded|bin: claude\.ai refuses a plugin with files in its bin/ folder|Claude Code loads plugins with files in bin/, but claude\.ai refuses them|\.claude-plugin/plugin\.json icon: No icon)'
+ACCEPTED_WARNINGS='^(version: No version specified|root: CLAUDE\.md at the plugin root is not loaded|bin: claude\.ai refuses a plugin with files in its bin/ folder|Claude Code loads plugins with files in bin/, but claude\.ai refuses them|\.claude-plugin/plugin\.json icon: No icon)'
 
 # warnings <validate output>: its warnings, one for each line; what it lists as provided or advised is none.
 warnings() {
@@ -470,7 +472,7 @@ warnings() {
   local found
   found=$(warnings "$output")
   run ! grep -vE "$ACCEPTED_WARNINGS" <<<"$found"
-  [ "$(grep -c 'version: No version specified' <<<"$found")" -eq 2 ]
+  [ "$(grep -c 'version: No version specified' <<<"$found")" -eq 1 ]
   [ "$(grep -c '^root: CLAUDE.md' <<<"$found")" -eq 1 ]
   [ "$(grep -c 'claude.ai refuses' <<<"$found")" -eq 1 ]
   # A warning that is not on the list is found.

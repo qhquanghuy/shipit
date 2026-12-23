@@ -241,6 +241,13 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   A fix is made once, and projects get it by updating the plugin and moving their CI pin.
   - Ruled out: copying scripts and hooks into each project, where copies drift and every update is manual.
   - Ruled out: a contract that each project builds, where every project rebuilds the same thing.
+- **The plugin comes with its binary: the branch `plugin`, written only by CI after a merge to `main`, holds the plugin's files and one binary for each system: Linux on x86_64 and ARM.**
+  The plugin must work on a machine with no Nix and nothing to build. One copy of the tool also means that the rules in the skills and the commands they name are one version. The branch holds one commit, replaced each time, so the repository does not grow by all binaries at each merge, and no version number is written, so each merge is a new version for Claude Code.
+  Only the workflow `.github/workflows/plugin.yml` writes to the branch `plugin`, and no GitHub rule protects it while the owner is the only one with write access. Add a rule before a second person gets write access. The workflow then needs a key of its own (a deploy key or a GitHub App), because, by community reports (not measured here), a rule cannot let the built-in token of a workflow through.
+  The marketplace names the branch by its https address, not as a `github` source: with that one the install from settings and the automatic update clone over SSH only, and fail with no message for a user with no GitHub SSH key (measured on Claude Code 2.1.347).
+  - Replaced: a `nix build` at the first start of a session, which needed Nix and made that session wait.
+  - Ruled out for now: binaries for macOS.
+  - Ruled out: the tool as an installation of its own. Two copies become two versions; a session start names a second one.
 - **The setup's `[packs]` holds the domain pack and its add-ons only; ShipIt's own skills carry the flow, and Superpowers is optional.**
   No command read the skill key, its citation tests pinned another project's line numbers, and the models are setup values; the starting setup stays embedded for `shipit init`.
   - Ruled out: keeping the skill pack as a document, and a pack for models.

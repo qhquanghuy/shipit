@@ -9,5 +9,4 @@ data/packs
 data/templates
 docs
 hooks/hooks.json
-scripts/shipit-build
 skills

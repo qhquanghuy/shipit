@@ -14,10 +14,10 @@ if [[ -d $root/libexec ]]; then
   missing="this plugin has no shipit for $os $arch"
 else
   exe=$root/target/plugin/shipit/bin/shipit
-  missing="the shipit tool is not built for this plugin yet ($exe). Start a new session, or run: nix build '$root#default' --out-link '$root/target/plugin/shipit'"
+  missing="the shipit tool is not built for this plugin yet ($exe). Run: '$root/scripts/shipit-build'"
   # An old tool does not know a new hook command, so a checkout says when its tool is old.
   if [[ -x $exe && -e $root/.git ]] && ! "$root/scripts/shipit-build" --is-current; then
-    printf 'ShipIt: %s changed since its shipit tool was built. Start a new session: it builds the tool again\n' "$root" >&2
+    printf "ShipIt: %s changed since its shipit tool was built. Run: '%s/scripts/shipit-build'\n" "$root" "$root" >&2
   fi
 fi
 # A binary that cannot start counts as none: exit 126 would let the agent gate pass.
@@ -30,8 +30,8 @@ in_project() {
   top=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || return 1
   [[ -e $top/.config/shipit.toml ]] || git -C "$top" cat-file -e HEAD:.config/shipit.toml 2>/dev/null
 }
-# The worktree Claude Code would make, so an isolated agent starts before the build exists. The
-# event is read with bash only (the plugin needs Nix, git and bash); no name or folder: no path.
+# The worktree Claude Code would make, so an isolated agent starts without a tool too. The
+# event is read with bash only (the plugin needs git and bash); no name or folder: no path.
 default_worktree() {
   local input name cwd common top path
   local name_re='"name"[[:space:]]*:[[:space:]]*"([^"]*)"'

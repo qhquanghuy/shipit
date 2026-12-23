@@ -6,18 +6,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/shipit-build",
-            "args": [],
-            "timeout": 900,
-            "onFailure": "continue"
-          }
-        ]
-      },
-      {
-        "matcher": "startup|resume",
-        "hooks": [
-          {
-            "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/shipit",
             "args": ["claude-agent-count"],
             "timeout": 10,

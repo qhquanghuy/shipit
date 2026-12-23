@@ -50,6 +50,10 @@ fn find_on(search: &OsStr, tool: &str) -> Option<PathBuf> {
         })
 }
 
+pub(crate) fn on_path(tool: &str) -> Option<PathBuf> {
+    find_on(&std::env::var_os("PATH").unwrap_or_default(), tool)
+}
+
 struct Probe {
     tool: String,
     child: Child,
