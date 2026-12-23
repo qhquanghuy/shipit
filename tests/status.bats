@@ -403,6 +403,7 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
   add_goal w2
   roadmap_ready demo
   roadmap_ready w2
+  git branch slice/demo/alpha main
   st --all
   [ "$(grep '^  main lead: ' <<<"$output")" = "  main lead: $SLICE_LEADS alpha, beta, gamma"$'\n'"  main lead: $SLICE_LEADS alpha" ]
   st --goal w2
