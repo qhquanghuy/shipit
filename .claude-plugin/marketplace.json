@@ -8,8 +8,8 @@
     {
       "name": "shipit",
       "source": {
-        "source": "github",
-        "repo": "qhquanghuy/shipit",
+        "source": "url",
+        "url": "https://github.com/qhquanghuy/shipit.git",
         "ref": "plugin"
       },
       "description": "Gates for reviews and parallel agents in a ShipIt project, and the roles that review and test the work."

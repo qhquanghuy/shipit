@@ -47,7 +47,7 @@ fake_uname() {
 @test "the manifests parse and hold their fields" {
   jq -e '.name == "shipit" and .license == "MIT" and (.keywords | length > 0) and (.author.name | length > 0) and (.description | length > 0)' \
     "$PLUGIN/.claude-plugin/plugin.json"
-  jq -e '.name == "shipit" and (.owner.name | length > 0) and (.description | length > 0) and (.plugins | length == 1) and .plugins[0].name == "shipit" and .plugins[0].source == {source: "github", repo: "qhquanghuy/shipit", ref: "plugin"}' \
+  jq -e '.name == "shipit" and (.owner.name | length > 0) and (.description | length > 0) and (.plugins | length == 1) and .plugins[0].name == "shipit" and .plugins[0].source == {source: "url", url: "https://github.com/qhquanghuy/shipit.git", ref: "plugin"}' \
     "$PLUGIN/.claude-plugin/marketplace.json"
   # With a version, Claude Code would not take a new commit as an update.
   run ! grep -q '"version"' "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.claude-plugin/marketplace.json"
