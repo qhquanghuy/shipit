@@ -107,7 +107,8 @@ with what it is.
 
 **Always say what is next.** Every message to the owner ends with a short "Next" part: what
 happens next, who does it, and what the owner must do, or "nothing until …". `shipit status` names
-the next step for each slice, and every skill's outcomes say what follows.
+the next step for each slice, and in a `main lead:` line under each open goal what the main lead
+does next; every skill's outcomes say what follows.
 
 Every decision point has this form: label, What, Context, Recommendation, Next. The skills give it in plain text; no tool checks it.
 

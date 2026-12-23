@@ -13,7 +13,7 @@ use crate::edge::merged_commit::merged_commit;
 use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
     metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path, store_dir,
-    used_path,
+    stored_goals, used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -29,6 +29,7 @@ use crate::pure::finding::Class;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
+use crate::pure::lead_action::{lead_acts, question_path};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
 use crate::pure::next_command::command_of;
 use crate::pure::receipt::Oid;
@@ -61,7 +62,7 @@ pub(crate) use crate::edge::records::newest_goal_items;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; under the first line of each open goal, a `main lead:` line names what the main lead does next, which no slice lead does; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -500,9 +501,26 @@ pub(crate) fn judge_goals(
             flags,
             views,
             unfinished,
+            acts: Vec::new(),
         });
     }
     Ok(goals)
+}
+
+// The slices whose question file holds text; one that is missing or cannot be read asks nothing.
+fn asked_of(git: &Git, goals: &[GoalView]) -> Vec<SliceName> {
+    let Ok(top) = git.main_top() else {
+        return Vec::new();
+    };
+    goals
+        .iter()
+        .flat_map(|goal| goal.views.iter())
+        .map(|view| &view.name)
+        .filter(|name| {
+            read_text(&top.join(question_path(name))).is_ok_and(|text| !text.trim().is_empty())
+        })
+        .cloned()
+        .collect()
 }
 
 // A worktree that cannot be listed adds no line and refuses nothing.
@@ -879,7 +897,11 @@ pub(crate) fn run(
     let args = parse_args(args)?;
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
-    let loaded = load_goals(&common)?;
+    let loaded = if args.goal.is_some() || args.summary.is_some() {
+        load_goals(&common)?
+    } else {
+        stored_goals(&common)?
+    };
     if let Some(goal) = &args.goal
         && !loaded.iter().any(|(name, _)| name == goal)
     {
@@ -900,6 +922,13 @@ pub(crate) fn run(
     let all_views: Vec<_> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
     let started = started_count(&all_views, unknown.len());
     let cap = u64::from(&policy.agents.parallel.slices);
+    // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
+    let acts = lead_acts(&goals, &asked_of(&git, &goals), cap.saturating_sub(started));
+    let goals: Vec<GoalView> = goals
+        .into_iter()
+        .zip(acts)
+        .map(|(goal, acts)| GoalView { acts, ..goal })
+        .collect();
     let shown: Vec<&GoalView> = goals
         .iter()
         .filter(|goal| args.goal.as_ref().is_none_or(|wanted| *wanted == goal.goal))

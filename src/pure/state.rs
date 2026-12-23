@@ -7,6 +7,7 @@ use crate::pure::branch::parse_slice_branch;
 use crate::pure::complete::not_complete_text;
 use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
+use crate::pure::lead_action::{LeadAct, LeadFacts};
 use crate::pure::logbook::{Decision, Entry, Logged, closed, decisions};
 use crate::pure::rank::rank_verdict;
 use crate::pure::repo_path::RepoPath;
@@ -51,8 +52,8 @@ impl Serialize for State {
     }
 }
 
-// The owner is named only through these, the moments `shipit status` can see: a new line that
-// names the owner needs a new variant.
+// The owner is named only through these, the moments `shipit status` can see, and through
+// `LeadAct::Ask` in the main lead's line: a new line that names the owner needs a new variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OwnerAct {
     Answer {
@@ -268,6 +269,8 @@ pub(crate) struct View {
     // Only an unshipped slice has a review level; a proof step has no review.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) review: Option<Risk>,
+    #[serde(skip)]
+    pub(crate) lead: LeadFacts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -856,6 +859,16 @@ fn review_of(facts: &Facts, setup: &Setup) -> Risk {
     }
 }
 
+fn lead_facts(facts: &Facts, waits: bool) -> LeadFacts {
+    LeadFacts {
+        kind: facts.kind,
+        waits,
+        planned: facts.plan.is_some(),
+        pushed: facts.work.as_ref().is_some_and(|work| work.pushed),
+        unnamed: facts.unnamed.clone(),
+    }
+}
+
 // The chain of conditions, each reached only with all before it; `shipped` overrides.
 #[expect(
     clippy::too_many_lines,
@@ -927,9 +940,16 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .entries
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
+    // A slice with a branch is started, whatever it follows.
+    let waiting = wait_for(facts, policy).filter(|_| {
+        !shipped
+            && (matches!(facts.kind, Kind::Proof)
+                || (state == State::BuildPlanReady && work.is_none()))
+    });
+    let waits = waiting.is_some();
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
-        (Kind::Proof, _) => wait_for(facts, policy).unwrap_or_else(|| {
+        (Kind::Proof, _) => waiting.unwrap_or_else(|| {
             Next::one(Part::Lead(format!(
                 "show it as the roadmap says, then shipit log {} shipped --note <evidence> --goal {}",
                 facts.name, facts.goal
@@ -940,7 +960,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             Next::one(Part::Maker(format!("make the slice on {}", facts.branch)))
         }
         (Kind::Slice { .. }, State::BuildPlanReady) => {
-            wait_for(facts, policy).unwrap_or_else(|| {
+            waiting.unwrap_or_else(|| {
                 Next::one(Part::Lead(format!(
                     "start it with shipit start {} --goal {}",
                     facts.name, facts.goal
@@ -1001,6 +1021,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         items,
         unconfirmed,
         review,
+        lead: lead_facts(facts, waits),
     }
 }
 
@@ -1042,6 +1063,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
         items: Vec::new(),
         unconfirmed: Vec::new(),
         review: None,
+        lead: lead_facts(facts, false),
     }
 }
 
@@ -1374,6 +1396,8 @@ pub(crate) struct GoalView {
     pub(crate) flags: Vec<String>,
     pub(crate) views: Vec<View>,
     pub(crate) unfinished: Vec<Open>,
+    // Filled by `shipit status` alone, which knows the free places over every goal.
+    pub(crate) acts: Vec<LeadAct>,
 }
 
 impl GoalView {
@@ -1427,6 +1451,10 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         write!(head, ". {}.", plain(&goal.flags.join("; "))).ok();
     }
     lines.push(head);
+    if !goal.acts.is_empty() {
+        let acts: Vec<String> = goal.acts.iter().map(ToString::to_string).collect();
+        lines.push(format!("  main lead: {}", acts.join("; ")));
+    }
     for view in goal
         .views
         .iter()
@@ -1496,6 +1524,9 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
     }
 }
 
+const NO_GOAL: &str =
+    "no goal in the store. Next: main lead: write the goal with the owner (skill shipit-roadmap)";
+
 pub(crate) fn render(
     shown: &[&GoalView],
     others: &[String],
@@ -1505,6 +1536,9 @@ pub(crate) fn render(
         .iter()
         .fold(Counts::default(), |all, goal| all.sum(goal.open()));
     let mut lines = vec![header(open, started, cap)];
+    if shown.is_empty() {
+        lines.push(NO_GOAL.to_owned());
+    }
     for goal in shown {
         goal_lines(goal, &mut lines);
     }
@@ -1685,6 +1719,16 @@ mod tests {
         src_files(11)
     }
 
+    const fn no_lead() -> LeadFacts {
+        LeadFacts {
+            kind: Kind::Proof,
+            waits: false,
+            planned: false,
+            pushed: false,
+            unnamed: Vec::new(),
+        }
+    }
+
     fn given() -> impl Strategy<Value = Given> {
         (any::<[bool; 9]>(), any::<bool>()).prop_map(|(flags, shipped)| {
             let [
@@ -1753,6 +1797,31 @@ mod tests {
                 "wait for alpha to ship".to_owned()
             };
             prop_assert_eq!(judged(&step, &shipped).next.to_string(), expected);
+        }
+
+        #[test]
+        fn the_main_lead_knows_what_waits_is_planned_is_pushed_or_misses_an_item(
+            given in given(),
+            is_proof in any::<bool>(),
+            alpha_shipped in any::<bool>(),
+            split in any::<bool>(),
+        ) {
+            let mut facts = facts(&given);
+            facts.after = vec![name("alpha")];
+            if is_proof {
+                facts.kind = Kind::Proof;
+                facts.work = None;
+            } else if split {
+                facts.parts = vec![name("beta-a")];
+                facts.unnamed = vec![id("demo:DW1")];
+            }
+            let shipped = if alpha_shipped { vec![name("alpha")] } else { Vec::new() };
+            let seen = judged(&facts, &shipped);
+            prop_assert_eq!(seen.lead.waits, seen.next.to_string().starts_with("wait for "));
+            prop_assert!(!(seen.lead.waits && seen.started));
+            prop_assert_eq!(seen.lead.planned, given.plan_file);
+            prop_assert_eq!(seen.lead.pushed, given.made && !is_proof);
+            prop_assert_eq!(seen.lead.unnamed, facts.unnamed);
         }
 
         #[test]
@@ -2190,6 +2259,7 @@ mod tests {
                         items: Vec::new(),
                         unconfirmed: Vec::new(),
                         review: None,
+                        lead: no_lead(),
                     })
                     .collect()
             };
@@ -2201,7 +2271,7 @@ mod tests {
                 total,
                 started_count(&one, 0) + started_count(&b.iter().collect::<Vec<_>>(), unknown)
             );
-            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed(Claimed::default()), flags: Vec::new(), views: a, unfinished: Vec::new() };
+            let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed(Claimed::default()), flags: Vec::new(), views: a, unfinished: Vec::new(), acts: Vec::new() };
             let lines = render(&[&shown], &[], (total, 3));
             let wanted = format!("started: {total} of 3");
             prop_assert!(lines.first().is_some_and(|line| line.contains(&wanted)));
@@ -2250,6 +2320,7 @@ mod tests {
                 items: Vec::new(),
                 unconfirmed: Vec::new(),
                 review: None,
+                lead: no_lead(),
             };
             let before = [name("alpha")];
             let waits: Vec<&SliceName> = if waiting { before.iter().collect() } else { Vec::new() };
@@ -3121,6 +3192,7 @@ mod tests {
             flags: Vec::new(),
             views: vec![seen],
             unfinished: vec![Open::NotShipped(name("beta"))],
+            acts: Vec::new(),
         };
         let lines = render(&[&shown], &[], (1, 3));
         assert!(
@@ -3179,6 +3251,7 @@ mod tests {
                 flags: Vec::new(),
                 views: vec![judged(&facts, &[])],
                 unfinished: vec![Open::NotShipped(name("beta"))],
+                acts: Vec::new(),
             };
             let lines = render(&[&shown], &[], (1, 3));
             let line = lines.iter().find(|line| line.starts_with("demo/beta:")).cloned().unwrap_or_default();
@@ -3255,10 +3328,12 @@ mod tests {
                 Open::NotShipped(name("beta")),
                 Open::NotShipped(name("gamma")),
             ],
+            acts: vec![LeadAct::ReviewRoadmap(goal()), LeadAct::Ask(name("beta"))],
         };
         let head = [
             "open findings: must fix 1, must answer 0, nice to fix 2 · started: 1 of 3",
             "goal demo: roadmap needs a review (shipit receipt plan-review roadmap --goal demo). goal v3: stored by hand, not recorded.",
+            "  main lead: shipit receipt plan-review roadmap --author <model>:<effort> --from <file> --goal demo; ask the owner: .shipit/td/beta/question.md",
         ];
         let line = "demo/beta: made. Next: run shipit check on slice/demo/beta. Open: must fix 1, nice to fix 2. Changed: goal v1 -> v3 since start: DW2 reworded, DW3 removed.";
         assert_eq!(
@@ -3266,6 +3341,7 @@ mod tests {
             [
                 head[0].to_owned(),
                 head[1].to_owned(),
+                head[2].to_owned(),
                 format!(
                     "{line} Review estimate: full (risky path src/a.rs). Started without shipit start."
                 ),
@@ -3280,6 +3356,7 @@ mod tests {
             [
                 head[0].to_owned(),
                 head[1].to_owned(),
+                head[2].to_owned(),
                 format!("{line} Started without shipit start."),
                 gamma_line.to_owned(),
             ]
@@ -3308,6 +3385,7 @@ mod tests {
                 &[],
             )],
             unfinished: vec![Open::NotShipped(name("x")), Open::NotShipped(name("y"))],
+            acts: Vec::new(),
         };
         assert_eq!(
             render(&[&stuck], &[], (0, 3)).last().map(String::as_str),
@@ -3337,6 +3415,7 @@ mod tests {
                 &[],
             )],
             unfinished: Vec::new(),
+            acts: Vec::new(),
         };
         assert_eq!(
             render(&[&done], &[], (0, 3)).last().map(String::as_str),
@@ -3410,6 +3489,7 @@ mod tests {
                 flags: Vec::new(),
                 views: Vec::new(),
                 unfinished: Vec::new(),
+                acts: Vec::new(),
             };
             let lines = render(&[&shown], &[], (0, 3));
             prop_assert_eq!(lines.get(1), Some(&head));
