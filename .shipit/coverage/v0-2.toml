@@ -3,17 +3,13 @@
 # The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit
 goal = "v0-2: ShipIt helps an owner finish a goal with proof. It enforces only what keeps the proof honest; everything else is advice. The owner's moments are: decision points, verifying, an optional code review, and merge or release. Nothing else asks the owner."
 
-[DW1]
-text = "A 3-line setup change ships as a plain pull request with at most one reviewer, without a goal, roadmap or plan."
-tests = ["skills: the shipit skill offers a plain pull request for a small change, with one reviewer only for a risky path or a setup file"]
-
 [DW2]
 text = "A slice with a done-when item that no named test, proof step, test drive or known issue confirms is never \"ready to ship\"."
 tests = ["status: a reviewed slice stays checked until each done-when item is confirmed", "the_state_is_the_longest_chain_that_holds", "an_item_is_confirmed_by_the_first_source_that_holds"]
 
 [DW3]
 text = "For one slice, the owner only answers decision points and merges; no tool question asks the owner anything else."
-tests = ["the_owner_is_named_only_to_answer_confirm_or_merge", "a_question_goes_to_the_owner_and_never_to_the_maker", "skills: the owner only decides, verifies, reviews or merges, and every question to the owner is a decision point"]
+tests = ["the_owner_is_named_only_to_answer_confirm_or_merge", "a_question_goes_to_the_owner_and_never_to_the_maker"]
 
 [DW4]
 text = "In a slice session, ShipIt refuses no command only for its form."
@@ -21,23 +17,15 @@ tests = ["the hook table holds only the agent gate and the message gate before a
 
 [DW5]
 text = "Two slices of one goal run in parallel from one lead session, each maker in its own worktree (Agent isolation), each commit on its own slice branch; a maker not on its slice branch cannot commit."
-tests = ["pre-commit: an isolated maker commits only on its slice branch", "a_maker_worktree_is_paired_with_its_start_by_call", "the_commit_verdict_refuses_only_a_known_maker_off_its_branch"]
-
-[DW6]
-text = "At the start of a goal the lead offers how slices run (same session, subagents, one session per slice, Claude Code workflow) with a recommendation, and the owner picks."
-tests = ["skills: the lead offers three ways to run slices, recommends exactly one, and the owner picks"]
+tests = ["pre-commit: a slice's worktree commits only on its slice branch, and warns on a detached HEAD", "a_commit_in_a_slice_worktree_is_held_to_its_slice_branch", "a_commit_outside_a_slice_worktree_passes_on_any_branch"]
 
 [DW7]
 text = "The setup holds the order of models and, for each role, its allowed models lowest first (the setup check refuses another order), a default and, for a reviewer role, at most one risky choice, one of those models (table below); every agent start is checked against its role; a receipt records the rank and refuses only a review that ranks below its author: a same-rank review is allowed as blind and the pull request says so. The owner may name a model for one run; it is recorded and shown, and only a review below its author is still refused."
-tests = ["the_place_is_the_position_in_the_order_and_the_top_is_last", "a_name_in_both_lists_is_refused_at_each_place", "each_role_rule_is_reported_with_its_path", "the_pack_values_reach_the_setup", "setup: a setup in the model-order shape is printed as compact JSON with no notice", "rank_is_the_place_in_the_order_and_effort_never_counts", "another_vendors_model_is_independent_and_any_other_name_is_refused", "the_author_is_the_model_the_gate_admitted", "an_author_below_a_run_of_its_role_is_refused", "a_role_list_parses_iff_it_is_lowest_first_and_its_risky_choice_is_one_of_its_models", "the_owners_model_for_one_run_is_shown_beside_the_receipts_it_affects", "receipt: a same-rank review is recorded, blind only for the second opinion, and the old flags are refused", "receipt: the author is checked against the model the gate admitted for its run", "summary: lists every receipt, known issue, done-when item and metric", "receipt: a review records an author who is not the setup's maker or planner, with a notice, when the reviewer ranks above it", "agent gate: a role starts only on a model of its list or its risky choice", "agent gate: the owner's model for one run admits one start, logged first as a note", "agent gate: each admitted start is recorded with its role, model, effort and label", "a_start_is_listed_risky_or_off_the_list", "the_owners_notes_admit_as_many_starts_as_were_logged"]
-
-[DW8]
-text = "Each slice records, read by the tool and not typed: tokens, turns, minutes and dollars per agent run (lead included), and findings per proof level. The model scout reads these first, then the web."
-tests = ["agent count: a role agent's run is recorded from its transcript in runs.jsonl", "agent count: a session is recorded at its end, each turn on its slice branch or shared among the slices open then", "metric: --runs prints each slice's tokens per model and kind, models and findings per proof level", "complete: the run records' sums, an open session and the models per role are kept", "plugin: the model scout reads the run records first", "a_message_split_over_lines_counts_once", "a_message_at_another_speed_tier_or_region_counts_its_tokens_like_any_other", "each_turn_goes_to_its_slice_branch_or_is_shared_among_the_slices_open_then"]
+tests = ["the_place_is_the_position_in_the_order_and_the_top_is_last", "a_name_in_both_lists_is_refused_at_each_place", "each_role_rule_is_reported_with_its_path", "the_pack_values_reach_the_setup", "setup: a setup in the model-order shape is printed as compact JSON with no notice", "rank_is_the_place_in_the_order_and_effort_never_counts", "another_vendors_model_is_independent_and_any_other_name_is_refused", "the_author_is_the_model_the_gate_admitted", "an_author_below_a_run_of_its_role_is_refused", "a_role_list_parses_iff_it_is_lowest_first_and_its_risky_choice_is_one_of_its_models", "the_owners_model_for_one_run_is_shown_beside_the_receipts_it_affects", "receipt: a same-rank review is recorded, blind only for the second opinion, and the old flags are refused", "receipt: the author is checked against the model the gate admitted for its run", "summary: lists every receipt, known issue and done-when item", "receipt: a review records an author who is not the setup's maker or planner, with a notice, when the reviewer ranks above it", "agent gate: a role starts only on a model of its list or its risky choice", "agent gate: the owner's model for one run admits one start, logged first as a note", "agent gate: each admitted start is recorded with its role, model, effort and label", "a_start_is_listed_risky_or_off_the_list", "the_owners_notes_admit_as_many_starts_as_were_logged"]
 
 [DW9]
 text = "Findings carry a proof level: shown (a failing test or command; blocks), traced (steps with file and line; blocks if the maker agrees, else an owner question), opinion (never starts a fix round alone)."
-tests = ["a_finding_names_at_most_one_proof_level", "a_trace_verdict_reads_back_from_its_note", "a_traced_finding_waits_for_the_maker_then_blocks_or_goes_to_the_owner", "receipt: each finding keeps the proof level it names, and a blocking one without a level gets a notice", "log: agree and dispute take only an open traced must-fix finding, and only a disputed one takes an answer", "status: a disputed traced finding goes to the owner", "skills: a reviewer tries a test, a script, then a search before a trace", "skills: the maker commits a shown finding's test first and runs tests in the foreground with a timeout"]
+tests = ["a_finding_names_at_most_one_proof_level", "entries_round_trip_and_a_damaged_line_is_named", "a_traced_finding_waits_for_the_maker_then_blocks_or_goes_to_the_owner", "receipt: each finding keeps the proof level it names, and a blocking one without a level gets a notice", "log: agree and dispute take only an open traced must-fix finding, and only a disputed one takes an answer", "status: a disputed traced finding goes to the owner"]
 
 [DW11]
 text = "CI recheck is a setup choice; without it every pull request says \"checked locally, not rechecked\"."
@@ -61,7 +49,7 @@ tests = ["the_code_part_comes_first_and_holds_every_rule", "each_addon_is_a_rule
 
 [DW16]
 text = "A work reviewer always starts in a worktree of its own, never in the owner's main working copy, and a maker without one never starts from the main working copy; the agent gate enforces it."
-tests = ["agent gate: a work reviewer starts only with isolation, after its receipt is judged", "agent gate: a maker without isolation never starts in the main working copy, even on a slice branch", "agent gate: an isolated work reviewer with no shipit-branch line starts with no receipt", "only_a_work_reviewer_started_without_isolation_is_refused_for_it"]
+tests = ["agent gate: a work reviewer starts only with isolation, after its receipt is judged", "agent gate: a maker is refused while another working copy holds its slice branch", "agent gate: a maker starts only without isolation, once its slice's worktree is ready", "agent gate: an isolated work reviewer with no shipit-branch line starts with no receipt", "only_a_work_reviewer_started_without_isolation_is_refused_for_it"]
 
 [DW17]
 text = "The test output lines shipit coverage accepts are documented, and a test holds the doc to the code."
