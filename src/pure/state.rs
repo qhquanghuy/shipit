@@ -941,11 +941,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
     // A slice with a branch is started, whatever it follows.
-    let waiting = wait_for(facts, policy).filter(|_| {
-        !shipped
-            && (matches!(facts.kind, Kind::Proof)
-                || (state == State::BuildPlanReady && work.is_none()))
-    });
+    let waiting = wait_for(facts, policy).filter(|_| !shipped && !started);
     let waits = waiting.is_some();
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
@@ -1817,8 +1813,9 @@ mod tests {
             }
             let shipped = if alpha_shipped { vec![name("alpha")] } else { Vec::new() };
             let seen = judged(&facts, &shipped);
-            prop_assert_eq!(seen.lead.waits, seen.next.to_string().starts_with("wait for "));
-            prop_assert!(!(seen.lead.waits && seen.started));
+            let open = !given.shipped && (is_proof || !(given.made || split));
+            prop_assert_eq!(seen.lead.waits, open && !alpha_shipped);
+            prop_assert!(seen.lead.waits || !seen.next.to_string().starts_with("wait for "));
             prop_assert_eq!(seen.lead.planned, given.plan_file);
             prop_assert_eq!(seen.lead.pushed, given.made && !is_proof);
             prop_assert_eq!(seen.lead.unnamed, facts.unnamed);

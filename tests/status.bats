@@ -389,18 +389,19 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
     cd "$folder"
     st
     [ "$status" -eq 0 ]
-    [ "$(sed -n 3p <<<"$output")" = "  main lead: ask the owner: .shipit/td/beta/question.md; $SLICE_LEADS alpha, gamma" ]
+    [ "$(sed -n 3p <<<"$output")" = "  main lead: ask the owner: .shipit/td/beta/question.md; $SLICE_LEADS alpha" ]
   done
   cd "$top"
   printf ' \n' >.shipit/td/beta/question.md
   st
-  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS alpha, beta, gamma" ]
+  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS alpha" ]
 }
 
 @test "status: the free places go to the goals in order, and --goal shows the same main lead line" {
   make_slice_repo
   write_setup "$(fixture_with 'gate.check=[]'; printf '\n[agents.parallel]\nslices = 4\n')"
   add_goal w2
+  sed -i 's/^after = \["alpha"\]$/after = []/' "$(store)"/goals/{demo,w2}/roadmap.v1.md
   roadmap_ready demo
   roadmap_ready w2
   git branch slice/demo/alpha main
