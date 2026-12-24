@@ -694,6 +694,7 @@ mod tests {
                 Settings::LeadsOutside => "Not written: .claude leads outside the project",
             };
             prop_assert!(common.get(3).is_some_and(|line| line.starts_with(settings_start)));
+            prop_assert!(common.get(3).is_some_and(|line| line.contains("(docs/claude-code.md, Permissions the skills need)")));
             let hooks = common
                 .iter()
                 .position(|line| line.contains("in a pull request of its own on adopt/hooks"));
