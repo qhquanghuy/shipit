@@ -433,3 +433,48 @@ store_with_files() {
   grep -qF 'changes only what was decided' "$skill"
   grep -qF '`git diff --no-index <copy> <draft>`' "$skill"
 }
+
+@test "store: the goal, its roadmap, build plans, reviews, plan-review receipts and logbook are written to the user folder and read from there" {
+  local repo dir key
+  repo=$(make_repo)
+  cd "$repo"
+  write_setup "$(fixture_with 'gate.check=[]')"
+  dir="$(user_folder)/goals/demo"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" g.md
+  put goal g.md --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "stored $dir/goal.v1.md" ]
+  draft_roadmap r.md
+  put roadmap r.md --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "stored $dir/roadmap.v1.md" ]
+  draft_plan plan.md
+  draft_plan_review pr.md
+  draft_informed_review ir.md
+  put build-plan plan.md --goal demo --slice alpha
+  [ "$output" = "stored $dir/slices/alpha/build-plan.md" ]
+  put plan-review pr.md --goal demo --slice alpha
+  [ "$output" = "stored $dir/slices/alpha/plan-review.md" ]
+  put informed-review ir.md --goal demo --slice alpha --round 1
+  [ "$output" = "stored $dir/slices/alpha/reviews/round-1/informed-review.md" ]
+  run "$SHIPIT_BIN" receipt plan-review alpha --goal demo --author opus:high --by fable:high --result approve
+  [ "$status" -eq 0 ]
+  key=$(git hash-object --no-filters "$dir/slices/alpha/build-plan.md")
+  [ -f "$(user_folder)/receipts/plan-review/$key.json" ]
+  [ "$(jq -r .event "$dir/logbook.jsonl" | paste -sd' ')" = "stored stored receipt" ]
+  shown_equals . plan.md build-plan --goal demo --slice alpha
+  [ ! -e "$(store)/goals" ]
+  [ ! -e "$(store)/receipts/plan-review" ]
+}
+
+@test "store: a write in the user folder that fails names the settings line for Claude's sandbox" {
+  local repo
+  repo=$(make_repo)
+  cd "$repo"
+  write_setup "$(fixture_with 'gate.check=[]')"
+  printf 'a file\n' >"$BATS_TEST_TMPDIR/blocked"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" g.md
+  XDG_DATA_HOME="$BATS_TEST_TMPDIR/blocked" put goal g.md --goal demo
+  [ "$status" -eq 2 ]
+  [[ $stderr == *". If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {\"filesystem\": {\"allowWrite\": [\"$BATS_TEST_TMPDIR/blocked/shipit\"]}}" ]]
+}

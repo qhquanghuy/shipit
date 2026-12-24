@@ -775,3 +775,24 @@ a_maker_record() {
   [ "$status" -eq 0 ]
   [[ $output == *"kept $record: it cannot be written. If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {\"filesystem\": {\"allowWrite\": [\"$(user_folder)\"]}}"* ]]
 }
+
+@test "complete: the completion record is written to the user folder and the receipts of work stay in the repository" {
+  a_finished_goal
+  local receipts slice
+  receipts=$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ -f "$(user_folder)/metrics/demo.toml" ]
+  [ ! -e "$(user_folder)/goals/demo" ]
+  [ "$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)" = "$receipts" ]
+  [ ! -e "$(store)/metrics" ]
+  add_goal other
+  for slice in alpha beta gamma proof; do
+    ship_entry "$slice" other
+  done
+  keep_nothing
+  complete_goal other --confirm
+  [ "$status" -eq 0 ]
+  [ -f "$(user_folder)/used/other" ]
+  [ ! -e "$(store)/used" ]
+}

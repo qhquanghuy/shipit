@@ -520,3 +520,12 @@ agent_return() {
   [ -z "$stderr" ]
   [ "$(wc -l <"$runs")" -eq "$before" ]
 }
+
+@test "agent count: a role agent's run is recorded in its goal's folder in the user folder" {
+  add_goal demo
+  admit s1 c1 maker demo alpha a1
+  event SubagentStop '{"session_id":"s1","agent_id":"a1"}'
+  [ -z "$stderr" ]
+  jq -e '.agent == "a1" and .goal == "demo"' "$(user_folder)/goals/demo/runs.jsonl"
+  [ ! -e "$(store)/goals/demo/runs.jsonl" ]
+}
