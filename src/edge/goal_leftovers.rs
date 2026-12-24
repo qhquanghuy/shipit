@@ -58,6 +58,7 @@ pub(crate) fn remove(
         &read_text(&makers_path).unwrap_or_default(),
         &read_text(&sessions_file).unwrap_or_default(),
         of.goal,
+        common,
     );
     let mut agents: Vec<String> = trimmed.agents.into_iter().collect();
     agents.extend(of.run_agents.iter().cloned());
@@ -171,7 +172,7 @@ fn drafts(git: &Git, goals: &Goals, of: &Belongs<'_>, out: &mut dyn Write) {
 
 // Both records are read and written under the agent record's lock: every session appends to
 // them, and a line appended since the first read must not be lost.
-fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, _repo: &Path, out: &mut dyn Write) {
+fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, repo: &Path, out: &mut dyn Write) {
     let Ok(_lock) = lock_record(makers) else {
         return kept(makers, out);
     };
@@ -181,7 +182,7 @@ fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, _repo: &Path, out
     let Some(session_lines) = record_of(sessions) else {
         return kept(sessions, out);
     };
-    let trimmed = trim_records(&maker_lines, &session_lines, goal);
+    let trimmed = trim_records(&maker_lines, &session_lines, goal, repo);
     records(goal, makers, &trimmed.makers, out);
     records(goal, sessions, &trimmed.sessions, out);
 }

@@ -28,6 +28,16 @@ pub(crate) fn sandbox_hint(folder: &Path) -> String {
     )
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "the record writers call it"))]
+pub(crate) fn tagged(_repo: &Path, line: &str) -> Option<String> {
+    Some(line.to_owned())
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "the record reader calls it"))]
+pub(crate) fn repo_lines(_text: &str, _repo: &Path) -> String {
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -68,6 +78,46 @@ mod tests {
                 home.as_deref().map(OsStr::new),
             );
             prop_assert_eq!(found, wanted);
+        }
+
+        #[test]
+        fn a_repository_reads_back_exactly_its_own_lines(
+            place in "(/[a-z\"\\\\é ]{1,5}){1,3}",
+            drawn in proptest::collection::vec(
+                (0..4_u8, proptest::collection::btree_map("f[a-z]{0,3}", "[a-z\"\\\\é {}]{0,6}", 0..3)),
+                0..8,
+            ),
+        ) {
+            let own = PathBuf::from(format!("{place}/a/.git"));
+            let other = PathBuf::from(format!("{place}/b/.git"));
+            let mut all = String::new();
+            let mut wanted = String::new();
+            for (kind, fields) in drawn {
+                let line = format!("{}\n", json!(fields));
+                match kind {
+                    0 | 1 => {
+                        let repo = if kind == 0 { &own } else { &other };
+                        let found = tagged(repo, &line);
+                        prop_assert!(found.is_some(), "{line}");
+                        let found = found.unwrap_or_default();
+                        let mut read: Value = serde_json::from_str(&found).expect("JSON");
+                        if let Some(object) = read.as_object_mut() {
+                            object.remove("repo");
+                        }
+                        prop_assert_eq!(read, json!(fields));
+                        all.push_str(&found);
+                        if kind == 0 {
+                            wanted.push_str(&found);
+                        }
+                    }
+                    2 => all.push_str(&line),
+                    _ => {
+                        prop_assert_eq!(tagged(&own, "not a record\n"), None);
+                        all.push_str("not a record\n");
+                    }
+                }
+            }
+            prop_assert_eq!(repo_lines(&all, &own), wanted);
         }
 
         #[test]
