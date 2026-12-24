@@ -21,9 +21,14 @@ impl Repo {
 }
 
 impl Goals {
-    // The one place that decides where goal data lives.
+    // The one place that decides where goal data lives; the user folder's place is
+    // `user_folder_path`.
     pub(crate) fn of(repo: &Repo) -> Self {
         Self(repo.0.clone())
+    }
+
+    pub(in crate::edge) fn user(folder: PathBuf) -> Self {
+        Self(folder)
     }
 
     pub(in crate::edge) fn dir(&self) -> &Path {

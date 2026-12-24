@@ -410,6 +410,22 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 
 **Link anchors.** The review's link to a line of a file needs the SHA-256 of the file's path. `shipit diff-anchor <path>` prints it, so the review pipes nothing and needs no hash program: no command in the skills or role files asks.
 
+## Claude's sandbox
+
+ShipIt keeps state of its own in the user folder: `$XDG_DATA_HOME/shipit` when `XDG_DATA_HOME` is an absolute path, else `$HOME/.local/share/shipit`. With Claude's sandbox on, a Bash command can write there only when `sandbox.filesystem.allowWrite` names the folder and the folder exists. Hooks can always write, so a session start in a ShipIt project makes the folder. When a write there fails, the message gives the line to add:
+
+```text
+shipit: agent count: cannot make <folder>: <why>. If Claude's sandbox refused it, add this to ~/.claude/settings.json: "sandbox": {"filesystem": {"allowWrite": ["<folder>"]}}
+```
+
+In `~/.claude/settings.json`, with the folder written in full:
+
+```json
+{ "sandbox": { "filesystem": { "allowWrite": ["/home/<you>/.local/share/shipit"] } } }
+```
+
+A file that already has a `sandbox` key gets `allowWrite` merged into it. Without the sandbox (the default), nothing is needed. Measured on Claude Code 2.1.347.
+
 ## Limits
 
 Known, and not caught:

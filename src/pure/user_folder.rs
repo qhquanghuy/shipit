@@ -1,23 +1,37 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the session start calls it"))]
+use serde_json::Value;
+
+pub(crate) const NO_USER_FOLDER: &str = "no user folder: HOME is not set";
+
+// XDG_DATA_HOME counts only as an absolute path (the XDG rule); an empty value is unset.
 pub(crate) fn user_folder_path(
-    _xdg_data_home: Option<&OsStr>,
-    _home: Option<&OsStr>,
+    xdg_data_home: Option<&OsStr>,
+    home: Option<&OsStr>,
 ) -> Option<PathBuf> {
-    None
+    xdg_data_home
+        .map(PathBuf::from)
+        .filter(|data| data.is_absolute())
+        .or_else(|| {
+            home.filter(|home| !home.is_empty())
+                .map(|home| Path::new(home).join(".local/share"))
+        })
+        .map(|data| data.join("shipit"))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the session start calls it"))]
-pub(crate) fn sandbox_hint(_folder: &Path) -> String {
-    String::new()
+// The sandbox line, for a write in the user folder that failed.
+pub(crate) fn sandbox_hint(folder: &Path) -> String {
+    let folder = Value::from(folder.to_string_lossy());
+    format!(
+        "If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {{\"filesystem\": {{\"allowWrite\": [{folder}]}}}}"
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::*;
 

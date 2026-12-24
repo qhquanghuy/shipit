@@ -1,6 +1,6 @@
 #![expect(
     clippy::disallowed_methods,
-    reason = "this is the only module that tests for a file, reads CLAUDE_PROJECT_DIR, looks for another shipit, makes the store folder and asks whether the input is a terminal for the hooks"
+    reason = "this is the only module that tests for a file, reads CLAUDE_PROJECT_DIR, looks for another shipit, makes the store and user folders and asks whether the input is a terminal for the hooks"
 )]
 
 use std::ffi::{OsStr, OsString};
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::edge::base::settle_base;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::home::user_folder;
 use crate::edge::input::read_stdin;
 use crate::edge::machine::on_path;
 use crate::edge::places::{Goals, Repo};
@@ -24,6 +25,7 @@ use crate::pure::goal::GoalName;
 use crate::pure::logbook::Entry;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{HEAD, SETUP_PATH};
+use crate::pure::user_folder::{NO_USER_FOLDER, sandbox_hint};
 
 // Larger than any command a person types, and as much as the hook is asked to hold.
 const INPUT_LIMIT: usize = 8 * 1024 * 1024;
@@ -54,7 +56,7 @@ pub(crate) fn other_shipit() -> Option<PathBuf> {
     (!launcher).then_some(found)
 }
 
-// The store folder of a project, made when a session starts in it.
+// A folder ShipIt keeps state in, made when a session starts in a project.
 pub(crate) fn make_folder(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|why| format!("cannot make {}: {why}", path.display()))
 }
@@ -133,8 +135,8 @@ pub(crate) fn shipit_project(git: &Git) -> bool {
 
 // A session that starts in a project, or starts a role there, makes the store folder of its
 // repository, so that the repository stays one when a commit, a checkout or a branch no longer
-// shows the setup file. Only the working tree and HEAD count here: a repository whose setup is
-// elsewhere is not made one.
+// shows the setup file, and then the user folder. Only the working tree and HEAD count here: a
+// repository whose setup is elsewhere is not made one.
 pub(crate) fn settle_project(dir: &Path) -> Result<(), String> {
     let Ok(git) = Git::at(dir) else {
         return Ok(());
@@ -145,7 +147,9 @@ pub(crate) fn settle_project(dir: &Path) -> Result<(), String> {
     let common = git
         .common_dir()
         .map_err(|_why| "cannot find the git folder of the project".to_owned())?;
-    make_folder(Repo::of(&common).dir())
+    make_folder(Repo::of(&common).dir())?;
+    let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
+    make_folder(user.dir()).map_err(|why| format!("{why}. {}", sandbox_hint(user.dir())))
 }
 
 fn lines_of(git: &Git, args: &[&str]) -> Vec<String> {
