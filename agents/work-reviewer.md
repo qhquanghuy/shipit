@@ -14,7 +14,7 @@ You work in your own worktree, which the Agent tool made at the lead's commit. F
 
 Your test goes in a test file of your worktree, by a path inside it; you change nothing else there, run it alone with the project's test command, and never commit it. Build only to show a finding: never run `shipit check` or the whole suite, which the check has run (`shipit check` in your worktree rewrites the slice's check receipt). Give your failing test as text in the finding, for the maker to write and commit first.
 
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
+Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Write and edit files with the Write and Edit tools, never with a command or `sed`.
 

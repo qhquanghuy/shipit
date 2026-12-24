@@ -378,7 +378,7 @@ check_plain_forms() {
       bad=1
     done < <(grep -nE 'shipit (template|validate) (decision-point|scout-report|model-advice|explanation|known-issue)|templates/(decision-point|scout-report|model-advice|explanation|known-issue)' "$file" || true)
   done
-  for name in shipit shipit-roadmap shipit-slice shipit-review; do
+  for name in shipit shipit-roadmap shipit-review; do
     found=0
     while IFS= read -r line; do
       has_all "$line" '[project · slice · phase]' What Context Recommendation Next 'stands on its own' && found=1
@@ -403,12 +403,13 @@ has_tool() {
   [[ -z $tools || $tools == *"$2"* ]]
 }
 
-# shared_files <root> <kind>: the files that must hold the shared paragraph of that kind.
+# shared_files <root> <kind>: the files that must hold the shared paragraph of that kind. shipit-slice is not one:
+# its one reader, the slice lead, loads shipit-review with it (claude-plugin.bats holds that), and it says so.
 shared_files() {
   local root=$1 kind=$2 file
   case $kind in
     form)
-      printf '%s\n' "$root"/skills/*/SKILL.md
+      printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-review,shipit-test-drive}/SKILL.md
       for file in "$root"/agents/*.md; do has_tool "$file" Bash && echo "$file"; done
       ;;
     write)
@@ -416,10 +417,10 @@ shared_files() {
       ;;
     # not the maker: it runs the program of its worktree, by a line of its own
     program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer,planner}.md ;;
-    wait) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;
-    owner | decision) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md "$root/agents/planner.md" ;;
+    wait) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-review}/SKILL.md ;;
+    owner | decision) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-review}/SKILL.md "$root/agents/planner.md" ;;
     scout) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice}/SKILL.md ;;
-    store) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;
+    store) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-review}/SKILL.md ;;
   esac
 }
 
@@ -462,6 +463,7 @@ scout|
 store|
 EOF
   grep -qF "Run the project's program as \`cd .shipit/wt/<goal>/<slice> && ./<program> <args>\`" "$root/agents/maker.md" || { echo "agents/maker.md: no program line for its worktree"; bad=1; }
+  grep -qF 'are those of `shipit-review`, loaded with this skill' "$(skill_file "$root" shipit-slice)" || { echo "shipit-slice: does not say where its shared rules are"; bad=1; }
   while IFS= read -r file; do
     shared_text "$file" decision 'A `decision-point` is plain text' | grep -qF '```example' || { echo "${file#"$root"/}: the decision-point paragraph has no example block"; bad=1; }
   done < <(shared_files "$root" decision)
@@ -649,7 +651,8 @@ check_slice_roles() {
   holds check_shared
   broken check_shared skills/shipit-review/SKILL.md 's/^Run each command alone/Run each command on its own/' "skills/shipit-review/SKILL.md: no form paragraph"
   broken check_shared agents/slice.md 's/^Run each command alone in its own Bash call/Run each command alone in a Bash call/' "agents/slice.md: the form paragraph differs from "
-  broken check_shared skills/shipit-slice/SKILL.md 's/^- Read with /- Read it with /' "skills/shipit-slice/SKILL.md: the store paragraph differs from "
+  broken check_shared skills/shipit-review/SKILL.md 's/^- Read with /- Read it with /' "skills/shipit-review/SKILL.md: the store paragraph differs from "
+  broken check_shared skills/shipit-slice/SKILL.md 's/, loaded with this skill//' "shipit-slice: does not say where its shared rules are"
   broken check_shared skills/shipit-slice/SKILL.md 's/with no turn limit/with no limit/' "skills/shipit-slice/SKILL.md: the scout paragraph differs from "
   broken check_shared agents/work-reviewer.md "s/^Run the project's program as/Run the program as/" "agents/work-reviewer.md: no program paragraph"
   broken check_shared agents/maker.md "s/^Run the project's program as .*/Run the project's program./" "agents/maker.md: no program line for its worktree"

@@ -12,7 +12,7 @@ Start every agent, from `shipit:planner` on, in the foreground (`run_in_backgrou
 
 Write each report whole and unchanged into `.shipit/td/<slice>`. Never edit a claim, the build plan or the code. Never store a file that the tool refused.
 
-Run each command alone in its own Bash call, from the folder you started in, in the form this text names: no `;`, `&&`, `|`, `echo` or `$`, and no `cd`, git `-C`, `>`, loop, function or heredoc. Read and search files, also outside the project, with the Read, Grep and Glob tools, never with `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
+Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Write and edit files with the Write and Edit tools, never with a command or `sed`.
 
