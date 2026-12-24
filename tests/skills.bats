@@ -14,20 +14,20 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # One limit for each skill and role file: its words when the limit was set, plus about 5%. A file
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
-  skills/shipit/SKILL.md:1100
-  skills/shipit-roadmap/SKILL.md:1480
-  skills/shipit-slice/SKILL.md:2160
-  skills/shipit-review/SKILL.md:2180
-  skills/shipit-test-drive/SKILL.md:710
-  agents/maker.md:690
-  agents/model-scout.md:260
-  agents/plan-reviewer.md:290
-  agents/planner.md:330
-  agents/reader.md:200
-  agents/scout.md:210
-  agents/slice.md:360
-  agents/tester.md:260
-  agents/work-reviewer.md:550
+  skills/shipit/SKILL.md:1095
+  skills/shipit-roadmap/SKILL.md:1475
+  skills/shipit-slice/SKILL.md:1880
+  skills/shipit-review/SKILL.md:1960
+  skills/shipit-test-drive/SKILL.md:680
+  agents/maker.md:685
+  agents/model-scout.md:255
+  agents/plan-reviewer.md:285
+  agents/planner.md:325
+  agents/reader.md:195
+  agents/scout.md:205
+  agents/slice.md:320
+  agents/tester.md:150
+  agents/work-reviewer.md:510
 )
 MAX_LINE_WORDS=130
 
