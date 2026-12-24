@@ -319,3 +319,68 @@ commit_folded() {
   [ "$status" -eq 0 ]
   [[ $output == *"coverage v1/x: v1:DW1 ✓ (1 test)"* ]]
 }
+
+# started_slice: suite_repo with slice alpha started by shipit start and a passing map committed in
+# its worktree, which is the current directory.
+started_slice() {
+  suite_repo
+  plan_ready alpha
+  "$SHIPIT_BIN" start alpha >/dev/null
+  cd "$(git rev-parse --show-toplevel)/.shipit/wt/demo/alpha" || return 1
+  commit_map demo alpha 'DW1 = ["one"]'
+}
+
+@test "check: in a slice's worktree the goal is read from the user folder and compared, and a missing start mark is written" {
+  suite_repo
+  git branch slice/demo/beta
+  git worktree add -q "$BATS_TEST_TMPDIR/wt-beta" slice/demo/beta
+  cd "$BATS_TEST_TMPDIR/wt-beta"
+  [ ! -e "$(store)/started/demo/beta" ]
+  commit_map demo beta 'DW9 = ["one"]'
+  run_check
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"DW2: in meets but not in the map"* ]]
+  [ -e "$(store)/started/demo/beta" ]
+}
+
+@test "check: a slice this repository started fails when its goal cannot be read" {
+  started_slice
+  run_check
+  [ "$status" -eq 0 ]
+  local goal other
+  goal="$(user_folder)/goals/demo"
+  [[ $goal == "$BATS_TEST_TMPDIR"/* ]]
+  rm -rf "$goal"
+  run_check
+  [ "$status" -eq 1 ]
+  [[ "$output$stderr" == *"check failed (exit 2): $SHIPIT_BIN coverage -- bash fake-suite"* ]]
+  [[ "$output$stderr" == *'shipit: slice demo/alpha was started in this repository, but its goal cannot be read: no goal named "demo" in the store'* ]]
+  add_goal demo
+  mkdir "$BATS_TEST_TMPDIR/other"
+  other=$(cd "$BATS_TEST_TMPDIR/other" && pwd -P)
+  printf '[[repo]]\nname = "other"\npath = "%s"\n' "$other" >"$goal/repos.toml"
+  run_check
+  [ "$status" -eq 1 ]
+  [[ "$output$stderr" == *"shipit: slice demo/alpha was started in this repository, but its goal cannot be read: goal \"demo\" is a goal of $other: run ShipIt there (cd $other)"* ]]
+}
+
+@test "check: on a slice branch this repository did not start, only the committed map is checked, with a notice" {
+  suite_repo
+  git checkout -q -b slice/team/x
+  commit_map team x 'DW1 = ["one"]'
+  run_check
+  [ "$status" -eq 0 ]
+  ls "$(store)"/receipts/check/*.json
+  [[ "$output$stderr" == *"shipit: coverage: this repository did not start slice team/x and its goal cannot be read here: only the committed map is checked"* ]]
+}
+
+@test "check: without HOME the check fails" {
+  started_slice
+  run --separate-stderr env -u HOME -u XDG_DATA_HOME "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ "$output$stderr" == *"check failed (exit 2): $SHIPIT_BIN coverage -- bash fake-suite"* ]]
+  [[ "$output$stderr" == *"shipit: no user folder: HOME is not set"* ]]
+  [ ! -e "$(store)/receipts/check" ]
+  run_check
+  [ "$status" -eq 0 ]
+}
