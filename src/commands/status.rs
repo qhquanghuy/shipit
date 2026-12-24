@@ -923,8 +923,7 @@ pub(crate) fn run(
     if let Some(goal) = &args.goal {
         found.own(goal)?;
     }
-    let goals = found.goals();
-    let names = found.names();
+    let (goals, names) = (found.goals(), found.names());
     let loaded = if args.goal.is_some() || args.summary.is_some() {
         load_goals(goals, &names)?
     } else {
@@ -970,6 +969,11 @@ pub(crate) fn run(
         .filter(|item| args.goal.as_ref().is_none_or(|wanted| *wanted == item.goal))
         .map(Unknown::line)
         .chain(args.goal.is_none().then(|| leftovers.line()).flatten())
+        .chain(if args.goal.is_none() {
+            found.away_lines()
+        } else {
+            Vec::new()
+        })
         .collect();
     if args.json {
         let open = shown

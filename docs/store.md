@@ -92,7 +92,7 @@ Inside a repository a command means the goals whose `repos.toml` names it. `--go
 - `<goal> in <name>: missing, <path> is gone; if it moved: shipit store repo <new path> --goal <goal>`
 - `<goal>: no repository recorded; shipit store repo <path> --goal <goal>`
 
-A goal named by no folder goes on to `no goal named "<goal>" in the store`, as before.
+A goal named by no folder goes on to `no goal named "<goal>" in the store`, as before. `shipit status` without `--goal` also prints the line of each goal whose repository is gone or not recorded, under the other lines; such a goal is never shown as not started.
 
 Outside any repository `shipit status` (and `shipit status --all`) lists every goal of the user folder by name, one line each, and exits 0: `<goal> in <name>: cd <path>` (a path that needs quoting is one quoted shell word), or one of the two lines above for a goal whose repository is gone or not recorded. With no goal it prints `no open goal in <user folder>`. `--goal`, `--json` and `--summary` there keep the error `not inside a git repository; go to the project folder first: ...`.
 
@@ -191,6 +191,21 @@ The refusals, each after `shipit: `:
 - `<level> is a symbolic link; the drafts folder holds no links` (`--copy`, a link below the top of the working copy)
 - `no goal named "<goal>" in the store` (the goal has no roadmap folder), `no roadmap in <path>`, `no goal "<goal>" in the store` (`goal` finds no `goal.vN.md`); each exit 2
 - `--copy given twice; usage: …`, `--goal given twice; usage: …`, and the other usage errors of Store put (`unknown argument`, `<flag> needs a value`); exit 2
+
+## Store repo
+
+`shipit store repo <path> --goal <name>` sets the repository of a goal, for one that moved or has none recorded. It runs from any folder and reads no setup. It replaces `goals/<goal>/repos.toml` whole with the main working copy of the repository at `<path>` (also when `<path>` is a linked worktree) and its folder name, and prints `goal <goal>: repository <name> at <path>`.
+
+The repository must hold the branch of every slice the logbook shows as started and not shipped, as `refs/heads/slice/<goal>/<slice>` or `refs/remotes/origin/slice/<goal>/<slice>`. A shipped slice needs none: its branch is deleted after the merge. A goal with no started slice is set with no branch.
+
+| Exit | Message | When |
+|---|---|---|
+| 0 | `goal <goal>: repository <name> at <path>` | set |
+| 1 | `<path> has no branch of the started slices of goal <goal> (slice/<goal>/<a>, slice/<goal>/<b>): name the repository that holds them` | a branch is missing |
+| 2 | `no goal named "<goal>" in the store` | the user folder has no folder for the goal |
+| 2 | `<path> is not a git repository` | `<path>` is in no git repository |
+
+A write that fails names the sandbox line, as every write in the user folder does.
 
 ## Trust
 

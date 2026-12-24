@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::pure::goal::GoalName;
-use crate::pure::logbook::Logged;
+use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::quote::{json_string, shell_word_if_needed};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
@@ -107,12 +107,19 @@ pub(crate) fn used_refusal(goal: &GoalName, by: &Path) -> String {
     )
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store repo uses it in the next commit")
-)]
-pub(crate) fn unshipped_started(_entries: &[Logged]) -> Vec<SliceName> {
-    Vec::new()
+// The slices whose branch a repository must hold to be the goal's: a shipped slice's branch is
+// deleted after the merge.
+pub(crate) fn unshipped_started(entries: &[Logged]) -> Vec<SliceName> {
+    entries
+        .iter()
+        .filter(|logged| matches!(logged.entry, Entry::Started { .. }))
+        .filter(|logged| !is_shipped_by(entries, &logged.slice))
+        .fold(Vec::new(), |mut found, logged| {
+            if !found.contains(&logged.slice) {
+                found.push(logged.slice.clone());
+            }
+            found
+        })
 }
 
 #[cfg(test)]
@@ -120,7 +127,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::logbook::Entry;
 
     const CHARS: &str = "[a-z\"\\\\é \u{1}-\u{1f}\u{7f}]";
 

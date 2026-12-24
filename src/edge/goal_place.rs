@@ -11,7 +11,7 @@ use crate::edge::home::user_folder;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     WriteNew, completed_here, completed_in_user_folder, exists, goal_names, hinted, put_new,
-    read_store_text, store_file,
+    read_store_text, store_file, write_text_atomic,
 };
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
@@ -73,8 +73,16 @@ fn places(goals: &Goals, here: Option<&Path>) -> Vec<(GoalName, Whereabouts)> {
         .collect()
 }
 
+pub(crate) fn user_goals() -> Result<Goals, Failure> {
+    user_folder().ok_or_else(|| Failure::usage(NO_USER_FOLDER))
+}
+
+fn not_utf8(path: &Path) -> Failure {
+    Failure::usage(format!("the path {} is not UTF-8", path.display()))
+}
+
 pub(crate) fn repo_goals(git: &Git) -> Result<RepoGoals, Failure> {
-    let goals = user_folder().ok_or_else(|| Failure::usage(NO_USER_FOLDER))?;
+    let goals = user_goals()?;
     let here = this_repo(git)?;
     let found = places(&goals, Some(&canonical(&here.path)));
     Ok(RepoGoals { goals, here, found })
@@ -82,7 +90,7 @@ pub(crate) fn repo_goals(git: &Git) -> Result<RepoGoals, Failure> {
 
 // Outside any repository: one line per goal, by name.
 pub(crate) fn open_goal_lines() -> Result<Vec<String>, Failure> {
-    let goals = user_folder().ok_or_else(|| Failure::usage(NO_USER_FOLDER))?;
+    let goals = user_goals()?;
     let lines: Vec<String> = places(&goals, None)
         .iter()
         .filter_map(|(goal, place)| goal_line(goal, place))
@@ -107,6 +115,15 @@ impl RepoGoals {
             .iter()
             .filter(|(_, place)| *place == Whereabouts::Here)
             .map(|(goal, _)| goal.clone())
+            .collect()
+    }
+
+    // The goals that no command here can take until `shipit store repo` sets their repository.
+    pub(crate) fn away_lines(&self) -> Vec<String> {
+        self.found
+            .iter()
+            .filter(|(_, place)| matches!(place, Whereabouts::Missing(_) | Whereabouts::Unrecorded))
+            .filter_map(|(goal, place)| goal_line(goal, place))
             .collect()
     }
 
@@ -149,17 +166,20 @@ pub(crate) fn claim(found: &RepoGoals, repo: &Repo, goal: &GoalName) -> Result<(
     if completed_here(repo, goal) {
         return Err(Failure::usage(used_refusal(goal, &found.here.path)));
     }
-    let text = repos_toml(&found.here).ok_or_else(|| {
-        Failure::usage(format!(
-            "the path {} is not UTF-8",
-            found.here.path.display()
-        ))
-    })?;
+    let text = repos_toml(&found.here).ok_or_else(|| not_utf8(&found.here.path))?;
     match put_new(&found.goals, &parts, &text) {
         Ok(_path) => Ok(()),
         Err(WriteNew::Exists) => judge_owner(found, goal),
         Err(WriteNew::Cannot(failure)) => Err(hinted(&found.goals)(failure)),
     }
+}
+
+// The main working copy of the repository becomes the goal's; the old file is replaced whole.
+pub(crate) fn set_repo(goals: &Goals, goal: &GoalName, git: &Git) -> Result<GoalRepo, Failure> {
+    let repo = this_repo(git)?;
+    let text = repos_toml(&repo).ok_or_else(|| not_utf8(&repo.path))?;
+    write_text_atomic(&store_file(goals, &repos_parts(goal)), &text).map_err(hinted(goals))?;
+    Ok(repo)
 }
 
 #[cfg(test)]
