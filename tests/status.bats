@@ -764,3 +764,25 @@ stray: no repository recorded; shipit store repo <path> --goal stray"
   [ "$status" -eq 0 ]
   [ "$output" = "no open goal in $BATS_TEST_TMPDIR/empty/shipit" ]
 }
+
+@test "status: a goal whose repository moved shows as missing with the command that sets the new path, never as not started" {
+  make_slice_repo
+  plan_ready alpha
+  "$SHIPIT_BIN" start alpha >/dev/null
+  local a a2 line
+  a=$(pwd -P)
+  a2="$a-moved"
+  cd "$BATS_TEST_TMPDIR"
+  mv "$a" "$a2"
+  line="demo in $(basename "$a"): missing, $a is gone; if it moved: shipit store repo <new path> --goal demo"
+  cd "$a2"
+  st
+  [ "$status" -eq 0 ]
+  grep -qxF "$line" <<<"$output"
+  [ "$(grep -cE 'not started|planned' <<<"$output" || true)" = 0 ]
+  mkdir "$BATS_TEST_TMPDIR/plain"
+  cd "$BATS_TEST_TMPDIR/plain"
+  st
+  [ "$status" -eq 0 ]
+  grep -qxF "$line" <<<"$output"
+}

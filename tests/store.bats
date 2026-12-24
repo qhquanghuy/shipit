@@ -518,3 +518,35 @@ path = \"$a\"" ]
   put goal "$BATS_TEST_TMPDIR/g.md" --goal old
   [ "$status" -eq 0 ]
 }
+
+@test "store repo: a repository without the branches of the started slices is refused, and the moved one is set" {
+  make_slice_repo
+  plan_ready alpha
+  "$SHIPIT_BIN" start alpha >/dev/null
+  ship_entry beta
+  local a a2 c before
+  st
+  before=$(the_line alpha)
+  a=$(pwd -P)
+  a2="$a-moved"
+  cd "$BATS_TEST_TMPDIR"
+  mv "$a" "$a2"
+  c=$(make_repo)
+  c=$(cd "$c" && pwd -P)
+  run --separate-stderr "$SHIPIT_BIN" store repo "$c" --goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: $c has no branch of the started slices of goal demo (slice/demo/alpha): name the repository that holds them" ]
+  run --separate-stderr "$SHIPIT_BIN" store repo "$a2" --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo: repository $(basename "$a2") at $a2" ]
+  printf 'x\n' >"$BATS_TEST_TMPDIR/afile"
+  run --separate-stderr "$SHIPIT_BIN" store repo "$BATS_TEST_TMPDIR/afile" --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: $BATS_TEST_TMPDIR/afile is not a git repository" ]
+  run --separate-stderr "$SHIPIT_BIN" store repo "$a2" --goal nope
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: no goal named "nope" in the store' ]
+  cd "$a2"
+  st
+  [ "$(the_line alpha)" = "$before" ]
+}
