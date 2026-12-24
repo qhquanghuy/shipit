@@ -243,7 +243,13 @@ coverage`. It prints the map as compact JSON in number order: a bare item as its
 | `DW<n>: text differs from goal v<N>; copy its line: <line>` | the item's `text`, every run of whitespace read as one space, is not the goal's line |
 | `goal v<N> cannot be read[: <why>]` (exit 2) | the newest goal version cannot be read with certainty |
 
-The two goal rows run only on the machine that has the store, for the slice under check, when the store has a goal version; CI (no store) checks only that each named test ran. A bare item has no text to compare; its id is still checked.
+The two goal rows run for the slice under check when its goal, read from the user folder, has a goal version. `shipit check` on a slice branch reads the goal of the branch in three cases:
+
+- The goal is a goal of this repository and can be read: the map is compared with it. When this repository has no start mark for the slice (`<git common dir>/shipit/started/<goal>/<slice>`, which `shipit start` writes before it makes the branch), the mark is written first.
+- The goal cannot be read, and this repository started the slice: the check fails (exit 2) with `slice <goal>/<slice> was started in this repository, but its goal cannot be read: <why>`.
+- The goal cannot be read and this repository did not start the slice (a teammate's branch, a second clone): only the committed map is checked, and coverage says `shipit: coverage: this repository did not start slice <goal>/<slice> and its goal cannot be read here: only the committed map is checked`.
+
+Without a user folder (`HOME` is not set) the check fails with `no user folder: HOME is not set`. A bare item has no text to compare; its id is still checked.
 
 `shipit start` commits the skeleton as the first commit of the new branch: one commit on the base's tip that adds only `.shipit/coverage/<goal>/<slice>.toml`, an item for each id of the slice's `meets`, its `text` the item's line from the newest goal version in the store (no `text` when the store has no goal version, that version has no such item, or the item has no words) and `tests = []`. It writes no file in a working copy and moves no HEAD. A goal version that cannot be read stops the start (exit 2) before anything is made. So does an entry of the base in the map's way (`.shipit` as a file, or a folder at the map's path): it is never replaced. The commit needs `user.name` and `user.email`; without them the start stops (exit 2) and says so. `shipit status` counts a branch whose change is only that skeleton as not made yet. A map already on the base at that path is replaced in the commit (or kept, when the base has the same skeleton), and status still reads `build plan ready` right after the start; the change does not add the map, so once the slice has work the check names it missing. When `shipit check` judges whether a change is setup-only, it leaves the slice's own map out, so a setup-only slice started with `shipit start` still passes.
 

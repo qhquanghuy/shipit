@@ -8,9 +8,11 @@ use crate::edge::check_env::{branch_name, check_env};
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
-use crate::edge::home::user_folder;
+use crate::edge::goal_place::repo_goals;
 use crate::edge::places::Repo;
-use crate::edge::records::{build_plan_path, coverage_record_path, goal_names, load_goal};
+use crate::edge::records::{
+    build_plan_path, coverage_record_path, exists, load_goal, mark_started, started_mark,
+};
 use crate::edge::run::run_words;
 use crate::edge::slice_git::{changed_with_status, map_paths_at, refuse_unclean_work};
 use crate::edge::store::write_json_atomic;
@@ -85,20 +87,42 @@ pub(crate) fn committed_maps(git: &Git) -> Result<Vec<(MapPlace, CoverageMap)>, 
     Ok(maps)
 }
 
-// The store's roadmap and build plan, when this machine has them for the branch's slice.
-fn local_check(_git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Result<(), Failure> {
+// The goal of a slice branch, read from the user folder and compared with the committed map. A
+// slice this repository started fails when its goal cannot be read; any other slice branch (a
+// teammate's, a second clone) is checked by its committed map alone.
+fn local_check(
+    git: &Git,
+    branch: &str,
+    maps: &[(MapPlace, CoverageMap)],
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
     let Some((goal, slice)) = parse_slice_branch(branch) else {
         return Ok(());
     };
-    let Some(goals) = user_folder() else {
-        return Ok(());
+    let found = repo_goals(git)?;
+    let repo = Repo::of(&git.common_dir()?);
+    let goals = found.goals();
+    let read = found.own(&goal).and_then(|()| load_goal(goals, &goal));
+    let roadmap = match read {
+        Ok(roadmap) => roadmap,
+        Err(failure) if exists(&started_mark(&repo, &goal, &slice)) => {
+            return Err(Failure::usage(format!(
+                "slice {goal}/{slice} was started in this repository, but its goal cannot be read: {}",
+                failure.message
+            )));
+        }
+        Err(_why) => {
+            writeln!(
+                err,
+                "shipit: coverage: this repository did not start slice {goal}/{slice} and its goal cannot be read here: only the committed map is checked"
+            )
+            .ok();
+            return Ok(());
+        }
     };
-    if !goal_names(&goals).contains(&goal) {
-        return Ok(());
+    if !exists(&started_mark(&repo, &goal, &slice)) {
+        mark_started(&repo, &goal, &slice)?;
     }
-    let Ok(roadmap) = load_goal(&goals, &goal) else {
-        return Ok(());
-    };
     let Some(Element::Slice(found)) = element_named(&roadmap, &slice) else {
         return Ok(());
     };
@@ -110,7 +134,7 @@ fn local_check(_git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Re
     let empty = CoverageMap {
         items: std::collections::BTreeMap::new(),
     };
-    let plan_block = read_text(&build_plan_path(&goals, &goal, &slice))
+    let plan_block = read_text(&build_plan_path(goals, &goal, &slice))
         .ok()
         .and_then(|text| {
             let block = toml_block(&text, COVERAGE_HEADING).ok().flatten()?;
@@ -118,7 +142,7 @@ fn local_check(_git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Re
         });
     let own = own.unwrap_or(&empty);
     let mut problems = local_problems(own, &found.meets, plan_block.as_ref());
-    if let Some((version, items)) = newest_goal_items(&goals, &goal).map_err(Failure::usage)? {
+    if let Some((version, items)) = newest_goal_items(goals, &goal).map_err(Failure::usage)? {
         problems.extend(text_problems(own, version, &items));
     }
     if problems.is_empty() {
@@ -204,7 +228,7 @@ pub(crate) fn run(
             problems.join("\n")
         ))
     })?;
-    local_check(&git, shown, &maps)?;
+    local_check(&git, shown, &maps, err)?;
 
     let tree = git.tree_of(OsStr::new(HEAD))?;
     let repo = Repo::of(&git.common_dir()?);

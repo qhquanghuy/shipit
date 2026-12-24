@@ -9,8 +9,8 @@ use crate::edge::git::Git;
 use crate::edge::goal_place::repo_goals;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    append_logbook, exists, load_goals, metrics_path, old_metrics_path, old_used_path,
-    read_logbook, used_path,
+    append_logbook, exists, load_goals, mark_started, metrics_path, old_metrics_path,
+    old_used_path, read_logbook, used_path,
 };
 use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
 use crate::edge::worktrees::ensure_slice_worktree;
@@ -173,8 +173,7 @@ pub(crate) fn run(
     let top = git.main_top()?;
     let repo = Repo::of(&common);
     let found = repo_goals(&git)?;
-    let goals = found.goals();
-    let names = found.names();
+    let (goals, names) = (found.goals(), found.names());
     let loaded = load_goals(goals, &names)?;
     let goal = which_goal(flag_goal.as_ref(), git.current_branch().as_deref(), &names)?;
     found.own(&goal)?;
@@ -251,6 +250,7 @@ pub(crate) fn run(
     let skeleton = skeleton_of(meets, &items);
 
     let branch = slice_branch(&goal, &slice);
+    mark_started(&repo, &goal, &slice)?;
     create_branch_with_file(
         &git,
         &branch,

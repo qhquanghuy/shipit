@@ -581,6 +581,19 @@ pub(crate) fn old_used_path(repo: &Repo, goal: &GoalName) -> PathBuf {
     repo.dir().join("used").join(goal.to_string())
 }
 
+// Empty: `shipit start` began this slice in this repository, which then fails a check whose goal
+// cannot be read. Start writes it before the branch, so no started branch is without one.
+pub(crate) fn started_mark(repo: &Repo, goal: &GoalName, slice: &SliceName) -> PathBuf {
+    repo.dir()
+        .join("started")
+        .join(goal.to_string())
+        .join(slice.to_string())
+}
+
+pub(crate) fn mark_started(repo: &Repo, goal: &GoalName, slice: &SliceName) -> Result<(), Failure> {
+    write_text_atomic(&started_mark(repo, goal, slice), "")
+}
+
 pub(crate) fn completed_here(repo: &Repo, goal: &GoalName) -> bool {
     exists(&old_metrics_path(repo, goal)) || exists(&old_used_path(repo, goal))
 }
