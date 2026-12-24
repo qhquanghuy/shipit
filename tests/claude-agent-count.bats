@@ -378,6 +378,23 @@ entries() {
   grep -qF "If Claude's sandbox refused it, add this to ~/.claude/settings.json" "$SHIPIT_SRC/docs/claude-code.md"
 }
 
+@test "agent count: the session record is kept in the user folder, each line with its repository" {
+  local common sessions plain="$BATS_TEST_TMPDIR/plain"
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  sessions="$(user_folder)/sessions.jsonl"
+  mkdir -p "$(user_folder)"
+  event SessionStart '{"session_id":"s1","source":"compact","transcript_path":"/x/s1.jsonl"}'
+  [ ! -e "$sessions" ]
+  [ ! -e "$common/shipit" ]
+  event SessionStart '{"session_id":"s1","source":"startup","transcript_path":"/x/s1.jsonl"}'
+  [[ $(cat "$sessions") == "{\"repo\":\"$common\",\"session\":\"s1\","* ]]
+  [ ! -e "$common/shipit/sessions.jsonl" ]
+  git init -q "$plain"
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$plain" \
+    '{hook_event_name: "SessionStart", cwd: $cwd, session_id: "s2", source: "startup", transcript_path: "/x/s2.jsonl"}')")"
+  [ "$(wc -l <"$sessions")" -eq 1 ]
+}
+
 # done <type> <call> <response-json> [extra tool_input]: the PostToolUse of an Agent call.
 done_call() {
   run_hook claude-agent-count "$(agent_input "$REPO" "$1" "work" "${4:-}" |

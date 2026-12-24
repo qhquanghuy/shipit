@@ -467,6 +467,36 @@ write_second_opinion() {
   [[ $stderr == "shipit: --by is required; usage: shipit receipt "* ]]
 }
 
+@test "receipt: the models come from this repository's lines of the user folder's agent record" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  local common pid run repo agent model
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  pid=$(patch_id_of slice/demo/beta)
+  mkdir -p "$(user_folder)"
+  # A maker run of demo/beta here, then a later one of the same names in another repository.
+  for run in "$common a1 sonnet:medium" "/elsewhere/.git a2 opus:high"; do
+    read -r repo agent model <<<"$run"
+    printf '{"repo":"%s","event":"admitted","session":"s1","call":"c-%s","role":"maker","model":"%s","effort":"%s","label":"demo·beta·maker·%s","goal":"demo","slice":"beta","owner_model":false,"time":"2026-11-30T09:00:00Z"}\n' \
+      "$repo" "$agent" "${model%:*}" "${model#*:}" "$model"
+    printf '{"repo":"%s","event":"run","session":"s1","call":"c-%s","agent":"%s"}\n' "$repo" "$agent" "$agent"
+  done >"$(user_folder)/shipit-makers.jsonl"
+  rec informed-review beta --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '[.author.model, .author.effort, .author_agent]' "$(store)/receipts/review/$pid/informed-review.json")" = '["sonnet","medium","a1"]' ]
+}
+
+@test "receipt: with no user folder a receipt is refused" {
+  make_slice_repo
+  make_work slice/demo/beta 1
+  check_here
+  unset HOME XDG_DATA_HOME
+  rec informed-review beta --by opus:high --result approve
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: no user folder: HOME is not set" ]
+}
+
 @test "receipt: a long agent record is read once" {
   make_slice_repo
   make_work slice/demo/beta 1

@@ -760,3 +760,17 @@ a_maker_record() {
   [ ! -e "$(git rev-parse --git-common-dir)/shipit-makers.jsonl" ]
   [ ! -e "$(store)/sessions.jsonl" ]
 }
+
+# A lock file that is a folder cannot be opened, also by root.
+@test "complete: a record in the user folder that cannot be written names the settings line for Claude's sandbox" {
+  local common record
+  a_finished_goal
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  record="$(user_folder)/shipit-makers.jsonl"
+  mkdir -p "$record.lock"
+  printf '{"repo":"%s","event":"admitted","session":"s1","call":"c1","role":"maker","model":"sonnet","label":"x","goal":"demo","owner_model":false,"time":"2026-11-21T10:00:00Z"}\n' \
+    "$common" >"$record"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"kept $record: it cannot be written. If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {\"filesystem\": {\"allowWrite\": [\"$(user_folder)\"]}}"* ]]
+}
