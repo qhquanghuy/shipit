@@ -12,7 +12,7 @@ write_second_opinion() {
   shift
   {
     printf '## Form\n\n```toml\nkind = "second-opinion"\noutcome = "approve-after-fixes"\ninput = "the change"\n```\n\n'
-    printf '## Summary\nA small change.\n\n## Security\n- none found: no input is read\n\n## Performance\n- not relevant: no loops\n\n'
+    printf '## Summary\nA small change.\n\n## Correctness\n- none found: the one case is covered\n\n## Security\n- none found: no input is read\n\n## Performance\n- not relevant: no loops\n\n'
     printf '## Findings\n'
     for finding in "$@"; do
       printf -- '- %s\n' "$finding"

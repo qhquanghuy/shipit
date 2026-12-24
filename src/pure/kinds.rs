@@ -26,6 +26,11 @@ const OTHER_FILES: (&str, Check) = (
 
 // A concern is a finding in waiting: an approval that holds one says two things, even when a
 // non-blocking finding names it, so it is approve-after-fixes.
+const CONCERN_CORRECTNESS: Contradiction = Contradiction {
+    outcome: "approve",
+    part: "Correctness",
+    start: "concern: ",
+};
 const CONCERN_SECURITY: Contradiction = Contradiction {
     outcome: "approve",
     part: "Security",
@@ -74,6 +79,7 @@ pub(crate) const KINDS: &[Spec] = &[
                     "Other files",
                     "Look here",
                     "Simple code",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Verified",
@@ -90,6 +96,7 @@ pub(crate) const KINDS: &[Spec] = &[
                     "Other files",
                     "Look here",
                     "Simple code",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Findings",
@@ -107,6 +114,7 @@ pub(crate) const KINDS: &[Spec] = &[
                     "Other files",
                     "Look here",
                     "Simple code",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Findings",
@@ -123,6 +131,7 @@ pub(crate) const KINDS: &[Spec] = &[
             READING_PATH,
             OTHER_FILES,
             LOOK_HERE,
+            ("Correctness", ANSWER),
             ("Security", ANSWER),
             ("Performance", ANSWER),
             VERIFIED,
@@ -138,7 +147,7 @@ pub(crate) const KINDS: &[Spec] = &[
             "Unverifiable",
         ],
         embedded: Embedded::Nothing,
-        contradicts: &[CONCERN_SECURITY, CONCERN_PERFORMANCE],
+        contradicts: &[CONCERN_CORRECTNESS, CONCERN_SECURITY, CONCERN_PERFORMANCE],
     },
     Spec {
         kind: "plan-review",
@@ -208,6 +217,7 @@ pub(crate) const KINDS: &[Spec] = &[
                     "Reading path",
                     "Other files",
                     "Look here",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Skipped",
@@ -226,6 +236,7 @@ pub(crate) const KINDS: &[Spec] = &[
                     "Other files",
                     "Look here",
                     "Findings",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Skipped",
@@ -244,6 +255,7 @@ pub(crate) const KINDS: &[Spec] = &[
                     "Other files",
                     "Look here",
                     "Findings",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Skipped",
@@ -260,6 +272,7 @@ pub(crate) const KINDS: &[Spec] = &[
             READING_PATH,
             OTHER_FILES,
             LOOK_HERE,
+            ("Correctness", ANSWER),
             ("Security", ANSWER),
             ("Performance", ANSWER),
             ("Skipped", Check::Item),
@@ -277,7 +290,7 @@ pub(crate) const KINDS: &[Spec] = &[
             "Unverifiable",
         ],
         embedded: Embedded::Nothing,
-        contradicts: &[CONCERN_SECURITY, CONCERN_PERFORMANCE],
+        contradicts: &[CONCERN_CORRECTNESS, CONCERN_SECURITY, CONCERN_PERFORMANCE],
     },
     Spec {
         kind: "roadmap",
@@ -316,6 +329,7 @@ pub(crate) const KINDS: &[Spec] = &[
                 name: "approve",
                 parts: &[
                     "Summary",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Verified",
@@ -327,6 +341,7 @@ pub(crate) const KINDS: &[Spec] = &[
                 name: "approve-after-fixes",
                 parts: &[
                     "Summary",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Findings",
@@ -339,6 +354,7 @@ pub(crate) const KINDS: &[Spec] = &[
                 name: "rework",
                 parts: &[
                     "Summary",
+                    "Correctness",
                     "Security",
                     "Performance",
                     "Findings",
@@ -351,6 +367,7 @@ pub(crate) const KINDS: &[Spec] = &[
         flows: &[],
         last: CLAIMS_LAST,
         checks: &[
+            ("Correctness", ANSWER),
             ("Security", ANSWER),
             ("Performance", ANSWER),
             VERIFIED,
@@ -360,7 +377,7 @@ pub(crate) const KINDS: &[Spec] = &[
         findings: Some(("Findings", ResultKind::Review)),
         none_allowed: &["Verified", "Inferred", "Unverifiable"],
         embedded: Embedded::Nothing,
-        contradicts: &[CONCERN_SECURITY, CONCERN_PERFORMANCE],
+        contradicts: &[CONCERN_CORRECTNESS, CONCERN_SECURITY, CONCERN_PERFORMANCE],
     },
     Spec {
         kind: "test-drive",

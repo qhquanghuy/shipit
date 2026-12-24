@@ -8,7 +8,7 @@ load slice-helpers
 write_review() {
   {
     printf '## Form\n\n```toml\nkind = "second-opinion"\noutcome = "approve-after-fixes"\ninput = "the change"\n```\n\n'
-    printf '## Summary\nA small change.\n\n## Security\n- none found: no input is read\n\n## Performance\n- not relevant: no loops\n\n'
+    printf '## Summary\nA small change.\n\n## Correctness\n- none found: the one case is covered\n\n## Security\n- none found: no input is read\n\n## Performance\n- not relevant: no loops\n\n'
     printf '## Findings\n- issue (blocking): a name is wrong\n- nitpick: a comma\n- question: why a loop?\n\n'
     printf '## Verified\n- `cargo test`: passed\n\n## Inferred\n- none\n\n## Unverifiable\n- none\n'
   } >"$1"
@@ -59,7 +59,7 @@ Next: shipit receipt second-opinion <slice> --from review.md' ]
     printf '## Form\n\n```toml\nkind = "review"\noutcome = "approve"\ninput = "the change"\n```\n\n'
     printf '## Summary\nIt holds.\n\n## Claim\nAdds a line.\n\n## Teach-back\n- [matches] a.txt: adds a line\n\n'
     printf '## Reading path\n- none\n\n## Other files\n- none\n\n## Look here\n- a.txt:1: the only line\n\n'
-    printf '## Security\n- none found: no input\n\n## Performance\n- none found: no loop\n\n## Skipped\n- none\n\n'
+    printf '## Correctness\n- none found: one case\n\n## Security\n- none found: no input\n\n## Performance\n- none found: no loop\n\n## Skipped\n- none\n\n'
     printf '## Verified\n- none\n\n## Inferred\n- none\n\n## Unverifiable\n- none\n'
   } >merged.md
   run --separate-stderr "$SHIPIT_BIN" validate review merged.md
@@ -75,6 +75,7 @@ Next: shipit receipt second-opinion <slice> --from review.md' ]
   [ "$status" -eq 1 ]
   [ -z "$output" ]
   [ "$stderr" = 'shipit: bad.md is not a valid second-opinion:
+  part "Correctness" is missing
   part "Security" is missing
   part "Performance" is missing
   part "Verified" is missing

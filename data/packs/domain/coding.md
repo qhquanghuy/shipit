@@ -66,8 +66,9 @@ The recheck is the continuous integration run on the pull request. It runs the s
 
 ## Review perspectives
 
-Every review answers two perspectives, each with a reason.
+Every review answers three perspectives, each with a reason.
 
+- Correctness: does the change do what it must; edge cases, error paths, running twice or at the same time, and old data.
 - Security: input that crosses a boundary, secrets, permissions, and what a hostile input can reach.
 - Performance, as structural problems only, the antipatterns Microsoft lists: chatty input and output, extraneous fetching, N+1 queries, no batching, repeated work that is not cached, hidden quadratic work, unbounded growth, synchronous input and output inside loops, and missing timeouts.
 

@@ -9,6 +9,9 @@ input = "the change alone, without the goal or the build plan"
 ## Summary
 One short paragraph: what you think the change does and how sure you are. Every outcome.
 
+## Correctness
+Items that start `none found: `, `concern: ` or `not relevant: `, then the reason. Does the change do what it must: you do not know the goal or the build plan, so judge it against the done-when or the claim you were given? Look at edge cases, error paths, running twice or at the same time, and old data. Each item names the case looked at and how: the command run, or `<file>:<line>`. Every outcome; never leave it out. An approve with any `concern: ` item is refused, even when a non-blocking finding names it: a concern means approve-after-fixes or rework. The word counts wherever a line starts with it in the file, headings included, except inside a code fence. A bug is also a finding, with its proof level.
+
 ## Security
 Items that start `none found: `, `concern: ` or `not relevant: `, then the reason. Every outcome; never leave it out. An approve with any `concern: ` item is refused, even when a non-blocking finding names it: a concern means approve-after-fixes or rework. The word counts wherever a line starts with it in the file, headings included, except inside a code fence.
 
