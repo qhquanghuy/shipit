@@ -9,10 +9,13 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::edge::clock::now_utc;
+use crate::edge::home::user_folder;
+use crate::edge::records::{append_line, makers_path};
 use crate::pure::agent_ledger::{
     Change, Entry, ProjectNote, file_name, is_note, is_stale, note_name, note_text, parse_entry,
     parse_note, seconds, utc_text,
 };
+use crate::pure::user_folder::{NO_USER_FOLDER, sandbox_hint};
 
 const LOCK: &str = "lock";
 const STARTED: &str = "started";
@@ -131,22 +134,48 @@ impl Ledger {
     }
 }
 
-// Every session of a repository writes one shared record, so its lock is the record file itself;
-// the kernel releases it when the process ends.
+// Every session writes one shared record, and a completion replaces it by a rename: its lock is a
+// file beside it, or a writer that waits on the old record would append to a deleted file. The
+// kernel releases the lock when the process ends.
 #[derive(Debug)]
 pub(crate) struct RecordLock {
+    record: PathBuf,
     _file: File,
 }
 
+// The records are in the user folder, where Claude's sandbox may refuse a write.
+fn refused(record: &Path, why: &str) -> String {
+    format!("{why}. {}", sandbox_hint(record.parent().unwrap_or(record)))
+}
+
 pub(crate) fn lock_record(path: &Path) -> Result<RecordLock, String> {
+    let cannot_open = |why| refused(path, &cannot("cannot open the agent record", &why));
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(cannot_open)?;
+    }
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
     let file = OpenOptions::new()
         .append(true)
         .create(true)
-        .open(path)
-        .map_err(|why| cannot("cannot open the agent record", &why))?;
+        .open(lock)
+        .map_err(cannot_open)?;
     file.lock()
-        .map_err(|why| cannot("cannot lock the agent record", &why))?;
-    Ok(RecordLock { _file: file })
+        .map_err(|why| refused(path, &cannot("cannot lock the agent record", &why)))?;
+    Ok(RecordLock {
+        record: path.to_path_buf(),
+        _file: file,
+    })
+}
+
+pub(crate) fn append_record(lock: &RecordLock, line: &str) -> Result<(), String> {
+    append_line(&lock.record, line).map_err(|failure| refused(&lock.record, &failure.message))
+}
+
+// The lock of the agent record, which every session of the machine shares.
+pub(crate) fn lock_makers() -> Result<RecordLock, String> {
+    let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
+    lock_record(&makers_path(&user))
 }
 
 impl Locked<'_> {
@@ -207,7 +236,12 @@ pub(crate) fn remove_stale(own: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
     use super::*;
+    use crate::edge::records::write_text_atomic;
     use crate::edge::testing::scratch;
     use crate::pure::agent_ledger::Group;
 
@@ -269,5 +303,23 @@ mod tests {
         left.sort();
         assert_eq!(left, ["blank", "own", "young"]);
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_record_stays_locked_when_it_is_replaced() {
+        let dir = scratch("record-lock");
+        let record = dir.join("record.jsonl");
+        let held = lock_record(&record).expect("locks");
+        write_text_atomic(&record, "").expect("replaces");
+        let (locked, waiting) = mpsc::channel();
+        let other = thread::spawn(move || {
+            let _lock = lock_record(&record).expect("locks");
+            locked.send(()).expect("sends");
+        });
+        assert!(waiting.recv_timeout(Duration::from_millis(200)).is_err());
+        drop(held);
+        assert!(waiting.recv_timeout(Duration::from_secs(10)).is_ok());
+        other.join().expect("joins");
+        fs::remove_dir_all(&dir).ok();
     }
 }

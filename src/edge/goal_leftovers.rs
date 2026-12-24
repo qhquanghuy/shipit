@@ -9,18 +9,22 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+use crate::edge::agent_store::lock_record;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::home::user_folder;
 use crate::edge::places::Goals;
-use crate::edge::records::{goal_names, load_goal, sessions_path, write_text_atomic};
+use crate::edge::records::{
+    exists, goal_names, load_goal, makers_path, sessions_path, write_text_atomic,
+};
 use crate::edge::slice_git::slice_branches;
 use crate::edge::worktrees::{list as list_worktrees, size};
-use crate::pure::agent_ledger::MAKERS_LOG;
 use crate::pure::branch::slice_branch;
 use crate::pure::complete::{Rewrite, branches_to_delete, draft_names, rewrite_line, trim_records};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::element_name;
 use crate::pure::roadmap::{Roadmap, SliceName};
+use crate::pure::user_folder::{NO_USER_FOLDER, sandbox_hint};
 use crate::pure::worktrees::{removable, removable_line};
 
 // The slices of the goal and the agents its runs name, from the store.
@@ -50,23 +54,26 @@ pub(crate) fn remove(
     of: &Belongs<'_>,
     out: &mut dyn Write,
 ) {
-    let makers_path = common.join(MAKERS_LOG);
-    let sessions_file = sessions_path(goals);
-    let trimmed = trim_records(
-        &read_text(&makers_path).unwrap_or_default(),
-        &read_text(&sessions_file).unwrap_or_default(),
-        of.goal,
-    );
-    let mut agents: Vec<String> = trimmed.agents.iter().cloned().collect();
+    let records = user_folder().map(|user| (makers_path(&user), sessions_path(&user)));
+    // This read only finds the agents' worktrees: the records are trimmed from a later one.
+    let mut agents: Vec<String> = records.as_ref().map_or_else(Vec::new, |(makers, _)| {
+        let lines = read_text(makers).unwrap_or_default();
+        let trimmed = trim_records(&lines, "", of.goal, common);
+        trimmed.agents.into_iter().collect()
+    });
     agents.extend(of.run_agents.iter().cloned());
     worktrees(git, of, &agents, out);
     branches(git, of, out);
     drafts(git, goals, of, out);
-    for (path, found) in [
-        (&makers_path, &trimmed.makers),
-        (&sessions_file, &trimmed.sessions),
-    ] {
-        records(of.goal, path, found, out);
+    if let Some((makers, sessions)) = &records {
+        trim_files(makers, sessions, of.goal, common, out);
+    } else {
+        writeln!(
+            out,
+            "kept the record lines of goal {}: {NO_USER_FOLDER}",
+            of.goal
+        )
+        .ok();
     }
 }
 
@@ -172,6 +179,41 @@ fn drafts(git: &Git, goals: &Goals, of: &Belongs<'_>, out: &mut dyn Write) {
     }
 }
 
+// Both records are read again and written under their locks: every session of the machine appends
+// to them, and a line appended since the first read must not be lost. No other code takes both
+// locks.
+fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, repo: &Path, out: &mut dyn Write) {
+    let Ok(_makers_lock) = lock_record(makers) else {
+        return kept(makers, out);
+    };
+    let Ok(_sessions_lock) = lock_record(sessions) else {
+        return kept(sessions, out);
+    };
+    let Some(maker_lines) = record_of(makers) else {
+        return kept(makers, out);
+    };
+    let Some(session_lines) = record_of(sessions) else {
+        return kept(sessions, out);
+    };
+    let trimmed = trim_records(&maker_lines, &session_lines, goal, repo);
+    records(goal, makers, &trimmed.makers, out);
+    records(goal, sessions, &trimmed.sessions, out);
+}
+
+// A record that is not there is empty; None when it cannot be read.
+fn record_of(path: &Path) -> Option<String> {
+    if exists(path) {
+        read_text(path).ok()
+    } else {
+        Some(String::new())
+    }
+}
+
+fn kept(path: &Path, out: &mut dyn Write) {
+    let hint = sandbox_hint(path.parent().unwrap_or(path));
+    writeln!(out, "kept {}: it cannot be written. {hint}", path.display()).ok();
+}
+
 fn records(goal: &GoalName, path: &Path, found: &Rewrite, out: &mut dyn Write) {
     if found.removed == 0 {
         return;
@@ -185,6 +227,55 @@ fn records(goal: &GoalName, path: &Path, found: &Rewrite, out: &mut dyn Write) {
     if done {
         writeln!(out, "{}", rewrite_line(goal, &file, found)).ok();
     } else {
-        writeln!(out, "kept {file}: it cannot be written").ok();
+        kept(path, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::edge::testing::scratch;
+
+    #[test]
+    fn the_record_step_waits_for_the_record_lock() {
+        let dir = scratch("record-step");
+        let makers = dir.join("shipit-makers.jsonl");
+        let sessions = dir.join("sessions.jsonl");
+        let repo = dir.join("repo.git");
+        let admitted = |goal: &str, call: &str| {
+            let line = json!({"repo": repo.to_str(), "event": "admitted", "session": "s1",
+                "call": call, "role": "maker", "model": "sonnet", "effort": "medium",
+                "label": "a label", "goal": goal, "slice": "alpha", "owner_model": false,
+                "time": "2026-12-24T09:00:00Z"});
+            format!("{line}\n")
+        };
+        let (ours, other) = (admitted("demo", "t1"), admitted("other", "t2"));
+        let both = format!("{ours}{other}");
+        fs::write(&makers, &both).expect("writes");
+        let held = lock_record(&makers).expect("locks");
+        let step = thread::spawn({
+            let (makers, sessions, repo) = (makers.clone(), sessions, repo.clone());
+            move || {
+                let goal = GoalName::parse("demo").expect("a goal name");
+                let mut out = Vec::new();
+                trim_files(&makers, &sessions, &goal, &repo, &mut out);
+                String::from_utf8(out).expect("UTF-8")
+            }
+        });
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(fs::read_to_string(&makers).expect("reads"), both);
+        drop(held);
+        let told = step.join().expect("joins");
+        assert_eq!(fs::read_to_string(&makers).expect("reads"), other);
+        assert_eq!(
+            told,
+            format!("removed 1 line of goal demo from {}\n", makers.display())
+        );
+        fs::remove_dir_all(&dir).ok();
     }
 }

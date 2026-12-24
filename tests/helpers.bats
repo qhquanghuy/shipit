@@ -7,6 +7,19 @@ load helpers
   [ -d "$HOME" ]
 }
 
+@test "every bats file runs with its own user folder" {
+  [[ $XDG_DATA_HOME == "$BATS_TEST_TMPDIR"/* ]]
+  local file
+  for file in "$SHIPIT_SRC"/tests/*.bats; do
+    # action.bats reads action.yml and runs no shipit, so it needs no user folder.
+    [[ ${file##*/} == action.bats ]] && continue
+    grep -qx 'load helpers' "$file" || {
+      printf '%s runs without its own user folder: add load helpers\n' "${file##*/}"
+      return 1
+    }
+  done
+}
+
 @test "make_repo makes a repo on main with identity and a committed valid setup file" {
   local repo
   repo=$(make_repo)

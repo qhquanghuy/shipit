@@ -56,7 +56,7 @@ common() {
 # record: the admitted lines of the agent record, without their times.
 record() {
   local log
-  log="$(common)/shipit-makers.jsonl"
+  log="$(user_folder)/shipit-makers.jsonl"
   [ ! -e "$log" ] || jq -c 'select(.event == "admitted") | del(.time)' "$log"
 }
 
@@ -105,7 +105,7 @@ maker() {
 # starts: the branches of the start lines of the record, in order.
 starts() {
   local log
-  log="$(common)/shipit-makers.jsonl"
+  log="$(user_folder)/shipit-makers.jsonl"
   [ ! -e "$log" ] || jq -r 'select(.event == "start") | .branch' "$log"
 }
 
@@ -453,7 +453,7 @@ starts() {
   start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree","description":"v1·x·informed_review·opus:high"}'
   [ -z "$output" ]
   [ "$(record | jq -r '[.call, .role, .model, .effort, .label, .goal, .slice, .owner_model] | map(tostring) | join(" ")')" = "t1 informed_review opus high v1·x·informed_review·opus:high v1 x false" ]
-  log="$(common)/shipit-makers.jsonl"
+  log="$(user_folder)/shipit-makers.jsonl"
   [[ $(jq -r 'select(.event == "admitted") | .time' "$log") =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
   start_as t2 "$REPO" shipit:tester "$prompt" '{"model":"fable","effort":"high"}'
   [ "$(decision)" = deny ]
@@ -464,8 +464,33 @@ starts() {
   mkdir "$log"
   start_as t9 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree"}'
   [ "$(decision)" = deny ]
-  [ "$(reason)" = "ShipIt: the agent cannot start: cannot append to $log." ]
+  [ "$(reason)" = "ShipIt: the agent cannot start: cannot append to $log. If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {\"filesystem\": {\"allowWrite\": [\"$(user_folder)\"]}}." ]
   [ ! -e "$CLAUDE_PLUGIN_DATA/agents/s1/r-t9" ]
+}
+
+@test "agent gate: the agent record is kept in the user folder, each line with its repository" {
+  local log
+  log="$(user_folder)/shipit-makers.jsonl"
+  receipt
+  start_as t1 "$REPO" shipit:work-reviewer $'shipit-branch: slice/v1/x\nReview it.' '{"model":"opus","effort":"high","isolation":"worktree"}'
+  admitted
+  slice_wt x
+  maker t2 x
+  admitted
+  [ "$(jq -r '[.event, .call] | join(" ")' "$log")" = $'admitted t1\nadmitted t2\nstart t2' ]
+  [ "$(jq -r .repo "$log" | sort -u)" = "$(common)" ]
+  [ ! -e "$(common)/shipit-makers.jsonl" ]
+}
+
+@test "agent gate: with no user folder the start is refused and the agent count goes on" {
+  receipt
+  unset HOME XDG_DATA_HOME
+  start_as t1 "$REPO" shipit:work-reviewer $'shipit-branch: slice/v1/x\nReview it.' '{"model":"opus","effort":"high","isolation":"worktree"}'
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "ShipIt: the agent cannot start: no user folder: HOME is not set." ]
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$REPO" \
+    '{hook_event_name: "SessionStart", cwd: $cwd, session_id: "s1", source: "startup"}')")"
+  [[ $stderr == *"no user folder: HOME is not set"* ]]
 }
 
 @test "agent gate: makers of different slices start in one message, a second maker of a slice waits" {

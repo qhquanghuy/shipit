@@ -19,10 +19,13 @@ test_home() {
   printf '%s\n' "$home"
 }
 
+# No folder can be made under a file: a run outside a test never reaches the real user folder.
+export XDG_DATA_HOME=/dev/null/no-user-folder
 # BATS_TEST_TMPDIR is unset while bats gathers test names.
 if [[ -n ${BATS_TEST_TMPDIR:-} ]]; then
   HOME=$(test_home)
   export HOME
+  export XDG_DATA_HOME="$BATS_TEST_TMPDIR/xdg-data"
 fi
 export GIT_CONFIG_NOSYSTEM=1
 # A run inside Claude Code must not hand its session to the commands under test.
@@ -31,6 +34,11 @@ unset CLAUDECODE CLAUDE_CODE_SESSION_ID
 # The valid setup file: the fixture the unit tests read too.
 FIXTURE="$SHIPIT_SRC/tests/fixtures/setup-valid.toml"
 RANGES="$SHIPIT_SRC/tests/fixtures/setup-ranges.toml"
+
+# The ShipIt user folder of this test.
+user_folder() {
+  printf '%s/shipit\n' "${XDG_DATA_HOME:?}"
+}
 
 valid_setup() {
   cat "$FIXTURE"

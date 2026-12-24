@@ -695,13 +695,14 @@ FOLDED
 
 # a_maker_record <session> <call> <goal> <agent>: the lines of one launch in the maker record.
 a_maker_record() {
-  local file
-  file="$(git rev-parse --git-common-dir)/shipit-makers.jsonl"
-  jq -cn --arg s "$1" --arg c "$2" --arg g "$3" --arg a "$4" '
-    {event: "admitted", session: $s, call: $c, role: "maker", model: "sonnet", label: "x", goal: $g, owner_model: false, time: "2026-11-21T10:00:00Z"},
-    {event: "start", session: $s, call: $c, branch: ("slice/" + $g + "/alpha")},
-    {event: "run", session: $s, call: $c, agent: $a}' >>"$file"
-  jq -cn --arg s "$1" '{session: $s, transcript: "/nowhere", branch: null, time: "2026-11-21T10:00:00Z"}' >>"$(store)/sessions.jsonl"
+  local repo
+  repo=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir -p "$(user_folder)"
+  jq -cn --arg repo "$repo" --arg s "$1" --arg c "$2" --arg g "$3" --arg a "$4" '
+    {repo: $repo, event: "admitted", session: $s, call: $c, role: "maker", model: "sonnet", label: "x", goal: $g, owner_model: false, time: "2026-11-21T10:00:00Z"},
+    {repo: $repo, event: "start", session: $s, call: $c, branch: ("slice/" + $g + "/alpha")},
+    {repo: $repo, event: "run", session: $s, call: $c, agent: $a}' >>"$(user_folder)/shipit-makers.jsonl"
+  jq -cn --arg repo "$repo" --arg s "$1" '{repo: $repo, session: $s, transcript: "/nowhere", branch: null, time: "2026-11-21T10:00:00Z"}' >>"$(user_folder)/sessions.jsonl"
 }
 
 @test "complete: --confirm removes the clean worktrees, shipped branches, drafts and record lines of the goal, and no other" {
@@ -735,8 +736,8 @@ a_maker_record() {
   [ ! -e .shipit/td/demo ]
   [ -d .shipit/td/alpha ]
   [ -d .shipit/td/lead ]
-  [ "$(jq -r .session "$(git rev-parse --git-common-dir)/shipit-makers.jsonl" | sort -u)" = s2 ]
-  [ "$(jq -r .session "$(store)/sessions.jsonl")" = s2 ]
+  [ "$(jq -r .session "$(user_folder)/shipit-makers.jsonl" | sort -u)" = s2 ]
+  [ "$(jq -r .session "$(user_folder)/sessions.jsonl")" = s2 ]
 }
 
 @test "complete: a session that also served another goal keeps its line" {
@@ -747,8 +748,8 @@ a_maker_record() {
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   [[ $output == *"removed 1 line of goal demo from "*"/sessions.jsonl"* ]]
-  [ "$(jq -r .session "$(store)/sessions.jsonl" | sort -u)" = s3 ]
-  [ "$(jq -r 'select(.event == "admitted") | .goal' "$(git rev-parse --git-common-dir)/shipit-makers.jsonl")" = w2 ]
+  [ "$(jq -r .session "$(user_folder)/sessions.jsonl" | sort -u)" = s3 ]
+  [ "$(jq -r 'select(.event == "admitted") | .goal' "$(user_folder)/shipit-makers.jsonl")" = w2 ]
 }
 
 @test "complete: a record file with nothing else in it is removed" {
@@ -757,6 +758,20 @@ a_maker_record() {
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   [[ $output == *"removed "*"/shipit-makers.jsonl: no line of another goal was in it"* ]]
-  [ ! -e "$(git rev-parse --git-common-dir)/shipit-makers.jsonl" ]
-  [ ! -e "$(store)/sessions.jsonl" ]
+  [ ! -e "$(user_folder)/shipit-makers.jsonl" ]
+  [ ! -e "$(user_folder)/sessions.jsonl" ]
+}
+
+# A lock file that is a folder cannot be opened, also by root.
+@test "complete: a record in the user folder that cannot be written names the settings line for Claude's sandbox" {
+  local common record
+  a_finished_goal
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  record="$(user_folder)/shipit-makers.jsonl"
+  mkdir -p "$record.lock"
+  printf '{"repo":"%s","event":"admitted","session":"s1","call":"c1","role":"maker","model":"sonnet","label":"x","goal":"demo","owner_model":false,"time":"2026-11-21T10:00:00Z"}\n' \
+    "$common" >"$record"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"kept $record: it cannot be written. If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {\"filesystem\": {\"allowWrite\": [\"$(user_folder)\"]}}"* ]]
 }

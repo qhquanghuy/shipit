@@ -1,22 +1,22 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
+use std::path::Path;
 
 use serde_json::Value;
 
 use crate::commands::setup::load_setup_table;
 use crate::commands::verify::verify_at;
-use crate::edge::agent_store::{Ledger, lock_record};
+use crate::edge::agent_store::{Ledger, RecordLock, append_record, lock_makers};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::hook_process::{
     base_names, exists, folder_kind, gate_folder, record_text, run_gate, slice_notes,
 };
-use crate::edge::records::append_line;
 use crate::edge::slice_git::load_policy;
 use crate::edge::worktrees::list;
 use crate::pure::agent_ledger::{
-    Admitted, Change, Entry, Group, MAKERS_LOG, MakerRecord, admit, admitted, branch_line,
-    live_calls, live_maker_branches, record_line, running_maker_branches, seconds, up,
+    Admitted, Change, Entry, Group, MakerRecord, admit, admitted, branch_line, live_calls,
+    live_maker_branches, record_line, running_maker_branches, seconds, up,
 };
 use crate::pure::base::BranchName;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
@@ -31,6 +31,7 @@ use crate::pure::goal::GoalName;
 use crate::pure::rank::effort_name;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, HEAD, SETUP_PATH, Setup};
+use crate::pure::user_folder::repo_record;
 use crate::pure::worktrees::{MakerPlace, maker_place, place_text, slice_worktree};
 
 pub(crate) const HIDDEN: bool = true;
@@ -294,8 +295,13 @@ fn cannot_start(why: impl std::fmt::Display) -> String {
 
 // The proof of an admitted start. It is read later as proof, so a line that cannot be written
 // refuses the start.
-fn append_admitted(git: &Git, session: &str, call: &str, start: &Start) -> Result<(), String> {
-    let common = git.common_dir().map_err(|failure| failure.message)?;
+fn append_admitted(
+    record: &RecordLock,
+    repo: &Path,
+    session: &str,
+    call: &str,
+    start: &Start,
+) -> Result<(), String> {
     let line = record_line(&MakerRecord::Admitted(Admitted {
         session: session.to_owned(),
         call: call.to_owned(),
@@ -308,11 +314,11 @@ fn append_admitted(git: &Git, session: &str, call: &str, start: &Start) -> Resul
         owner_model: start.by_note.is_some(),
         time: now_utc(),
     }));
-    append_line(&common.join(MAKERS_LOG), &line).map_err(|failure| failure.message)
+    append_record(record, &repo_record(repo, &line)?)
 }
 
 // The text of the denial when the start is not admitted. A start on the owner's note counts the
-// notes again under the record's lock, which every session of the repository shares, and holds it
+// notes again under the record's lock, which every session of the machine shares, and holds it
 // until its admitted line is written: two starts never share a note.
 fn admit_start(
     git: &Git,
@@ -346,13 +352,10 @@ fn admit_start(
     {
         return Err(text);
     }
-    let _record = match start.and_then(|start| Some((start, start.by_note.as_ref()?))) {
+    let noted = match start.and_then(|start| Some((start, start.by_note.as_ref()?))) {
         None => None,
         Some((start, refusal)) => {
-            let common = git
-                .common_dir()
-                .map_err(|failure| cannot_start(failure.message))?;
-            let lock = lock_record(&common.join(MAKERS_LOG)).map_err(cannot_start)?;
+            let lock = lock_makers().map_err(cannot_start)?;
             let left = match start.place.as_ref() {
                 Some(place) => {
                     note_left(git, place, start.role, &start.model).map_err(cannot_start)?
@@ -372,31 +375,37 @@ fn admit_start(
     };
     held.apply(&[Change::Write(reserved.clone())])
         .map_err(cannot_start)?;
-    if let Some(start) = start
-        && let Err(why) = append_admitted(git, session, call, start)
-    {
-        held.apply(&[Change::Remove(reserved)]).ok();
-        return Err(cannot_start(why));
-    }
-    if let Some(branch) = maker_branch
-        && let Err(why) = append_start(git, session, call, branch)
-    {
-        held.apply(&[Change::Remove(reserved)]).ok();
-        return Err(cannot_start(why));
+    if let Some(start) = start {
+        let written = noted.map_or_else(lock_makers, Ok).and_then(|record| {
+            let common = git.common_dir().map_err(|failure| failure.message)?;
+            append_admitted(&record, &common, session, call, start)?;
+            maker_branch.map_or(Ok(()), |branch| {
+                append_start(&record, &common, session, call, branch)
+            })
+        });
+        if let Err(why) = written {
+            held.apply(&[Change::Remove(reserved)]).ok();
+            return Err(cannot_start(why));
+        }
     }
     Ok(())
 }
 
 // The start line is what holds the slice while its maker starts, so it is written with the
 // reservation, under the ledger's lock.
-fn append_start(git: &Git, session: &str, call: &str, branch: &str) -> Result<(), String> {
-    let common = git.common_dir().map_err(|failure| failure.message)?;
+fn append_start(
+    record: &RecordLock,
+    repo: &Path,
+    session: &str,
+    call: &str,
+    branch: &str,
+) -> Result<(), String> {
     let line = record_line(&MakerRecord::Start {
         session: session.to_owned(),
         call: call.to_owned(),
         branch: branch.to_owned(),
     });
-    append_line(&common.join(MAKERS_LOG), &line).map_err(|failure| failure.message)
+    append_record(record, &repo_record(repo, &line)?)
 }
 
 // A session can start in a parent folder of its projects, where no other gate judges a role.

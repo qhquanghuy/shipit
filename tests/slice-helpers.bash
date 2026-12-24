@@ -169,16 +169,19 @@ logged_start() {
 # admitted_start <call> <role> <model> <effort> <slice>: an admitted line of goal demo in the agent
 # record, as the agent gate leaves it before the call returns.
 admitted_start() {
-  printf '{"event":"admitted","session":"s1","call":"%s","role":"%s","model":"%s","effort":"%s","label":"demo·%s·%s·%s:%s","goal":"demo","slice":"%s","owner_model":false,"time":"2026-11-30T09:00:00Z"}\n' \
-    "$1" "$2" "$3" "$4" "$5" "$2" "$3" "$4" "$5" >>"$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  mkdir -p "$(user_folder)"
+  printf '{"repo":"%s","event":"admitted","session":"s1","call":"%s","role":"%s","model":"%s","effort":"%s","label":"demo·%s·%s·%s:%s","goal":"demo","slice":"%s","owner_model":false,"time":"2026-11-30T09:00:00Z"}\n' \
+    "$(git rev-parse --path-format=absolute --git-common-dir)" \
+    "$1" "$2" "$3" "$4" "$5" "$2" "$3" "$4" "$5" >>"$(user_folder)/shipit-makers.jsonl"
 }
 
 # admitted_run <agent> <role> <model> <effort> <slice>: the admitted line of call c-<agent> and the
 # run line that the call's return adds.
 admitted_run() {
   admitted_start "c-$1" "$2" "$3" "$4" "$5"
-  printf '{"event":"run","session":"s1","call":"c-%s","agent":"%s"}\n' "$1" "$1" \
-    >>"$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  printf '{"repo":"%s","event":"run","session":"s1","call":"c-%s","agent":"%s"}\n' \
+    "$(git rev-parse --path-format=absolute --git-common-dir)" "$1" "$1" \
+    >>"$(user_folder)/shipit-makers.jsonl"
 }
 
 # plain_commit <file>: a commit of one new file with no trailer.

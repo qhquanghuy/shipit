@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::Path;
 
 use toml::Table;
 
@@ -18,6 +19,7 @@ use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::SessionLine;
 use crate::pure::state::{Open, open_in_goal};
 use crate::pure::text::{comma_list, plain};
+use crate::pure::user_folder::of_repo;
 
 const TITLE_CHARS: usize = 70;
 
@@ -574,12 +576,14 @@ fn rewrite(text: &str, belongs: impl Fn(&str) -> bool) -> Rewrite {
     }
 }
 
-// A line that is not a record is nobody's, so it stays. A session goes only when every goal it
-// names is this one: a session that also worked for another goal is still that goal's cost.
-pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName) -> Trimmed {
+// A line that is not a record of `repo` is not the goal's, so it stays. A session goes only when
+// every goal it names is this one: a session that also worked for another goal is still that
+// goal's cost.
+pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName, repo: &Path) -> Trimmed {
     let name = goal.to_string();
     let records: Vec<MakerRecord> = makers
         .lines()
+        .filter(|line| of_repo(line, repo))
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
     let calls: BTreeSet<(&str, &str)> = records
@@ -611,11 +615,13 @@ pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName) -> Tri
         .map(|(session, _)| *session)
         .collect();
     let makers_out = rewrite(makers, |line| {
-        serde_json::from_str::<MakerRecord>(line).is_ok_and(|record| ours(&record))
+        of_repo(line, repo)
+            && serde_json::from_str::<MakerRecord>(line).is_ok_and(|record| ours(&record))
     });
     let sessions_out = rewrite(sessions, |line| {
-        serde_json::from_str::<SessionLine>(line)
-            .is_ok_and(|found| only_ours.contains(found.session.as_str()))
+        of_repo(line, repo)
+            && serde_json::from_str::<SessionLine>(line)
+                .is_ok_and(|found| only_ours.contains(found.session.as_str()))
     });
     Trimmed {
         agents,
@@ -743,6 +749,7 @@ mod tests {
     use super::*;
     use crate::pure::repo_path::RepoPath;
     use crate::pure::roadmap::{Element, Slice};
+    use crate::pure::user_folder::tagged;
 
     fn goal() -> GoalName {
         GoalName::parse("demo").expect("a goal name")
@@ -1539,6 +1546,34 @@ mod tests {
         (text, agents)
     }
 
+    fn session_lines() -> String {
+        (0..3_usize)
+            .map(|session| {
+                format!("{{\"session\":\"s{session}\",\"transcript\":\"/t\",\"branch\":null,\"time\":\"t\"}}\n")
+            })
+            .collect::<Vec<_>>()
+            .concat()
+    }
+
+    fn tag_all(repo: &Path, text: &str) -> String {
+        text.split_inclusive('\n')
+            .map(|line| tagged(repo, line).expect("an object"))
+            .collect::<Vec<_>>()
+            .concat()
+    }
+
+    // The lines of both texts, taken in turn.
+    fn interleaved(one: &str, two: &str) -> String {
+        let mut two = two.split_inclusive('\n');
+        let mut all = String::new();
+        for line in one.split_inclusive('\n') {
+            all.push_str(line);
+            all.extend(two.next());
+        }
+        all.extend(two);
+        all
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -1552,14 +1587,9 @@ mod tests {
             let goals = ["demo", "other", "third"];
             let (text, agents) = maker_lines(&entries, &goals);
             let foreign = format!("not a record\n{}", r#"{"event":"unknown"}"#);
-            let log = format!("{foreign}\n{text}");
-            let lines = (0..3_usize)
-                .map(|session| {
-                    format!("{{\"session\":\"s{session}\",\"transcript\":\"/t\",\"branch\":null,\"time\":\"t\"}}\n")
-                })
-                .collect::<Vec<_>>()
-                .concat();
-            let trimmed = trim_records(&log, &lines, &goal());
+            let repo = Path::new("/a/.git");
+            let log = format!("{foreign}\n{}", tag_all(repo, &text));
+            let trimmed = trim_records(&log, &tag_all(repo, &session_lines()), &goal(), repo);
             let (others, _) = maker_lines(
                 &entries.iter().enumerate().filter(|(_, (which, _))| *which != 0).map(|(_, e)| *e).collect::<Vec<_>>(),
                 &goals,
@@ -1578,6 +1608,39 @@ mod tests {
             for session in alone {
                 let needle = format!("\"s{session}\"");
                 prop_assert!(!trimmed.sessions.kept.contains(&needle));
+            }
+        }
+
+        #[test]
+        fn completion_never_touches_a_line_of_another_repository(
+            own in proptest::collection::vec((0..3_usize, 0..3_usize), 0..8),
+            other in proptest::collection::vec((0..3_usize, 0..3_usize), 0..8),
+        ) {
+            let goals = ["demo", "other", "third"];
+            let (a, b) = (Path::new("/a/.git"), Path::new("/b/.git"));
+            let makers = tag_all(a, &maker_lines(&own, &goals).0);
+            let sessions = tag_all(a, &session_lines());
+            let their_makers = tag_all(b, &maker_lines(&other, &goals).0);
+            let their_sessions = tag_all(b, &session_lines());
+            let trimmed = trim_records(
+                &interleaved(&their_makers, &makers),
+                &interleaved(&their_sessions, &sessions),
+                &goal(),
+                a,
+            );
+            let alone = trim_records(&makers, &sessions, &goal(), a);
+            prop_assert_eq!(trimmed.agents, alone.agents);
+            for (both, ours, theirs) in [
+                (trimmed.makers, alone.makers, their_makers),
+                (trimmed.sessions, alone.sessions, their_sessions),
+            ] {
+                let (kept_theirs, kept_ours): (Vec<&str>, Vec<&str>) = both
+                    .kept
+                    .split_inclusive('\n')
+                    .partition(|line| line.contains("/b/.git"));
+                prop_assert_eq!(kept_theirs.concat(), theirs);
+                prop_assert_eq!(kept_ours.concat(), ours.kept);
+                prop_assert_eq!(both.removed, ours.removed);
             }
         }
 

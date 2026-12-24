@@ -19,14 +19,13 @@ tracks them:
   goals/<goal>/slices/<slice>/plan-review.md   the plan review that approved the build plan
   goals/<goal>/slices/<slice>/reviews/round-<k>/<kind>.md   one file per review of a fix round
   goals/<goal>/runs.jsonl                      appended by the agent hooks; one line per role agent that ended
-  sessions.jsonl                               appended at each session start: the session's transcript
   metrics/<goal>.toml                          the completion record: the issues made for the goal's known issues
   used/<goal>                                  empty: a used goal name that no metrics file keeps (metrics.keep = false)
 ```
 
 `shipit check` writes `receipts/check/`; `shipit receipt` writes the review, test-drive and
 plan-review receipts; `shipit receipt`, `shipit log` and `shipit start` append to the logbook of a
-goal; `shipit coverage` writes `receipts/coverage/`; the agent count (the hook `shipit claude-agent-count`) appends to `goals/<goal>/runs.jsonl` and `sessions.jsonl`; `shipit complete` first writes the folded coverage file in the working copy and stages it (Completion record), then writes `metrics/<goal>.toml` and then
+goal; `shipit coverage` writes `receipts/coverage/`; the agent count (the hook `shipit claude-agent-count`) appends to `goals/<goal>/runs.jsonl` and, in the user folder, to `sessions.jsonl` and `shipit-makers.jsonl`; `shipit complete` first writes the folded coverage file in the working copy and stages it (Completion record), then writes `metrics/<goal>.toml` and then
 deletes the folder `goals/<goal>/` (with `metrics.keep = false` it then writes `used/<goal>` and deletes `metrics/<goal>.toml`). `shipit store put` puts a goal or roadmap version, recording it in the logbook, and the build plans, plan reviews and reviews (Store put). Later commands add files and never change this layout. Receipts are keyed by the work and not by a goal, so they
 stay at the root. The coverage map of a slice is not here: it is committed in the project, at
 `.shipit/coverage/<goal>/<slice>.toml` and, once the goal completes, the folded file `.shipit/coverage/<goal>.toml`.
@@ -48,6 +47,26 @@ stay at the root. The coverage map of a slice is not here: it is committed in th
 - Check receipts, coverage records and the completion record are replaced atomically (the rename above).
 - Every receipt is one JSON object with `kind`, `version`, `key`, `time` (UTC, ISO 8601) and
   `tool` (`shipit <version>`).
+
+## The user folder
+
+The session and agent records are not in the store: they are in one folder of the user, shared by every repository on the machine. It is `$XDG_DATA_HOME/shipit` when `XDG_DATA_HOME` is an absolute path, else `$HOME/.local/share/shipit` (an empty value is unset).
+
+```
+<user folder>/
+  sessions.jsonl               the sessions file
+  sessions.jsonl.lock          its lock
+  shipit-makers.jsonl          the agent record (docs/claude-code.md, The record)
+  shipit-makers.jsonl.lock     its lock
+```
+
+Every line starts with `"repo"`, the git common directory of its repository, and a command reads only the lines of its own repository. A record is written while its lock file is held, so a completion that rewrites a record loses no line that another session appends.
+
+A session start (`startup` and `resume`) or the return of a role agent's call makes the folder, in a repository whose setup file is in the working tree or at HEAD, and an admitted agent start makes it when it is gone. A session is noted only when the user folder and the repository's store folder are both there.
+
+When neither variable gives a folder, the message is `no user folder: HOME is not set`: a hook says it on stderr and the work goes on, the agent gate refuses the start, and a command exits 2. A write there that fails reads `<what failed>. <hint>`, where `<hint>` is `If Claude's sandbox refused it, add this to ~/.claude/settings.json: "sandbox": {"filesystem": {"allowWrite": ["<folder>"]}}` ([Claude's sandbox](claude-code.md#claudes-sandbox)).
+
+The bats tests give each test its own `XDG_DATA_HOME` (tests/helpers.bash), so no test touches the real user folder.
 
 ## Store put
 
@@ -190,7 +209,7 @@ git at the checked commit, with the tests of each done-when item; every one of t
 
 **When a run is recorded.** A role agent (one the agent gate admitted with a goal) is recorded at its stop. A foreground agent stops before its call returns, when no line pairs it with its call yet, so its call's return tells it when the agent's own transcript holds a reply; the return of a background agent's call comes at its launch, when it holds none. `shipit status` reads the lines to name the worktrees of agents that ended.
 
-**The sessions file.** `sessions.jsonl`, in the store folder, has `{"session":…,"transcript":…,"branch":…,"time":…}` for each session, appended at a session start (`startup` and `resume`) and at the return of a role agent's call. It is written only when the store folder exists and the hook input names `transcript_path`. The hook makes that folder at a session start (`startup` and `resume`) and at the return of a role agent's call, only in a repository whose setup file is in the working tree or at HEAD. The notice that a session is not in the record reads it.
+**The sessions file.** `sessions.jsonl`, in the user folder, has `{"repo":…,"session":…,"transcript":…,"branch":…,"time":…}` for each session, appended at a session start (`startup` and `resume`) and at the return of a role agent's call. It is written only when the user folder and the repository's store folder exist and the hook input names `transcript_path`. The hook makes both folders at a session start (`startup` and `resume`) and at the return of a role agent's call, only in a repository whose setup file is in the working tree or at HEAD. The notice that a session is not in the record reads it.
 
 `shipit complete` deletes `runs.jsonl` with the goal's folder. Lines are only appended, never rewritten.
 
@@ -200,8 +219,8 @@ The message of the hook, after `shipit: agent count: `: `goal <goal> is not in t
 
 `metrics/<goal>.toml`, written by `shipit complete <goal> --confirm` when every slice and proof step of the
 goal has shipped (a split slice through its parts or a slice after it, which name each of its items). It is all that stays of the goal in the store: the goal's own folder, with its roadmap,
-build plans, logbook and run records, is deleted after it is written. Receipts and records are keyed by the work, so they
-stay, and so does `sessions.jsonl`, which is the store's and not a goal's.
+build plans, logbook and run records, is deleted after it is written. Receipts are keyed by the work, so they
+stay. The session and agent records, in the user folder, lose only the goal's lines (Leftovers).
 
 ```toml
 [complete]
@@ -228,7 +247,7 @@ A failed write keeps `cannot write in <dir>`. A GitHub failure after the fold is
 
 **The pull request.** After the goal's folder is deleted and the leftovers are removed (below), a fold that was staged goes on a new branch `plain/<goal>-coverage` and into a plain pull request, when `gh` is on the PATH and logged in (`gh auth status`) and the repository has a remote `origin`: `git switch -c plain/<goal>-coverage`, `git commit` of the staged change with the title `Coverage <goal>: the <n> slice maps folded into .shipit/coverage/<goal>.toml (shipit complete <goal>)`, `git push -u origin plain/<goal>-coverage`, `gh pr create --base <base> --head plain/<goal>-coverage`, then `git switch <base>`. The done line ends `<n> coverage maps folded into .shipit/coverage/<goal>.toml and committed on plain/<goal>-coverage: pull request <address>`. Without `gh` or the remote, or when a step fails, the completion stays done (exit 0) and the done line says how far the fold got (`staged in this working copy`, `staged on the new branch ...` or `committed on plain/<goal>-coverage`) and why, and then prints, one per line, the commands that are left. The owner merges the pull request. A lost fold loses no proof: the maps stay committed and CI still reads them. But the fold cannot be made again, since the goal's folder is deleted.
 
-**Leftovers.** After the goal's folder is deleted `shipit complete --confirm` removes what the store says belongs to the goal, and says each removal in one line: the worktrees of its shipped slices (`.shipit/wt/<goal>/<slice>`) and of the agents its records name (`.claude/worktrees/agent-<id>`), only when clean (one with changes is listed as `kept, it has changes:` with the command that removes it); the local branches `slice/<goal>/<slice>` of its shipped slices (`git branch -D`; one a kept worktree holds stays); the drafts folders `.shipit/td/<name>` and `.shipit/drive/<name>` for the goal and its slices, except a name another goal's roadmap also holds; and the goal's lines in `shipit-makers.jsonl` (the calls whose admitted line or `slice/<goal>/…` branch names the goal) and in `sessions.jsonl` (a session only when every goal it names is this one). A file left with no line is removed. A line that is not a record is never touched. The dry run says it in one sentence. Nothing here stops the completion, which is already done.
+**Leftovers.** After the goal's folder is deleted `shipit complete --confirm` removes what the store says belongs to the goal, and says each removal in one line: the worktrees of its shipped slices (`.shipit/wt/<goal>/<slice>`) and of the agents its records name (`.claude/worktrees/agent-<id>`), only when clean (one with changes is listed as `kept, it has changes:` with the command that removes it); the local branches `slice/<goal>/<slice>` of its shipped slices (`git branch -D`; one a kept worktree holds stays); the drafts folders `.shipit/td/<name>` and `.shipit/drive/<name>` for the goal and its slices, except a name another goal's roadmap also holds; and the goal's lines in `shipit-makers.jsonl` (the calls whose admitted line or `slice/<goal>/…` branch names the goal) and in `sessions.jsonl` (a session only when every goal it names is this one). Both files are in the user folder: only the lines of this repository go, read again under each file's lock. A file left with no line is removed. A line that is not a record, or is of another repository, is never touched. A file that cannot be locked, read or written stays and is said: `kept <file>: it cannot be written. <hint>`. The dry run says it in one sentence. Nothing here stops the completion, which is already done.
 
 ## In code
 

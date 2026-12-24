@@ -160,7 +160,7 @@ start of that role on that model for that slice (the effort is not compared): th
 notes of the slice's logbook and the `admitted` lines of the record that used one, and a note is left
 when the uses are fewer than the notes. When no note is left the start is refused, before the agent
 cap is read. The gate counts again, and writes the `admitted` line, while it holds the lock of the
-record file, which every session of the repository shares: starts at the same instant never share a
+record file, which every session of the machine shares: starts at the same instant never share a
 note. The record shows `"owner_model":true` for that start. A roadmap-level run has no slice to log
 to, so it cannot use a note. Known limit: a start that the gate admits and whose call then fails
 still used its note; the lead logs the note again.
@@ -256,7 +256,7 @@ The makers of the slices of a wave run at the same time: the main lead starts on
 
 A slice lead never continues a maker or a reviewer with `SendMessage`: it starts a new one with what it needs.
 
-**The record.** The agent hooks write one append-only file, `<git common dir>/shipit-makers.jsonl`, outside the store folder. Every line is one JSON object, written whole, so parallel writers never mix:
+**The record.** The agent hooks write one append-only file, `<user folder>/shipit-makers.jsonl` (docs/store.md, The user folder), shared by every repository on the machine. Every line is one JSON object that starts with `"repo"`, the git common directory of its repository, and a command reads only its repository's lines. A line is written whole, under the record's lock, so parallel writers never mix:
 
 | Line | Written by | When |
 |---|---|---|
@@ -409,6 +409,22 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 **Starting in a parent folder.** Claude Code does not read the project's `.claude/settings.json` there: see A parent folder.
 
 **Link anchors.** The review's link to a line of a file needs the SHA-256 of the file's path. `shipit diff-anchor <path>` prints it, so the review pipes nothing and needs no hash program: no command in the skills or role files asks.
+
+## Claude's sandbox
+
+ShipIt keeps state of its own in the user folder: `$XDG_DATA_HOME/shipit` when `XDG_DATA_HOME` is an absolute path, else `$HOME/.local/share/shipit`. With Claude's sandbox on, a Bash command can write there only when `sandbox.filesystem.allowWrite` names the folder and the folder exists. Hooks can always write, so a session start in a ShipIt project makes the folder. When a write there fails, the message gives the line to add:
+
+```text
+shipit: agent count: cannot make <folder>: <why>. If Claude's sandbox refused it, add this to ~/.claude/settings.json: "sandbox": {"filesystem": {"allowWrite": ["<folder>"]}}
+```
+
+In `~/.claude/settings.json`, with the folder written in full:
+
+```json
+{ "sandbox": { "filesystem": { "allowWrite": ["/home/<you>/.local/share/shipit"] } } }
+```
+
+A file that already has a `sandbox` key gets `allowWrite` merged into it. Without the sandbox (the default), nothing is needed. Measured on Claude Code 2.1.347.
 
 ## Limits
 
