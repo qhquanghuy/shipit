@@ -1,13 +1,12 @@
-// Std only: the probe of the test compiles this file alone. So `Goals::of` cannot return
-// `Failure`: a place that can fail is settled by its caller.
+// Std only: the probe of the test compiles this file alone.
 use std::path::{Path, PathBuf};
 
 // `<git common dir>/shipit`: what belongs to one repository.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Repo(PathBuf);
 
-// A folder of goal data: the repository's holds `goals/`, `metrics/` and `used/`, the user folder
-// the session and agent records.
+// The user folder: every goal, its records and the session and agent records. Its place is
+// `user_folder_path`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Goals(PathBuf);
 
@@ -22,12 +21,6 @@ impl Repo {
 }
 
 impl Goals {
-    // The one place that decides where goal data lives; the user folder's place is
-    // `user_folder_path`.
-    pub(crate) fn of(repo: &Repo) -> Self {
-        Self(repo.0.clone())
-    }
-
     pub(in crate::edge) fn user(folder: PathBuf) -> Self {
         Self(folder)
     }

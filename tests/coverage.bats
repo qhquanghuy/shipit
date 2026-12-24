@@ -195,8 +195,8 @@ commit_folded() {
   [ "$status" -eq 1 ]
   [[ $stderr == *"DW2: in meets but not in the map"* ]]
   [[ $stderr == *"DW9: in the map but not in meets"* ]]
-  mkdir -p "$(store)/goals/demo/slices/beta"
-  cp "$SHIPIT_SRC/tests/fixtures/build-plan.md" "$(store)/goals/demo/slices/beta/build-plan.md"
+  mkdir -p "$(user_folder)/goals/demo/slices/beta"
+  cp "$SHIPIT_SRC/tests/fixtures/build-plan.md" "$(user_folder)/goals/demo/slices/beta/build-plan.md"
   commit_map demo beta 'DW2 = ["one"]'
   run_check
   [ "$status" -eq 1 ]
@@ -288,7 +288,7 @@ commit_folded() {
 
 @test "coverage: a map item's text must be the newest goal's line, and its id an item of that goal" {
   suite_repo
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   git checkout -q -b slice/demo/beta
   commit_map demo beta $'[DW2]\ntext = "The second item."\ntests = ["one"]'
   commit_map demo gamma $'[DW3]\ntext = "Not the line of the goal."\ntests = ["one"]'
@@ -298,12 +298,12 @@ commit_folded() {
   run_check
   [ "$status" -eq 1 ]
   [[ $stderr == *"DW2: text differs from goal v1; copy its line: The second item."* ]]
-  printf '## Done-when\n\n1. The first item.\n3. The third item.\n' >"$(store)/goals/demo/goal.v2.md"
+  printf '## Done-when\n\n1. The first item.\n3. The third item.\n' >"$(user_folder)/goals/demo/goal.v2.md"
   commit_map demo beta 'DW2 = ["one"]'
   run_check
   [ "$status" -eq 1 ]
   [[ $stderr == *"DW2: not a done-when item of goal v2: ids are never renumbered; ask the owner to restore the item or to rule on the slice"* ]]
-  printf '## Done-when\n\n1. a\n1. b\n' >"$(store)/goals/demo/goal.v3.md"
+  printf '## Done-when\n\n1. a\n1. b\n' >"$(user_folder)/goals/demo/goal.v3.md"
   run_check
   [ "$status" -eq 1 ]
   [[ $stderr == *"goal v3 cannot be read: goal: DW1 is numbered twice"* ]]

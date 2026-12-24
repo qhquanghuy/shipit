@@ -171,7 +171,7 @@ fn note_left(git: &Git, place: &Place, role: GateRole, model: &str) -> Result<bo
     else {
         return Ok(false);
     };
-    let notes = slice_notes(git, &goal, &slice)?;
+    let notes = slice_notes(&goal, &slice)?;
     let record = record_text(git)?;
     Ok(owner_note_left(
         &notes,

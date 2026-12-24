@@ -41,7 +41,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::edge::places::Repo;
     use crate::edge::testing::scratch;
 
     proptest! {
@@ -68,7 +67,7 @@ mod tests {
     #[test]
     fn the_highest_version_wins_and_other_files_are_ignored() {
         let common = scratch("goal-file");
-        let goals = Goals::of(&Repo::of(&common));
+        let goals = Goals::user(common.join("shipit"));
         let goal = GoalName::parse("demo").expect("a goal name");
         let dir = goals.dir().join("goals").join("demo");
         fs::create_dir_all(&dir).expect("a folder");
@@ -87,7 +86,7 @@ mod tests {
     #[test]
     fn a_goal_without_a_version_is_named() {
         let common = scratch("goal-file-none");
-        let goals = Goals::of(&Repo::of(&common));
+        let goals = Goals::user(common.join("shipit"));
         let goal = GoalName::parse("demo").expect("a goal name");
         let missing = Err(Failure::usage("no goal \"demo\" in the store"));
         assert_eq!(newest_goal(&goals, &goal), missing);

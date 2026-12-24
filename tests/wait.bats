@@ -42,7 +42,7 @@ wait_for() {
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: timeout: alpha is not merged into origin/main after 1 seconds" ]
   [ "$output" = "" ]
-  [ ! -s "$(store)/goals/demo/logbook.jsonl" ] || ! grep -q '"shipped"' "$(store)/goals/demo/logbook.jsonl"
+  [ ! -s "$(user_folder)/goals/demo/logbook.jsonl" ] || ! grep -q '"shipped"' "$(user_folder)/goals/demo/logbook.jsonl"
 }
 
 @test "wait: a squash-merged slice is fast-forwarded to, logged shipped and cleaned up, one line each" {
@@ -59,7 +59,7 @@ wait_for() {
   [ "$(sed -n 5p <<<"$output")" = "deleted the branch slice/demo/alpha" ]
   [ "$(wc -l <<<"$output")" -eq 5 ]
   [ "$(git rev-parse main)" = "$squash" ]
-  [ "$(jq -r 'select(.event == "shipped") | [.slice, .commit, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "alpha $squash true" ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .commit, .matched] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = "alpha $squash true" ]
   [ ! -d .shipit/wt/demo/alpha ]
   ! git rev-parse -q --verify refs/heads/slice/demo/alpha
   wait_for alpha

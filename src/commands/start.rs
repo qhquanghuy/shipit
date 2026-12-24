@@ -6,9 +6,10 @@ use crate::commands::setup::load_setup_table;
 use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
+use crate::edge::goal_place::repo_goals;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    append_line, exists, load_goals, logbook_path, metrics_path, read_logbook, used_path,
+    append_logbook, exists, load_goals, metrics_path, read_logbook, used_path,
 };
 use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
 use crate::edge::worktrees::ensure_slice_worktree;
@@ -166,9 +167,10 @@ pub(crate) fn run(
     let common = git.common_dir()?;
     let top = git.main_top()?;
     let repo = Repo::of(&common);
-    let goals = Goals::of(&repo);
-    let loaded = load_goals(&goals)?;
-    let names: Vec<GoalName> = loaded.iter().map(|(goal, _)| goal.clone()).collect();
+    let found = repo_goals(&git)?;
+    let goals = found.goals();
+    let names = found.names();
+    let loaded = load_goals(goals, &names)?;
     let goal = which_goal(flag_goal.as_ref(), git.current_branch().as_deref(), &names)?;
     let (_, roadmap) = loaded
         .iter()
@@ -189,8 +191,8 @@ pub(crate) fn run(
         }
     };
 
-    let judged = judge_goals(&git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, _leftovers) = stray_branches(&git, &goals, &loaded)?;
+    let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
+    let (unknown, _leftovers) = stray_branches(&git, goals, &loaded)?;
     let views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let this = views
         .iter()
@@ -234,9 +236,9 @@ pub(crate) fn run(
         return Err(Failure::no(why));
     }
 
-    refuse_used_goal(&git, &goals, &goal)?;
+    refuse_used_goal(&git, goals, &goal)?;
 
-    let items = newest_goal_items(&goals, &goal)
+    let items = newest_goal_items(goals, &goal)
         .map_err(Failure::usage)?
         .map(|(_, items)| items)
         .unwrap_or_default();
@@ -254,7 +256,7 @@ pub(crate) fn run(
         branch: branch.clone(),
     };
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
-    append_line(&logbook_path(&goals, &goal), &text)?;
+    append_logbook(goals, &goal, &text)?;
     // After the branch: a failed start leaves no exclude lines; the branch plumbing never read them.
     for folder in WORKTREES {
         write::append_line(&common.join("info").join("exclude"), folder)?;

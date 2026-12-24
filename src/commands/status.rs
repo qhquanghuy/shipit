@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::goal_place::repo_goals;
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
@@ -901,11 +902,13 @@ pub(crate) fn run(
     let args = parse_args(args)?;
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let repo = Repo::of(&git.common_dir()?);
-    let goals = Goals::of(&repo);
+    let found = repo_goals(&git)?;
+    let goals = found.goals();
+    let names = found.names();
     let loaded = if args.goal.is_some() || args.summary.is_some() {
-        load_goals(&goals)?
+        load_goals(goals, &names)?
     } else {
-        stored_goals(&goals)?
+        stored_goals(goals, &names)?
     };
     if let Some(goal) = &args.goal
         && !loaded.iter().any(|(name, _)| name == goal)
@@ -916,14 +919,14 @@ pub(crate) fn run(
     }
     if let Some(typed) = &args.summary {
         return summary_command(
-            (&git, (&goals, &repo), &policy, &base_ref),
+            (&git, (goals, &repo), &policy, &base_ref),
             &loaded,
             (typed, args.goal.as_ref()),
             out,
         );
     }
-    let judged = judge_goals(&git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, leftovers) = stray_branches(&git, &goals, &loaded)?;
+    let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
+    let (unknown, leftovers) = stray_branches(&git, goals, &loaded)?;
     let all_views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let started = started_count(&all_views, unknown.len());
     let cap = u64::from(&policy.agents.parallel.slices);
@@ -980,7 +983,7 @@ pub(crate) fn run(
     }
     // The worktree lines are the ones to act on, so they sit under the first line; the one cut
     // is made after they are placed.
-    let worktrees = worktree_lines(&git, &goals, &shown);
+    let worktrees = worktree_lines(&git, goals, &shown);
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
     let lines = place_worktree_lines(render(&shown, &others, (started, cap)), worktrees, limit);
     for line in lines {

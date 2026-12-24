@@ -18,7 +18,7 @@ a_receipt() {
 # log_issue <slice> <kind> <n> <finding>: a known issue of the receipt made by a_receipt.
 log_issue() {
   printf '{"slice":"%s","event":"known-issue","kind":"%s","key":"%040d","finding":"%s","reason":"later","by":"opus:high","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
-    "$1" "$2" "$3" "$4" >>"$(store)/goals/demo/logbook.jsonl"
+    "$1" "$2" "$3" "$4" >>"$(user_folder)/goals/demo/logbook.jsonl"
 }
 
 # fake_gh_pr: the fake gh of fake_gh, answering `auth status` (exit $GH_AUTH_EXIT, 0 by default) and
@@ -68,7 +68,7 @@ a_finished_goal() {
 # log_answer <slice> <kind> <n> <finding> <text>: an owner answer in the logbook of goal demo.
 log_answer() {
   printf '{"slice":"%s","event":"answer","kind":"%s","key":"%040d","finding":"%s","text":"%s","by":"opus:high","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
-    "$1" "$2" "$3" "$4" "$5" >>"$(store)/goals/demo/logbook.jsonl"
+    "$1" "$2" "$3" "$4" "$5" >>"$(user_folder)/goals/demo/logbook.jsonl"
 }
 
 # keep_nothing [decisions-file]: commit the setup with [metrics] keep = false, and owner.decisions
@@ -109,7 +109,7 @@ add_slice() {
 }
 
 fingerprint() {
-  find "$(store)" | sort | xargs stat -c '%n %s %Y' | md5sum
+  find "$(store)" "$(user_folder)" | sort | xargs stat -c '%n %s %Y' | md5sum
 }
 
 complete_goal() {
@@ -171,16 +171,16 @@ complete_goal() {
   git branch slice/demo/alpha main
   local receipts before_files
   receipts=$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)
-  before_files=$(find "$(store)" -type f | sort)
+  before_files=$(find "$(user_folder)" -type f ! -name '*.lock' | sort)
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   [ "$output" = $'deleted branch slice/demo/alpha\ngoal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted' ]
-  [ ! -e "$(store)/goals/demo" ]
-  [ -f "$(store)/goals/w2/roadmap.v1.md" ]
+  [ ! -e "$(user_folder)/goals/demo" ]
+  [ -f "$(user_folder)/goals/w2/roadmap.v1.md" ]
   [ "$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)" = "$receipts" ]
-  [ "$(cat "$(store)/metrics/demo.toml")" = $'[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]' ]
+  [ "$(cat "$(user_folder)/metrics/demo.toml")" = $'[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]' ]
   [ "$(cat "$GH_LOG")" = $'issue create demo/alpha: second-opinion F1: a problem\nissue create demo/beta: informed-review F1: a problem' ]
-  diff <({ grep -v '/goals/demo/' <<<"$before_files"; printf '%s\n' "$(store)/metrics/demo.toml"; } | sort) <(find "$(store)" -type f | sort)
+  diff <({ grep -v '/goals/demo/' <<<"$before_files"; printf '%s\n' "$(user_folder)/metrics/demo.toml"; } | sort) <(find "$(user_folder)" -type f ! -name '*.lock' | sort)
   [ -z "$(git branch --list slice/demo/alpha)" ]
   [ -z "$(git status --porcelain)" ]
 }
@@ -190,9 +190,9 @@ complete_goal() {
   GH_FAIL_AT=2 complete_goal demo --confirm
   [ "$status" -eq 1 ]
   [ "$stderr" = 'shipit: cannot create the issue "demo/beta: informed-review F1: a problem": gh issue create failed (exit 1): gh: something went wrong; issues created so far: https://example.invalid/issues/1; nothing was deleted' ]
-  [ -f "$(store)/goals/demo/roadmap.v1.md" ]
-  [ -f "$(store)/goals/demo/logbook.jsonl" ]
-  grep -q 'issues = \["https://example.invalid/issues/1"\]' "$(store)/metrics/demo.toml"
+  [ -f "$(user_folder)/goals/demo/roadmap.v1.md" ]
+  [ -f "$(user_folder)/goals/demo/logbook.jsonl" ]
+  grep -q 'issues = \["https://example.invalid/issues/1"\]' "$(user_folder)/metrics/demo.toml"
 }
 
 @test "complete: a rerun after a failure creates only the missing issues" {
@@ -203,7 +203,7 @@ complete_goal() {
   [ "$status" -eq 0 ]
   [ "$output" = "goal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/3), goals/demo/ deleted" ]
   [ "$(wc -l <"$GH_LOG")" -eq 3 ]
-  [ ! -e "$(store)/goals/demo" ]
+  [ ! -e "$(user_folder)/goals/demo" ]
 }
 
 @test "complete: a goal name with a metrics file is refused by start" {
@@ -222,12 +222,12 @@ complete_goal() {
   complete_goal nope
   [ "$status" -eq 2 ]
   [ "$stderr" = 'shipit: no goal named "nope" in the store' ]
-  mkdir -p "$(store)/metrics"
-  printf '[alpha]\nclone-ratio = 1\n' >"$(store)/metrics/demo.toml"
+  mkdir -p "$(user_folder)/metrics"
+  printf '[alpha]\nclone-ratio = 1\n' >"$(user_folder)/metrics/demo.toml"
   complete_goal demo --confirm
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: metrics/demo.toml exists and is not a half-done completion of this goal" ]
-  [ -f "$(store)/goals/demo/roadmap.v1.md" ]
+  [ -f "$(user_folder)/goals/demo/roadmap.v1.md" ]
   [ ! -e "$GH_LOG" ]
 }
 
@@ -242,7 +242,7 @@ complete_goal() {
   [ "$status" -eq 0 ]
   [ "$output" = "goal demo completed: metrics/demo.toml kept, 0 issues created (), goals/demo/ deleted" ]
   [ ! -e "$GH_LOG" ]
-  [ "$(cat "$(store)/metrics/demo.toml")" = "[complete]
+  [ "$(cat "$(user_folder)/metrics/demo.toml")" = "[complete]
 issues = []" ]
 }
 
@@ -264,8 +264,8 @@ issues = []" ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   [ "$output" = "goal demo completed: 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ and metrics/demo.toml deleted" ]
-  [ ! -e "$(store)/goals/demo" ]
-  [ ! -e "$(store)/metrics/demo.toml" ]
+  [ ! -e "$(user_folder)/goals/demo" ]
+  [ ! -e "$(user_folder)/metrics/demo.toml" ]
 }
 
 @test "complete: with keep = false, a failing gh still records the issues made" {
@@ -273,8 +273,8 @@ issues = []" ]
   keep_nothing
   GH_FAIL_AT=2 complete_goal demo --confirm
   [ "$status" -eq 1 ]
-  [ -d "$(store)/goals/demo" ]
-  grep -q 'issues = \["https://example.invalid/issues/1"\]' "$(store)/metrics/demo.toml"
+  [ -d "$(user_folder)/goals/demo" ]
+  grep -q 'issues = \["https://example.invalid/issues/1"\]' "$(user_folder)/metrics/demo.toml"
 }
 
 @test "complete: with keep = false, start refuses the name by the used mark that complete leaves" {
@@ -282,14 +282,14 @@ issues = []" ]
   keep_nothing
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ -f "$(store)/used/demo" ]
-  [ ! -s "$(store)/used/demo" ]
+  [ -f "$(user_folder)/used/demo" ]
+  [ ! -s "$(user_folder)/used/demo" ]
   add_goal demo
   plan_ready alpha
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
   [ "$status" -eq 2 ]
   [ "$stderr" = 'shipit: goal "demo" is already used (used/demo): pick another goal name; if the remote branches are new, fetch first' ]
-  rm "$(store)/used/demo"
+  rm "$(user_folder)/used/demo"
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
   [ "$status" -eq 0 ]
 }
@@ -306,7 +306,7 @@ issues = []" ]
 
 @test "complete: a goal is not complete while a split slice has an item no part names" {
   make_slice_repo
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   ship_entry alpha
   logged_start beta
   write_roadmap c.md
@@ -346,7 +346,7 @@ issues = []" ]
 @test "complete: a goal that gains a proof step after a failed --confirm can still be completed" {
   make_slice_repo
   fake_gh
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   local slice
   for slice in alpha beta gamma proof; do ship_entry "$slice"; done
   a_texts_receipt informed-review 1 "first problem" "second problem"
@@ -368,7 +368,7 @@ issues = []" ]
 @test "complete: a goal that gains a slice after a failed --confirm that made an issue logs its known issue and completes" {
   make_slice_repo
   fake_gh
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   local slice
   for slice in alpha beta gamma proof; do ship_entry "$slice"; done
   a_texts_receipt informed-review 1 "first problem" "second problem"
@@ -417,7 +417,7 @@ issues = []" ]
 
 @test "complete: an item no part names is taken over by a new slice after the split slice" {
   make_slice_repo
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   ship_entry alpha
   logged_start beta
   write_roadmap c.md
@@ -443,7 +443,7 @@ issues = []" ]
 
 # a_goal_file: goal version 1 of demo in the store, with an aim and two items.
 a_goal_file() {
-  cat >"$(store)/goals/demo/goal.v1.md" <<'GOAL'
+  cat >"$(user_folder)/goals/demo/goal.v1.md" <<'GOAL'
 # Goal
 
 ## The goal
@@ -474,7 +474,7 @@ GOAL
   [ "$status" -eq 1 ]
   [ "$stderr" = 'shipit: cannot create the issue "demo/beta: informed-review F1: a problem": gh issue create failed (exit 1): gh: something went wrong; issues created so far: https://example.invalid/issues/1; the coverage fold is staged in this working copy and nothing else was deleted: do not commit it before the rerun' ]
   [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml\nD  .shipit/coverage/demo/beta.toml' ]
-  [ -d "$(store)/goals/demo" ]
+  [ -d "$(user_folder)/goals/demo" ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   [[ $output == *"goals/demo/ deleted; 2 coverage maps folded into .shipit/coverage/demo.toml, staged in this working copy, and no pull request is open (the repository has no remote named origin); run each of these alone:"*"git switch -c plain/demo-coverage"*"git commit -m 'Coverage demo: the 2 slice maps folded into .shipit/coverage/demo.toml (shipit complete demo)'"*"git push -u origin plain/demo-coverage"*"gh pr create --base main --head plain/demo-coverage --title "* ]]
@@ -495,7 +495,7 @@ FOLDED
 )" ]
   [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml\nD  .shipit/coverage/demo/beta.toml' ]
   [ -f .shipit/coverage/w2/alpha.toml ]
-  [ ! -e "$(store)/goals/demo" ]
+  [ ! -e "$(user_folder)/goals/demo" ]
 }
 
 @test "complete: a fold takes the goal's folded file at HEAD first, and a folded file alone is not folded again" {
@@ -530,7 +530,7 @@ FOLDED
 @test "complete: a fold takes each item's line and the aim from the newest goal version" {
   a_finished_goal
   a_goal_file
-  sed -e 's/The demo goal, in one paragraph\./The newer aim./' -e 's/The first item\./The first item, reworded./' "$(store)/goals/demo/goal.v1.md" >"$(store)/goals/demo/goal.v2.md"
+  sed -e 's/The demo goal, in one paragraph\./The newer aim./' -e 's/The first item\./The first item, reworded./' "$(user_folder)/goals/demo/goal.v1.md" >"$(user_folder)/goals/demo/goal.v2.md"
   commit_map demo alpha 'DW1 = ["one"]'
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
@@ -561,7 +561,7 @@ FOLDED
   [ "$(fingerprint)" = "$before" ]
   [ ! -e "$GH_LOG" ]
   [ -z "$(git status --porcelain)" ]
-  rm "$(store)/goals/demo/goal.v1.md"
+  rm "$(user_folder)/goals/demo/goal.v1.md"
   complete_goal demo
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: goal demo has coverage maps but no goal version in the store: the fold takes each item's line from the newest one" ]
@@ -575,8 +575,8 @@ FOLDED
   complete_goal demo --confirm
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: cannot stage the fold of goal demo: git rm failed; commit or restore the changes to the maps under .shipit/coverage/demo/ that are not committed, or wait for the git command that holds the index, then run it again; nothing in the store was changed" ]
-  [ -d "$(store)/goals/demo" ]
-  [ ! -e "$(store)/metrics/demo.toml" ]
+  [ -d "$(user_folder)/goals/demo" ]
+  [ ! -e "$(user_folder)/metrics/demo.toml" ]
   [ ! -e "$GH_LOG" ]
   [ ! -e .shipit/coverage/demo.toml ]
   git checkout -- .shipit/coverage/demo/alpha.toml
@@ -593,8 +593,8 @@ FOLDED
   complete_goal demo --confirm
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: cannot stage the fold of goal demo: git add failed; take out the ignore rule that matches .shipit/coverage/demo.toml (git check-ignore -v .shipit/coverage/demo.toml names it), or wait for the git command that holds the index, then run it again; nothing in the store was changed" ]
-  [ -d "$(store)/goals/demo" ]
-  [ ! -e "$(store)/metrics/demo.toml" ]
+  [ -d "$(user_folder)/goals/demo" ]
+  [ ! -e "$(user_folder)/metrics/demo.toml" ]
   [ ! -e "$GH_LOG" ]
   sed -i '$d' .git/info/exclude
   complete_goal demo --confirm
@@ -661,7 +661,7 @@ FOLDED
   [ "$(git log -1 --format=%s plain/demo-coverage)" = "Coverage demo: the 2 slice maps folded into .shipit/coverage/demo.toml (shipit complete demo)" ]
   [ "$(git show --name-status --format= plain/demo-coverage | sort)" = $'A\t.shipit/coverage/demo.toml\nD\t.shipit/coverage/demo/alpha.toml\nD\t.shipit/coverage/demo/beta.toml' ]
   [ "$(cat "$GH_PR_LOG")" = "pr create --base main --head plain/demo-coverage --title Coverage demo: the 2 slice maps folded into .shipit/coverage/demo.toml (shipit complete demo) --body shipit complete demo folded the 2 slice maps of goal demo into .shipit/coverage/demo.toml and removed them; GitHub issues made: https://example.invalid/issues/1, https://example.invalid/issues/2." ]
-  [ ! -e "$(store)/goals/demo" ]
+  [ ! -e "$(user_folder)/goals/demo" ]
 }
 
 @test "complete: a gh that is not logged in leaves the fold staged and prints the commands" {

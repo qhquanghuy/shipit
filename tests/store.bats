@@ -53,7 +53,7 @@ put() {
 
 @test "store put: a build plan lands where receipt and status read it, and its path is printed" {
   make_slice_repo
-  S="$(store)/goals/demo/slices/alpha"
+  S="$(user_folder)/goals/demo/slices/alpha"
   draft_plan plan.md
   put build-plan plan.md --goal demo --slice alpha
   [ "$status" -eq 0 ]
@@ -67,7 +67,7 @@ put() {
 
 @test "store put: a build plan is replaced while the slice is not started" {
   make_slice_repo
-  S="$(store)/goals/demo/slices/alpha"
+  S="$(user_folder)/goals/demo/slices/alpha"
   draft_plan one.md One.
   draft_plan two.md Two.
   put build-plan one.md --goal demo --slice alpha
@@ -81,7 +81,7 @@ put() {
 
 @test "store put: after the start a build plan is never replaced" {
   make_slice_repo
-  S="$(store)/goals/demo/slices/alpha"
+  S="$(user_folder)/goals/demo/slices/alpha"
   plan_ready alpha
   run "$SHIPIT_BIN" start alpha
   [ "$status" -eq 0 ]
@@ -95,7 +95,7 @@ put() {
 
 @test "store put: a review of a round lands at its place and is never replaced" {
   make_slice_repo
-  S="$(store)/goals/demo/slices/alpha"
+  S="$(user_folder)/goals/demo/slices/alpha"
   draft_informed_review ir.md
   put informed-review ir.md --goal demo --slice alpha --round 1
   [ "$status" -eq 0 ]
@@ -114,7 +114,7 @@ put() {
 
 @test "store put: a draft that is not valid is refused with its problems, and nothing is written" {
   make_slice_repo
-  S="$(store)/goals/demo/slices/alpha"
+  S="$(user_folder)/goals/demo/slices/alpha"
   draft_plan bad.md ""
   put build-plan bad.md --goal demo --slice alpha
   [ "$status" -eq 1 ]
@@ -137,20 +137,20 @@ draft_roadmap() {
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" g.md
   put goal g.md --goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "stored $(store)/goals/demo/goal.v1.md" ]
-  cmp g.md "$(store)/goals/demo/goal.v1.md"
+  [ "$output" = "stored $(user_folder)/goals/demo/goal.v1.md" ]
+  cmp g.md "$(user_folder)/goals/demo/goal.v1.md"
   put goal g.md --goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "stored $(store)/goals/demo/goal.v2.md" ]
-  cmp g.md "$(store)/goals/demo/goal.v2.md"
+  [ "$output" = "stored $(user_folder)/goals/demo/goal.v2.md" ]
+  cmp g.md "$(user_folder)/goals/demo/goal.v2.md"
   draft_roadmap r.md
   put roadmap r.md --goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "stored $(store)/goals/demo/roadmap.v2.md" ]
-  cmp r.md "$(store)/goals/demo/roadmap.v2.md"
-  run jq -c 'select(.event == "stored") | [.kind, .version, .hash, (.time | test("Z$")), (.tool | startswith("shipit "))]' "$(store)/goals/demo/logbook.jsonl"
+  [ "$output" = "stored $(user_folder)/goals/demo/roadmap.v2.md" ]
+  cmp r.md "$(user_folder)/goals/demo/roadmap.v2.md"
+  run jq -c 'select(.event == "stored") | [.kind, .version, .hash, (.time | test("Z$")), (.tool | startswith("shipit "))]' "$(user_folder)/goals/demo/logbook.jsonl"
   [ "$status" -eq 0 ]
-  h() { git hash-object --no-filters "$(store)/goals/demo/$1"; }
+  h() { git hash-object --no-filters "$(user_folder)/goals/demo/$1"; }
   [ "$(sed -n 1p <<<"$output")" = "[\"goal\",1,\"$(h goal.v1.md)\",true,true]" ]
   [ "$(sed -n 2p <<<"$output")" = "[\"goal\",2,\"$(h goal.v2.md)\",true,true]" ]
   [ "$(sed -n 3p <<<"$output")" = "[\"roadmap\",2,\"$(h roadmap.v2.md)\",true,true]" ]
@@ -163,14 +163,14 @@ draft_roadmap() {
   put goal g.md --goal demo
   [ "$status" -eq 1 ]
   [ "$stderr" = $'shipit: g.md is not a valid goal:\n  goal: no numbered items under "## Done-when"' ]
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   draft_roadmap r.md other
   put roadmap r.md --goal demo
   [ "$status" -eq 1 ]
   [ "$stderr" = 'shipit: r.md names another goal than "demo": a roadmap is put under the goal it names' ]
-  [ ! -e "$(store)/goals/demo/roadmap.v2.md" ]
-  [ ! -e "$(store)/goals/demo/goal.v2.md" ]
-  [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
+  [ ! -e "$(user_folder)/goals/demo/roadmap.v2.md" ]
+  [ ! -e "$(user_folder)/goals/demo/goal.v2.md" ]
+  [ ! -e "$(user_folder)/goals/demo/logbook.jsonl" ]
 }
 
 @test "store put: a slice the roadmap does not name, or a proof step, is refused" {
@@ -187,11 +187,11 @@ draft_roadmap() {
 @test "store put: a link on the way into the store is refused, and nothing is written through it" {
   make_slice_repo
   mkdir "$BATS_TEST_TMPDIR/elsewhere"
-  ln -s "$BATS_TEST_TMPDIR/elsewhere" "$(store)/goals/demo/slices"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere" "$(user_folder)/goals/demo/slices"
   draft_plan plan.md
   put build-plan plan.md --goal demo --slice alpha
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: $(store)/goals/demo/slices is a symbolic link; the store holds no links" ]
+  [ "$stderr" = "shipit: $(user_folder)/goals/demo/slices is a symbolic link; the store holds no links" ]
   [ -z "$(ls -A "$BATS_TEST_TMPDIR/elsewhere")" ]
 }
 
@@ -299,7 +299,7 @@ shown_equals() {
 store_with_files() {
   local dir
   make_slice_repo
-  dir="$(store)/goals/demo"
+  dir="$(user_folder)/goals/demo"
   draft_plan plan.md
   draft_plan_review pr.md
   draft_informed_review ir.md
@@ -320,7 +320,7 @@ store_with_files() {
 @test "store show: prints each kind from any working copy, byte for byte" {
   store_with_files
   local dir
-  dir="$(store)/goals/demo"
+  dir="$(user_folder)/goals/demo"
   for folder in . .shipit/wt/alpha; do
     shown_equals "$folder" plan.md build-plan --goal demo --slice alpha
     shown_equals "$folder" pr.md plan-review --goal demo --slice alpha
@@ -333,13 +333,13 @@ store_with_files() {
 @test "store show: a missing file, a link or a wrong flag is refused" {
   store_with_files
   local before
-  before=$(find "$(store)" | sort)
+  before=$(find "$(store)" "$(user_folder)" | sort)
   show build-plan --goal demo --slice beta
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: $(store)/goals/demo/slices/beta/build-plan.md is not in the store" ]
+  [ "$stderr" = "shipit: $(user_folder)/goals/demo/slices/beta/build-plan.md is not in the store" ]
   show informed-review --goal demo --slice alpha --round 2
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: $(store)/goals/demo/slices/alpha/reviews/round-2/informed-review.md is not in the store" ]
+  [ "$stderr" = "shipit: $(user_folder)/goals/demo/slices/alpha/reviews/round-2/informed-review.md is not in the store" ]
   show goal --goal demo --slice alpha
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: goal takes no --slice or --round" ]
@@ -352,25 +352,25 @@ store_with_files() {
   show informed-review --goal demo --slice alpha
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: informed-review needs --round <n>" ]
-  [ "$(find "$(store)" | sort)" = "$before" ]
+  [ "$(find "$(store)" "$(user_folder)" | sort)" = "$before" ]
   mkdir -p "$BATS_TEST_TMPDIR/elsewhere/alpha"
   cp plan.md "$BATS_TEST_TMPDIR/elsewhere/alpha/build-plan.md"
-  mv "$(store)/goals/demo/slices" "$BATS_TEST_TMPDIR/kept"
-  ln -s "$BATS_TEST_TMPDIR/elsewhere" "$(store)/goals/demo/slices"
+  mv "$(user_folder)/goals/demo/slices" "$BATS_TEST_TMPDIR/kept"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere" "$(user_folder)/goals/demo/slices"
   show build-plan --goal demo --slice alpha
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: $(store)/goals/demo/slices is a symbolic link; the store holds no links" ]
+  [ "$stderr" = "shipit: $(user_folder)/goals/demo/slices is a symbolic link; the store holds no links" ]
   [ -z "$output" ]
-  rm "$(store)/goals/demo/slices"
-  mv "$BATS_TEST_TMPDIR/kept" "$(store)/goals/demo/slices"
-  mv "$(store)/goals/demo/slices/alpha/build-plan.md" "$BATS_TEST_TMPDIR/plan-kept.md"
-  ln -s "$BATS_TEST_TMPDIR/plan-kept.md" "$(store)/goals/demo/slices/alpha/build-plan.md"
+  rm "$(user_folder)/goals/demo/slices"
+  mv "$BATS_TEST_TMPDIR/kept" "$(user_folder)/goals/demo/slices"
+  mv "$(user_folder)/goals/demo/slices/alpha/build-plan.md" "$BATS_TEST_TMPDIR/plan-kept.md"
+  ln -s "$BATS_TEST_TMPDIR/plan-kept.md" "$(user_folder)/goals/demo/slices/alpha/build-plan.md"
   show build-plan --goal demo --slice alpha
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: $(store)/goals/demo/slices/alpha/build-plan.md is a symbolic link; the store holds no links" ]
+  [ "$stderr" = "shipit: $(user_folder)/goals/demo/slices/alpha/build-plan.md is a symbolic link; the store holds no links" ]
   [ -z "$output" ]
-  rm "$(store)/goals/demo/slices/alpha/build-plan.md"
-  mv "$BATS_TEST_TMPDIR/plan-kept.md" "$(store)/goals/demo/slices/alpha/build-plan.md"
+  rm "$(user_folder)/goals/demo/slices/alpha/build-plan.md"
+  mv "$BATS_TEST_TMPDIR/plan-kept.md" "$(user_folder)/goals/demo/slices/alpha/build-plan.md"
   mkdir -p .shipit
   ln -s "$BATS_TEST_TMPDIR/elsewhere" .shipit/td
   show build-plan --goal demo --slice alpha --copy
@@ -383,7 +383,7 @@ store_with_files() {
   store_with_files
   local repo wt dir
   repo=$PWD
-  dir="$(store)/goals/demo"
+  dir="$(user_folder)/goals/demo"
   wt=$(git -C .shipit/wt/alpha rev-parse --show-toplevel)
   cd "$wt"
   mkdir -p .shipit/td/alpha

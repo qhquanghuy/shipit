@@ -1,6 +1,6 @@
 # The store
 
-ShipIt keeps its receipts and records in one folder inside the git common directory, so every
+ShipIt keeps the receipts of work in one folder inside the git common directory, so every
 working copy of a project (including `git worktree` copies) sees the same files, and git never
 tracks them:
 
@@ -9,8 +9,13 @@ tracks them:
   receipts/check/<tree>.json                    shipit check
   receipts/review/<patch id>/<kind>.json        kind: informed-review | second-opinion
   receipts/test-drive/<tree>.json
-  receipts/plan-review/<file hash>.json         review of a roadmap or a build plan
   receipts/coverage/<tree>.json                 shipit coverage, run by shipit check
+```
+
+The goals, their records and the plan-review receipts are in the user folder (The user folder, below):
+
+```
+<user folder>/
   goals/<goal>/goal.vN.md                      one folder per named goal; a changed goal is a new version
   goals/<goal>/roadmap.vN.md                   the goal's roadmap, versioned the same way
   goals/<goal>/logbook.jsonl                   append-only; one per goal, each entry names its slice, but a stored entry, which records a put goal or roadmap version
@@ -19,6 +24,7 @@ tracks them:
   goals/<goal>/slices/<slice>/plan-review.md   the plan review that approved the build plan
   goals/<goal>/slices/<slice>/reviews/round-<k>/<kind>.md   one file per review of a fix round
   goals/<goal>/runs.jsonl                      appended by the agent hooks; one line per role agent that ended
+  receipts/plan-review/<file hash>.json         review of a roadmap or a build plan
   metrics/<goal>.toml                          the completion record: the issues made for the goal's known issues
   used/<goal>                                  empty: a used goal name that no metrics file keeps (metrics.keep = false)
 ```
@@ -27,7 +33,7 @@ tracks them:
 plan-review receipts; `shipit receipt`, `shipit log` and `shipit start` append to the logbook of a
 goal; `shipit coverage` writes `receipts/coverage/`; the agent count (the hook `shipit claude-agent-count`) appends to `goals/<goal>/runs.jsonl` and, in the user folder, to `sessions.jsonl` and `shipit-makers.jsonl`; `shipit complete` first writes the folded coverage file in the working copy and stages it (Completion record), then writes `metrics/<goal>.toml` and then
 deletes the folder `goals/<goal>/` (with `metrics.keep = false` it then writes `used/<goal>` and deletes `metrics/<goal>.toml`). `shipit store put` puts a goal or roadmap version, recording it in the logbook, and the build plans, plan reviews and reviews (Store put). Later commands add files and never change this layout. Receipts are keyed by the work and not by a goal, so they
-stay at the root. The coverage map of a slice is not here: it is committed in the project, at
+stay at the root of their folder. The coverage map of a slice is not here: it is committed in the project, at
 `.shipit/coverage/<goal>/<slice>.toml` and, once the goal completes, the folded file `.shipit/coverage/<goal>.toml`.
 
 ## Rules
@@ -50,10 +56,11 @@ stay at the root. The coverage map of a slice is not here: it is committed in th
 
 ## The user folder
 
-The session and agent records are not in the store: they are in one folder of the user, shared by every repository on the machine. It is `$XDG_DATA_HOME/shipit` when `XDG_DATA_HOME` is an absolute path, else `$HOME/.local/share/shipit` (an empty value is unset).
+The goals and the session and agent records are in one folder of the user, shared by every repository on the machine. It is `$XDG_DATA_HOME/shipit` when `XDG_DATA_HOME` is an absolute path, else `$HOME/.local/share/shipit` (an empty value is unset).
 
 ```
 <user folder>/
+  goals/, receipts/plan-review/, metrics/, used/   as above
   sessions.jsonl               the sessions file
   sessions.jsonl.lock          its lock
   shipit-makers.jsonl          the agent record (docs/claude-code.md, The record)
@@ -64,7 +71,7 @@ Every line starts with `"repo"`, the git common directory of its repository, and
 
 A session start (`startup` and `resume`) or the return of a role agent's call makes the folder, in a repository whose setup file is in the working tree or at HEAD, and an admitted agent start makes it when it is gone. A session is noted only when the user folder and the repository's store folder are both there.
 
-When neither variable gives a folder, the message is `no user folder: HOME is not set`: a hook says it on stderr and the work goes on, the agent gate refuses the start, and a command exits 2. A write there that fails reads `<what failed>. <hint>`, where `<hint>` is `If Claude's sandbox refused it, add this to ~/.claude/settings.json: "sandbox": {"filesystem": {"allowWrite": ["<folder>"]}}` ([Claude's sandbox](claude-code.md#claudes-sandbox)).
+When neither variable gives a folder, the message is `no user folder: HOME is not set`: a hook says it on stderr and the work goes on, the agent gate refuses the start, and a command exits 2. Every write there that fails (a goal file, a logbook line, a plan-review receipt, a completion record or mark, a lock or a delete) reads `<what failed>. <hint>`, where `<hint>` is `If Claude's sandbox refused it, add this to ~/.claude/settings.json: "sandbox": {"filesystem": {"allowWrite": ["<folder>"]}}` ([Claude's sandbox](claude-code.md#claudes-sandbox)).
 
 The bats tests give each test its own `XDG_DATA_HOME` (tests/helpers.bash), so no test touches the real user folder.
 
@@ -89,7 +96,7 @@ Rules:
 - A goal draft needs numbered done-when items. A roadmap draft is checked as `shipit validate roadmap <draft> --goal <goal>` checks it, and must name that goal in its Slices block.
 - Anyone may put a goal or roadmap version, because nothing tells the owner's `!` command from an agent's call (the same file descriptors and environment). An agent puts one only after the owner approves it in chat (the roadmap skill).
 - After the file is written, each put appends `{"event":"stored","kind":"goal","version":3,"hash":"<git hash of the file>","time":"…","tool":"shipit …"}` to the goal's logbook. If the hash or the append fails, the version stays and `shipit status` shows it as not recorded.- Names are parsed, so no place leaves `goals/<goal>/`: a round is a number from 1 up.
-- Every level from `<git common dir>/shipit` down to the file's folder is a real folder, never a link; a missing level is made.
+- Every level from the user folder down to the file's folder is a real folder, never a link; a missing level is made.
 - A new file is written under a temporary name and hard-linked to its place, so a taken name is never replaced, a link there included.
 - A build plan or a plan review is replaced with an atomic rename only while the slice is not started (shown by `shipit status` as planned or build plan ready). At the full level a replaced build plan needs a new plan review, because the receipt is keyed by the file's hash; a light slice's build plan needs none. A replaced plan review is not tracked: no receipt or status reads the file.
 - After the start, a changed build plan is the lead's copy by hand. The old plan-review receipt no longer matches the new version, so a full slice needs a new plan review (`shipit status` shows it); a light one needs none.
@@ -144,7 +151,7 @@ flags, and two more:
 Rules:
 
 - It reads the one file and judges nothing: no roadmap is read, and the slice need not be one of the goal's.
-- Every level from `<git common dir>/shipit` down to the file is a real folder, and the file is a regular file, never a link; nothing is made.
+- Every level from the user folder down to the file is a real folder, and the file is a regular file, never a link; nothing is made.
 - `--copy` prints nothing of the file. It writes a copy into the drafts folder of the current working copy, `<top of the working copy>/.shipit/td/<folder>/store/<file>`, and prints `copied <path>`. The folder is the slice, or the goal for `goal` and `roadmap`; the folder `store/` below it, so that a draft in `<folder>` is never touched, is made with a `.gitignore` of the one line `*` (and so is `<folder>` when it has none), so that git ignores both. The file is `build-plan.md`, `plan-review.md`, `round-<n>-<kind>.md`, `goal.vN.md` or `roadmap.vN.md`, and an earlier copy is replaced with an atomic rename. The copy is a draft: ShipIt never reads it back. Claude Code cuts a long file printed in a Bash result to a preview, and reads a file inside the project whole with its Read tool.
 
 Exit 0 shown or copied, 1 the file is not in the store, 2 usage, goal or roadmap error, a link on the way, or a write that failed.

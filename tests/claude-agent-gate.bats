@@ -63,7 +63,7 @@ record() {
 # note <slice> <text>: a note in the logbook of goal v1, as shipit log writes it.
 note() {
   local dir
-  dir="$(common)/shipit/goals/v1"
+  dir="$(user_folder)/goals/v1"
   mkdir -p "$dir"
   jq -cn --arg slice "$1" --arg text "$2" \
     '{slice: $slice, event: "note", text: $text, time: "2026-11-29T00:00:00Z", tool: "shipit 0.2.0"}' >>"$dir/logbook.jsonl"

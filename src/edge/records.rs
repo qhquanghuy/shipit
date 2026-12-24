@@ -31,6 +31,7 @@ use crate::pure::rules::invalid;
 use crate::pure::run_record::{RunLine, read_runs};
 use crate::pure::setup::toml_table;
 use crate::pure::store_path::OwnerFile;
+use crate::pure::user_folder::sandbox_hint;
 
 const SLICES: &str = "## Slices";
 
@@ -246,17 +247,23 @@ pub(crate) fn newest_goal_items(
     Ok(Some((version, items)))
 }
 
-// Every goal of the store with its newest roadmap, by goal name; none in an empty store.
-pub(crate) fn stored_goals(goals: &Goals) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
-    goal_names(goals)
-        .into_iter()
-        .map(|goal| load_goal(goals, &goal).map(|roadmap| (goal, roadmap)))
+// Each named goal with its newest roadmap, by goal name; none for no name.
+pub(crate) fn stored_goals(
+    goals: &Goals,
+    names: &[GoalName],
+) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
+    names
+        .iter()
+        .map(|goal| load_goal(goals, goal).map(|roadmap| (goal.clone(), roadmap)))
         .collect()
 }
 
-// For what needs a goal: an empty store is an error.
-pub(crate) fn load_goals(goals: &Goals) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
-    let loaded = stored_goals(goals)?;
+// For what needs a goal: no goal is an error.
+pub(crate) fn load_goals(
+    goals: &Goals,
+    names: &[GoalName],
+) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
+    let loaded = stored_goals(goals, names)?;
     if loaded.is_empty() {
         return Err(Failure::usage("no goal in the store"));
     }
@@ -365,6 +372,31 @@ fn walk(
     Ok((dir, path))
 }
 
+// Claude's sandbox may refuse any write in the user folder. Only the failure of a write itself
+// gets the line: those texts are made below the level that knows the user folder, and every other
+// failure keeps its text.
+pub(crate) fn hinted(goals: &Goals) -> impl Fn(Failure) -> Failure {
+    let hint = sandbox_hint(goals.dir());
+    move |failure| {
+        let write = [
+            "cannot write in ",
+            "cannot append to ",
+            "cannot lock ",
+            "cannot delete ",
+        ]
+        .iter()
+        .any(|start| failure.message.starts_with(start));
+        if write {
+            Failure {
+                message: format!("{}. {hint}", failure.message),
+                ..failure
+            }
+        } else {
+            failure
+        }
+    }
+}
+
 // The text goes at `parts` below the store, every level a real folder from the store down. A new
 // file is never put over a name; a replacing put swaps the whole file with a rename.
 pub(crate) fn put_text(
@@ -373,6 +405,24 @@ pub(crate) fn put_text(
     text: &str,
     how: Put,
 ) -> Result<Written, Failure> {
+    put_text_unhinted(goals, parts, text, how).map_err(hinted(goals))
+}
+
+// The folder that holds the user folder (XDG_DATA_HOME or ~/.local/share) is not the store's: it
+// may be made with its parents, and a failure there is told by the walk at the user folder.
+fn make_way(goals: &Goals) {
+    if let Some(parent) = goals.dir().parent() {
+        fs::create_dir_all(parent).ok();
+    }
+}
+
+fn put_text_unhinted(
+    goals: &Goals,
+    parts: &[String],
+    text: &str,
+    how: Put,
+) -> Result<Written, Failure> {
+    make_way(goals);
     let (dir, path) = walk(goals.dir(), parts, true, "the store")?;
     let taken = match fs::symlink_metadata(&path) {
         Ok(found) if found.file_type().is_symlink() => return Err(link_refused(&path)),
@@ -470,13 +520,13 @@ pub(crate) fn write_text_atomic(path: &Path, text: &str) -> Result<(), Failure> 
 pub(crate) fn remove_goal(goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
     let dir = goal_dir(goals, goal);
     fs::remove_dir_all(&dir)
-        .map_err(|_why| Failure::usage(format!("cannot delete {}", dir.display())))
+        .map_err(|_why| hinted(goals)(Failure::usage(format!("cannot delete {}", dir.display()))))
 }
 
 pub(crate) fn remove_kept(goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
     let path = metrics_path(goals, goal);
     fs::remove_file(&path)
-        .map_err(|_why| Failure::usage(format!("cannot delete {}", path.display())))
+        .map_err(|_why| hinted(goals)(Failure::usage(format!("cannot delete {}", path.display()))))
 }
 
 // The mark of a used goal name, left when no metrics file keeps it: empty, since its name is all it
@@ -486,21 +536,15 @@ pub(crate) fn used_path(goals: &Goals, goal: &GoalName) -> PathBuf {
 }
 
 pub(crate) fn mark_used(goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
-    let path = used_path(goals, goal);
-    let dir = goals.dir().join("used");
-    fs::create_dir_all(&dir)
-        .map_err(|_why| Failure::usage(format!("cannot write in {}", dir.display())))?;
-    write_text_atomic(&path, "")
+    write_text_atomic(&used_path(goals, goal), "").map_err(hinted(goals))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the commands call it from the move of step 1"))]
 pub(crate) fn append_logbook(goals: &Goals, goal: &GoalName, line: &str) -> Result<(), Failure> {
-    append_line(&logbook_path(goals, goal), line)
+    append_line(&logbook_path(goals, goal), line).map_err(hinted(goals))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "complete calls it from the move of step 1"))]
 pub(crate) fn write_completion(goals: &Goals, goal: &GoalName, text: &str) -> Result<(), Failure> {
-    write_text_atomic(&metrics_path(goals, goal), text)
+    write_text_atomic(&metrics_path(goals, goal), text).map_err(hinted(goals))
 }
 
 // A goal without a logbook yet has an empty one.
@@ -684,7 +728,6 @@ mod tests {
     use crate::edge::goal_lock::{lock_goal, lock_path};
     use crate::edge::testing::scratch;
     use crate::pure::goal::parse_done_when;
-    use crate::pure::user_folder::sandbox_hint;
 
     #[test]
     fn write_new_never_replaces_a_file() {
@@ -746,7 +789,7 @@ mod tests {
     #[test]
     fn the_newest_roadmap_version_is_read_and_a_missing_goal_is_named() {
         let root = scratch("newest");
-        let goals = Goals::of(&Repo::of(&root));
+        let goals = Goals::user(root.join("shipit"));
         let goal = GoalName::parse("demo").expect("a goal name");
         assert_eq!(
             newest_roadmap(&goals, &goal),
@@ -792,7 +835,7 @@ mod tests {
             second in "[a-z ]{0,12}",
         ) {
             let root = scratch("put-new");
-            let goals = Goals::of(&Repo::of(&root));
+            let goals = Goals::user(root.join("shipit"));
             let store = goals.dir();
             let way = parts(&["goals", "g", "slices", "a", "reviews", "round-1", "review.md"]);
             let path = store.join("goals/g/slices/a/reviews/round-1/review.md");
@@ -818,7 +861,7 @@ mod tests {
             second in "[a-z ]{0,12}",
         ) {
             let root = scratch("put-replace");
-            let goals = Goals::of(&Repo::of(&root));
+            let goals = Goals::user(root.join("shipit"));
             let store = goals.dir();
             let way = parts(&["goals", "g", "slices", "a", "build-plan.md"]);
             let path = store.join("goals/g/slices/a/build-plan.md");
@@ -850,7 +893,7 @@ mod tests {
             items in proptest::collection::btree_set(1_u64..50, 1..6),
         ) {
             let common = scratch("one-slice");
-            let goals = Goals::of(&Repo::of(&common));
+            let goals = Goals::user(common.join("shipit"));
             let goal = GoalName::parse("solo").expect("a goal name");
             let dir = goal_dir(&goals, &goal);
             fs::create_dir_all(&dir).expect("makes the goal");
@@ -916,7 +959,7 @@ mod tests {
             let root = scratch(&format!("put-link-{at}"));
             let elsewhere = root.join("elsewhere");
             fs::create_dir(&elsewhere).expect("makes");
-            let goals = Goals::of(&Repo::of(&root));
+            let goals = Goals::user(root.join("shipit"));
             let store = goals.dir().to_path_buf();
             let levels: Vec<PathBuf> = way
                 .iter()
@@ -949,10 +992,7 @@ mod tests {
         let goal = GoalName::parse("demo").expect("a goal name");
         let folder = goals.dir().to_path_buf();
         let hinted = |text: String| {
-            Err::<(), _>(Failure::usage(format!(
-                "{text}. {}",
-                sandbox_hint(&folder)
-            )))
+            Err::<(), _>(Failure::usage(format!("{text}. {}", sandbox_hint(&folder))))
         };
         let shown = |path: PathBuf| path.display().to_string();
         let version = parts(&["goals", "demo", "goal.v1.md"]);
@@ -962,7 +1002,10 @@ mod tests {
         );
         assert_eq!(
             append_logbook(&goals, &goal, "{}\n"),
-            hinted(format!("cannot append to {}", shown(logbook_path(&goals, &goal))))
+            hinted(format!(
+                "cannot append to {}",
+                shown(logbook_path(&goals, &goal))
+            ))
         );
         assert_eq!(
             write_completion(&goals, &goal, "[complete]\n"),

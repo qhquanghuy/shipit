@@ -9,10 +9,11 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
-use crate::edge::places::{Goals, Repo};
+use crate::edge::goal_place::repo_goals;
+use crate::edge::places::Repo;
 use crate::edge::records::{
-    Put, Written, append_line, copy_text, exists, load_goal, logbook_path, newest_roadmap,
-    put_text, read_store_text, store_file,
+    Put, Written, append_logbook, copy_text, exists, load_goal, newest_roadmap, put_text,
+    read_store_text, store_file,
 };
 use crate::edge::slice_git::{file_hash, load_policy};
 use crate::edge::store::versions;
@@ -100,9 +101,9 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
     let kind = kind.to_string_lossy();
     let shown =
         shown(&kind, given.slice.as_deref(), given.round.as_deref()).map_err(Failure::usage)?;
-    let common = git.common_dir()?;
-    let goals = Goals::of(&Repo::of(&common));
+    let found = repo_goals(git)?;
     let goal = given.goal;
+    let goals = found.goals();
     let named = |path: PathBuf| {
         path.file_name()
             .and_then(OsStr::to_str)
@@ -111,11 +112,11 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
     };
     let (below_goal, copy_name) = match &shown {
         Shown::Goal => {
-            let name = named(newest_goal(&goals, &goal)?)?;
+            let name = named(newest_goal(goals, &goal)?)?;
             (vec![name.clone()], name)
         }
         Shown::Roadmap => {
-            let name = named(newest_roadmap(&goals, &goal)?)?;
+            let name = named(newest_roadmap(goals, &goal)?)?;
             (vec![name.clone()], name)
         }
         Shown::Placed(place) => (place.parts(), place.copy_name()),
@@ -124,7 +125,7 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
         .into_iter()
         .chain(below_goal)
         .collect();
-    let text = read_store_text(&goals, &parts)?;
+    let text = read_store_text(goals, &parts)?;
     if given.copy {
         let at: Vec<String> = [
             ".shipit".to_owned(),
@@ -172,7 +173,8 @@ fn put_owned(
     goal: &GoalName,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let goals = Goals::of(&Repo::of(&git.common_dir()?));
+    let found = repo_goals(git)?;
+    let goals = found.goals();
     let label = draft.to_string_lossy();
     let text = match owned {
         OwnerFile::Goal => {
@@ -193,11 +195,11 @@ fn put_owned(
             text
         }
     };
-    let newest = versions(&goals, goal, owned).last().copied();
+    let newest = versions(goals, goal, owned).last().copied();
     let version = OwnerFile::next(newest);
     let parts = ["goals".to_owned(), goal.to_string(), owned.name(version)];
     let (Written::Stored(path) | Written::Replaced(path)) =
-        put_text(&goals, &parts, &text, Put::New)?;
+        put_text(goals, &parts, &text, Put::New)?;
     let hash = file_hash(git, &path)?;
     let stored = StoredVersion {
         kind: owned,
@@ -206,7 +208,7 @@ fn put_owned(
     };
     let line = stored_line(&stored, &now_utc(), &tool())
         .map_err(|why| Failure::usage(format!("cannot write the logbook line: {why}")))?;
-    append_line(&logbook_path(&goals, goal), &line)?;
+    append_logbook(goals, goal, &line)?;
     writeln!(out, "stored {}", path.display()).ok();
     Ok(())
 }
@@ -219,8 +221,9 @@ fn put_placed(
     (out, err): (&mut dyn Write, &mut dyn Write),
 ) -> Result<(), Failure> {
     let repo = Repo::of(&git.common_dir()?);
-    let goals = Goals::of(&repo);
-    let roadmap = load_goal(&goals, &goal)?;
+    let found = repo_goals(git)?;
+    let goals = found.goals();
+    let roadmap = load_goal(goals, &goal)?;
     let slice = place.slice();
     match element_named(&roadmap, slice) {
         Some(Element::Slice(_)) => {}
@@ -240,11 +243,11 @@ fn put_placed(
         .into_iter()
         .chain(place.parts())
         .collect();
-    let path = store_file(&goals, &parts);
+    let path = store_file(goals, &parts);
     let how = if place.replaceable() && exists(&path) {
         let (policy, base_ref) = load_policy(git, setup, err)?;
         let loaded = [(goal.clone(), roadmap)];
-        let judged = judge_goals(git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
+        let judged = judge_goals(git, (goals, &repo), (&policy, &base_ref), &loaded)?;
         let started = judged
             .iter()
             .flat_map(|view| view.views.iter())
@@ -259,7 +262,7 @@ fn put_placed(
     } else {
         Put::New
     };
-    match put_text(&goals, &parts, &text, how)? {
+    match put_text(goals, &parts, &text, how)? {
         Written::Stored(path) => writeln!(out, "stored {}", path.display()).ok(),
         Written::Replaced(path) => writeln!(out, "replaced {}", path.display()).ok(),
     };

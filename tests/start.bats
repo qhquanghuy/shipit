@@ -11,13 +11,13 @@ cap_setup() {
 
 # an_open_gamma: gamma comes after nothing in goal demo, so that two slices can run at once.
 an_open_gamma() {
-  sed -i '/^name = "gamma"/{n;s/after = \["alpha"\]/after = []/}' "$(store)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "gamma"/{n;s/after = \["alpha"\]/after = []/}' "$(user_folder)/goals/demo/roadmap.v1.md"
 }
 
 # split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
 split_alpha() {
   local road
-  road="$(store)/goals/demo/roadmap.v1.md"
+  road="$(user_folder)/goals/demo/roadmap.v1.md"
   sed -i '/^name = "alpha"$/a split_into = ["alpha-a"]' "$road"
   sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
 }
@@ -35,7 +35,7 @@ sh_start() {
   [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
   [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntests = []' ]
   [ -z "$(git config --get branch.slice/demo/alpha.remote || true)" ]
-  [ "$(jq -r 'select(.event == "started") | [.slice, .branch] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "alpha slice/demo/alpha" ]
+  [ "$(jq -r 'select(.event == "started") | [.slice, .branch] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = "alpha slice/demo/alpha" ]
   st
   [[ $(the_line alpha) == "demo/alpha: build plan ready. Next: maker: make the slice on slice/demo/alpha. Claims: plan-review claimed: author, reviewer." ]]
   [[ $output == *"started: 1 of 5"* ]]
@@ -70,7 +70,7 @@ sh_start() {
 @test "start: the map skeleton carries each item's line from the newest goal, committed without a checkout" {
   make_slice_repo
   an_open_gamma
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   plan_ready alpha
   plan_ready gamma
   head=$(git rev-parse HEAD)
@@ -83,12 +83,12 @@ sh_start() {
   [ "$(git rev-parse 'slice/demo/alpha^')" = "$(git rev-parse main)" ]
   [ "$(git diff --name-status main slice/demo/alpha)" = $'A\t.shipit/coverage/demo/alpha.toml' ]
   [ "$(git show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntext = "The first item."\ntests = []' ]
-  printf '## Done-when\n\n1. a\n1. b\n' >"$(store)/goals/demo/goal.v2.md"
+  printf '## Done-when\n\n1. a\n1. b\n' >"$(user_folder)/goals/demo/goal.v2.md"
   sh_start gamma
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: goal v2 cannot be read: goal: DW1 is numbered twice" ]
   [ -z "$(git branch --list slice/demo/gamma)" ]
-  [ "$(jq -c 'select(.event == "started") | .slice' "$(store)/goals/demo/logbook.jsonl")" = '"alpha"' ]
+  [ "$(jq -c 'select(.event == "started") | .slice' "$(user_folder)/goals/demo/logbook.jsonl")" = '"alpha"' ]
 }
 
 @test "start: refused at the parallel cap" {
@@ -103,16 +103,16 @@ sh_start() {
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: 1 slices are started and not shipped, in demo ([agents.parallel] slices = 1): ship one first" ]
   [ -z "$(git branch --list slice/demo/gamma)" ]
-  [ "$(jq -c 'select(.event == "started") | .slice' "$(store)/goals/demo/logbook.jsonl")" = '"alpha"' ]
+  [ "$(jq -c 'select(.event == "started") | .slice' "$(user_folder)/goals/demo/logbook.jsonl")" = '"alpha"' ]
 }
 
 @test "start: the branches of a completed goal do not count against the cap and give one status line" {
   make_slice_repo
   cap_setup 1
   plan_ready alpha
-  mkdir -p "$(store)/metrics" "$(store)/used"
-  printf '[complete]\nissues = []\n' >"$(store)/metrics/gone.toml"
-  : >"$(store)/used/old"
+  mkdir -p "$(user_folder)/metrics" "$(user_folder)/used"
+  printf '[complete]\nissues = []\n' >"$(user_folder)/metrics/gone.toml"
+  : >"$(user_folder)/used/old"
   git branch slice/gone/one main
   git update-ref refs/remotes/origin/slice/gone/one main
   git update-ref refs/remotes/origin/slice/gone/two main
@@ -165,7 +165,7 @@ sh_start() {
   [ "$status" -eq 0 ]
   [ -n "$(git branch --list slice/w2/alpha)" ]
   [ -z "$(git branch --list 'slice/demo/*')" ]
-  [ -f "$(store)/goals/w2/logbook.jsonl" ]
+  [ -f "$(user_folder)/goals/w2/logbook.jsonl" ]
 }
 
 @test "start: --goal, else the current branch, else the only goal" {
@@ -345,7 +345,7 @@ WRAP
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: cannot create the branch slice/demo/alpha at main" ]
   [ "$(git rev-parse slice/demo/alpha)" = "$other" ]
-  [ -z "$(jq -c 'select(.event == "started")' "$(store)/goals/demo/logbook.jsonl" 2>/dev/null)" ]
+  [ -z "$(jq -c 'select(.event == "started")' "$(user_folder)/goals/demo/logbook.jsonl" 2>/dev/null)" ]
 }
 
 @test "start: with no git identity the refusal names user.name and user.email" {
@@ -437,8 +437,8 @@ WRAP
 
 @test "start: a goal with no roadmap starts its one slice, named after the goal" {
   make_slice_repo
-  mkdir -p "$(store)/goals/solo"
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/solo/goal.v1.md"
+  mkdir -p "$(user_folder)/goals/solo"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/solo/goal.v1.md"
   write_build_plan solo "the plan" solo
   sh_start solo --goal solo
   [ "$status" -eq 0 ]

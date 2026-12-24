@@ -9,11 +9,12 @@ use crate::edge::base::base_ref;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
 use crate::edge::goal_leftovers::{self, Belongs};
+use crate::edge::goal_place::repo_goals;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::pull_request;
 use crate::edge::records::{
-    goal_runs, kept_files, load_goal, mark_used, metrics_path, read_logbook, read_store_text,
-    receipt_findings, remove_goal, remove_kept, write_text_atomic,
+    goal_runs, kept_files, load_goal, mark_used, read_logbook, read_store_text, receipt_findings,
+    remove_goal, remove_kept, write_completion, write_text_atomic,
 };
 use crate::pure::base::BranchName;
 use crate::pure::complete::{
@@ -219,16 +220,17 @@ pub(crate) fn run(
     let (goal, confirm) = parse_args(args)?;
     let common = git.common_dir()?;
     let repo = Repo::of(&common);
-    let goals = Goals::of(&repo);
-    let roadmap = load_goal(&goals, &goal)?;
-    let entries = read_logbook(&goals, &goal)?;
-    let runs = goal_runs(&goals, &goal);
-    let findings = receipt_findings(&goals, &repo, &entries);
+    let found = repo_goals(&git)?;
+    let goals = found.goals();
+    let roadmap = load_goal(goals, &goal)?;
+    let entries = read_logbook(goals, &goal)?;
+    let runs = goal_runs(goals, &goal);
+    let findings = receipt_findings(goals, &repo, &entries);
     let planned = plan(&goal, &roadmap, &entries, &findings)
         .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
-    let folded = goal_fold(&git, &goals, &goal, &head.gate.base)?;
+    let folded = goal_fold(&git, goals, &goal, &head.gate.base)?;
     let maps_folded = folded.as_ref().map_or(0, |(count, _)| *count);
-    let recorded = recorded_so_far(&goals, &goal)?;
+    let recorded = recorded_so_far(goals, &goal)?;
     let mut urls = recorded.clone().unwrap_or_default();
     if urls.len() > planned.issues.len() {
         return Err(Failure::usage(format!(
@@ -266,15 +268,14 @@ pub(crate) fn run(
     if let Some((_, folded)) = &folded {
         stage_fold(&git, &goal, &folded_toml(&goal, folded))?;
     }
-    let kept_file = metrics_path(&goals, &goal);
     if recorded.is_none() {
-        write_text_atomic(&kept_file, &metrics_toml(&urls))?;
+        write_completion(goals, &goal, &metrics_toml(&urls))?;
     }
     for issue in remaining {
         match create_issue(git.top(), &issue.title, &issue.body) {
             Ok(url) => {
                 urls.push(url);
-                write_text_atomic(&kept_file, &metrics_toml(&urls))?;
+                write_completion(goals, &goal, &metrics_toml(&urls))?;
             }
             Err(why) => {
                 let made = if urls.is_empty() {
@@ -296,13 +297,13 @@ pub(crate) fn run(
             }
         }
     }
-    remove_goal(&goals, &goal)?;
+    remove_goal(goals, &goal)?;
     if !keep {
-        mark_used(&goals, &goal)?;
-        remove_kept(&goals, &goal)?;
+        mark_used(goals, &goal)?;
+        remove_kept(goals, &goal)?;
     }
     let book = (&roadmap, entries.as_slice(), runs.as_slice());
-    remove_leftovers(&git, (&common, &goals), &goal, book, out);
+    remove_leftovers(&git, (&common, goals), &goal, book, out);
     let pull_request = folded
         .as_ref()
         .map(|_| open_coverage_pr(&git, &goal, &head.gate.base, maps_folded, &urls));

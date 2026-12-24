@@ -25,18 +25,18 @@ write_second_opinion() {
   make_slice_repo
   write_build_plan beta "the plan"
   local key
-  key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/slices/beta/build-plan.md")
   rec plan-review beta "${PLAN[@]}"
   [ "$status" -eq 0 ]
   [[ ${lines[0]} == "receipt written: plan-review for beta (${key:0:12}), fable:high above opus:high (claimed: author, reviewer)" ]]
   local file
-  file="$(store)/receipts/plan-review/$key.json"
+  file="$(user_folder)/receipts/plan-review/$key.json"
   [ "$(jq -r '[.kind, .version, .key, .slice, .subject.file, .rank, .result, .author_is_planner] | join(" ")' "$file")" = \
     "plan-review 2 $key beta goals/demo/slices/beta/build-plan.md above approve true" ]
   [ "$(jq -c '[.author.place, .by.place]' "$file")" = "[3,4]" ]
   [ "$(jq -c '.by | has("stand_in")' "$file")" = "false" ]
-  [ "$(wc -l <"$(store)/goals/demo/logbook.jsonl")" -eq 1 ]
-  [ "$(jq -r '[.slice, .event, .kind, .key, .result, .by] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+  [ "$(wc -l <"$(user_folder)/goals/demo/logbook.jsonl")" -eq 1 ]
+  [ "$(jq -r '[.slice, .event, .kind, .key, .result, .by] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = \
     "beta receipt plan-review $key approve fable:high" ]
 }
 
@@ -45,9 +45,9 @@ write_second_opinion() {
   rec plan-review roadmap "${PLAN[@]}"
   [ "$status" -eq 0 ]
   local key
-  key=$(git hash-object --no-filters "$(store)/goals/demo/roadmap.v1.md")
-  [ "$(jq -c '[.slice, .subject.file]' "$(store)/receipts/plan-review/$key.json")" = '[null,"goals/demo/roadmap.v1.md"]' ]
-  [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/roadmap.v1.md")
+  [ "$(jq -c '[.slice, .subject.file]' "$(user_folder)/receipts/plan-review/$key.json")" = '[null,"goals/demo/roadmap.v1.md"]' ]
+  [ ! -e "$(user_folder)/goals/demo/logbook.jsonl" ]
 }
 
 @test "receipt: a reviewer not above the planner is refused and nothing is written" {
@@ -57,7 +57,7 @@ write_second_opinion() {
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: sonnet:high ranks below its author opus:high in the setup's order: use opus or a model above it" ]
   [ ! -e "$(store)/receipts" ]
-  [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
+  [ ! -e "$(user_folder)/goals/demo/logbook.jsonl" ]
 }
 
 @test "receipt: the same receipt twice exits 1 and keeps the first file" {
@@ -66,19 +66,19 @@ write_second_opinion() {
   rec plan-review beta "${PLAN[@]}"
   [ "$status" -eq 0 ]
   local file
-  file=$(ls "$(store)"/receipts/plan-review/*.json)
+  file=$(ls "$(user_folder)"/receipts/plan-review/*.json)
   cp "$file" "$BATS_TEST_TMPDIR/first.json"
   rec plan-review beta --author opus:high --by fable:high --result rework \
     --finding "issue (blocking): a problem"
   [ "$status" -eq 1 ]
   [[ $stderr == "shipit: a plan-review receipt for this version already exists (20"* ]]
   cmp "$file" "$BATS_TEST_TMPDIR/first.json"
-  [ "$(wc -l <"$(store)/goals/demo/logbook.jsonl")" -eq 1 ]
+  [ "$(wc -l <"$(user_folder)/goals/demo/logbook.jsonl")" -eq 1 ]
 }
 
 @test "receipt: a roadmap whose goal differs from its folder exits 2 and writes nothing" {
   make_slice_repo
-  sed -i 's/^goal = "demo"/goal = "other"/' "$(store)/goals/demo/roadmap.v1.md"
+  sed -i 's/^goal = "demo"/goal = "other"/' "$(user_folder)/goals/demo/roadmap.v1.md"
   write_build_plan beta "the plan"
   rec plan-review beta "${PLAN[@]}"
   [ "$status" -eq 2 ]
@@ -107,7 +107,7 @@ write_second_opinion() {
   make_slice_repo
   rec plan-review beta "${PLAN[@]}"
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: no file at $(store)/goals/demo/slices/beta/build-plan.md" ]
+  [ "$stderr" = "shipit: no file at $(user_folder)/goals/demo/slices/beta/build-plan.md" ]
 }
 
 @test "receipt: the goal comes from --goal, else the branch, else the only goal, else exit 2 naming the goals" {
@@ -122,22 +122,22 @@ write_second_opinion() {
   [ "$stderr" = "shipit: more than one goal in the store (demo, w2): pass --goal <name>" ]
   rec plan-review beta --goal w2 "${PLAN[@]}"
   [ "$status" -eq 0 ]
-  [ "$(wc -l <"$(store)/goals/w2/logbook.jsonl")" -eq 1 ]
+  [ "$(wc -l <"$(user_folder)/goals/w2/logbook.jsonl")" -eq 1 ]
   git checkout -q -b slice/demo/beta
   rec plan-review roadmap --author opus:high --by fable:low --result approve
   [ "$status" -eq 0 ]
-  [ "$(jq -r .subject.file "$(store)/receipts/plan-review/$(git hash-object --no-filters "$(store)/goals/demo/roadmap.v1.md").json")" = "goals/demo/roadmap.v1.md" ]
+  [ "$(jq -r .subject.file "$(user_folder)/receipts/plan-review/$(git hash-object --no-filters "$(user_folder)/goals/demo/roadmap.v1.md").json")" = "goals/demo/roadmap.v1.md" ]
 }
 
 @test "receipt: the newest roadmap version is the one reviewed" {
   make_slice_repo
-  printf '\n' >>"$(store)/goals/demo/roadmap.v1.md"
-  { cat "$(store)/goals/demo/roadmap.v1.md"; printf 'more\n'; } >"$(store)/goals/demo/roadmap.v2.md"
+  printf '\n' >>"$(user_folder)/goals/demo/roadmap.v1.md"
+  { cat "$(user_folder)/goals/demo/roadmap.v1.md"; printf 'more\n'; } >"$(user_folder)/goals/demo/roadmap.v2.md"
   rec plan-review roadmap "${PLAN[@]}"
   [ "$status" -eq 0 ]
   local key
-  key=$(git hash-object --no-filters "$(store)/goals/demo/roadmap.v2.md")
-  [ "$(jq -r .subject.file "$(store)/receipts/plan-review/$key.json")" = "goals/demo/roadmap.v2.md" ]
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/roadmap.v2.md")
+  [ "$(jq -r .subject.file "$(user_folder)/receipts/plan-review/$key.json")" = "goals/demo/roadmap.v2.md" ]
 }
 
 @test "receipt: the ranks come from the base branch's setup" {
@@ -156,9 +156,9 @@ write_second_opinion() {
   [ "$status" -eq 0 ]
   [[ ${lines[0]} == "receipt written: plan-review for beta ("*"), gpt:high of another vendor, independent of opus:high (claimed: author, reviewer)" ]]
   local key
-  key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
-  [ "$(jq -r .rank "$(store)/receipts/plan-review/$key.json")" = "other-vendor" ]
-  [ "$(jq -c '.by | has("place")' "$(store)/receipts/plan-review/$key.json")" = "false" ]
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/slices/beta/build-plan.md")
+  [ "$(jq -r .rank "$(user_folder)/receipts/plan-review/$key.json")" = "other-vendor" ]
+  [ "$(jq -c '.by | has("place")' "$(user_folder)/receipts/plan-review/$key.json")" = "false" ]
   [[ $stderr == *"shipit: no setup file on main; nothing to compare"* ]]
   [[ $stderr == *"shipit: the policy is this branch's own setup (adoption)"* ]]
   write_build_plan beta "the plan, again"
@@ -223,7 +223,7 @@ write_second_opinion() {
   [ "$status" -eq 2 ]
   [[ $stderr == "shipit: --from or --result is required; usage: shipit receipt "* ]]
   [ ! -e "$(store)/receipts/review" ]
-  [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
+  [ ! -e "$(user_folder)/goals/demo/logbook.jsonl" ]
 }
 
 @test "receipt: a second opinion keys the patch id of the checked work" {
@@ -242,8 +242,8 @@ write_second_opinion() {
   [ "$(jq -c '.subject' "$file")" = \
     "{\"branch\":\"slice/demo/beta\",\"commit\":\"$(git rev-parse HEAD)\",\"tree\":\"$(git rev-parse 'HEAD^{tree}')\",\"merge_base\":\"$(git rev-parse main)\"}" ]
   [ "$(jq -c '[.findings[] | [.id, .class]]' "$file")" = '[["F1","must fix"],["F2","nice to fix"]]' ]
-  [ "$(wc -l <"$(store)/goals/demo/logbook.jsonl")" -eq 1 ]
-  [ "$(jq -r '[.event, .kind, .key, .tree, .commit, .findings] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+  [ "$(wc -l <"$(user_folder)/goals/demo/logbook.jsonl")" -eq 1 ]
+  [ "$(jq -r '[.event, .kind, .key, .tree, .commit, .findings] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = \
     "receipt second-opinion $pid $(git rev-parse 'HEAD^{tree}') $(git rev-parse HEAD) 2" ]
 }
 
@@ -370,7 +370,7 @@ write_second_opinion() {
   for kind in informed-review second-opinion; do
     [ "$(jq -r .rank "$(store)/receipts/review/$pid/$kind.json")" = "same" ]
   done
-  [ "$(jq -r 'select(.event == "receipt") | .rank' "$(store)/goals/demo/logbook.jsonl" | paste -sd' ')" = "same same" ]
+  [ "$(jq -r 'select(.event == "receipt") | .rank' "$(user_folder)/goals/demo/logbook.jsonl" | paste -sd' ')" = "same same" ]
   rec second-opinion beta --author opus:medium --by opus:low --result approve --fresh
   [ "$status" -eq 2 ]
   [[ $stderr == "shipit: unknown argument '--fresh'"* ]]
@@ -430,15 +430,15 @@ write_second_opinion() {
   admitted_start c9 planner opus high beta
   write_build_plan beta "the plan"
   local key
-  key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/slices/beta/build-plan.md")
   rec plan-review beta --author opus:high --by fable:high --result approve
   [ "$status" -eq 0 ]
-  [ "$(jq -c 'has("author_agent")' "$(store)/receipts/plan-review/$key.json")" = "false" ]
+  [ "$(jq -c 'has("author_agent")' "$(user_folder)/receipts/plan-review/$key.json")" = "false" ]
   admitted_run p1 planner opus high roadmap
   rec plan-review roadmap --author opus:high --by fable:high --result approve
   [ "$status" -eq 0 ]
-  key=$(git hash-object --no-filters "$(store)/goals/demo/roadmap.v1.md")
-  [ "$(jq -r .author_agent "$(store)/receipts/plan-review/$key.json")" = "p1" ]
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/roadmap.v1.md")
+  [ "$(jq -r .author_agent "$(user_folder)/receipts/plan-review/$key.json")" = "p1" ]
 }
 
 @test "receipt: the models come from the agent record, and a typed model with no run is written as claimed" {
@@ -456,7 +456,7 @@ write_second_opinion() {
   file="$(store)/receipts/review/$pid/informed-review.json"
   [ "$(jq -c '[.author.model, .author.effort, .author_agent, .by.model, .by.effort, .by_agent, has("claimed")]' "$file")" = \
     '["sonnet","medium","a1","opus","high","r1",false]' ]
-  [ "$(jq -r '[.author, .by] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "sonnet:medium opus:high" ]
+  [ "$(jq -r '[.author, .by] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = "sonnet:medium opus:high" ]
   write_second_opinion second.md "issue (blocking, shown): a test fails"
   rec second-opinion beta --from second.md --by opus:high
   [ "$status" -eq 0 ]
@@ -532,14 +532,14 @@ write_second_opinion() {
   [ "$status" -eq 0 ]
   [ "$stderr" = "shipit: --author haiku:medium is not the setup's maker (models sonnet)" ]
   [ "$(jq -r '.author_is_maker' "$(store)/receipts/review/$pid/informed-review.json")" = "false" ]
-  [ "$(jq -r 'select(.event == "receipt") | .author' "$(store)/goals/demo/logbook.jsonl" | paste -sd' ')" = "opus:medium haiku:medium" ]
+  [ "$(jq -r 'select(.event == "receipt") | .author' "$(user_folder)/goals/demo/logbook.jsonl" | paste -sd' ')" = "opus:medium haiku:medium" ]
   write_build_plan beta "the plan"
   local key
-  key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/slices/beta/build-plan.md")
   rec plan-review beta --author sonnet:high --by fable:high --result approve
   [ "$status" -eq 0 ]
   [ "$stderr" = "shipit: --author sonnet:high is not the setup's planner (models opus)" ]
-  [ "$(jq -r '.author_is_planner' "$(store)/receipts/plan-review/$key.json")" = "false" ]
+  [ "$(jq -r '.author_is_planner' "$(user_folder)/receipts/plan-review/$key.json")" = "false" ]
 }
 
 @test "receipt: a commit without a trailer is no refusal" {

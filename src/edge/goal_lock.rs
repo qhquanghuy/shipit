@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use crate::edge::places::Goals;
-use crate::edge::records::goal_dir;
+use crate::edge::records::{goal_dir, hinted};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 
@@ -58,7 +58,7 @@ pub(crate) fn lock_goal(goals: &Goals, goal: &GoalName) -> Result<GoalLock, Fail
             Ok(mut file) => {
                 let lock = GoalLock { path };
                 file.write_all(std::process::id().to_string().as_bytes())
-                    .map_err(|_why| cannot(&lock.path))?;
+                    .map_err(|_why| hinted(goals)(cannot(&lock.path)))?;
                 return Ok(lock);
             }
             Err(why) if why.kind() == ErrorKind::AlreadyExists => {
@@ -66,7 +66,7 @@ pub(crate) fn lock_goal(goals: &Goals, goal: &GoalName) -> Result<GoalLock, Fail
                     sleep(PAUSE);
                 }
             }
-            Err(_why) => return Err(cannot(&path)),
+            Err(_why) => return Err(hinted(goals)(cannot(&path))),
         }
     }
     Err(held(&path, goal))
@@ -79,13 +79,12 @@ fn cannot(path: &Path) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edge::places::Repo;
     use crate::edge::testing::scratch;
 
     #[test]
     fn a_held_lock_refuses_a_second_and_a_dropped_one_lets_it_in() {
         let root = scratch("lock");
-        let goals = Goals::of(&Repo::of(&root));
+        let goals = Goals::user(root.join("shipit"));
         let goal = GoalName::parse("demo").expect("a goal name");
         fs::create_dir_all(goal_dir(&goals, &goal)).expect("makes the goal");
         let first = lock_goal(&goals, &goal).expect("locks");

@@ -13,7 +13,7 @@ use crate::edge::git::Git;
 use crate::edge::home::user_folder;
 use crate::edge::input::read_stdin;
 use crate::edge::machine::on_path;
-use crate::edge::places::{Goals, Repo};
+use crate::edge::places::Repo;
 use crate::edge::records::{makers_path, read_logbook};
 use crate::edge::setup_file::load_setup_table;
 use crate::pure::claude_hook::{
@@ -219,14 +219,9 @@ pub(crate) fn gate_folder(input: &Result<HookInput, String>) -> Option<Git> {
 }
 
 // The texts of the notes of one slice's logbook; a goal with no logbook has none.
-pub(crate) fn slice_notes(
-    git: &Git,
-    goal: &GoalName,
-    slice: &SliceName,
-) -> Result<Vec<String>, String> {
-    let common = git.common_dir().map_err(|failure| failure.message)?;
-    let logged =
-        read_logbook(&Goals::of(&Repo::of(&common)), goal).map_err(|failure| failure.message)?;
+pub(crate) fn slice_notes(goal: &GoalName, slice: &SliceName) -> Result<Vec<String>, String> {
+    let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
+    let logged = read_logbook(&user, goal).map_err(|failure| failure.message)?;
     Ok(logged
         .into_iter()
         .filter(|line| line.slice == *slice)

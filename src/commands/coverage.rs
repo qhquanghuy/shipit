@@ -8,7 +8,8 @@ use crate::edge::check_env::{branch_name, check_env};
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
-use crate::edge::places::{Goals, Repo};
+use crate::edge::home::user_folder;
+use crate::edge::places::Repo;
 use crate::edge::records::{build_plan_path, coverage_record_path, goal_names, load_goal};
 use crate::edge::run::run_words;
 use crate::edge::slice_git::{changed_with_status, map_paths_at, refuse_unclean_work};
@@ -85,11 +86,13 @@ pub(crate) fn committed_maps(git: &Git) -> Result<Vec<(MapPlace, CoverageMap)>, 
 }
 
 // The store's roadmap and build plan, when this machine has them for the branch's slice.
-fn local_check(git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Result<(), Failure> {
+fn local_check(_git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Result<(), Failure> {
     let Some((goal, slice)) = parse_slice_branch(branch) else {
         return Ok(());
     };
-    let goals = Goals::of(&Repo::of(&git.common_dir()?));
+    let Some(goals) = user_folder() else {
+        return Ok(());
+    };
     if !goal_names(&goals).contains(&goal) {
         return Ok(());
     }

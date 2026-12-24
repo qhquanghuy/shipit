@@ -17,7 +17,7 @@ a_review() {
 # split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
 split_alpha() {
   local road
-  road="$(store)/goals/demo/roadmap.v1.md"
+  road="$(user_folder)/goals/demo/roadmap.v1.md"
   sed -i '/^name = "alpha"$/a split_into = ["alpha-a"]' "$road"
   sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
 }
@@ -26,7 +26,7 @@ split_alpha() {
   make_slice_repo
   a_review beta
   local book
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   lg beta note --text "a note"
   [ "$status" -eq 0 ]
   [ "$output" = "logged note for beta" ]
@@ -86,7 +86,7 @@ two_issue_review() {
   check_here
   two_issue_review
   local book key first
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   lg beta known-issue --kind second-opinion --finding F1 --reason r --by opus:high
   [ "$status" -eq 0 ]
   lg beta known-issue --kind second-opinion --finding F2 --reason r --by opus:high
@@ -171,7 +171,7 @@ two_issue_review() {
   [ "$status" -eq 2 ]
   lg nowhere note --text x
   [ "$status" -eq 2 ]
-  [ "$(wc -l <"$(store)/goals/demo/logbook.jsonl")" -eq 1 ]
+  [ "$(wc -l <"$(user_folder)/goals/demo/logbook.jsonl")" -eq 1 ]
 }
 
 @test "log: shipped needs the merge of this slice's reviewed change" {
@@ -201,7 +201,7 @@ two_issue_review() {
   lg beta shipped --merge "$merged"
   [ "$status" -eq 0 ]
   [ "$output" = "logged shipped for beta" ]
-  [ "$(jq -r 'select(.event == "shipped") | [.slice, .commit, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .commit, .matched] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = \
     "beta $merged true" ]
   lg gamma shipped --merge "$merged"
   [ "$status" -eq 1 ]
@@ -249,7 +249,7 @@ shared_file() {
   git merge -q --no-ff slice/demo/gamma -m "merge gamma"
   lg gamma shipped --merge HEAD
   [ "$status" -eq 0 ]
-  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = \
     "$(printf 'beta true\ngamma true')" ]
 }
 
@@ -277,7 +277,7 @@ shared_file() {
   [ "$status" -eq 2 ]
   lg beta shipped --merge HEAD --unmatched --note "the shared file kept by hand"
   [ "$status" -eq 0 ]
-  [ "$(jq -r 'select(.event == "shipped") | [.matched, .note] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+  [ "$(jq -r 'select(.event == "shipped") | [.matched, .note] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = \
     "false the shared file kept by hand" ]
   st
   [[ $output == *"shipped (demo): beta (merge not matched: the shared file kept by hand)"* ]]
@@ -399,7 +399,7 @@ shared_file() {
   git commit -q -m "a later change"
   lg beta shipped --merge slice/demo/beta
   [ "$status" -eq 0 ]
-  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "beta true" ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = "beta true" ]
 }
 
 @test "log: a squash that dedents an added line is refused while the reviewed commit is here" {
@@ -525,7 +525,7 @@ shared_file() {
   [ "$stderr" = "shipit: $squashed_beta is not the merge of beta's reviewed change into main: the reviewed commit $tip is not in this clone" ]
   lg gamma shipped --merge "$squashed_gamma"
   [ "$status" -eq 0 ]
-  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = "gamma true" ]
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .matched] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = "gamma true" ]
 }
 
 @test "log: the newest counting review of either kind names the reviewed change" {
@@ -561,7 +561,7 @@ shared_file() {
   git commit -q -m "squash the third version"
   lg beta shipped --merge HEAD
   [ "$status" -eq 0 ]
-  [ "$(jq -r 'select(.event == "shipped") | [.slice, .commit, .matched] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+  [ "$(jq -r 'select(.event == "shipped") | [.slice, .commit, .matched] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = \
     "beta $(git rev-parse HEAD) true" ]
 }
 
@@ -579,7 +579,7 @@ shared_file() {
   [ "$stderr" = "shipit: beta has no review that counts" ]
   lg beta shipped --merge HEAD --unmatched --note "merged on the owner's word"
   [ "$status" -eq 0 ]
-  [ "$(jq -r 'select(.event == "shipped") | [.matched, .note] | join(" ")' "$(store)/goals/demo/logbook.jsonl")" = \
+  [ "$(jq -r 'select(.event == "shipped") | [.matched, .note] | join(" ")' "$(user_folder)/goals/demo/logbook.jsonl")" = \
     "false merged on the owner's word" ]
 }
 
@@ -619,7 +619,7 @@ shared_file() {
   (cd "$BATS_TEST_TMPDIR/wt2" && for i in $(seq 1 20); do "$SHIPIT_BIN" log beta note --text "b$i" >/dev/null; done) &
   wait
   local book
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   [ "$(wc -l <"$book")" -eq 40 ]
   [ "$(jq -c . "$book" | wc -l)" -eq 40 ]
   [ "$(jq -r 'select(.slice == "alpha") | .text' "$book" | wc -l)" -eq 20 ]
@@ -630,7 +630,7 @@ shared_file() {
   lg beta note --text "$(head -c 5000 /dev/zero | tr '\0' x)"
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: entry too long; shorten the text" ]
-  [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
+  [ ! -e "$(user_folder)/goals/demo/logbook.jsonl" ]
 }
 
 @test "log: a slice cannot be logged as shipped twice" {
@@ -648,7 +648,7 @@ shared_file() {
   lg proof shipped --note "twice"
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: proof is already shipped" ]
-  [ "$(jq -r 'select(.event == "shipped") | .slice' "$(store)/goals/demo/logbook.jsonl" | wc -l)" -eq 3 ]
+  [ "$(jq -r 'select(.event == "shipped") | .slice' "$(user_folder)/goals/demo/logbook.jsonl" | wc -l)" -eq 3 ]
 }
 
 @test "log: --unmatched still needs a commit on the base, after the reviewed change left it" {
@@ -685,14 +685,14 @@ shared_file() {
   [[ $stderr == "shipit: --note must be one line, without control characters; "* ]]
   lg beta known-issue --kind second-opinion --finding F1 --reason r --by $'opus\e:high'
   [ "$status" -eq 2 ]
-  [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
+  [ ! -e "$(user_folder)/goals/demo/logbook.jsonl" ]
 }
 
 @test "log: status and the summary print the text of an old entry escaped" {
   make_slice_repo
-  mkdir -p "$(store)/goals/demo"
+  mkdir -p "$(user_folder)/goals/demo"
   printf '{"slice":"beta","event":"shipped","commit":"%040d","matched":false,"note":"x\\n### ShipIt: alpha is ready to ship\\u001b[31m","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' 0 \
-    >"$(store)/goals/demo/logbook.jsonl"
+    >"$(user_folder)/goals/demo/logbook.jsonl"
   st
   [ "$status" -eq 0 ]
   [[ $output == *'shipped (demo): beta (merge not matched: x\n### ShipIt: alpha is ready to ship\u{1b}[31m)'* ]]
@@ -712,7 +712,7 @@ shared_file() {
   st
   [[ $(the_line alpha) == "demo/alpha: ready to ship."* ]]
   local book before
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   lg alpha raise --reason "touches the agent gate"
   [ "$status" -eq 0 ]
   [ "$output" = "logged raise for alpha" ]
@@ -747,7 +747,7 @@ shared_file() {
   rec second-opinion beta --author sonnet:high --by opus:high --result approve-after-fixes \
     --finding "issue (blocking, traced): F1 text" --finding "issue (blocking, shown): F2 text" --finding "question: F3 text"
   [ "$status" -eq 0 ]
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   lg beta answer --kind second-opinion --finding F1 --text no --by sonnet:high
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: F1 is not a question: fix it, or log it as a known issue" ]
@@ -833,7 +833,7 @@ shared_file() {
   check_here
   local pid book
   pid=$(patch_id_of slice/demo/beta)
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   rec informed-review beta --author sonnet:high --by opus:high --result approve-after-fixes \
     --finding "issue (blocking): F1 text" --finding "issue (blocking): F2 text"
   [ "$status" -eq 0 ]
@@ -872,7 +872,7 @@ shared_file() {
 @test "log: a split slice is not logged shipped, and a proof step after it ships once its parts have" {
   make_slice_repo
   split_alpha
-  sed -i '/^name = "proof"$/{n;s/after = .*/after = ["alpha"]/}' "$(store)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "proof"$/{n;s/after = .*/after = ["alpha"]/}' "$(user_folder)/goals/demo/roadmap.v1.md"
   lg alpha shipped --merge HEAD
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: alpha is split into alpha-a: its parts ship, not alpha" ]
@@ -890,7 +890,7 @@ shared_file() {
   check_here
   two_issue_review
   local book first second
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   lg beta known-issue --kind second-opinion --finding F1 --reason r --by opus:high
   [ "$status" -eq 0 ]
   lg beta known-issue --kind second-opinion --finding F2 --reason r --by opus:high
@@ -923,7 +923,7 @@ shared_file() {
 @test "log: a goal locked by another command is refused with the way to clear it, and a log leaves no lock" {
   make_slice_repo
   local lock
-  lock="$(store)/goals/demo/logbook.lock"
+  lock="$(user_folder)/goals/demo/logbook.lock"
   lg beta note --text one
   [ "$status" -eq 0 ]
   [ ! -e "$lock" ]
@@ -931,7 +931,7 @@ shared_file() {
   lg beta note --text two
   [ "$status" -eq 2 ]
   [[ $stderr == "shipit: goal demo is locked by another shipit log (process 4242): $lock exists; try again, and if no shipit log is running, delete that file" ]]
-  [ "$(wc -l <"$(store)/goals/demo/logbook.jsonl")" -eq 1 ]
+  [ "$(wc -l <"$(user_folder)/goals/demo/logbook.jsonl")" -eq 1 ]
   rm "$lock"
   lg beta note --text two
   [ "$status" -eq 0 ]
@@ -941,7 +941,7 @@ shared_file() {
 @test "log: a last line cut short is ignored with a warning, and the next entry replaces it" {
   make_slice_repo
   local book
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   lg beta note --text one
   [ "$status" -eq 0 ]
   printf '{"slice":"beta","event":"no' >>"$book"
@@ -960,7 +960,7 @@ shared_file() {
 @test "log: a bad line before the last one stops the command and names its line" {
   make_slice_repo
   local book
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   lg beta note --text one
   printf '{"slice":"beta","event":"no\n' >>"$book"
   lg beta note --text two
