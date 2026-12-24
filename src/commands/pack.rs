@@ -10,7 +10,7 @@ use crate::pure::setup::HEAD;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit pack";
-pub(crate) const SUMMARY: &str = "Prints the setup's domain pack, then each add-on of packs.addons, in that order: the rules the maker, the planner and the reviewers read at their start.";
+pub(crate) const SUMMARY: &str = "Prints the setup's domain pack, then each add-on of packs.addons, in that order: the rules the maker, the planner and the informed reviewer read at their start.";
 pub(crate) const EXITS: [&str; 4] = [
     "printed",
     "",
