@@ -22,7 +22,7 @@ load helpers
 # prefix, receipt fields, store paths and default values.
 
 # Flags of git, gh, nix, cargo and claude (--allowed reads the start of --allowedTools; --add-dir) that the docs mention; any other flag must be one of shipit's.
-EXTERNAL_FLAGS=(--all-targets --branch --check --command --ignore-submodules --print-build-logs --release --pager --pre --short --template --numstat --separate-git-dir --stat --target-directory --body-file --allowed --add-dir --shortstat --title --git-common-dir --name-status --comments --detach --format --git-dir --work-tree --settings --permission-mode --admin --no-index --head --force --ff-only --override-input --repo --plugin-dir)
+EXTERNAL_FLAGS=(--all-targets --branch --check --command --ignore-submodules --print-build-logs --release --pager --pre --short --template --numstat --separate-git-dir --stat --target-directory --body-file --allowed --add-dir --shortstat --title --git-common-dir --name-status --comments --detach --format --git-dir --work-tree --settings --permission-mode --admin --no-index --head --force --ff-only --override-input --repo --plugin-dir --marketplace)
 
 # files_in <root>: README.md, every file in docs/ and every skill under <root>.
 files_in() {
@@ -207,7 +207,7 @@ copy_docs() {
 
 @test "a renamed flag in a doc is found" {
   copy_docs "$BATS_TEST_TMPDIR/docs"
-  sed -i 's/--base/--root/g' "$BATS_TEST_TMPDIR/docs/README.md"
+  sed -i 's/--base/--root/g' "$BATS_TEST_TMPDIR/docs/docs/check.md"
   run check_docs "$BATS_TEST_TMPDIR/docs"
   [ "$status" -eq 1 ]
   [[ $output == *"flag: --root"* ]]
@@ -215,10 +215,18 @@ copy_docs() {
 
 @test "a command that does not exist in a doc is found" {
   copy_docs "$BATS_TEST_TMPDIR/docs"
-  sed -i 's/shipit verify/shipit verifyy/' "$BATS_TEST_TMPDIR/docs/README.md"
+  sed -i 's/shipit verify/shipit verifyy/' "$BATS_TEST_TMPDIR/docs/docs/check.md"
   run check_docs "$BATS_TEST_TMPDIR/docs"
   [ "$status" -eq 1 ]
   [[ $output == *"command: shipit verifyy"* ]]
+}
+
+@test "a command that does not exist in the README is found" {
+  copy_docs "$BATS_TEST_TMPDIR/docs"
+  sed -i 's/shipit coverage/shipit coverag/' "$BATS_TEST_TMPDIR/docs/README.md"
+  run check_docs "$BATS_TEST_TMPDIR/docs"
+  [ "$status" -eq 1 ]
+  [[ $output == *"command: shipit coverag"* ]]
 }
 
 @test "a renamed setup key in a doc is found" {
@@ -239,7 +247,7 @@ copy_docs() {
 
 @test "a quoted message that the code does not print is found" {
   copy_docs "$BATS_TEST_TMPDIR/docs"
-  sed -i 's/the owner approves it by merging/the owner approves it by squashing/' "$BATS_TEST_TMPDIR/docs/README.md"
+  sed -i 's/the owner approves it by merging/the owner approves it by squashing/' "$BATS_TEST_TMPDIR/docs/docs/check.md"
   run check_docs "$BATS_TEST_TMPDIR/docs"
   [ "$status" -eq 1 ]
   [[ $output == *"message: "*"squashing"* ]]

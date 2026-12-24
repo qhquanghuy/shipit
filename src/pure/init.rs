@@ -100,8 +100,8 @@ pub(crate) fn test_rule(command: &str) -> Option<String> {
     rule_for(command, " *")
 }
 
-// The README's permission list: the base stands in two rules, the test command's rule where the
-// README has `Bash(./test.sh *)`, and no rule for the project's program.
+// The permission list of docs/claude-code.md: the base stands in two rules, the test command's rule
+// where the doc has `Bash(./test.sh *)`, and no rule for the project's program.
 const ALLOW_TO_BASE: &[&str] = &[
     "Bash(shipit *)",
     "Bash(git status *)",
@@ -331,16 +331,16 @@ pub(crate) fn next_lines(base: &BranchName, adoption: &Adoption) -> Vec<String> 
     });
     lines.push(match adoption.settings {
         Settings::Written { test_rule: true } => format!(
-            "{SETTINGS_FILE} holds the permission list and a rule for the test command; a rule for the project's program (Bash(./greet.sh *) in the README) is optional: without it the program's commands ask."
+            "{SETTINGS_FILE} holds the permission list and a rule for the test command; a rule for the project's program, such as Bash(./greet.sh *), is optional: without it the program's commands ask (docs/claude-code.md, Permissions the skills need)."
         ),
         Settings::Written { test_rule: false } => format!(
-            "{SETTINGS_FILE} holds the permission list; the rules for the test command and the program (Bash(./test.sh *) and Bash(./greet.sh *) in the README) are optional: without them those commands ask."
+            "{SETTINGS_FILE} holds the permission list; the rules for the test command and the program, such as Bash(./test.sh *) and Bash(./greet.sh *), are optional: without them those commands ask (docs/claude-code.md, Permissions the skills need)."
         ),
         Settings::Kept => format!(
-            "Kept {SETTINGS_FILE}: init never overwrites it; add the rules of the README's permission list to it."
+            "Kept {SETTINGS_FILE}: init never overwrites it; add the rules of the permission list to it (docs/claude-code.md, Permissions the skills need)."
         ),
         Settings::LeadsOutside => format!(
-            "Not written: .claude leads outside the project; {SETTINGS_FILE} needs the README's permission list."
+            "Not written: .claude leads outside the project; {SETTINGS_FILE} needs the permission list (docs/claude-code.md, Permissions the skills need)."
         ),
     });
     if adoption.other_files {
@@ -627,7 +627,7 @@ mod tests {
                     other => Some(other.to_owned()),
                 })
                 .collect();
-            // where `Bash(./test.sh *)` stands in the README: before the plugin read
+            // where `Bash(./test.sh *)` stands in docs/claude-code.md: before the plugin read
             let at = wanted.len().saturating_sub(1);
             wanted.splice(at..at, rule);
             prop_assert_eq!(list, wanted);
@@ -694,6 +694,7 @@ mod tests {
                 Settings::LeadsOutside => "Not written: .claude leads outside the project",
             };
             prop_assert!(common.get(3).is_some_and(|line| line.starts_with(settings_start)));
+            prop_assert!(common.get(3).is_some_and(|line| line.contains("(docs/claude-code.md, Permissions the skills need)")));
             let hooks = common
                 .iter()
                 .position(|line| line.contains("in a pull request of its own on adopt/hooks"));
