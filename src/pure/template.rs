@@ -1653,17 +1653,6 @@ mod tests {
         assert!(validate(spec, &ctx(), &text).is_ok());
 
         let spec = spec_of("second-opinion");
-        let text = with_body(
-            spec,
-            "approve",
-            "Security",
-            &["concern: injection everywhere"],
-        );
-        let problems = problems_of(spec, &text);
-        assert!(
-            problems.len() == 1 && does_not_fit("Security", "concern:", "approve")(&problems[0]),
-            "{problems:?}"
-        );
         let with_finding = {
             let mut parts = bodies(spec, "approve", 0);
             for (name, body) in &mut parts {
@@ -2074,20 +2063,21 @@ mod tests {
             );
         }
 
-        // Correctness is answered like Security: the same three starts, and a concern stops an approve.
+        // In each of the three review kinds, a concern in an answered part stops an approve and fits approve-after-fixes.
         #[test]
-        fn an_approve_with_a_correctness_concern_is_refused(
+        fn an_approve_with_a_concern_in_an_answered_part_is_refused(
             kind in prop::sample::select(vec!["informed-review", "second-opinion", "review"]),
+            part in prop::sample::select(vec!["Correctness", "Security", "Performance"]),
             why in "[a-z][a-z ]{0,8}",
         ) {
             let spec = spec_of(kind);
-            let text = with_body(spec, "approve", "Correctness", &[&format!("concern: {why}")]);
+            let text = with_body(spec, "approve", part, &[&format!("concern: {why}")]);
             let problems = problems_of(spec, &text);
             prop_assert!(
-                problems.len() == 1 && does_not_fit("Correctness", "concern:", "approve")(&problems[0]),
+                problems.len() == 1 && does_not_fit(part, "concern:", "approve")(&problems[0]),
                 "{:?}", problems
             );
-            let fixed = with_body(spec, "approve-after-fixes", "Correctness", &[&format!("concern: {why}")]);
+            let fixed = with_body(spec, "approve-after-fixes", part, &[&format!("concern: {why}")]);
             prop_assert!(validate(spec, &ctx(), &fixed).is_ok());
         }
 
