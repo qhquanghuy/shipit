@@ -575,6 +575,9 @@ check_slice_roles() {
   broken check_frontmatter agents/planner.md '0,/^description: /s/^description: /description: a: /' "agents/planner.md: description needs double quotes"
   broken check_frontmatter skills/shipit-roadmap/SKILL.md 's/^argument-hint: "\[goal\]"$/argument-hint: [goal]/' "skills/shipit-roadmap/SKILL.md: argument-hint needs double quotes"
   broken check_frontmatter agents/planner.md 's/^description: .*/description: "a \\ b"/' "agents/planner.md: description has a bare double quote or backslash inside its quotes"
+  broken check_frontmatter skills/shipit-roadmap/SKILL.md 's/^argument-hint: .*/argument-hint: #goal/' "skills/shipit-roadmap/SKILL.md: argument-hint needs double quotes"
+  broken check_frontmatter skills/shipit-roadmap/SKILL.md 's/^argument-hint: .*/argument-hint:  [goal]/' "skills/shipit-roadmap/SKILL.md: argument-hint needs double quotes"
+  broken check_frontmatter agents/planner.md 4d "agents/planner.md: frontmatter does not open and close with ---"
 }
 
 @test "skills: each skill has its parts in order, each outcome says Next, and the steps number 1 to N" {
