@@ -47,7 +47,7 @@ ShipIt asks only what you alone can decide, with a recommendation.
 - **No receipt, no review.** A slice's reviewer starts only with a receipt.
 - **Red, then green.** A test named as proof must fail before its code and pass after it. (Your test command must run under `shipit coverage`.)
 - **No weaker reviewer.** A review by a model ranked below the author's is refused. The same model is allowed.
-- **Risk is a rule.** The tool, not an agent, decides which slices need a second review: risky paths and big changes.
+- **Risk is a rule.** The tool marks risky paths and big changes for a second review; no agent can lower that.
 - **Small enough to read.** A change over the cap (60 files by default) fails the check.
 - **CI trusts nobody.** It reruns your checks and accepts no local receipt. It does not repeat the "must fail first" run.
 
@@ -70,7 +70,7 @@ Once the agent commits the failing test first, the check writes a receipt and a 
 
 ## Try it
 
-You need Linux, git, bash and `gh` (without `gh` you open pull requests by hand). In Claude Code 2.1.275 or later:
+You need Linux, git, bash and `gh` (without `gh`, agents only push the branch). In Claude Code 2.1.275 or later:
 
 ```
 /plugin install shipit --marketplace qhquanghuy/shipit
