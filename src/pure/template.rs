@@ -1357,7 +1357,7 @@ mod tests {
 
         #[test]
         fn answers_need_a_why(
-            part in prop::sample::select(vec!["Security", "Performance"]),
+            part in prop::sample::select(vec!["Correctness", "Security", "Performance"]),
             start in prop::sample::select(vec!["none found: ", "concern: ", "not relevant: "]),
             why in "[a-z][a-z ]{0,8}",
         ) {
@@ -2072,6 +2072,23 @@ mod tests {
                 problems.iter().any(|problem| problem.ends_with(&tail)),
                 "{:?} for {:?}", problems, said
             );
+        }
+
+        // Correctness is answered like Security: the same three starts, and a concern stops an approve.
+        #[test]
+        fn an_approve_with_a_correctness_concern_is_refused(
+            kind in prop::sample::select(vec!["informed-review", "second-opinion", "review"]),
+            why in "[a-z][a-z ]{0,8}",
+        ) {
+            let spec = spec_of(kind);
+            let text = with_body(spec, "approve", "Correctness", &[&format!("concern: {why}")]);
+            let problems = problems_of(spec, &text);
+            prop_assert!(
+                problems.len() == 1 && does_not_fit("Correctness", "concern:", "approve")(&problems[0]),
+                "{:?}", problems
+            );
+            let fixed = with_body(spec, "approve-after-fixes", "Correctness", &[&format!("concern: {why}")]);
+            prop_assert!(validate(spec, &ctx(), &fixed).is_ok());
         }
 
         // A code fence is the one place such a word may stand, and it is said in the forms.
