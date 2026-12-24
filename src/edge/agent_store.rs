@@ -9,11 +9,13 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::edge::clock::now_utc;
-use crate::edge::records::append_line;
+use crate::edge::home::user_folder;
+use crate::edge::records::{append_line, makers_path};
 use crate::pure::agent_ledger::{
     Change, Entry, ProjectNote, file_name, is_note, is_stale, note_name, note_text, parse_entry,
     parse_note, seconds, utc_text,
 };
+use crate::pure::user_folder::{NO_USER_FOLDER, sandbox_hint};
 
 const LOCK: &str = "lock";
 const STARTED: &str = "started";
@@ -141,8 +143,13 @@ pub(crate) struct RecordLock {
     _file: File,
 }
 
+// The records are in the user folder, where Claude's sandbox may refuse a write.
+fn refused(record: &Path, why: &str) -> String {
+    format!("{why}. {}", sandbox_hint(record.parent().unwrap_or(record)))
+}
+
 pub(crate) fn lock_record(path: &Path) -> Result<RecordLock, String> {
-    let cannot_open = |why| cannot("cannot open the agent record", &why);
+    let cannot_open = |why| refused(path, &cannot("cannot open the agent record", &why));
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(cannot_open)?;
     }
@@ -154,7 +161,7 @@ pub(crate) fn lock_record(path: &Path) -> Result<RecordLock, String> {
         .open(lock)
         .map_err(cannot_open)?;
     file.lock()
-        .map_err(|why| cannot("cannot lock the agent record", &why))?;
+        .map_err(|why| refused(path, &cannot("cannot lock the agent record", &why)))?;
     Ok(RecordLock {
         record: path.to_path_buf(),
         _file: file,
@@ -162,7 +169,13 @@ pub(crate) fn lock_record(path: &Path) -> Result<RecordLock, String> {
 }
 
 pub(crate) fn append_record(lock: &RecordLock, line: &str) -> Result<(), String> {
-    append_line(&lock.record, line).map_err(|failure| failure.message)
+    append_line(&lock.record, line).map_err(|failure| refused(&lock.record, &failure.message))
+}
+
+// The lock of the agent record, which every session of the machine shares.
+pub(crate) fn lock_makers() -> Result<RecordLock, String> {
+    let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
+    lock_record(&makers_path(&user))
 }
 
 impl Locked<'_> {

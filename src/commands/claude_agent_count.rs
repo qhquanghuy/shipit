@@ -1,18 +1,19 @@
 use std::ffi::OsString;
 use std::io::Write;
 
-use crate::edge::agent_store::{Ledger, append_record, lock_record, remove_stale};
+use crate::edge::agent_store::{Ledger, append_record, lock_makers, remove_stale};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
+use crate::edge::home::user_folder;
 use crate::edge::hook_process::{
     input_folder, other_shipit, read_hook_input, record_text, settle_project,
 };
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{RunNotRecorded, append_run, append_session, transcript_bytes};
 use crate::pure::agent_ledger::{
-    Change, Entry, MAKERS_LOG, MakerRecord, ProjectNote, admitted_of, on_failure, on_start,
-    on_stop, reconcile, record_line, seconds,
+    Change, Entry, MakerRecord, ProjectNote, admitted_of, on_failure, on_start, on_stop, reconcile,
+    record_line, seconds,
 };
 use crate::pure::claude_hook::{
     HookInput, MAKER, call_kind, gate_role, group_of, other_shipit_notice, parse_input, safe_field,
@@ -23,6 +24,7 @@ use crate::pure::roadmap::SliceName;
 use crate::pure::run_record::{
     SessionLine, agent_transcript, holds_reply, run_line, run_text, session_text,
 };
+use crate::pure::user_folder::{NO_USER_FOLDER, repo_record};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -164,11 +166,9 @@ fn record_maker(input: &HookInput) -> Result<(), String> {
     let Some(git) = input_folder(input) else {
         return Ok(());
     };
-    let log = git
-        .common_dir()
-        .map_err(|failure| failure.message)?
-        .join(MAKERS_LOG);
-    append_record(&lock_record(&log)?, &record_line(&record))
+    let common = git.common_dir().map_err(|failure| failure.message)?;
+    let line = repo_record(&common, &record_line(&record))?;
+    append_record(&lock_makers()?, &line)
 }
 
 // The run line of a role agent: it tells that the agent ended. A background agent is told at its
@@ -233,7 +233,7 @@ fn record_run(input: &HookInput) -> Result<(), String> {
 }
 
 // A session is noted when it starts and when it runs a role agent, so that the notice that a session
-// is not in the record can tell. A store that is not there is not made.
+// is not in the record can tell. A folder that is not there is not made.
 fn note_session(input: &HookInput) -> Result<(), String> {
     let noted = match input.event.as_str() {
         "SessionStart" => true,
@@ -252,7 +252,12 @@ fn note_session(input: &HookInput) -> Result<(), String> {
         time: now_utc(),
     };
     let common = git.common_dir().map_err(|failure| failure.message)?;
-    append_session(&Goals::of(&Repo::of(&common)), &session_text(&line)?)
+    let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
+    append_session(
+        &user,
+        &Repo::of(&common),
+        &repo_record(&common, &session_text(&line)?)?,
+    )
 }
 
 pub(crate) fn run(

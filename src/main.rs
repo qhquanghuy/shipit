@@ -15,8 +15,8 @@ mod build_script;
 
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::home::user_folder;
 use crate::edge::hook_process::shipit_project;
-use crate::edge::places::{Goals, Repo};
 use crate::edge::records::sessions_path;
 use crate::pure::dispatch::{
     Described, Invocation, command_help, dispatch, unknown_command, usage,
@@ -87,7 +87,7 @@ fn execute(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Resul
     }
 }
 
-// A session the record knows costs two git calls and one read; the project test runs only for
+// A session the record knows costs one git call and one read; the project test runs only for
 // an unknown session, so the notice speaks exactly where the hooks would act.
 #[expect(
     clippy::disallowed_methods,
@@ -98,8 +98,7 @@ fn session_notice(name: &str) -> Option<&'static str> {
     let id = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
     let session = session_to_check(name, claudecode.as_deref(), id.as_deref())?;
     let git = Git::find().ok()?;
-    let common = git.common_dir().ok()?;
-    let record = read_text(&sessions_path(&Goals::of(&Repo::of(&common)))).unwrap_or_default();
+    let record = read_text(&sessions_path(&user_folder()?)).unwrap_or_default();
     let notice = hooks_notice(&session, &record)?;
     shipit_project(&git).then_some(notice)
 }

@@ -56,7 +56,7 @@ common() {
 # record: the admitted lines of the agent record, without their times.
 record() {
   local log
-  log="$(common)/shipit-makers.jsonl"
+  log="$(user_folder)/shipit-makers.jsonl"
   [ ! -e "$log" ] || jq -c 'select(.event == "admitted") | del(.time)' "$log"
 }
 
@@ -105,7 +105,7 @@ maker() {
 # starts: the branches of the start lines of the record, in order.
 starts() {
   local log
-  log="$(common)/shipit-makers.jsonl"
+  log="$(user_folder)/shipit-makers.jsonl"
   [ ! -e "$log" ] || jq -r 'select(.event == "start") | .branch' "$log"
 }
 
@@ -453,7 +453,7 @@ starts() {
   start_as t1 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree","description":"v1·x·informed_review·opus:high"}'
   [ -z "$output" ]
   [ "$(record | jq -r '[.call, .role, .model, .effort, .label, .goal, .slice, .owner_model] | map(tostring) | join(" ")')" = "t1 informed_review opus high v1·x·informed_review·opus:high v1 x false" ]
-  log="$(common)/shipit-makers.jsonl"
+  log="$(user_folder)/shipit-makers.jsonl"
   [[ $(jq -r 'select(.event == "admitted") | .time' "$log") =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
   start_as t2 "$REPO" shipit:tester "$prompt" '{"model":"fable","effort":"high"}'
   [ "$(decision)" = deny ]
@@ -464,7 +464,7 @@ starts() {
   mkdir "$log"
   start_as t9 "$REPO" shipit:work-reviewer "$prompt" '{"model":"opus","effort":"high","isolation":"worktree"}'
   [ "$(decision)" = deny ]
-  [ "$(reason)" = "ShipIt: the agent cannot start: cannot append to $log." ]
+  [ "$(reason)" = "ShipIt: the agent cannot start: cannot append to $log. If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {\"filesystem\": {\"allowWrite\": [\"$(user_folder)\"]}}." ]
   [ ! -e "$CLAUDE_PLUGIN_DATA/agents/s1/r-t9" ]
 }
 

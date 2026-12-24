@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::edge::agent_store::{append_record, lock_record};
 use crate::edge::files::read_text;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::store::versions;
+use crate::pure::agent_ledger::MAKERS_LOG;
 use crate::pure::block::toml_block;
 use crate::pure::complete::Findings;
 use crate::pure::failure::Failure;
@@ -575,12 +577,18 @@ pub(crate) fn sessions_path(goals: &Goals) -> PathBuf {
     goals.dir().join("sessions.jsonl")
 }
 
-// A session is noted only in a store that is there: the hook never makes the folder for it.
-pub(crate) fn append_session(goals: &Goals, line: &str) -> Result<(), String> {
-    if !fs::metadata(goals.dir()).is_ok_and(|found| found.is_dir()) {
+pub(crate) fn makers_path(goals: &Goals) -> PathBuf {
+    goals.dir().join(MAKERS_LOG)
+}
+
+// A session is noted only when the user folder and the repository's store folder are both there:
+// the hook makes neither for it.
+pub(crate) fn append_session(goals: &Goals, repo: &Repo, line: &str) -> Result<(), String> {
+    let there = |dir: &Path| fs::metadata(dir).is_ok_and(|found| found.is_dir());
+    if !there(goals.dir()) || !there(repo.dir()) {
         return Ok(());
     }
-    append_line(&sessions_path(goals), line).map_err(|failure| failure.message)
+    append_record(&lock_record(&sessions_path(goals))?, line)
 }
 
 // A transcript as bytes, so that a byte that is not UTF-8 loses one line and not the file; None

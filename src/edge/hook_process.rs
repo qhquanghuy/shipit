@@ -14,9 +14,8 @@ use crate::edge::home::user_folder;
 use crate::edge::input::read_stdin;
 use crate::edge::machine::on_path;
 use crate::edge::places::{Goals, Repo};
-use crate::edge::records::read_logbook;
+use crate::edge::records::{makers_path, read_logbook};
 use crate::edge::setup_file::load_setup_table;
-use crate::pure::agent_ledger::MAKERS_LOG;
 use crate::pure::claude_hook::{
     Answer, FolderKind, HookInput, answer_json, from_published_plugin, parse_input, plugin_manifest,
 };
@@ -25,7 +24,7 @@ use crate::pure::goal::GoalName;
 use crate::pure::logbook::Entry;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{HEAD, SETUP_PATH};
-use crate::pure::user_folder::{NO_USER_FOLDER, sandbox_hint};
+use crate::pure::user_folder::{NO_USER_FOLDER, repo_lines, sandbox_hint};
 
 // Larger than any command a person types, and as much as the hook is asked to hold.
 const INPUT_LIMIT: usize = 8 * 1024 * 1024;
@@ -245,14 +244,14 @@ pub(crate) fn slice_notes(
         .collect())
 }
 
-// The agent record of the repository; empty before the first line.
+// This repository's lines of the agent record; empty before the first line.
 pub(crate) fn record_text(git: &Git) -> Result<String, String> {
-    let path = git
-        .common_dir()
-        .map_err(|failure| failure.message)?
-        .join(MAKERS_LOG);
+    let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
+    let common = git.common_dir().map_err(|failure| failure.message)?;
+    let path = makers_path(&user);
     if !exists(&path) {
         return Ok(String::new());
     }
-    read_text(&path).map_err(|failure| failure.message)
+    let text = read_text(&path).map_err(|failure| failure.message)?;
+    Ok(repo_lines(&text, &common))
 }

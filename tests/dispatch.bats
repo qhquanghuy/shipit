@@ -125,8 +125,8 @@ load claude-helpers
   local repo bare
   repo=$(make_repo)
   cd "$repo"
-  mkdir -p .git/shipit
-  printf '%s\n' '{"session":"s1","transcript":"/t","branch":"main","time":"2026-12-12T00:00:00Z"}' >.git/shipit/sessions.jsonl
+  mkdir -p "$(user_folder)"
+  printf '%s\n' '{"session":"s1","transcript":"/t","branch":"main","time":"2026-12-12T00:00:00Z"}' >"$(user_folder)/sessions.jsonl"
   run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s1 "$SHIPIT_BIN" session-name v1
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]

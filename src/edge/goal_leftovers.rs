@@ -12,16 +12,19 @@ use std::path::Path;
 use crate::edge::agent_store::lock_record;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::home::user_folder;
 use crate::edge::places::Goals;
-use crate::edge::records::{exists, goal_names, load_goal, sessions_path, write_text_atomic};
+use crate::edge::records::{
+    exists, goal_names, load_goal, makers_path, sessions_path, write_text_atomic,
+};
 use crate::edge::slice_git::slice_branches;
 use crate::edge::worktrees::{list as list_worktrees, size};
-use crate::pure::agent_ledger::MAKERS_LOG;
 use crate::pure::branch::slice_branch;
 use crate::pure::complete::{Rewrite, branches_to_delete, draft_names, rewrite_line, trim_records};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::element_name;
 use crate::pure::roadmap::{Roadmap, SliceName};
+use crate::pure::user_folder::{NO_USER_FOLDER, sandbox_hint};
 use crate::pure::worktrees::{removable, removable_line};
 
 // The slices of the goal and the agents its runs name, from the store.
@@ -51,21 +54,27 @@ pub(crate) fn remove(
     of: &Belongs<'_>,
     out: &mut dyn Write,
 ) {
-    let makers_path = common.join(MAKERS_LOG);
-    let sessions_file = sessions_path(goals);
+    let records = user_folder().map(|user| (makers_path(&user), sessions_path(&user)));
     // This read only finds the agents' worktrees: the records are trimmed from a later one.
-    let trimmed = trim_records(
-        &read_text(&makers_path).unwrap_or_default(),
-        &read_text(&sessions_file).unwrap_or_default(),
-        of.goal,
-        common,
-    );
-    let mut agents: Vec<String> = trimmed.agents.into_iter().collect();
+    let mut agents: Vec<String> = records.as_ref().map_or_else(Vec::new, |(makers, _)| {
+        let lines = read_text(makers).unwrap_or_default();
+        let trimmed = trim_records(&lines, "", of.goal, common);
+        trimmed.agents.into_iter().collect()
+    });
     agents.extend(of.run_agents.iter().cloned());
     worktrees(git, of, &agents, out);
     branches(git, of, out);
     drafts(git, goals, of, out);
-    trim_files(&makers_path, &sessions_file, of.goal, common, out);
+    if let Some((makers, sessions)) = &records {
+        trim_files(makers, sessions, of.goal, common, out);
+    } else {
+        writeln!(
+            out,
+            "kept the record lines of goal {}: {NO_USER_FOLDER}",
+            of.goal
+        )
+        .ok();
+    }
 }
 
 fn worktrees(git: &Git, of: &Belongs<'_>, agents: &[String], out: &mut dyn Write) {
@@ -170,11 +179,15 @@ fn drafts(git: &Git, goals: &Goals, of: &Belongs<'_>, out: &mut dyn Write) {
     }
 }
 
-// Both records are read and written under the agent record's lock: every session appends to
-// them, and a line appended since the first read must not be lost.
+// Both records are read again and written under their locks: every session of the machine appends
+// to them, and a line appended since the first read must not be lost. No other code takes both
+// locks.
 fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, repo: &Path, out: &mut dyn Write) {
-    let Ok(_lock) = lock_record(makers) else {
+    let Ok(_makers_lock) = lock_record(makers) else {
         return kept(makers, out);
+    };
+    let Ok(_sessions_lock) = lock_record(sessions) else {
+        return kept(sessions, out);
     };
     let Some(maker_lines) = record_of(makers) else {
         return kept(makers, out);
@@ -197,7 +210,8 @@ fn record_of(path: &Path) -> Option<String> {
 }
 
 fn kept(path: &Path, out: &mut dyn Write) {
-    writeln!(out, "kept {}: it cannot be written", path.display()).ok();
+    let hint = sandbox_hint(path.parent().unwrap_or(path));
+    writeln!(out, "kept {}: it cannot be written. {hint}", path.display()).ok();
 }
 
 fn records(goal: &GoalName, path: &Path, found: &Rewrite, out: &mut dyn Write) {

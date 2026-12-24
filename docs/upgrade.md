@@ -87,6 +87,16 @@ Two rules on a tier's `model` stop a 0.1.0 file, and so does a binary newer than
 
 ## From 0.3.0 to the next version
 
+**The session and agent records move to the user folder**, `$XDG_DATA_HOME/shipit`, else `$HOME/.local/share/shipit` (docs/store.md, The user folder). `.git/shipit/sessions.jsonl` and `.git/shipit-makers.jsonl` are no longer read. For a slice in flight:
+
+- a receipt of a run that is only in the old record says claimed, and an `--author-agent` of that run is refused (`shipit: no admitted run of agent <id> in the agent record: name the agent id that the author's Agent call returned`);
+- a maker started before the update is not seen, so the gate admits a second maker of the same slice;
+- an owner's note used before the update counts as unused and admits one more start;
+- an agent admitted before the update gets no line in the goal's run records when its call returns, and no message says so;
+- a session that goes on is not in the new session record, so its commands show the notice that the hooks are not loaded.
+
+So: before the update, let every open agent finish and submit its receipts (or stop it and start it again after the update), and do not count on an owner's note across it. After the update, start a new Claude Code session. Then the two old files can be deleted. With Claude's sandbox on, see [Claude's sandbox](claude-code.md#claudes-sandbox).
+
 **The `maker_context_limit` key of `[agents]` is gone.** A setup that still has it is refused as an unknown key. Delete it in a pull request of its own (a setup change: the owner approves it by merging), as step 3 of "From 0.2.0 to 0.3.0" describes. While the key is on the base, `shipit status` exits 2. `shipit status` no longer prints the `Maker:` note it sized, and each fix round starts a new maker.
 
 Then move the plugin or the binary, and restart every running Claude Code session (a session keeps the hook table it loaded). For a project with an open goal:

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Repo(PathBuf);
 
-// The folder that holds `goals/`, `metrics/`, `used/` and `sessions.jsonl`.
+// A folder of goal data: the repository's holds `goals/`, `metrics/` and `used/`, the user folder
+// the session and agent records.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Goals(PathBuf);
 

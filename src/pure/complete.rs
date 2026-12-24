@@ -19,6 +19,7 @@ use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::SessionLine;
 use crate::pure::state::{Open, open_in_goal};
 use crate::pure::text::{comma_list, plain};
+use crate::pure::user_folder::of_repo;
 
 const TITLE_CHARS: usize = 70;
 
@@ -575,12 +576,14 @@ fn rewrite(text: &str, belongs: impl Fn(&str) -> bool) -> Rewrite {
     }
 }
 
-// A line that is not a record is nobody's, so it stays. A session goes only when every goal it
-// names is this one: a session that also worked for another goal is still that goal's cost.
-pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName, _repo: &Path) -> Trimmed {
+// A line that is not a record of `repo` is not the goal's, so it stays. A session goes only when
+// every goal it names is this one: a session that also worked for another goal is still that
+// goal's cost.
+pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName, repo: &Path) -> Trimmed {
     let name = goal.to_string();
     let records: Vec<MakerRecord> = makers
         .lines()
+        .filter(|line| of_repo(line, repo))
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
     let calls: BTreeSet<(&str, &str)> = records
@@ -612,11 +615,13 @@ pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName, _repo:
         .map(|(session, _)| *session)
         .collect();
     let makers_out = rewrite(makers, |line| {
-        serde_json::from_str::<MakerRecord>(line).is_ok_and(|record| ours(&record))
+        of_repo(line, repo)
+            && serde_json::from_str::<MakerRecord>(line).is_ok_and(|record| ours(&record))
     });
     let sessions_out = rewrite(sessions, |line| {
-        serde_json::from_str::<SessionLine>(line)
-            .is_ok_and(|found| only_ours.contains(found.session.as_str()))
+        of_repo(line, repo)
+            && serde_json::from_str::<SessionLine>(line)
+                .is_ok_and(|found| only_ours.contains(found.session.as_str()))
     });
     Trimmed {
         agents,
@@ -1582,8 +1587,9 @@ mod tests {
             let goals = ["demo", "other", "third"];
             let (text, agents) = maker_lines(&entries, &goals);
             let foreign = format!("not a record\n{}", r#"{"event":"unknown"}"#);
-            let log = format!("{foreign}\n{text}");
-            let trimmed = trim_records(&log, &session_lines(), &goal(), Path::new("/a/.git"));
+            let repo = Path::new("/a/.git");
+            let log = format!("{foreign}\n{}", tag_all(repo, &text));
+            let trimmed = trim_records(&log, &tag_all(repo, &session_lines()), &goal(), repo);
             let (others, _) = maker_lines(
                 &entries.iter().enumerate().filter(|(_, (which, _))| *which != 0).map(|(_, e)| *e).collect::<Vec<_>>(),
                 &goals,

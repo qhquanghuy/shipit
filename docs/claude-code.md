@@ -160,7 +160,7 @@ start of that role on that model for that slice (the effort is not compared): th
 notes of the slice's logbook and the `admitted` lines of the record that used one, and a note is left
 when the uses are fewer than the notes. When no note is left the start is refused, before the agent
 cap is read. The gate counts again, and writes the `admitted` line, while it holds the lock of the
-record file, which every session of the repository shares: starts at the same instant never share a
+record file, which every session of the machine shares: starts at the same instant never share a
 note. The record shows `"owner_model":true` for that start. A roadmap-level run has no slice to log
 to, so it cannot use a note. Known limit: a start that the gate admits and whose call then fails
 still used its note; the lead logs the note again.
@@ -256,7 +256,7 @@ The makers of the slices of a wave run at the same time: the main lead starts on
 
 A slice lead never continues a maker or a reviewer with `SendMessage`: it starts a new one with what it needs.
 
-**The record.** The agent hooks write one append-only file, `<git common dir>/shipit-makers.jsonl`, outside the store folder. Every line is one JSON object, written whole, so parallel writers never mix:
+**The record.** The agent hooks write one append-only file, `<user folder>/shipit-makers.jsonl` (docs/store.md, The user folder), shared by every repository on the machine. Every line is one JSON object that starts with `"repo"`, the git common directory of its repository, and a command reads only its repository's lines. A line is written whole, under the record's lock, so parallel writers never mix:
 
 | Line | Written by | When |
 |---|---|---|

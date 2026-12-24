@@ -504,7 +504,7 @@ write_second_opinion() {
   # the helper's two lines for agent g1, copied for g2 to g3000 without a git call each
   admitted_run g1 maker sonnet medium gamma
   local record pair i
-  record="$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  record="$(user_folder)/shipit-makers.jsonl"
   pair=$(<"$record")
   for ((i = 2; i <= 3000; i++)); do
     printf '%s\n' "${pair//g1/g$i}"

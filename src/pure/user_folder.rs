@@ -1,7 +1,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Map, Value};
 
 pub(crate) const NO_USER_FOLDER: &str = "no user folder: HOME is not set";
 
@@ -28,14 +29,35 @@ pub(crate) fn sandbox_hint(folder: &Path) -> String {
     )
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the record writers call it"))]
-pub(crate) fn tagged(_repo: &Path, line: &str) -> Option<String> {
-    Some(line.to_owned())
+// A record line (one JSON object) with "repo" as its first key; None when the path is not UTF-8
+// or the line is not an object.
+pub(crate) fn tagged(repo: &Path, line: &str) -> Option<String> {
+    let repo = Value::from(repo.to_str()?);
+    let fields: Map<String, Value> = serde_json::from_str(line).ok()?;
+    let rest = line.strip_prefix('{')?;
+    let comma = if fields.is_empty() { "" } else { "," };
+    Some(format!("{{\"repo\":{repo}{comma}{rest}"))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the record reader calls it"))]
-pub(crate) fn repo_lines(_text: &str, _repo: &Path) -> String {
-    String::new()
+// The line to write in a record for `repo`.
+pub(crate) fn repo_record(repo: &Path, line: &str) -> Result<String, String> {
+    tagged(repo, line).ok_or_else(|| format!("the git folder {} is not UTF-8", repo.display()))
+}
+
+// A line with no tag is no repository's.
+pub(crate) fn of_repo(line: &str, repo: &Path) -> bool {
+    #[derive(Deserialize)]
+    struct Tag {
+        repo: PathBuf,
+    }
+    serde_json::from_str::<Tag>(line).is_ok_and(|tag| tag.repo == repo)
+}
+
+// The lines of `text` whose "repo" is `repo`, byte for byte and in order.
+pub(crate) fn repo_lines(text: &str, repo: &Path) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| of_repo(line, repo))
+        .collect()
 }
 
 #[cfg(test)]

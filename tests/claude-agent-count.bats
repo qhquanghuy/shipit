@@ -403,15 +403,16 @@ done_call() {
 
 # log_events: the event and call of every line of the record, in order.
 log_events() {
-  jq -r '[.event, .call // .agent] | join(" ")' "$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  jq -r '[.event, .call // .agent] | join(" ")' "$(user_folder)/shipit-makers.jsonl"
 }
 
 @test "agent count: the launch of every role's agent is recorded with its call" {
-  local log
-  log="$(git rev-parse --path-format=absolute --git-common-dir)/shipit-makers.jsonl"
+  local common log
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  log="$(user_folder)/shipit-makers.jsonl"
   done_call shipit:work-reviewer t1 '{"status":"async_launched","agentId":"a1"}'
   [ -z "$output" ]
-  [ "$(cat "$log")" = '{"event":"run","session":"s1","call":"t1","agent":"a1"}' ]
+  [ "$(cat "$log")" = "{\"repo\":\"$common\",\"event\":\"run\",\"session\":\"s1\",\"call\":\"t1\",\"agent\":\"a1\"}" ]
   done_call general-purpose t2 '{"status":"async_launched","agentId":"a2"}'
   done_call shipit:tester t3 '{"status":"completed"}'
   [ "$(wc -l <"$log")" -eq 1 ]
@@ -438,20 +439,24 @@ user_line() {
   jq -cn --arg time "$2" '{type: "user", timestamp: $time}' >>"$1"
 }
 
-# record_file: the agent record of the repository.
+# record_file: the agent record.
 record_file() {
-  printf '%s/shipit-makers.jsonl\n' "$(git rev-parse --path-format=absolute --git-common-dir)"
+  printf '%s/shipit-makers.jsonl\n' "$(user_folder)"
 }
 
 # admit <session> <call> <role> <goal> <slice> [agent]: the admitted line of a call in the agent
 # record, and the run line of its agent.
 admit() {
-  jq -cn --arg s "$1" --arg c "$2" --arg role "$3" --arg goal "$4" --arg slice "$5" \
-    '{event: "admitted", session: $s, call: $c, role: $role, model: "sonnet", effort: "medium",
+  local repo
+  repo=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir -p "$(user_folder)"
+  jq -cn --arg repo "$repo" --arg s "$1" --arg c "$2" --arg role "$3" --arg goal "$4" --arg slice "$5" \
+    '{repo: $repo, event: "admitted", session: $s, call: $c, role: $role, model: "sonnet", effort: "medium",
       label: "\($goal)·\($slice)·\($role)·sonnet:medium", goal: $goal, slice: $slice,
       owner_model: false, time: "2026-11-29T09:00:00Z"}' >>"$(record_file)"
   if [[ -n ${6:-} ]]; then
-    jq -cn --arg s "$1" --arg c "$2" --arg a "$6" '{event: "run", session: $s, call: $c, agent: $a}' >>"$(record_file)"
+    jq -cn --arg repo "$repo" --arg s "$1" --arg c "$2" --arg a "$6" \
+      '{repo: $repo, event: "run", session: $s, call: $c, agent: $a}' >>"$(record_file)"
   fi
 }
 
@@ -514,14 +519,4 @@ agent_return() {
   event SubagentStop '{"session_id":"s1","agent_id":"a7"}'
   [ -z "$stderr" ]
   [ "$(wc -l <"$runs")" -eq "$before" ]
-}
-
-@test "agent count: a start in a project with no store folder notes no session and makes no folder" {
-  local common
-  common=$(git rev-parse --git-common-dir)
-  event SessionStart '{"session_id":"s1","source":"compact","transcript_path":"/x/s1.jsonl"}'
-  [ ! -e "$common/shipit" ]
-  event SessionStart '{"session_id":"s1","source":"startup","transcript_path":"/x/s1.jsonl"}'
-  [ -d "$common/shipit" ]
-  [ "$(jq -r .session "$common/shipit/sessions.jsonl")" = s1 ]
 }
