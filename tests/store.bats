@@ -550,3 +550,68 @@ path = \"$a\"" ]
   st
   [ "$(the_line alpha)" = "$before" ]
 }
+
+@test "a goal still in .git/shipit/goals stops every goal command there with one message, and the steps of docs/upgrade.md move it so that work goes on" {
+  suite_repo
+  add_goal old
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/old/goal.v1.md"
+  plan_ready alpha old
+  "$SHIPIT_BIN" start alpha --goal old >/dev/null
+  ship_entry beta old
+  local a wt msg before_a before_b block
+  a=$(pwd -P)
+  wt="$a/.shipit/wt/old/alpha"
+  (cd "$wt" && commit_map old alpha 'DW1 = ["one"]')
+  st --all
+  [ "$status" -eq 0 ]
+  before_a=$(the_line alpha old)
+  # A shipped slice has no line; the proof step waits for gamma alone.
+  before_b=$(the_line proof old)
+  [[ $before_b == *"wait for gamma to ship"* ]]
+  # The 0.3.0 layout: the goal and its plan-review receipts under .git/shipit, no repos.toml.
+  mkdir -p "$(store)/goals" "$(store)/receipts/plan-review"
+  mv "$(user_folder)/goals/old" "$(store)/goals/old"
+  rm "$(store)/goals/old/repos.toml"
+  mv "$(user_folder)"/receipts/plan-review/*.json "$(store)/receipts/plan-review/"
+  sed 's/^goal = "demo"/goal = "old"/' "$SHIPIT_SRC/tests/fixtures/roadmap.md" >"$BATS_TEST_TMPDIR/roadmap.md"
+  cp "$SHIPIT_SRC/tests/fixtures/build-plan.md" "$BATS_TEST_TMPDIR/plan.md"
+  msg="shipit: $(store)/goals still holds goals that ShipIt no longer reads there (old): move them to the user folder by the steps of docs/upgrade.md, \"The goals move to the user folder\""
+  local cmd
+  for cmd in "status" \
+    "start gamma --goal old" \
+    "log alpha note --text x --goal old" \
+    "wait alpha --goal old" \
+    "receipt plan-review gamma --goal old --author opus:high --by fable:high --result approve" \
+    "store show goal --goal old" \
+    "store put build-plan $BATS_TEST_TMPDIR/plan.md --goal old --slice gamma" \
+    "complete old" \
+    "validate roadmap $BATS_TEST_TMPDIR/roadmap.md --goal old"; do
+    # shellcheck disable=SC2086 # each command is split into its words on purpose
+    run --separate-stderr "$SHIPIT_BIN" $cmd
+    [ "$status" -eq 2 ] || { echo "$cmd: exit $status: $stderr"; return 1; }
+    [ "$stderr" = "$msg" ] || { echo "$cmd: $stderr"; return 1; }
+  done
+  cd "$wt"
+  run --separate-stderr "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ "$output$stderr" == *"check failed (exit 2): $SHIPIT_BIN coverage -- bash fake-suite"* ]]
+  [[ "$output$stderr" == *"$msg"* ]]
+  # The commands of the upgrade section, its placeholders filled in.
+  block=$(awk '/^### The goals move to the user folder/ { on = 1; next }
+    on && /^##/ { exit }
+    on && /^ *```sh$/ { code = 1; next }
+    on && code && /^ *```$/ { exit }
+    on && code { sub(/^ +/, ""); print }' "$SHIPIT_SRC/docs/upgrade.md")
+  [ -n "$block" ]
+  block=${block//<user folder>/$(user_folder)}
+  block=${block//<repository>/$a}
+  block=${block//<goal>/old}
+  block=${block//shipit store/$SHIPIT_BIN store}
+  cd "$BATS_TEST_TMPDIR"
+  bash -euc "$block"
+  cd "$a"
+  st --all
+  [ "$status" -eq 0 ]
+  [ "$(the_line alpha old)" = "$before_a" ]
+  [ "$(the_line proof old)" = "$before_b" ]
+}
