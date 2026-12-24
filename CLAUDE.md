@@ -29,6 +29,7 @@ It puts `#[forbid(clippy::disallowed_methods, clippy::disallowed_types)]` on `mo
 - Messages are copied from the contract, not reworded; `docs/setup.md` and `docs/store.md` are contracts.
 - Comments state decisions only: no what, param or return docs.
 - Immutable first; newtypes and parse, don't validate.
+- Texts agents read (`skills/`, `agents/`, `data/packs/`, `data/templates/`) are short, plain and open: a list in them is a start, not the limit. A rewording keeps the meaning unless the change says otherwise, and other files that say the same thing still agree.
 
 ## Compile and lint on the first try
 
