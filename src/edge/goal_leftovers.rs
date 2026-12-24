@@ -9,10 +9,11 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+use crate::edge::agent_store::lock_record;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::places::Goals;
-use crate::edge::records::{goal_names, load_goal, sessions_path, write_text_atomic};
+use crate::edge::records::{exists, goal_names, load_goal, sessions_path, write_text_atomic};
 use crate::edge::slice_git::slice_branches;
 use crate::edge::worktrees::{list as list_worktrees, size};
 use crate::pure::agent_ledger::MAKERS_LOG;
@@ -52,22 +53,18 @@ pub(crate) fn remove(
 ) {
     let makers_path = common.join(MAKERS_LOG);
     let sessions_file = sessions_path(goals);
+    // This read only finds the agents' worktrees: the records are trimmed from a later one.
     let trimmed = trim_records(
         &read_text(&makers_path).unwrap_or_default(),
         &read_text(&sessions_file).unwrap_or_default(),
         of.goal,
     );
-    let mut agents: Vec<String> = trimmed.agents.iter().cloned().collect();
+    let mut agents: Vec<String> = trimmed.agents.into_iter().collect();
     agents.extend(of.run_agents.iter().cloned());
     worktrees(git, of, &agents, out);
     branches(git, of, out);
     drafts(git, goals, of, out);
-    for (path, found) in [
-        (&makers_path, &trimmed.makers),
-        (&sessions_file, &trimmed.sessions),
-    ] {
-        records(of.goal, path, found, out);
-    }
+    trim_files(&makers_path, &sessions_file, of.goal, common, out);
 }
 
 fn worktrees(git: &Git, of: &Belongs<'_>, agents: &[String], out: &mut dyn Write) {
@@ -172,17 +169,34 @@ fn drafts(git: &Git, goals: &Goals, of: &Belongs<'_>, out: &mut dyn Write) {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the record step of remove calls it")
-)]
-fn trim_files(
-    _makers: &Path,
-    _sessions: &Path,
-    _goal: &GoalName,
-    _repo: &Path,
-    _out: &mut dyn Write,
-) {
+// Both records are read and written under the agent record's lock: every session appends to
+// them, and a line appended since the first read must not be lost.
+fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, _repo: &Path, out: &mut dyn Write) {
+    let Ok(_lock) = lock_record(makers) else {
+        return kept(makers, out);
+    };
+    let Some(maker_lines) = record_of(makers) else {
+        return kept(makers, out);
+    };
+    let Some(session_lines) = record_of(sessions) else {
+        return kept(sessions, out);
+    };
+    let trimmed = trim_records(&maker_lines, &session_lines, goal);
+    records(goal, makers, &trimmed.makers, out);
+    records(goal, sessions, &trimmed.sessions, out);
+}
+
+// A record that is not there is empty; None when it cannot be read.
+fn record_of(path: &Path) -> Option<String> {
+    if exists(path) {
+        read_text(path).ok()
+    } else {
+        Some(String::new())
+    }
+}
+
+fn kept(path: &Path, out: &mut dyn Write) {
+    writeln!(out, "kept {}: it cannot be written", path.display()).ok();
 }
 
 fn records(goal: &GoalName, path: &Path, found: &Rewrite, out: &mut dyn Write) {
@@ -198,7 +212,7 @@ fn records(goal: &GoalName, path: &Path, found: &Rewrite, out: &mut dyn Write) {
     if done {
         writeln!(out, "{}", rewrite_line(goal, &file, found)).ok();
     } else {
-        writeln!(out, "kept {file}: it cannot be written").ok();
+        kept(path, out);
     }
 }
 
@@ -210,7 +224,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::edge::agent_store::lock_record;
     use crate::edge::testing::scratch;
 
     #[test]

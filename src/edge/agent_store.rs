@@ -9,6 +9,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::edge::clock::now_utc;
+use crate::edge::records::append_line;
 use crate::pure::agent_ledger::{
     Change, Entry, ProjectNote, file_name, is_note, is_stale, note_name, note_text, parse_entry,
     parse_note, seconds, utc_text,
@@ -131,22 +132,37 @@ impl Ledger {
     }
 }
 
-// Every session of a repository writes one shared record, so its lock is the record file itself;
-// the kernel releases it when the process ends.
+// Every session writes one shared record, and a completion replaces it by a rename: its lock is a
+// file beside it, or a writer that waits on the old record would append to a deleted file. The
+// kernel releases the lock when the process ends.
 #[derive(Debug)]
 pub(crate) struct RecordLock {
+    record: PathBuf,
     _file: File,
 }
 
 pub(crate) fn lock_record(path: &Path) -> Result<RecordLock, String> {
+    let cannot_open = |why| cannot("cannot open the agent record", &why);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(cannot_open)?;
+    }
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
     let file = OpenOptions::new()
         .append(true)
         .create(true)
-        .open(path)
-        .map_err(|why| cannot("cannot open the agent record", &why))?;
+        .open(lock)
+        .map_err(cannot_open)?;
     file.lock()
         .map_err(|why| cannot("cannot lock the agent record", &why))?;
-    Ok(RecordLock { _file: file })
+    Ok(RecordLock {
+        record: path.to_path_buf(),
+        _file: file,
+    })
+}
+
+pub(crate) fn append_record(lock: &RecordLock, line: &str) -> Result<(), String> {
+    append_line(&lock.record, line).map_err(|failure| failure.message)
 }
 
 impl Locked<'_> {

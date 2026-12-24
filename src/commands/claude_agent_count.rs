@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::io::Write;
 
-use crate::edge::agent_store::{Ledger, remove_stale};
+use crate::edge::agent_store::{Ledger, append_record, lock_record, remove_stale};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
@@ -9,9 +9,7 @@ use crate::edge::hook_process::{
     input_folder, other_shipit, read_hook_input, record_text, settle_project,
 };
 use crate::edge::places::{Goals, Repo};
-use crate::edge::records::{
-    RunNotRecorded, append_line, append_run, append_session, transcript_bytes,
-};
+use crate::edge::records::{RunNotRecorded, append_run, append_session, transcript_bytes};
 use crate::pure::agent_ledger::{
     Change, Entry, MAKERS_LOG, MakerRecord, ProjectNote, admitted_of, on_failure, on_start,
     on_stop, reconcile, record_line, seconds,
@@ -170,7 +168,7 @@ fn record_maker(input: &HookInput) -> Result<(), String> {
         .common_dir()
         .map_err(|failure| failure.message)?
         .join(MAKERS_LOG);
-    append_line(&log, &record_line(&record)).map_err(|failure| failure.message)
+    append_record(&lock_record(&log)?, &record_line(&record))
 }
 
 // The run line of a role agent: it tells that the agent ended. A background agent is told at its
