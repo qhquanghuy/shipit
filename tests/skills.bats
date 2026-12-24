@@ -11,7 +11,7 @@ load helpers
 
 SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 
-# One limit for each skill and role file: its words when the limit was set, plus about 5%. A file
+# One limit for each skill and role file: its words when the limit was set, plus at most about 5%. A file
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1095
@@ -405,13 +405,13 @@ has_tool() {
 
 # shared_files <root> <kind>: the files that must hold the shared paragraph of that kind. shipit-slice is not one:
 # its one reader, the slice lead, loads shipit-review with it (claude-plugin.bats holds that), and it says so. A role
-# file that loads a skill needs no form paragraph: the skill holds it.
+# file that loads a skill that holds the paragraph needs none of its own.
 shared_files() {
   local root=$1 kind=$2 file
   case $kind in
     form)
       printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-review,shipit-test-drive}/SKILL.md
-      for file in "$root"/agents/*.md; do has_tool "$file" Bash && ! grep -qx 'skills:' "$file" && echo "$file"; done
+      for file in "$root"/agents/*.md; do has_tool "$file" Bash && ! grep -qE '^  - shipit:(shipit|shipit-roadmap|shipit-review|shipit-test-drive)$' "$file" && echo "$file"; done
       ;;
     write)
       for file in "$root"/agents/*.md; do has_tool "$file" Write && echo "$file"; done
@@ -669,6 +669,7 @@ check_status_named() {
 @test "skills: the paragraphs that many files hold are the same in every file that needs them" {
   holds check_shared
   broken check_shared skills/shipit-review/SKILL.md 's/^Run each command alone/Run each command on its own/' "skills/shipit-review/SKILL.md: no form paragraph"
+  broken check_shared agents/tester.md 's/shipit:shipit-test-drive/shipit:shipit-slice/' "agents/tester.md: no form paragraph"
   broken check_shared agents/scout.md 's/^Run each command alone in its own Bash call/Run each command alone in a Bash call/' "agents/scout.md: the form paragraph differs from "
   broken check_shared skills/shipit-review/SKILL.md 's/^- Read with /- Read it with /' "skills/shipit-review/SKILL.md: the store paragraph differs from "
   broken check_shared skills/shipit-slice/SKILL.md 's/, loaded with this skill//' "shipit-slice: does not say where its shared rules are"

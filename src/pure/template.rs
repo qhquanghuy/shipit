@@ -2081,7 +2081,7 @@ mod tests {
             prop_assert!(validate(spec, &ctx(), &fixed).is_ok());
         }
 
-        // A code fence is the one place such a word may stand, and it is said in the forms.
+        // A code fence is the one place such a word may stand.
         #[test]
         fn a_contradiction_inside_a_code_fence_is_not_one(
             case in prop::sample::select(contradiction_cases()),
