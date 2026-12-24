@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use toml::Table;
 
@@ -9,6 +9,7 @@ use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::finding::Class;
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::element_name;
+use crate::pure::goal_repo::toml_string;
 use crate::pure::logbook::{
     Decision, Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
 };
@@ -17,6 +18,7 @@ use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::SessionLine;
+use crate::pure::setup::toml_table;
 use crate::pure::state::{Open, open_in_goal};
 use crate::pure::text::{comma_list, plain};
 use crate::pure::user_folder::of_repo;
@@ -293,10 +295,22 @@ pub(crate) fn plan(
     })
 }
 
-// The issues made on the way out, which a rerun after a failure skips; the file holds nothing else.
-pub(crate) fn metrics_toml(issues: &[String]) -> String {
+// The issues made on the way out, which a rerun after a failure skips, and the repository of the
+// goal, which keeps its name taken.
+pub(crate) fn metrics_toml(issues: &[String], repo: &Path) -> String {
     let urls: Vec<String> = issues.iter().map(|url| format!("{url:?}")).collect();
-    format!("[complete]\nissues = [{}]\n", urls.join(", "))
+    format!(
+        "[complete]\nissues = [{}]\nrepo = {}\n",
+        urls.join(", "),
+        toml_string(&repo.to_string_lossy())
+    )
+}
+
+// The repository a completion record names; None for a record of 0.3.0 or earlier.
+pub(crate) fn recorded_repo(text: &str) -> Option<PathBuf> {
+    let table = toml_table(text.as_bytes()).ok()?;
+    let repo = table.get("complete")?.as_table()?.get("repo")?.as_str()?;
+    Some(PathBuf::from(repo))
 }
 
 // The issues a half-done completion recorded; None for a file that is not one.
@@ -938,11 +952,17 @@ mod tests {
     }
 
     #[test]
-    fn the_completion_record_holds_the_issues_and_nothing_else() {
-        assert_eq!(metrics_toml(&[]), "[complete]\nissues = []\n");
+    fn the_completion_record_holds_the_issues_and_the_repository() {
         assert_eq!(
-            metrics_toml(&["https://x/1".to_owned(), "https://x/2".to_owned()]),
-            "[complete]\nissues = [\"https://x/1\", \"https://x/2\"]\n"
+            metrics_toml(&[], Path::new("/r")),
+            "[complete]\nissues = []\nrepo = \"/r\"\n"
+        );
+        assert_eq!(
+            metrics_toml(
+                &["https://x/1".to_owned(), "https://x/2".to_owned()],
+                Path::new("/r")
+            ),
+            "[complete]\nissues = [\"https://x/1\", \"https://x/2\"]\nrepo = \"/r\"\n"
         );
     }
 
@@ -955,9 +975,12 @@ mod tests {
         #[test]
         fn the_issues_round_trip_through_the_completion_record(
             issues in proptest::collection::vec("[a-z/:.0-9\"\\\\ ]{1,12}", 0..3),
+            repo in "(/[a-z\"\\\\é \u{1}-\u{1f}\u{7f}]{1,5}){1,3}",
         ) {
-            let table: Table = toml::from_str(&metrics_toml(&issues)).expect("TOML");
+            let text = metrics_toml(&issues, Path::new(&repo));
+            let table: Table = toml::from_str(&text).expect("TOML");
             prop_assert_eq!(recorded_issues(&table), Some(issues));
+            prop_assert_eq!(recorded_repo(&text), Some(PathBuf::from(repo)));
         }
     }
 

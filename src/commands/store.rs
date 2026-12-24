@@ -9,7 +9,7 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
-use crate::edge::goal_place::repo_goals;
+use crate::edge::goal_place::{claim, repo_goals};
 use crate::edge::places::Repo;
 use crate::edge::records::{
     Put, Written, append_logbook, copy_text, exists, load_goal, newest_roadmap, put_text,
@@ -103,6 +103,7 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
         shown(&kind, given.slice.as_deref(), given.round.as_deref()).map_err(Failure::usage)?;
     let found = repo_goals(git)?;
     let goal = given.goal;
+    found.own(&goal)?;
     let goals = found.goals();
     let named = |path: PathBuf| {
         path.file_name()
@@ -181,9 +182,11 @@ fn put_owned(
             let text = read_text(Path::new(draft))?;
             goal_items(&text)
                 .map_err(|why| Failure::no(format!("{label} is not a valid goal:\n  {why}")))?;
+            claim(&found, &Repo::of(&git.common_dir()?), goal)?;
             text
         }
         OwnerFile::Roadmap => {
+            found.own(goal)?;
             let name = goal.to_string();
             let (text, _verdict) =
                 valid_text(git, "roadmap", draft, &Goal::Stored(OsStr::new(&name)))?;
@@ -222,6 +225,7 @@ fn put_placed(
 ) -> Result<(), Failure> {
     let repo = Repo::of(&git.common_dir()?);
     let found = repo_goals(git)?;
+    found.own(&goal)?;
     let goals = found.goals();
     let roadmap = load_goal(goals, &goal)?;
     let slice = place.slice();

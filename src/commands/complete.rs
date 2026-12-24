@@ -221,7 +221,9 @@ pub(crate) fn run(
     let common = git.common_dir()?;
     let repo = Repo::of(&common);
     let found = repo_goals(&git)?;
+    found.own(&goal)?;
     let goals = found.goals();
+    let here = &found.here().path;
     let roadmap = load_goal(goals, &goal)?;
     let entries = read_logbook(goals, &goal)?;
     let runs = goal_runs(goals, &goal);
@@ -269,13 +271,13 @@ pub(crate) fn run(
         stage_fold(&git, &goal, &folded_toml(&goal, folded))?;
     }
     if recorded.is_none() {
-        write_completion(goals, &goal, &metrics_toml(&urls))?;
+        write_completion(goals, &goal, &metrics_toml(&urls, here))?;
     }
     for issue in remaining {
         match create_issue(git.top(), &issue.title, &issue.body) {
             Ok(url) => {
                 urls.push(url);
-                write_completion(goals, &goal, &metrics_toml(&urls))?;
+                write_completion(goals, &goal, &metrics_toml(&urls, here))?;
             }
             Err(why) => {
                 let made = if urls.is_empty() {
@@ -299,7 +301,7 @@ pub(crate) fn run(
     }
     remove_goal(goals, &goal)?;
     if !keep {
-        mark_used(goals, &goal)?;
+        mark_used(goals, &goal, here)?;
         remove_kept(goals, &goal)?;
     }
     let book = (&roadmap, entries.as_slice(), runs.as_slice());

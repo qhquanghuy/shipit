@@ -79,6 +79,7 @@ fn goal_text(
             let goal = GoalName::parse(&given)
                 .ok_or_else(|| Failure::usage(format!("--goal \"{given}\": {GOAL_NAME}")))?;
             let found = repo_goals(git)?;
+            found.own(&goal)?;
             (newest_goal(found.goals(), &goal)?, Some(goal))
         }
     };
@@ -103,6 +104,7 @@ fn frozen_problems(
     text: &str,
 ) -> Result<Vec<String>, Failure> {
     let found = repo_goals(git)?;
+    found.own(goal)?;
     let goals = found.goals();
     let stored = match versions(goals, goal, OwnerFile::Roadmap).last() {
         None => Vec::new(),

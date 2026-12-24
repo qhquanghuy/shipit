@@ -178,7 +178,7 @@ complete_goal() {
   [ ! -e "$(user_folder)/goals/demo" ]
   [ -f "$(user_folder)/goals/w2/roadmap.v1.md" ]
   [ "$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)" = "$receipts" ]
-  [ "$(cat "$(user_folder)/metrics/demo.toml")" = $'[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]' ]
+  [ "$(cat "$(user_folder)/metrics/demo.toml")" = $'[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]\nrepo = "'"$(git rev-parse --show-toplevel)"'"' ]
   [ "$(cat "$GH_LOG")" = $'issue create demo/alpha: second-opinion F1: a problem\nissue create demo/beta: informed-review F1: a problem' ]
   diff <({ grep -v '/goals/demo/' <<<"$before_files"; printf '%s\n' "$(user_folder)/metrics/demo.toml"; } | sort) <(find "$(user_folder)" -type f ! -name '*.lock' | sort)
   [ -z "$(git branch --list slice/demo/alpha)" ]
@@ -243,7 +243,8 @@ complete_goal() {
   [ "$output" = "goal demo completed: metrics/demo.toml kept, 0 issues created (), goals/demo/ deleted" ]
   [ ! -e "$GH_LOG" ]
   [ "$(cat "$(user_folder)/metrics/demo.toml")" = "[complete]
-issues = []" ]
+issues = []
+repo = \"$(git rev-parse --show-toplevel)\"" ]
 }
 
 @test "complete: with owner.decisions and keep = false, the dry run lists each owner answer and names the deleted metrics file" {
@@ -283,7 +284,7 @@ issues = []" ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   [ -f "$(user_folder)/used/demo" ]
-  [ ! -s "$(user_folder)/used/demo" ]
+  [ "$(cat "$(user_folder)/used/demo")" = "$(git rev-parse --show-toplevel)" ]
   add_goal demo
   plan_ready alpha
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo

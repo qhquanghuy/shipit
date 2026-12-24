@@ -16,6 +16,7 @@ The goals, their records and the plan-review receipts are in the user folder (Th
 
 ```
 <user folder>/
+  goals/<goal>/repos.toml                      the goal's repository (Which goals a command means)
   goals/<goal>/goal.vN.md                      one folder per named goal; a changed goal is a new version
   goals/<goal>/roadmap.vN.md                   the goal's roadmap, versioned the same way
   goals/<goal>/logbook.jsonl                   append-only; one per goal, each entry names its slice, but a stored entry, which records a put goal or roadmap version
@@ -25,8 +26,8 @@ The goals, their records and the plan-review receipts are in the user folder (Th
   goals/<goal>/slices/<slice>/reviews/round-<k>/<kind>.md   one file per review of a fix round
   goals/<goal>/runs.jsonl                      appended by the agent hooks; one line per role agent that ended
   receipts/plan-review/<file hash>.json         review of a roadmap or a build plan
-  metrics/<goal>.toml                          the completion record: the issues made for the goal's known issues
-  used/<goal>                                  empty: a used goal name that no metrics file keeps (metrics.keep = false)
+  metrics/<goal>.toml                          the completion record: the issues made for the goal's known issues, and its repository
+  used/<goal>                                  the path of the goal's repository: a used goal name that no metrics file keeps (metrics.keep = false)
 ```
 
 `shipit check` writes `receipts/check/`; `shipit receipt` writes the review, test-drive and
@@ -72,6 +73,30 @@ Every line starts with `"repo"`, the git common directory of its repository, and
 A session start (`startup` and `resume`) or the return of a role agent's call makes the folder, in a repository whose setup file is in the working tree or at HEAD, and an admitted agent start makes it when it is gone. A session is noted only when the user folder and the repository's store folder are both there.
 
 When neither variable gives a folder, the message is `no user folder: HOME is not set`: a hook says it on stderr and the work goes on, the agent gate refuses the start, and a command exits 2. Every write there that fails (a goal file, a logbook line, a plan-review receipt, a completion record or mark, a lock or a delete) reads `<what failed>. <hint>`, where `<hint>` is `If Claude's sandbox refused it, add this to ~/.claude/settings.json: "sandbox": {"filesystem": {"allowWrite": ["<folder>"]}}` ([Claude's sandbox](claude-code.md#claudes-sandbox)).
+
+## Which goals a command means
+
+Each goal records its repository in `goals/<goal>/repos.toml`, written by the first `shipit store put goal`:
+
+```toml
+[[repo]]
+name = "shipit"
+path = "/home/u/Projects/shipit"
+```
+
+`path` is the repository's main working copy, the same for every worktree, and `name` its folder. A file with no entry or more than one is not readable. Two paths are the same repository when they are the same after symbolic links are resolved.
+
+Inside a repository a command means the goals whose `repos.toml` names it. `--goal`, or the goal of a `slice/<goal>/<slice>` branch, that is the goal of another repository is refused, exit 2:
+
+- `goal "<goal>" is a goal of <path>: run ShipIt there (cd <path>)`
+- `<goal> in <name>: missing, <path> is gone; if it moved: shipit store repo <new path> --goal <goal>`
+- `<goal>: no repository recorded; shipit store repo <path> --goal <goal>`
+
+A goal named by no folder goes on to `no goal named "<goal>" in the store`, as before.
+
+Outside any repository `shipit status` (and `shipit status --all`) lists every goal of the user folder by name, one line each, and exits 0: `<goal> in <name>: cd <path>` (a path that needs quoting is one quoted shell word), or one of the two lines above for a goal whose repository is gone or not recorded. With no goal it prints `no open goal in <user folder>`. `--goal`, `--json` and `--summary` there keep the error `not inside a git repository; go to the project folder first: ...`.
+
+**A name is used once on the machine.** `shipit store put goal` claims the name before it writes the version: it makes `goals/<goal>/` and hard-links `repos.toml` to its place, which fails when the name is taken, so of two sessions that store one name at the same moment exactly one has it. A later version from the same repository is stored. The refusal, exit 2: `goal "<goal>" is already used (<repository>): pick another goal name`, where `<repository>` is the path the goal's `repos.toml`, its completion record or its `used/<goal>` mark names, or the record or mark itself when it names none. A goal completed in a repository before 0.3.1 (its `metrics/<goal>.toml` or `used/<goal>` in `<git common dir>/shipit`) keeps the name for that repository. A `repos.toml` that cannot be read stops the put: `<path> cannot be read: <why>`; a repository path that is not UTF-8: `the path <path> is not UTF-8`; both exit 2. A goal folder with no `repos.toml` (a crash between the folder and the file) is taken by the next put.
 
 The bats tests give each test its own `XDG_DATA_HOME` (tests/helpers.bash), so no test touches the real user folder.
 
@@ -232,12 +257,13 @@ stay. The session and agent records, in the user folder, lose only the goal's li
 ```toml
 [complete]
 issues = ["https://example.invalid/issues/1"]
+repo = "/home/u/Projects/shipit"
 ```
 
 A file of 0.3.0 or earlier also holds tables of numbers (`[slices.<slice>]`, `[models.<slice>]`): they are not read, and the file is not rewritten. `[complete]`
-holds the addresses of the GitHub issues made for the goal's open known issues, in order; it is written
+holds the addresses of the GitHub issues made for the goal's open known issues, in order, and `repo`, the path of the goal's repository, which keeps the name taken; it is written
 before anything is deleted, so a rerun after a failure creates only the missing ones. Until that rerun, once the file records an issue, `shipit log` refuses a known issue, a fix or a join that would change an issue the completion already made (its title or its place among the first ones) (`goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join`), so the rerun groups the made issues as the failed run did; a known issue that comes after them, such as one of a slice added later, is logged. A known issue or a join that goes into an issue already made keeps its title and is logged too, but the issue already on GitHub is not written again, so its `Also logged as` line lacks it. A goal name is
-never used again: the first start of a goal (its logbook has no `started` entry) is refused when its name has a slice branch on the remote, a `metrics/<goal>.toml` or a `used/<goal>`, and by nothing else. A record that names the goal (a session line, an admitted line of the agent record) never refuses it, whatever its time, since a lead may label an agent with a goal before the goal is stored. With `metrics.keep = false` (docs/setup.md) `shipit complete` writes the empty file `used/<goal>` after it deletes the goal's folder, then deletes this file, last. What stays of the goal is that mark and what is outside the goal's folder; the name stays taken by the mark. If writing the mark fails, this file stays; if the last delete fails, both stay. The refusal, after `shipit: `: `goal "<goal>" is already used (<where>): pick another goal name; if the remote branches are new, fetch first`, where `<where>` is the remote branch, `metrics/<goal>.toml` or `used/<goal>`.
+never used again: `shipit store put goal` refuses a name that another repository uses or that a completion record or mark holds (Which goals a command means), and the first start of a goal (its logbook has no `started` entry) is refused when its name has a slice branch on the remote, a `metrics/<goal>.toml` or a `used/<goal>` (in the user folder, or in this repository for a goal completed before 0.3.1), and by nothing else. A record that names the goal (a session line, an admitted line of the agent record) never refuses it, whatever its time, since a lead may label an agent with a goal before the goal is stored. With `metrics.keep = false` (docs/setup.md) `shipit complete` writes the file `used/<goal>`, which holds the repository's path, after it deletes the goal's folder, then deletes this file, last. What stays of the goal is that mark and what is outside the goal's folder; the name stays taken by the mark. If writing the mark fails, this file stays; if the last delete fails, both stay. The refusal, after `shipit: `: `goal "<goal>" is already used (<where>): pick another goal name; if the remote branches are new, fetch first`, where `<where>` is the remote branch, `metrics/<goal>.toml` or `used/<goal>`.
 
 **The fold.** For a goal with slice maps, `shipit complete <goal> --confirm` first folds them into the file `.shipit/coverage/<goal>.toml` (Folded coverage file in docs/formats.md). It reads the maps committed at HEAD and never the working tree. It removes the goal's slice maps with git, writes the file in the working copy and adds it to the index. This is the first effect, before the metrics file and the issues, so a failed stage leaves no half-done completion. The dry run shows it as `Folds: <n> coverage maps into .shipit/coverage/<goal>.toml.` (`1 coverage map` for one), and a fold that cannot be made is refused in the dry run too, before anything is written. A goal with no slice map folds nothing, and a folded file with no slice map left to fold is not folded again.
 

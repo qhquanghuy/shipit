@@ -501,6 +501,7 @@ pub(crate) fn run(
         git.current_branch().as_deref(),
         &found.names(),
     )?;
+    found.own(&goal)?;
     let roadmap = load_goal(goals, &goal)?;
 
     let (target, role, role_of) = match request.kind {

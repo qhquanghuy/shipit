@@ -7,12 +7,22 @@ store() {
   printf '%s/shipit\n' "$(git rev-parse --path-format=absolute --git-common-dir)"
 }
 
+# own_goal <name>: the goal's folder in the user folder, with a repos.toml that names the current
+# repository's main working copy.
+own_goal() {
+  local dir top
+  dir="$(user_folder)/goals/$1"
+  top=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P)
+  mkdir -p "$dir"
+  printf '[[repo]]\nname = "%s"\npath = "%s"\n' "$(basename "$top")" "$top" >"$dir/repos.toml"
+}
+
 # add_goal <name>: the goal <name> in the store, with the roadmap of tests/fixtures/roadmap.md
 # (slices alpha, beta, gamma and the proof step "proof") as its first version.
 add_goal() {
   local dir
   dir="$(user_folder)/goals/$1"
-  mkdir -p "$dir"
+  own_goal "$1"
   sed "s/^goal = \"demo\"/goal = \"$1\"/" "$SHIPIT_SRC/tests/fixtures/roadmap.md" >"$dir/roadmap.v1.md"
 }
 

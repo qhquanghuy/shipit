@@ -1,4 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::pure::goal::GoalName;
+use crate::pure::quote::{json_string, shell_word_if_needed};
+use crate::pure::setup::toml_table;
+
+pub(crate) const REPOS_FILE: &str = "repos.toml";
 
 // A goal's repository: its name and its main working copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7,20 +13,96 @@ pub(crate) struct GoalRepo {
     pub(crate) path: PathBuf,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "a stub until the claim writes it")
-)]
-pub(crate) fn repos_toml(_repo: &GoalRepo) -> Option<String> {
-    None
+// Where a goal's repository is, seen from one folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Whereabouts {
+    Here,
+    Elsewhere(GoalRepo),
+    Missing(GoalRepo),
+    Unrecorded,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "a stub until the readers of a goal use it")
-)]
-pub(crate) fn parse_repos(_text: &str) -> Result<GoalRepo, String> {
-    Err(String::new())
+// A JSON string is a TOML basic string once U+007F, which JSON leaves raw, is escaped.
+pub(crate) fn toml_string(text: &str) -> String {
+    json_string(text).replace('\u{7f}', "\\u007f")
+}
+
+// An array of tables, so that a goal of several repositories adds entries in the same format.
+pub(crate) fn repos_toml(repo: &GoalRepo) -> Option<String> {
+    let path = repo.path.to_str()?;
+    Some(format!(
+        "[[repo]]\nname = {}\npath = {}\n",
+        toml_string(&repo.name),
+        toml_string(path)
+    ))
+}
+
+pub(crate) fn parse_repos(text: &str) -> Result<GoalRepo, String> {
+    let table = toml_table(text.as_bytes())?;
+    let entries = table
+        .get("repo")
+        .and_then(toml::Value::as_array)
+        .ok_or("no [[repo]] entry")?;
+    let [entry] = entries.as_slice() else {
+        return Err(format!("{} [[repo]] entries, not one", entries.len()));
+    };
+    let field = |key: &str| {
+        entry
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .ok_or(format!("[[repo]] has no {key}"))
+    };
+    let path = PathBuf::from(field("path")?);
+    if !path.is_absolute() {
+        return Err(format!("[[repo]] path {} is not absolute", path.display()));
+    }
+    Ok(GoalRepo {
+        name: field("name")?.to_owned(),
+        path,
+    })
+}
+
+fn cd(path: &Path) -> String {
+    format!("cd {}", shell_word_if_needed(&path.to_string_lossy()))
+}
+
+// The line of a goal whose repository is not this folder.
+pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> {
+    match place {
+        Whereabouts::Here => None,
+        Whereabouts::Elsewhere(repo) => {
+            Some(format!("{goal} in {}: {}", repo.name, cd(&repo.path)))
+        }
+        Whereabouts::Missing(repo) => Some(format!(
+            "{goal} in {}: missing, {} is gone; if it moved: shipit store repo <new path> --goal {goal}",
+            repo.name,
+            repo.path.display()
+        )),
+        Whereabouts::Unrecorded => Some(format!(
+            "{goal}: no repository recorded; shipit store repo <path> --goal {goal}"
+        )),
+    }
+}
+
+// Why a command in this repository may not take the goal; None when it may.
+pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String> {
+    match place {
+        Whereabouts::Elsewhere(repo) => Some(format!(
+            "goal \"{goal}\" is a goal of {}: run ShipIt there ({})",
+            repo.path.display(),
+            cd(&repo.path)
+        )),
+        Whereabouts::Here | Whereabouts::Missing(_) | Whereabouts::Unrecorded => {
+            goal_line(goal, place)
+        }
+    }
+}
+
+pub(crate) fn used_refusal(goal: &GoalName, by: &Path) -> String {
+    format!(
+        "goal \"{goal}\" is already used ({}): pick another goal name",
+        by.display()
+    )
 }
 
 #[cfg(test)]

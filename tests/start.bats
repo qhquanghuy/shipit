@@ -437,7 +437,7 @@ WRAP
 
 @test "start: a goal with no roadmap starts its one slice, named after the goal" {
   make_slice_repo
-  mkdir -p "$(user_folder)/goals/solo"
+  own_goal solo
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/solo/goal.v1.md"
   write_build_plan solo "the plan" solo
   sh_start solo --goal solo

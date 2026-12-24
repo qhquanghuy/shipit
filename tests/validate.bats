@@ -172,7 +172,7 @@ bigger_goal() {
   cd "$repo"
   write_roadmap road.md
   store="$(user_folder)/goals/demo"
-  mkdir -p "$store"
+  own_goal demo
   bigger_goal >"$store/goal.v9.md"
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$store/goal.v10.md"
   run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
@@ -237,7 +237,7 @@ delta_repo() {
 @test "validate: a goal with no stored roadmap compares no entry, even with a shipped slice" {
   repo=$(make_repo)
   cd "$repo"
-  mkdir -p "$(user_folder)/goals/demo"
+  own_goal demo
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   ship_entry alpha
   write_roadmap road.md

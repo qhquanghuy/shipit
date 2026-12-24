@@ -555,7 +555,7 @@ unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or dele
 
 @test "status: a goal with no roadmap shows its one slice and hides no other goal" {
   make_slice_repo
-  mkdir -p "$(user_folder)/goals/solo"
+  own_goal solo
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/solo/goal.v1.md"
   st
   [ "$status" -eq 0 ]
@@ -725,10 +725,10 @@ run_line() {
   [[ $output != *demo* ]]
   st --goal demo
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run shipit there (cd $a)" ]
+  [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run ShipIt there (cd $a)" ]
   run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run shipit there (cd $a)" ]
+  [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run ShipIt there (cd $a)" ]
   st --goal nope
   [ "$status" -eq 2 ]
   [ "$stderr" = 'shipit: no goal named "nope" in the store' ]

@@ -8,13 +8,13 @@ use serde_json::Value;
 use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
-use crate::edge::goal_place::repo_goals;
+use crate::edge::goal_place::{open_goal_lines, repo_goals};
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
-    metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path, stored_goals,
-    used_path,
+    build_plan_path, completed_here, completed_in_user_folder, coverage_record_path, goal_dir,
+    goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
+    stored_goals,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -555,7 +555,7 @@ fn worktree_lines(git: &Git, goals: &Goals, shown: &[&GoalView]) -> Vec<String> 
 
 pub(crate) fn stray_branches(
     git: &Git,
-    goals: &Goals,
+    (goals, repo): (&Goals, &Repo),
     known: &[(GoalName, Roadmap)],
 ) -> Result<(Vec<Unknown>, Leftovers), Failure> {
     let listed = slice_branches(git)?;
@@ -570,7 +570,9 @@ pub(crate) fn stray_branches(
         .iter()
         .filter_map(|item| parse_slice_branch(&item.branch))
         .map(|(goal, _)| goal)
-        .filter(|goal| exists(&metrics_path(goals, goal)) || exists(&used_path(goals, goal)))
+        .filter(|goal| {
+            completed_in_user_folder(goals, goal).is_some() || completed_here(repo, goal)
+        })
         .collect();
     completed.sort();
     completed.dedup();
@@ -892,17 +894,35 @@ struct Json<'a> {
     goals: Vec<GoalJson<'a>>,
 }
 
+// With no flag but --all, outside a repository every open goal is listed; --all only lifts the
+// line cut.
+fn outside_repository(args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
+    if args.goal.is_some() || args.json || args.summary.is_some() {
+        return Err(failure);
+    }
+    for line in open_goal_lines()? {
+        writeln!(out, "{line}").ok();
+    }
+    Ok(())
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
     let args = parse_args(args)?;
+    let git = match Git::find() {
+        Ok(git) => git,
+        Err(failure) => return outside_repository(&args, failure, out),
+    };
+    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let repo = Repo::of(&git.common_dir()?);
     let found = repo_goals(&git)?;
+    if let Some(goal) = &args.goal {
+        found.own(goal)?;
+    }
     let goals = found.goals();
     let names = found.names();
     let loaded = if args.goal.is_some() || args.summary.is_some() {
@@ -926,7 +946,7 @@ pub(crate) fn run(
         );
     }
     let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, leftovers) = stray_branches(&git, goals, &loaded)?;
+    let (unknown, leftovers) = stray_branches(&git, (goals, &repo), &loaded)?;
     let all_views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let started = started_count(&all_views, unknown.len());
     let cap = u64::from(&policy.agents.parallel.slices);

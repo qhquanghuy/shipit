@@ -495,6 +495,7 @@ shared_file() {
   git clone -q --depth 2 --no-single-branch "file://$PWD" "$BATS_TEST_TMPDIR/shallow"
   cp -r "$(store)" "$BATS_TEST_TMPDIR/shallow/.git/shipit"
   cd "$BATS_TEST_TMPDIR/shallow"
+  own_goal demo
   lg beta shipped --merge "$squashed"
   [ "$status" -eq 1 ]
   [[ $stderr == "shipit: $squashed is not the merge of beta's reviewed change into origin/main: "*"fetch the full history"* ]]

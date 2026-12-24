@@ -18,7 +18,7 @@ use crate::edge::places::{Goals, Repo};
 use crate::edge::store::versions;
 use crate::pure::agent_ledger::MAKERS_LOG;
 use crate::pure::block::toml_block;
-use crate::pure::complete::Findings;
+use crate::pure::complete::{Findings, recorded_repo};
 use crate::pure::failure::Failure;
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, goal_item_texts};
 use crate::pure::goal_pick::roadmap_version;
@@ -328,9 +328,14 @@ fn level_is_folder(level: &Path, file: &Path, make: bool, home: &str) -> Result<
         Ok(found) if found.is_dir() => Ok(()),
         Ok(_other) if make => Err(cannot_write_in(level)),
         Ok(_other) => Err(not_in_store(file)),
-        Err(why) if why.kind() == ErrorKind::NotFound && make => {
-            fs::create_dir(level).map_err(|_why| cannot_write_in(level))
-        }
+        Err(why) if why.kind() == ErrorKind::NotFound && make => match fs::create_dir(level) {
+            Ok(()) => Ok(()),
+            // Another writer made it first: judged again, so a link put there is still refused.
+            Err(taken) if taken.kind() == ErrorKind::AlreadyExists => {
+                level_is_folder(level, file, false, home)
+            }
+            Err(_why) => Err(cannot_write_in(level)),
+        },
         Err(why) if why.kind() == ErrorKind::NotFound => Err(not_in_store(file)),
         Err(_why) if make => Err(cannot_write_in(level)),
         Err(_why) => Err(Failure::usage(format!("cannot read {}", level.display()))),
@@ -440,8 +445,8 @@ fn put_text_unhinted(
             })?;
             Ok(Written::Replaced(path))
         }
-        (Put::New | Put::Replace, _) => match link_new(&path, text.as_bytes()) {
-            Ok(()) => Ok(Written::Stored(path)),
+        (Put::New | Put::Replace, _) => match put_new(goals, parts, text) {
+            Ok(path) => Ok(Written::Stored(path)),
             Err(WriteNew::Exists) => Err(Failure::no(format!(
                 "{} exists; a store file is never replaced",
                 path.display()
@@ -449,6 +454,13 @@ fn put_text_unhinted(
             Err(WriteNew::Cannot(failure)) => Err(failure),
         },
     }
+}
+
+// A new file at `parts` below the store, never put over a name; the failure is not hinted.
+pub(crate) fn put_new(goals: &Goals, parts: &[String], text: &str) -> Result<PathBuf, WriteNew> {
+    make_way(goals);
+    let (_dir, path) = walk(goals.dir(), parts, true, "the store").map_err(WriteNew::Cannot)?;
+    link_new(&path, text.as_bytes()).map(|()| path)
 }
 
 // The text of the file at `parts` below the store; a link anywhere on the way, the file's own
@@ -529,14 +541,48 @@ pub(crate) fn remove_kept(goals: &Goals, goal: &GoalName) -> Result<(), Failure>
         .map_err(|_why| hinted(goals)(Failure::usage(format!("cannot delete {}", path.display()))))
 }
 
-// The mark of a used goal name, left when no metrics file keeps it: empty, since its name is all it
-// says.
+// The mark of a used goal name, left when no metrics file keeps it: it holds the path of the
+// goal's repository.
 pub(crate) fn used_path(goals: &Goals, goal: &GoalName) -> PathBuf {
     goals.dir().join("used").join(goal.to_string())
 }
 
-pub(crate) fn mark_used(goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
-    write_text_atomic(&used_path(goals, goal), "").map_err(hinted(goals))
+pub(crate) fn mark_used(goals: &Goals, goal: &GoalName, repo: &Path) -> Result<(), Failure> {
+    write_text_atomic(&used_path(goals, goal), &repo.to_string_lossy()).map_err(hinted(goals))
+}
+
+// What holds the name of a goal completed in the user folder: the repository its record or mark
+// names, or else the record or mark itself, so that one that names none still holds it.
+pub(crate) fn completed_in_user_folder(goals: &Goals, goal: &GoalName) -> Option<PathBuf> {
+    let named = |path: PathBuf, repo: Option<PathBuf>| repo.unwrap_or(path);
+    let record = metrics_path(goals, goal);
+    if exists(&record) {
+        let repo = read_text(&record)
+            .ok()
+            .and_then(|text| recorded_repo(&text));
+        return Some(named(record, repo));
+    }
+    let mark = used_path(goals, goal);
+    exists(&mark).then(|| {
+        let repo = read_text(&mark)
+            .ok()
+            .filter(|text| !text.trim().is_empty())
+            .map(PathBuf::from);
+        named(mark, repo)
+    })
+}
+
+// A goal completed in this repository before 0.3.1 keeps its name for this repository.
+pub(crate) fn old_metrics_path(repo: &Repo, goal: &GoalName) -> PathBuf {
+    repo.dir().join("metrics").join(format!("{goal}.toml"))
+}
+
+pub(crate) fn old_used_path(repo: &Repo, goal: &GoalName) -> PathBuf {
+    repo.dir().join("used").join(goal.to_string())
+}
+
+pub(crate) fn completed_here(repo: &Repo, goal: &GoalName) -> bool {
+    exists(&old_metrics_path(repo, goal)) || exists(&old_used_path(repo, goal))
 }
 
 pub(crate) fn append_logbook(goals: &Goals, goal: &GoalName, line: &str) -> Result<(), Failure> {
@@ -617,7 +663,7 @@ pub(crate) enum RunNotRecorded {
 // A run is told to a goal that is in the store, and no folder is made for one that is not.
 pub(crate) fn append_run(goals: &Goals, goal: &GoalName, line: &str) -> Result<(), RunNotRecorded> {
     if !fs::metadata(goal_dir(goals, goal)).is_ok_and(|found| found.is_dir()) {
-        return Err(if exists(&metrics_path(goals, goal)) {
+        return Err(if completed_in_user_folder(goals, goal).is_some() {
             RunNotRecorded::Completed
         } else {
             RunNotRecorded::NotInStore
@@ -1012,7 +1058,7 @@ mod tests {
             hinted(format!("cannot write in {}", shown(folder.join("metrics"))))
         );
         assert_eq!(
-            mark_used(&goals, &goal),
+            mark_used(&goals, &goal, Path::new("/r")),
             hinted(format!("cannot write in {}", shown(folder.join("used"))))
         );
         assert_eq!(

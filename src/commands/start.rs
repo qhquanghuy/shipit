@@ -9,7 +9,8 @@ use crate::edge::git::Git;
 use crate::edge::goal_place::repo_goals;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    append_logbook, exists, load_goals, metrics_path, read_logbook, used_path,
+    append_logbook, exists, load_goals, metrics_path, old_metrics_path, old_used_path,
+    read_logbook, used_path,
 };
 use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
 use crate::edge::worktrees::ensure_slice_worktree;
@@ -88,14 +89,18 @@ fn overlap_with_started(
     overlap_refusal(this, &started)
 }
 
-fn refuse_used_goal(git: &Git, goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
+fn refuse_used_goal(
+    git: &Git,
+    (goals, repo): (&Goals, &Repo),
+    goal: &GoalName,
+) -> Result<(), Failure> {
     let traces = NameTraces {
         started: read_logbook(goals, goal)?
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. })),
         branch: origin_branch_of(git, goal)?,
-        kept: exists(&metrics_path(goals, goal)),
-        marked: exists(&used_path(goals, goal)),
+        kept: exists(&metrics_path(goals, goal)) || exists(&old_metrics_path(repo, goal)),
+        marked: exists(&used_path(goals, goal)) || exists(&old_used_path(repo, goal)),
     };
     match used_by(goal, traces) {
         Some(used) => Err(Failure::usage(format!(
@@ -172,6 +177,7 @@ pub(crate) fn run(
     let names = found.names();
     let loaded = load_goals(goals, &names)?;
     let goal = which_goal(flag_goal.as_ref(), git.current_branch().as_deref(), &names)?;
+    found.own(&goal)?;
     let (_, roadmap) = loaded
         .iter()
         .find(|(name, _)| *name == goal)
@@ -192,7 +198,7 @@ pub(crate) fn run(
     };
 
     let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, _leftovers) = stray_branches(&git, goals, &loaded)?;
+    let (unknown, _leftovers) = stray_branches(&git, (goals, &repo), &loaded)?;
     let views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let this = views
         .iter()
@@ -236,7 +242,7 @@ pub(crate) fn run(
         return Err(Failure::no(why));
     }
 
-    refuse_used_goal(&git, goals, &goal)?;
+    refuse_used_goal(&git, (goals, &repo), &goal)?;
 
     let items = newest_goal_items(goals, &goal)
         .map_err(Failure::usage)?
