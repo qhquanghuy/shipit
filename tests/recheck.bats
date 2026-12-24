@@ -2,6 +2,7 @@
 
 bats_require_minimum_version 1.5.0
 load helpers
+load slice-helpers
 
 PLAIN_WARNING="::warning title=ShipIt::not a slice/* branch: size cap and setup comparison were not applied"
 
@@ -261,4 +262,33 @@ last_line() {
   [ "$status" -eq 1 ]
   [[ $stderr == "shipit: this slice changes the checks (deny.toml); the owner merges setup changes on main first"* ]]
   [ "$(last_line "$SUMMARY")" = "check: failed (exit 1)" ]
+}
+
+@test "recheck: it reads no user folder, neither for the goal nor for the notice of the commands it runs" {
+  suite_repo
+  plan_ready alpha
+  "$SHIPIT_BIN" start alpha >/dev/null
+  cd "$(git rev-parse --show-toplevel)/.shipit/wt/demo/alpha"
+  commit_map demo alpha 'DW1 = ["one"]'
+  export CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s1
+  # a. no user folder at all
+  run --separate-stderr env -u HOME -u XDG_DATA_HOME "$SHIPIT_BIN" recheck --base main --branch slice/demo/alpha
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 <<<"$output")" = "check: passed" ]
+  [[ "$output$stderr" != *"no user folder"* ]]
+  # b. a user folder whose session record lacks this session, and no goal
+  export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"
+  mkdir -p "$XDG_DATA_HOME/shipit"
+  printf '{"repo":"%s","session":"s0","transcript":"t.jsonl","branch":"main","time":"2026-11-30T09:00:00Z"}\n' \
+    "$(git rev-parse --path-format=absolute --git-common-dir)" >"$XDG_DATA_HOME/shipit/sessions.jsonl"
+  st
+  [[ $stderr == *"notice: this Claude Code session"* ]]
+  run --separate-stderr "$SHIPIT_BIN" recheck --base main --branch slice/demo/alpha
+  [ "$status" -eq 0 ]
+  [[ "$output$stderr" != *"notice: this Claude Code session"* ]]
+  # c. the plain mode, on the same slice branch
+  run --separate-stderr "$SHIPIT_BIN" recheck --base main --branch plain/x
+  [ "$status" -eq 0 ]
+  [[ "$output$stderr" != *"notice: this Claude Code session"* ]]
+  [[ "$output$stderr" != *"no user folder"* ]]
 }
