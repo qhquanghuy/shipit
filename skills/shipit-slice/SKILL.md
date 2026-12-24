@@ -1,7 +1,7 @@
 ---
 name: shipit-slice
 description: Use when one slice of a roadmap is to be made, from build plan to a pull request that is ready to ship.
-argument-hint: [slice]
+argument-hint: "[slice]"
 ---
 # shipit-slice
 Takes one slice from its build plan to a pull request that is ready to ship. The slice lead (`shipit:slice`) runs it, one for each slice. The main lead (the owner's session) never runs it: it starts slice leads (`shipit-roadmap`, How slices run). Terms: [vocabulary](../../docs/vocab.md).

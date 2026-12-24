@@ -1,7 +1,7 @@
 ---
 name: shipit-review
-description: Use when any change needs a review: a pull request, a branch or a slice. In a slice the review level decides (light or full); outside a slice it runs the full review. The result is one merged review.
-argument-hint: [pr number, PR address or branch] [base] [focus: what to look at]
+description: "Use when any change needs a review: a pull request, a branch or a slice. In a slice the review level decides (light or full); outside a slice it runs the full review. The result is one merged review."
+argument-hint: "[pr number, PR address or branch] [base] [focus: what to look at]"
 ---
 # shipit-review
 Reviews one change in full and merges the result into one `review`. The owner, the lead or `shipit-slice` starts it; it works in a ShipIt project or not. Terms: [vocabulary](../../docs/vocab.md).

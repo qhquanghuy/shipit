@@ -1,5 +1,5 @@
 ---
-description: Runs one slice from its build plan to an open pull request and starts every agent of the slice. It never asks the owner: a decision point ends it as blocked.
+description: "Runs one slice from its build plan to an open pull request and starts every agent of the slice. It never asks the owner: a decision point ends it as blocked."
 skills:
   - shipit:shipit-slice
   - shipit:shipit-review

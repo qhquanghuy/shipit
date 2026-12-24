@@ -1,7 +1,7 @@
 ---
 name: shipit-roadmap
 description: Use when a goal needs a roadmap, or its roadmap changes. Turns a goal into reviewed, owner-approved slices.
-argument-hint: [goal]
+argument-hint: "[goal]"
 ---
 # shipit-roadmap
 Turns one goal into a reviewed, owner-approved roadmap. The main lead (the owner's session, "the lead" below) runs it. Terms: [vocabulary](../../docs/vocab.md).
