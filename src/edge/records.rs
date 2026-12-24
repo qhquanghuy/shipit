@@ -493,6 +493,16 @@ pub(crate) fn mark_used(goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
     write_text_atomic(&path, "")
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "the commands call it from the move of step 1"))]
+pub(crate) fn append_logbook(goals: &Goals, goal: &GoalName, line: &str) -> Result<(), Failure> {
+    append_line(&logbook_path(goals, goal), line)
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "complete calls it from the move of step 1"))]
+pub(crate) fn write_completion(goals: &Goals, goal: &GoalName, text: &str) -> Result<(), Failure> {
+    write_text_atomic(&metrics_path(goals, goal), text)
+}
+
 // A goal without a logbook yet has an empty one.
 fn logbook_text(goals: &Goals, goal: &GoalName) -> Result<String, Failure> {
     let path = logbook_path(goals, goal);
@@ -671,8 +681,10 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::edge::goal_lock::{lock_goal, lock_path};
     use crate::edge::testing::scratch;
     use crate::pure::goal::parse_done_when;
+    use crate::pure::user_folder::sandbox_hint;
 
     #[test]
     fn write_new_never_replaces_a_file() {
@@ -926,5 +938,62 @@ mod tests {
             assert_eq!(fs::read_dir(&elsewhere).expect("lists").count(), 0);
             fs::remove_dir_all(&root).ok();
         }
+    }
+
+    #[test]
+    fn every_failed_write_in_the_user_folder_names_the_sandbox_line() {
+        let root = scratch("hinted");
+        let blocked = root.join("file");
+        fs::write(&blocked, "a file").expect("writes");
+        let goals = Goals::user(blocked.join("shipit"));
+        let goal = GoalName::parse("demo").expect("a goal name");
+        let folder = goals.dir().to_path_buf();
+        let hinted = |text: String| {
+            Err::<(), _>(Failure::usage(format!(
+                "{text}. {}",
+                sandbox_hint(&folder)
+            )))
+        };
+        let shown = |path: PathBuf| path.display().to_string();
+        let version = parts(&["goals", "demo", "goal.v1.md"]);
+        assert_eq!(
+            put_text(&goals, &version, "x", Put::New).map(|_written| ()),
+            hinted(format!("cannot write in {}", shown(folder.clone())))
+        );
+        assert_eq!(
+            append_logbook(&goals, &goal, "{}\n"),
+            hinted(format!("cannot append to {}", shown(logbook_path(&goals, &goal))))
+        );
+        assert_eq!(
+            write_completion(&goals, &goal, "[complete]\n"),
+            hinted(format!("cannot write in {}", shown(folder.join("metrics"))))
+        );
+        assert_eq!(
+            mark_used(&goals, &goal),
+            hinted(format!("cannot write in {}", shown(folder.join("used"))))
+        );
+        assert_eq!(
+            lock_goal(&goals, &goal).map(drop),
+            hinted(format!("cannot lock {}", shown(lock_path(&goals, &goal))))
+        );
+
+        let good = Goals::user(root.join("good").join("shipit"));
+        let path = store_file(&good, &version);
+        put_text(&good, &version, "x", Put::New).expect("stores");
+        assert_eq!(
+            put_text(&good, &version, "y", Put::New),
+            Err(Failure::no(format!(
+                "{} exists; a store file is never replaced",
+                path.display()
+            )))
+        );
+        let linked = good.dir().join("goals").join("linked");
+        std::os::unix::fs::symlink(root.join("elsewhere"), &linked).expect("links");
+        let through = parts(&["goals", "linked", "goal.v1.md"]);
+        assert_eq!(
+            put_text(&good, &through, "x", Put::New),
+            Err(link_refused(&linked))
+        );
+        fs::remove_dir_all(&root).ok();
     }
 }
