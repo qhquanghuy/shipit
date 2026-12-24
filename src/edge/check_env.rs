@@ -14,6 +14,7 @@ pub(crate) struct CheckEnv {
     pub(crate) merge_base: Oid,
     pub(crate) base_tip: Option<Oid>,
     pub(crate) command: String,
+    pub(crate) recheck: bool,
 }
 
 pub(crate) fn check_env() -> Option<CheckEnv> {
@@ -26,7 +27,14 @@ pub(crate) fn check_env() -> Option<CheckEnv> {
             .ok()
             .and_then(|tip| Oid::parse(&tip)),
         command: std::env::var("SHIPIT_CHECK").ok()?,
+        recheck: under_recheck(),
     })
+}
+
+// `shipit recheck` runs each check command with SHIPIT_RECHECK=1 and `shipit check` with 0, so a
+// value set by hand or inherited never skips the goal comparison of a local check.
+pub(crate) fn under_recheck() -> bool {
+    std::env::var("SHIPIT_RECHECK").is_ok_and(|value| value == "1")
 }
 
 // CI checks a detached commit and names the pull request's branch in SHIPIT_BRANCH; either can

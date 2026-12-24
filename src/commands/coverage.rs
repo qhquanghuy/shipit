@@ -4,7 +4,7 @@ use std::io::Write;
 
 use crate::commands::setup::load_setup_table;
 use crate::commands::status::newest_goal_items;
-use crate::edge::check_env::{branch_name, check_env};
+use crate::edge::check_env::{CheckEnv, branch_name, check_env};
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
@@ -93,12 +93,16 @@ pub(crate) fn committed_maps(git: &Git) -> Result<Vec<(MapPlace, CoverageMap)>, 
 fn local_check(
     git: &Git,
     branch: &str,
-    maps: &[(MapPlace, CoverageMap)],
+    (maps, env): (&[(MapPlace, CoverageMap)], &CheckEnv),
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let Some((goal, slice)) = parse_slice_branch(branch) else {
         return Ok(());
     };
+    // A recheck reads no user folder: CI has none, and its verdict must not hang on one.
+    if env.recheck {
+        return Ok(());
+    }
     let found = repo_goals(git)?;
     let repo = Repo::of(&git.common_dir()?);
     let goals = found.goals();
@@ -228,7 +232,7 @@ pub(crate) fn run(
             problems.join("\n")
         ))
     })?;
-    local_check(&git, shown, &maps, err)?;
+    local_check(&git, shown, (&maps, &env), err)?;
 
     let tree = git.tree_of(OsStr::new(HEAD))?;
     let repo = Repo::of(&git.common_dir()?);

@@ -13,6 +13,7 @@ include!(concat!(env!("OUT_DIR"), "/modules.rs"));
 )]
 mod build_script;
 
+use crate::edge::check_env::under_recheck;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::home::user_folder;
@@ -96,7 +97,7 @@ fn execute(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Resul
 fn session_notice(name: &str) -> Option<&'static str> {
     let claudecode = std::env::var("CLAUDECODE").ok();
     let id = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
-    let session = session_to_check(name, false, claudecode.as_deref(), id.as_deref())?;
+    let session = session_to_check(name, under_recheck(), claudecode.as_deref(), id.as_deref())?;
     let git = Git::find().ok()?;
     let record = read_text(&sessions_path(&user_folder()?)).unwrap_or_default();
     let notice = hooks_notice(&session, &record)?;

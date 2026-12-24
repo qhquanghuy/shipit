@@ -62,11 +62,15 @@ pub(crate) struct ClaudeSession(String);
 // are missing; deciding this first keeps every effect out of a hook call.
 pub(crate) fn session_to_check(
     command: &str,
-    _under_recheck: bool,
+    under_recheck: bool,
     claudecode: Option<&str>,
     id: Option<&str>,
 ) -> Option<ClaudeSession> {
     if command.starts_with("claude-") || claudecode != Some("1") {
+        return None;
+    }
+    // The owner's rule: a recheck, and every command it runs, reads no user folder.
+    if command == "recheck" || under_recheck {
         return None;
     }
     id.filter(|id| !id.is_empty())

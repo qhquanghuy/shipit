@@ -254,12 +254,17 @@ fn prefix_of(setup: &Setup) -> Vec<String> {
 // After every command the work must be as it was.
 fn run_commands(
     git: &Git,
-    setup: &Setup,
+    (setup, red): (&Setup, RedRuns),
     (commit, tree, merge_base, base_tip): (&Oid, &Oid, &Oid, &Oid),
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let prefix = prefix_of(setup);
+    // Set both ways, so a value set by hand or inherited never decides it.
+    let recheck = match red {
+        RedRuns::Run => "0",
+        RedRuns::Skip => "1",
+    };
     for command in setup.gate.check.iter().map(CheckCommand::as_str) {
         writeln!(out, "check: {command}").ok();
         out.flush().ok();
@@ -267,6 +272,7 @@ fn run_commands(
             ("SHIPIT_MERGE_BASE", OsStr::new(merge_base.as_str())),
             ("SHIPIT_CHECK", OsStr::new(command)),
             ("SHIPIT_BASE_TIP", OsStr::new(base_tip.as_str())),
+            ("SHIPIT_RECHECK", OsStr::new(recheck)),
         ];
         let code = run_check(git.top(), &prefix, command, &vars).unwrap_or_else(|not_started| {
             writeln!(err, "shipit: {}", not_started.message).ok();
@@ -504,7 +510,7 @@ fn checked(
     let tree = git.tree_of(OsStr::new(HEAD))?;
     run_commands(
         &git,
-        &setup,
+        (&setup, red),
         (&commit, &tree, &merge_base, &base_commit),
         out,
         err,
