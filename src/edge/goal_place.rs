@@ -10,14 +10,14 @@ use crate::edge::git::Git;
 use crate::edge::home::user_folder;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    WriteNew, completed_here, completed_in_user_folder, exists, goal_names, hinted, put_new,
-    read_store_text, store_file, write_text_atomic,
+    WriteNew, completed_here, completed_in_user_folder, exists, goal_names, hinted, old_goal_names,
+    old_goals_dir, put_new, read_store_text, store_file, write_text_atomic,
 };
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_repo::{
-    GoalRepo, REPOS_FILE, Whereabouts, goal_line, own_refusal, parse_repos, repos_toml,
-    used_refusal,
+    GoalRepo, REPOS_FILE, Whereabouts, goal_line, old_goals_refusal, own_refusal, parse_repos,
+    repos_toml, used_refusal,
 };
 use crate::pure::session::project_of;
 use crate::pure::user_folder::NO_USER_FOLDER;
@@ -81,7 +81,17 @@ fn not_utf8(path: &Path) -> Failure {
     Failure::usage(format!("the path {} is not UTF-8", path.display()))
 }
 
+// A goal left in the repository by 0.3.0 stops every goal command there: read nowhere, it would
+// look like no goal at all, and a check would pass without it.
 pub(crate) fn repo_goals(git: &Git) -> Result<RepoGoals, Failure> {
+    let repo = Repo::of(&git.common_dir()?);
+    let old = old_goal_names(&repo);
+    if !old.is_empty() {
+        return Err(Failure::usage(old_goals_refusal(
+            &old_goals_dir(&repo),
+            &old,
+        )));
+    }
     let goals = user_goals()?;
     let here = this_repo(git)?;
     let found = places(&goals, Some(&canonical(&here.path)));

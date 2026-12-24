@@ -5,6 +5,7 @@ use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::quote::{json_string, shell_word_if_needed};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
+use crate::pure::text::comma_list;
 
 pub(crate) const REPOS_FILE: &str = "repos.toml";
 
@@ -98,6 +99,14 @@ pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String
             goal_line(goal, place)
         }
     }
+}
+
+pub(crate) fn old_goals_refusal(dir: &Path, names: &[GoalName]) -> String {
+    format!(
+        "{} still holds goals that ShipIt no longer reads there ({}): move them to the user folder by the steps of docs/upgrade.md, \"The goals move to the user folder\"",
+        dir.display(),
+        comma_list(names)
+    )
 }
 
 pub(crate) fn used_refusal(goal: &GoalName, by: &Path) -> String {

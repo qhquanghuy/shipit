@@ -128,3 +128,24 @@ Then move the plugin or the binary, and restart every running Claude Code sessio
 - **New commands.** `shipit wait <slice>` finds the merge, logs the slice shipped, brings the local base up and removes the slice's worktree and branch; `shipit submit` validates, stores and receipts a draft in one call; `shipit diff-anchor <path>` prints the anchor of a file in a pull request diff.
 - **Hooks.** `shipit pre-commit` refuses a commit on the base branch of a ShipIt project (the owner can use `git commit -n`), and `shipit pre-push` refuses a push that rewrites a pushed slice branch or adds a merge commit to it. A repository without the hooks gets them with `shipit init --hook-only`.
 - **Parallel caps.** With no `[agents.parallel]` table the caps are 5 slices and 10 agents (they were 3 and 4); a table you have keeps its numbers. `slices` now also limits the slice leads of a session, and `agents` counts only the other agents. `shipit start` also refuses a slice whose paths overlap a started slice of any goal.
+
+### The goals move to the user folder
+
+The goals, their roadmaps, build plans, reviews, plan-review receipts and logbooks move from `.git/shipit` to the user folder (docs/store.md, The user folder). A goal left in `.git/shipit/goals` is no longer read there: every goal command in that repository stops with exit 2 and `<git common dir>/shipit/goals still holds goals that ShipIt no longer reads there (<goal>, <goal>): move them to the user folder by the steps of docs/upgrade.md, "The goals move to the user folder"`, and `shipit check` fails through its coverage line. The hooks do not stop: they tell a run of an old goal on stderr, `goal <goal> is not in the store; the run of agent <id> is not recorded`.
+
+1. Before the update, run `shipit status` in each repository with goals in `.git/shipit/goals`, and log each slice that was merged but does not show as shipped: `shipit log <slice> shipped --merge <commit> --goal <goal>`. After the update no goal command runs there until the goal is moved, and `store repo` takes such a slice as started and asks for its branch, which is often deleted after the merge.
+2. Before the update, end every other Claude Code session of the project: an old plugin build would find no goal and pass the check.
+3. Update the plugin, and start a new session.
+4. For each repository with goals in `.git/shipit/goals`, run these commands, `<user folder>` as in docs/store.md, with one `mv` and one `shipit store repo` line for each goal:
+
+   ```sh
+   mkdir -p <user folder>/goals <user folder>/receipts/plan-review
+   mv <repository>/.git/shipit/goals/<goal> <user folder>/goals/
+   mv <repository>/.git/shipit/receipts/plan-review/*.json <user folder>/receipts/plan-review/
+   shipit store repo <repository> --goal <goal>
+   ```
+
+   A repository with no plan-review receipt skips the second `mv` (its `*.json` matches nothing, and `mv` fails). If `store repo` says `<repository> has no branch of the started slices of goal <goal> (slice/<goal>/<slice>)` for a slice that was merged and whose branch is gone, make the branch again at its merge commit with `git branch slice/<goal>/<slice> <merge commit>` in the repository, run `store repo` again, then log the slice as shipped as in step 1.
+5. A goal whose completion stopped halfway also moves its `.git/shipit/metrics/<goal>.toml` to `<user folder>/metrics/`. The records of goals completed before 0.3.1 stay: they keep the name for that repository.
+
+The plan-review receipts move with the goals: a started slice whose plan review cannot be read falls back to planned, and its work would not go on. Receipts are named by the file's hash, so the receipts of two repositories never take one name.

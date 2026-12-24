@@ -133,7 +133,20 @@ pub(crate) fn receipt_path(goals: &Goals, repo: &Repo, kind: ReceiptKind, key: &
 
 // The folders of `goals/` that are goal names; a missing store has none.
 pub(crate) fn goal_names(goals: &Goals) -> Vec<GoalName> {
-    let Ok(entries) = fs::read_dir(goals.dir().join("goals")) else {
+    goal_folders(&goals.dir().join("goals"))
+}
+
+// The goals that 0.3.0 kept in the repository; files and an empty folder stop nothing.
+pub(crate) fn old_goal_names(repo: &Repo) -> Vec<GoalName> {
+    goal_folders(&old_goals_dir(repo))
+}
+
+pub(crate) fn old_goals_dir(repo: &Repo) -> PathBuf {
+    repo.dir().join("goals")
+}
+
+fn goal_folders(dir: &Path) -> Vec<GoalName> {
+    let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut names: Vec<GoalName> = entries
