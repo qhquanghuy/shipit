@@ -569,6 +569,24 @@ check_slice_roles() {
   return "$bad"
 }
 
+# check_status_named: a file that leans on the `main lead:` line also names `shipit status`, which prints it.
+check_status_named() {
+  local root=$1 file bad=0
+  five_skills "$root" || return 1
+  for file in "$root"/skills/*/SKILL.md "$root"/agents/*.md; do
+    if grep -qF 'main lead:' "$file" && ! grep -qF 'shipit status' "$file"; then
+      echo "${file#"$root"/}: names the main lead: line but not shipit status"
+      bad=1
+    fi
+  done
+  return "$bad"
+}
+
+@test "skills: a file that names the main lead: line also names the command that prints it" {
+  holds check_status_named
+  broken check_status_named agents/slice.md 's/shipit status/shipit state/g' "agents/slice.md: names the main lead: line but not shipit status"
+}
+
 @test "skills: the main lead starts the slice leads, and a slice lead starts every agent of its slice" {
   holds check_slice_roles
   broken check_slice_roles agents/slice.md 's/shipit:planner/planner/g' "agents/slice.md: does not name shipit:planner"
