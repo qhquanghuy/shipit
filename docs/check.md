@@ -65,7 +65,7 @@ and no file system monitor (`core.fsmonitor=false`); the counts and lists of cha
 (a `.gitmodules` entry with `ignore = all` hides nothing). What git itself does not see is outside the check: ignored files,
 `.git/info/exclude`, clean filters and `core.autocrlf` (git compares the converted content, not the bytes on disk).
 
-## Run it
+## Run it without the plugin
 
 With Nix, without cloning:
 

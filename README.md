@@ -1,6 +1,6 @@
 # ShipIt
 
-Give your agents a goal. Get back pull requests that are small enough to read, tested, reviewed by other agents, and honest about what was not proven. ShipIt is a plugin for Claude Code.
+Give your agents a goal. Get back pull requests that are small enough to read, checked, reviewed by other agents, and open about what was not proven. ShipIt is a plugin for Claude Code.
 
 ## The problem
 
@@ -33,23 +33,23 @@ flowchart TD
 | Step | What happens | Protects you from |
 |---|---|---|
 | Goal | You write what must be true at the end. | Missing the point |
-| Roadmap | The goal becomes small slices. Another agent reviews them; you approve. | Surprises, giant changes |
+| Roadmap | The goal becomes slices (small pull requests). Another agent reviews them; you approve. | Surprises, giant changes |
 | Make | An agent builds one slice: failing test first, then code. | Tests that prove nothing |
-| Check | Your own checks run on the commit; a pass writes a receipt. | "Tests pass" that nobody ran |
+| Check | Your checks run on the commit; a pass writes a receipt for exactly that content. | "Tests pass" that nobody ran |
 | Review | Another agent judges the work; a risky slice gets two. | Agents that approve themselves |
 | Fix round | Two rounds by default. Open problems are written down or come to you. | Endless loops, hidden problems |
-| Pull request | It says what was verified, only inferred, or not checkable. | Guessing what to look at |
+| Pull request | It says what was verified, inferred or not checkable. | Guessing what to look at |
 
-In between, ShipIt asks only what you alone can decide, with a recommendation.
+ShipIt asks only what you alone can decide, with a recommendation.
 
 ## What the tool enforces
 
-- **No receipt, no review.** A slice's reviewer starts only after `shipit check` passed on exactly this content.
+- **No receipt, no review.** A slice's reviewer starts only with a receipt.
 - **Red, then green.** A test named as proof must fail before its code and pass after it. (Your test command must run under `shipit coverage`.)
-- **No weaker reviewer.** A review by a model that ranks below the author's is refused. The same model is allowed.
-- **Risk is a rule.** Risky paths and big slices need a second review, by an agent given only the work.
+- **No weaker reviewer.** A review by a model ranked below the author's is refused. The same model is allowed.
+- **Risk is a rule.** The tool, not an agent, decides which slices need a second review: risky paths and big changes.
 - **Small enough to read.** A change over the cap (60 files by default) fails the check.
-- **CI trusts nobody.** It runs your checks again and accepts no local receipt. It does not repeat the "must fail first" run.
+- **CI trusts nobody.** It reruns your checks and accepts no local receipt. It does not repeat the "must fail first" run.
 
 ## An example
 
@@ -66,33 +66,30 @@ ok 2 a wrong password is refused
 shipit: red-green: login:DW1 "A user with a wrong password sees an error and stays out.": a wrong password is refused passed at db0768e, the commit that added it; commit the test failing before its code
 ```
 
-Commit the failing test first, and the check writes a receipt. Then a reviewer can start.
+Once the agent commits the failing test first, the check writes a receipt and a reviewer can start.
 
 ## Try it
 
-You need Linux, git and bash. In Claude Code 2.1.275 or later:
+You need Linux, git, bash and `gh` (without `gh` you open pull requests by hand). In Claude Code 2.1.275 or later:
 
 ```
 /plugin install shipit --marketplace qhquanghuy/shipit
 ```
 
-Start a new session in your project and type `/shipit:shipit`. It offers `shipit init` and one adoption pull request to merge. Then tell it your goal.
+Start a new session in your project and type `/shipit:shipit`. It offers `shipit init`: your setup, in one pull request you merge. Then tell it your goal.
 
 ## Limits
 
-- Early, and only for Claude Code.
-- Its hooks are guardrails, not security. CI is the gate. No hook stops an agent that merges: protect your main branch.
-- It uses more agent runs than one prompt. Send a small change as a plain pull request.
-- Superpowers is optional; where its skills and ShipIt's differ, ShipIt's flow wins.
+- Still early.
+- Its hooks are guardrails, not security. No hook stops an agent that merges: protect your main branch.
+- It uses more agent runs than one prompt. Send a small change as a plain pull request: no roadmap.
+- The Superpowers plugin is optional; where the two differ, ShipIt's flow wins.
 
 ## Docs
 
 - [Guide](docs/guide.md): your part
 - [Adopt](docs/adopt.md): setup, hooks, CI, teams
-- [Claude Code](docs/claude-code.md): older versions, gates, permissions
+- [Claude Code](docs/claude-code.md): other installs (older versions, Nix), gates, permissions
 - [Check](docs/check.md): receipts, the base
 - [Setup file](docs/setup.md), [design](docs/design.md), [words](docs/vocab.md), [upgrade](docs/upgrade.md)
-
-## Develop
-
-Run `nix develop`; the commands are in `CLAUDE.md`.
+- Develop: `nix develop`, `CLAUDE.md`

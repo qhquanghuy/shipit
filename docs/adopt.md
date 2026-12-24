@@ -1,6 +1,6 @@
 # Adopt ShipIt in a project
 
-Install the plugin first: [claude-code.md](claude-code.md#install).
+Install the plugin first: [claude-code.md](claude-code.md#install). Then `/shipit:shipit` walks you through these steps.
 
 Needs git 2.39 or newer. Adoption is one command and one pull request (one more when init changed a hook file or asks for a `.gitignore` line): the setup, `.claude/settings.json` and the CI job. `shipit init --no-recheck` makes the same pull request without the CI job, and every pull request summary then says checked locally, not rechecked.
 

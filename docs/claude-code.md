@@ -12,6 +12,8 @@ The hooks are guardrails against forgetting, not security. They do not stop a me
 
 ## Install
 
+Before Claude Code 2.1.275, or from a shell:
+
 ```
 claude plugin marketplace add qhquanghuy/shipit
 claude plugin install shipit@shipit
