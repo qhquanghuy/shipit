@@ -221,6 +221,14 @@ copy_docs() {
   [[ $output == *"command: shipit verifyy"* ]]
 }
 
+@test "a command that does not exist in the README is found" {
+  copy_docs "$BATS_TEST_TMPDIR/docs"
+  sed -i 's/shipit coverage/shipit coverag/' "$BATS_TEST_TMPDIR/docs/README.md"
+  run check_docs "$BATS_TEST_TMPDIR/docs"
+  [ "$status" -eq 1 ]
+  [[ $output == *"command: shipit coverag"* ]]
+}
+
 @test "a renamed setup key in a doc is found" {
   copy_docs "$BATS_TEST_TMPDIR/docs"
   sed -i 's/`gate\.max_files`/`gate.max_file`/' "$BATS_TEST_TMPDIR/docs/docs/setup.md"
