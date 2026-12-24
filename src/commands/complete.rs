@@ -9,10 +9,11 @@ use crate::edge::base::base_ref;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
 use crate::edge::goal_leftovers::{self, Belongs};
+use crate::edge::places::{Goals, Repo};
 use crate::edge::pull_request;
 use crate::edge::records::{
     goal_runs, kept_files, load_goal, mark_used, metrics_path, read_logbook, read_store_text,
-    receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
+    receipt_findings, remove_goal, remove_kept, write_text_atomic,
 };
 use crate::pure::base::BranchName;
 use crate::pure::complete::{
@@ -63,8 +64,8 @@ fn parse_args(args: &[OsString]) -> Result<(GoalName, bool), Failure> {
 }
 
 // The issues a half-done run made. A kept file that is not one is somebody else's.
-fn recorded_so_far(store: &Path, goal: &GoalName) -> Result<Option<Vec<String>>, Failure> {
-    let Some((_, text)) = kept_files(store).into_iter().find(|(name, _)| name == goal) else {
+fn recorded_so_far(goals: &Goals, goal: &GoalName) -> Result<Option<Vec<String>>, Failure> {
+    let Some((_, text)) = kept_files(goals).into_iter().find(|(name, _)| name == goal) else {
         return Ok(None);
     };
     let not_ours = || {
@@ -105,7 +106,7 @@ fn on_base_tip(git: &Git, goal: &GoalName, base: &BranchName) -> Result<(), Fail
 // is left to fold (a folded file alone is not folded again).
 fn goal_fold(
     git: &Git,
-    store: &Path,
+    goals: &Goals,
     goal: &GoalName,
     base: &BranchName,
 ) -> Result<Option<(usize, Folded)>, Failure> {
@@ -123,7 +124,7 @@ fn goal_fold(
     }
     // The newest goal version is picked only by newest_goal_items, which status uses too, so the fold
     // cannot drift to another version; the aim is read from that same version's file.
-    let (version, items) = newest_goal_items(store, goal)
+    let (version, items) = newest_goal_items(goals, goal)
         .map_err(Failure::usage)?
         .ok_or_else(|| {
             Failure::usage(format!(
@@ -135,7 +136,7 @@ fn goal_fold(
         goal.to_string(),
         OwnerFile::Goal.name(version),
     ];
-    let text = read_store_text(store, &parts)
+    let text = read_store_text(goals, &parts)
         .map_err(|_why| Failure::usage(format!("goal v{version} cannot be read")))?;
     let refs: Vec<_> = maps
         .iter()
@@ -177,7 +178,7 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
 // The goal is already deleted: what cannot be removed is told, and nothing here stops the completion.
 fn remove_leftovers(
     git: &Git,
-    (common, store): (&Path, &Path),
+    (common, goals): (&Path, &Goals),
     goal: &GoalName,
     (roadmap, entries, runs): (&Roadmap, &[Logged], &[RunLine]),
     out: &mut dyn Write,
@@ -194,7 +195,7 @@ fn remove_leftovers(
         shipped: &shipped,
         run_agents: runs.iter().map(|run| run.agent.clone()).collect(),
     };
-    goal_leftovers::remove(git, common, store, &belongs, out);
+    goal_leftovers::remove(git, common, goals, &belongs, out);
 }
 
 fn open_coverage_pr(
@@ -217,16 +218,17 @@ pub(crate) fn run(
     let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
     let (goal, confirm) = parse_args(args)?;
     let common = git.common_dir()?;
-    let store = store_dir(&common);
-    let roadmap = load_goal(&common, &goal)?;
-    let entries = read_logbook(&store, &goal)?;
-    let runs = goal_runs(&store, &goal);
-    let findings = receipt_findings(&store, &entries);
+    let repo = Repo::of(&common);
+    let goals = Goals::of(&repo);
+    let roadmap = load_goal(&goals, &goal)?;
+    let entries = read_logbook(&goals, &goal)?;
+    let runs = goal_runs(&goals, &goal);
+    let findings = receipt_findings(&goals, &repo, &entries);
     let planned = plan(&goal, &roadmap, &entries, &findings)
         .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
-    let folded = goal_fold(&git, &store, &goal, &head.gate.base)?;
+    let folded = goal_fold(&git, &goals, &goal, &head.gate.base)?;
     let maps_folded = folded.as_ref().map_or(0, |(count, _)| *count);
-    let recorded = recorded_so_far(&store, &goal)?;
+    let recorded = recorded_so_far(&goals, &goal)?;
     let mut urls = recorded.clone().unwrap_or_default();
     if urls.len() > planned.issues.len() {
         return Err(Failure::usage(format!(
@@ -264,7 +266,7 @@ pub(crate) fn run(
     if let Some((_, folded)) = &folded {
         stage_fold(&git, &goal, &folded_toml(&goal, folded))?;
     }
-    let kept_file = metrics_path(&store, &goal);
+    let kept_file = metrics_path(&goals, &goal);
     if recorded.is_none() {
         write_text_atomic(&kept_file, &metrics_toml(&urls))?;
     }
@@ -294,13 +296,13 @@ pub(crate) fn run(
             }
         }
     }
-    remove_goal(&store, &goal)?;
+    remove_goal(&goals, &goal)?;
     if !keep {
-        mark_used(&store, &goal)?;
-        remove_kept(&store, &goal)?;
+        mark_used(&goals, &goal)?;
+        remove_kept(&goals, &goal)?;
     }
     let book = (&roadmap, entries.as_slice(), runs.as_slice());
-    remove_leftovers(&git, (&common, &store), &goal, book, out);
+    remove_leftovers(&git, (&common, &goals), &goal, book, out);
     let pull_request = folded
         .as_ref()
         .map(|_| open_coverage_pr(&git, &goal, &head.gate.base, maps_folded, &urls));

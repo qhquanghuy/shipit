@@ -10,6 +10,7 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use crate::edge::places::Repo;
 use crate::edge::store::create_temporary;
 use crate::pure::failure::Failure;
 use crate::pure::measure::{Place, csv_fields, neutralised};
@@ -119,13 +120,14 @@ fn copy_files(top: &Path, copies: &Path, files: &[String]) -> Result<(), Failure
 
 pub(crate) fn find_clones(
     top: &Path,
-    store: &Path,
+    repo: &Repo,
     files: &[String],
 ) -> Result<Vec<Vec<Place>>, Failure> {
     if files.is_empty() {
         return Ok(Vec::new());
     }
     let cannot = |why: std::io::Error| Failure::usage(format!("cannot run pmd: {why}"));
+    let store = repo.dir();
     fs::create_dir_all(store).map_err(cannot)?;
     let (list, mut listing) = create_temporary(store).map_err(cannot)?;
     let copies = list.with_extension("copies");

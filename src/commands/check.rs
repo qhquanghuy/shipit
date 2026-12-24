@@ -10,6 +10,7 @@ use crate::edge::base::{read_flow, settle_base};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
+use crate::edge::places::Repo;
 use crate::edge::red_green::{run_at, slice_commits, word_count};
 use crate::edge::red_memo::{recall, remember};
 use crate::edge::run::run_check;
@@ -328,12 +329,12 @@ fn red_green(
         }
     }
     let prefix = prefix_of(setup);
-    let common = git.common_dir()?;
+    let repo = Repo::of(&git.common_dir()?);
     let command = (prefix.as_slice(), commands.as_slice());
     let groups = runs(&named);
     let memo: BTreeSet<Passed> = groups
         .iter()
-        .flat_map(|(commit, _)| recall(&common, commit))
+        .flat_map(|(commit, _)| recall(&repo, commit))
         .collect();
     let (to_run, reused) = split(groups, command, &memo);
     let mut reused_count = 0;
@@ -375,7 +376,7 @@ fn red_green(
     // Only after a whole pass: a run that failed, or sat beside one that did, is made again.
     for (commit, tests) in &to_run {
         remember(
-            &common,
+            &repo,
             commit,
             keys(&[(commit.clone(), tests.clone())], command),
         )
@@ -396,7 +397,7 @@ fn write_receipt(
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     let time = now_utc();
-    let path = check_receipt_path(&git.common_dir()?, &tree);
+    let path = check_receipt_path(&Repo::of(&git.common_dir()?), &tree);
     let commands = setup
         .gate
         .check

@@ -6,8 +6,9 @@ use crate::commands::setup::load_setup_table;
 use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    append_line, exists, load_goals, logbook_path, metrics_path, read_logbook, store_dir, used_path,
+    append_line, exists, load_goals, logbook_path, metrics_path, read_logbook, used_path,
 };
 use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
 use crate::edge::worktrees::ensure_slice_worktree;
@@ -86,14 +87,14 @@ fn overlap_with_started(
     overlap_refusal(this, &started)
 }
 
-fn refuse_used_goal(git: &Git, store: &Path, goal: &GoalName) -> Result<(), Failure> {
+fn refuse_used_goal(git: &Git, goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
     let traces = NameTraces {
-        started: read_logbook(store, goal)?
+        started: read_logbook(goals, goal)?
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. })),
         branch: origin_branch_of(git, goal)?,
-        kept: exists(&metrics_path(store, goal)),
-        marked: exists(&used_path(store, goal)),
+        kept: exists(&metrics_path(goals, goal)),
+        marked: exists(&used_path(goals, goal)),
     };
     match used_by(goal, traces) {
         Some(used) => Err(Failure::usage(format!(
@@ -164,8 +165,9 @@ pub(crate) fn run(
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
     let top = git.main_top()?;
-    let store = store_dir(&common);
-    let loaded = load_goals(&common)?;
+    let repo = Repo::of(&common);
+    let goals = Goals::of(&repo);
+    let loaded = load_goals(&goals)?;
     let names: Vec<GoalName> = loaded.iter().map(|(goal, _)| goal.clone()).collect();
     let goal = which_goal(flag_goal.as_ref(), git.current_branch().as_deref(), &names)?;
     let (_, roadmap) = loaded
@@ -187,9 +189,9 @@ pub(crate) fn run(
         }
     };
 
-    let goals = judge_goals(&git, &common, (&policy, &base_ref), &loaded)?;
-    let (unknown, _leftovers) = stray_branches(&git, &store, &loaded)?;
-    let views: Vec<_> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
+    let judged = judge_goals(&git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
+    let (unknown, _leftovers) = stray_branches(&git, &goals, &loaded)?;
+    let views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let this = views
         .iter()
         .find(|view| view.goal == goal && view.name == slice)
@@ -232,9 +234,9 @@ pub(crate) fn run(
         return Err(Failure::no(why));
     }
 
-    refuse_used_goal(&git, &store, &goal)?;
+    refuse_used_goal(&git, &goals, &goal)?;
 
-    let items = newest_goal_items(&store, &goal)
+    let items = newest_goal_items(&goals, &goal)
         .map_err(Failure::usage)?
         .map(|(_, items)| items)
         .unwrap_or_default();
@@ -252,7 +254,7 @@ pub(crate) fn run(
         branch: branch.clone(),
     };
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
-    append_line(&logbook_path(&store, &goal), &text)?;
+    append_line(&logbook_path(&goals, &goal), &text)?;
     // After the branch: a failed start leaves no exclude lines; the branch plumbing never read them.
     for folder in WORKTREES {
         write::append_line(&common.join("info").join("exclude"), folder)?;

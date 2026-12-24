@@ -6,7 +6,8 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
-use crate::edge::records::{goal_dir, read_logbook, read_store_text, store_dir};
+use crate::edge::places::{Goals, Repo};
+use crate::edge::records::{goal_dir, read_logbook, read_store_text};
 use crate::edge::store::versions;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
@@ -77,7 +78,8 @@ fn goal_text(
             let given = given.to_string_lossy();
             let goal = GoalName::parse(&given)
                 .ok_or_else(|| Failure::usage(format!("--goal \"{given}\": {GOAL_NAME}")))?;
-            (newest_goal(&git.common_dir()?, &goal)?, Some(goal))
+            let goals = Goals::of(&Repo::of(&git.common_dir()?));
+            (newest_goal(&goals, &goal)?, Some(goal))
         }
     };
     read_text(&path).map(|text| (Some(text), stored))
@@ -100,13 +102,13 @@ fn frozen_problems(
     label: &str,
     text: &str,
 ) -> Result<Vec<String>, Failure> {
-    let store = store_dir(&git.common_dir()?);
-    let stored = match versions(&store, goal, OwnerFile::Roadmap).last() {
+    let goals = Goals::of(&Repo::of(&git.common_dir()?));
+    let stored = match versions(&goals, goal, OwnerFile::Roadmap).last() {
         None => Vec::new(),
         Some(newest) => {
             let file = OwnerFile::Roadmap.name(*newest);
-            let shown = goal_dir(&store, goal).join(&file);
-            let kept = read_store_text(&store, &["goals".to_owned(), goal.to_string(), file])?;
+            let shown = goal_dir(&goals, goal).join(&file);
+            let kept = read_store_text(&goals, &["goals".to_owned(), goal.to_string(), file])?;
             entries(&shown.display().to_string(), &kept).map_err(Failure::usage)?
         }
     };
@@ -114,7 +116,7 @@ fn frozen_problems(
         Ok(draft) => draft,
         Err(why) => return Ok(vec![why]),
     };
-    let logbook = read_logbook(&store, goal)?;
+    let logbook = read_logbook(&goals, goal)?;
     Ok(refusals(&stored, &draft, &logbook)
         .iter()
         .map(ToString::to_string)

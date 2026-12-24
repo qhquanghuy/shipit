@@ -5,7 +5,8 @@ use std::path::Path;
 
 use crate::edge::base::settle_base;
 use crate::edge::git::Git;
-use crate::edge::records::{build_plan_path, store_dir};
+use crate::edge::places::{Goals, Repo};
+use crate::edge::records::build_plan_path;
 use crate::edge::store::{check_receipt_path, read_json};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::slice_branch;
@@ -464,18 +465,17 @@ pub(crate) struct Tip {
 // version has none yet (no plan file, no branch, no checked change).
 pub(crate) fn current_key(
     git: &Git,
-    common: &Path,
+    (goals, repo): (&Goals, &Repo),
     (goal, slice): (&GoalName, &SliceName),
     kind: ReceiptKind,
 ) -> Result<Option<Oid>, Failure> {
-    let store = store_dir(common);
     match kind {
-        ReceiptKind::PlanReview => Ok(file_hash(git, &build_plan_path(&store, goal, slice)).ok()),
+        ReceiptKind::PlanReview => Ok(file_hash(git, &build_plan_path(goals, goal, slice)).ok()),
         ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {
             let Some(commit) = branch_tip(git, &slice_branch(goal, slice)) else {
                 return Ok(None);
             };
-            let tip = tip_of(git, common, commit)?;
+            let tip = tip_of(git, repo, commit)?;
             Ok(match kind {
                 ReceiptKind::TestDrive => Some(tip.tree),
                 ReceiptKind::PlanReview
@@ -488,9 +488,9 @@ pub(crate) fn current_key(
 
 // A review is keyed by the change `check` judged, so a version with no valid check receipt has
 // no key.
-pub(crate) fn tip_of(git: &Git, common: &Path, commit: Oid) -> Result<Tip, Failure> {
+pub(crate) fn tip_of(git: &Git, repo: &Repo, commit: Oid) -> Result<Tip, Failure> {
     let tree = git.tree_of(OsStr::new(commit.as_str()))?;
-    let docs = read_json(&check_receipt_path(common, &tree));
+    let docs = read_json(&check_receipt_path(repo, &tree));
     let base = receipt_validity(docs.as_deref(), &tree)
         .and(docs.as_deref())
         .and_then(<[_]>::first)

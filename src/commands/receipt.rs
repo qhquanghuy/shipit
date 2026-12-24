@@ -8,9 +8,10 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::hook_process::record_text;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     WriteNew, append_line, build_plan_path, goal_names, load_goal, logbook_path, newest_roadmap,
-    receipt_path, store_dir, write_new,
+    receipt_path, store_relative, write_new,
 };
 use crate::edge::slice_git::{branch_tip, file_hash, load_policy, tip_of};
 use crate::edge::store::read_json;
@@ -192,13 +193,13 @@ fn unknown_slice(target: &str, goal: &GoalName) -> Failure {
 
 fn plan_target(
     git: &Git,
-    store: &Path,
+    goals: &Goals,
     goal: &GoalName,
     roadmap: &Roadmap,
     target: &str,
 ) -> Result<Target, Failure> {
     let (slice, file) = match SliceName::parse(target) {
-        None => (None, newest_roadmap(store, goal)?),
+        None => (None, newest_roadmap(goals, goal)?),
         Some(slice) => match element_named(roadmap, &slice) {
             None => return Err(unknown_slice(target, goal)),
             Some(Element::Proof(_)) => {
@@ -207,16 +208,13 @@ fn plan_target(
                 )));
             }
             Some(Element::Slice(_)) => {
-                let file = build_plan_path(store, goal, &slice);
+                let file = build_plan_path(goals, goal, &slice);
                 (Some(slice), file)
             }
         },
     };
     let key = file_hash(git, &file)?;
-    let relative = file.strip_prefix(store).map_or_else(
-        |_why| file.display().to_string(),
-        |rest| rest.display().to_string(),
-    );
+    let relative = store_relative(goals, &file);
     Ok(Target {
         slice,
         key,
@@ -228,7 +226,7 @@ fn plan_target(
 
 fn work_target(
     git: &Git,
-    common: &Path,
+    repo: &Repo,
     (goal, roadmap): (&GoalName, &Roadmap),
     request: &Request,
 ) -> Result<Target, Failure> {
@@ -266,7 +264,7 @@ fn work_target(
         }
         None => branch_head,
     };
-    let tip = tip_of(git, common, commit)?;
+    let tip = tip_of(git, repo, commit)?;
     let checked = tip.checked.ok_or_else(|| {
         Failure::no(format!(
             "no check receipt for this content: run shipit check on {branch}"
@@ -295,7 +293,7 @@ fn work_target(
 }
 
 fn log_receipt(
-    store: &Path,
+    goals: &Goals,
     goal: &GoalName,
     (request, target): (&Request, &Target),
     (author, by): (&Worker, &Worker),
@@ -316,7 +314,7 @@ fn log_receipt(
         rank: basis.to_string(),
     };
     let text = line(&entry, slice, time, &tool()).map_err(Failure::usage)?;
-    append_line(&logbook_path(store, goal), &text)
+    append_line(&logbook_path(goals, goal), &text)
 }
 
 // One side of a receipt: the run of the record when there is one, else the typed flag, claimed.
@@ -484,22 +482,23 @@ pub(crate) fn run(
     let request = request(parse_args(args)?)?;
     let (policy, _base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
-    let store = store_dir(&common);
+    let repo = Repo::of(&common);
+    let goals = Goals::of(&repo);
     let goal = which_goal(
         request.goal.as_ref(),
         git.current_branch().as_deref(),
-        &goal_names(&store),
+        &goal_names(&goals),
     )?;
-    let roadmap = load_goal(&common, &goal)?;
+    let roadmap = load_goal(&goals, &goal)?;
 
     let (target, role, role_of) = match request.kind {
         ReceiptKind::PlanReview => (
-            plan_target(&git, &store, &goal, &roadmap, &request.target)?,
+            plan_target(&git, &goals, &goal, &roadmap, &request.target)?,
             "planner",
             &policy.agents.roles.planner,
         ),
         ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => (
-            work_target(&git, &common, (&goal, &roadmap), &request)?,
+            work_target(&git, &repo, (&goal, &roadmap), &request)?,
             "maker",
             &policy.agents.roles.maker,
         ),
@@ -541,7 +540,7 @@ pub(crate) fn run(
         time: time.clone(),
         tool: tool(),
     };
-    let path = receipt_path(&store, request.kind, &target.key);
+    let path = receipt_path(&goals, &repo, request.kind, &target.key);
     match write_new(&path, &receipt) {
         Ok(()) => {}
         Err(WriteNew::Exists) => {
@@ -555,7 +554,7 @@ pub(crate) fn run(
         Err(WriteNew::Cannot(failure)) => return Err(failure),
     }
     log_receipt(
-        &store,
+        &goals,
         &goal,
         (&request, &target),
         (&author.worker, &by.worker),

@@ -16,7 +16,8 @@ mod build_script;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::hook_process::shipit_project;
-use crate::edge::records::{sessions_path, store_dir};
+use crate::edge::places::{Goals, Repo};
+use crate::edge::records::sessions_path;
 use crate::pure::dispatch::{
     Described, Invocation, command_help, dispatch, unknown_command, usage,
 };
@@ -98,7 +99,7 @@ fn session_notice(name: &str) -> Option<&'static str> {
     let session = session_to_check(name, claudecode.as_deref(), id.as_deref())?;
     let git = Git::find().ok()?;
     let common = git.common_dir().ok()?;
-    let record = read_text(&sessions_path(&store_dir(&common))).unwrap_or_default();
+    let record = read_text(&sessions_path(&Goals::of(&Repo::of(&common)))).unwrap_or_default();
     let notice = hooks_notice(&session, &record)?;
     shipit_project(&git).then_some(notice)
 }
