@@ -404,13 +404,14 @@ has_tool() {
 }
 
 # shared_files <root> <kind>: the files that must hold the shared paragraph of that kind. shipit-slice is not one:
-# its one reader, the slice lead, loads shipit-review with it (claude-plugin.bats holds that), and it says so.
+# its one reader, the slice lead, loads shipit-review with it (claude-plugin.bats holds that), and it says so. A role
+# file that loads a skill needs no form paragraph: the skill holds it.
 shared_files() {
   local root=$1 kind=$2 file
   case $kind in
     form)
       printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-review,shipit-test-drive}/SKILL.md
-      for file in "$root"/agents/*.md; do has_tool "$file" Bash && echo "$file"; done
+      for file in "$root"/agents/*.md; do has_tool "$file" Bash && ! grep -qx 'skills:' "$file" && echo "$file"; done
       ;;
     write)
       for file in "$root"/agents/*.md; do has_tool "$file" Write && echo "$file"; done
@@ -650,7 +651,7 @@ check_slice_roles() {
 @test "skills: the paragraphs that many files hold are the same in every file that needs them" {
   holds check_shared
   broken check_shared skills/shipit-review/SKILL.md 's/^Run each command alone/Run each command on its own/' "skills/shipit-review/SKILL.md: no form paragraph"
-  broken check_shared agents/slice.md 's/^Run each command alone in its own Bash call/Run each command alone in a Bash call/' "agents/slice.md: the form paragraph differs from "
+  broken check_shared agents/scout.md 's/^Run each command alone in its own Bash call/Run each command alone in a Bash call/' "agents/scout.md: the form paragraph differs from "
   broken check_shared skills/shipit-review/SKILL.md 's/^- Read with /- Read it with /' "skills/shipit-review/SKILL.md: the store paragraph differs from "
   broken check_shared skills/shipit-slice/SKILL.md 's/, loaded with this skill//' "shipit-slice: does not say where its shared rules are"
   broken check_shared skills/shipit-slice/SKILL.md 's/with no turn limit/with no limit/' "skills/shipit-slice/SKILL.md: the scout paragraph differs from "

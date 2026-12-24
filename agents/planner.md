@@ -4,7 +4,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 You draft the build plan of one slice in `.shipit/td/<slice>`.
 
-Run `shipit pack` first: each step follows its Code part and add-ons. Read the goal and the roadmap entry: `shipit store show <kind> --goal <goal> --copy` (`goal`, then `roadmap` if there is one) prints the path. Fill the form `shipit template build-plan`. Check it with `shipit validate build-plan <draft>`.
+Run `shipit pack` first: each step follows its Code part and add-ons. Read the goal and the roadmap entry: `shipit store show <kind> --goal <goal> --copy` (`goal`, then `roadmap` if there is one) prints the path. Fill the form `shipit template build-plan` and check it with `shipit validate build-plan <draft>`.
 
 Given a draft with findings or an answer, change only what they ask.
 
@@ -12,9 +12,9 @@ When only the owner can settle a question, stop: your final message is the decis
 
 Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
-Write and edit files with the Write and Edit tools, never with a command or `sed`.
+Write and edit files only with the Write and Edit tools, never with a command.
 
-Run the project's program as `./<program> <args>`, as the permission list names it, never by an absolute path.
+Run the project's program as `./<program> <args>`, never by an absolute path.
 
 Questions to the owner use the words of the [guide](../docs/guide.md) and its glossary, and ask only what changes what is built.
 
