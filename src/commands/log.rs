@@ -1,6 +1,5 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::Path;
 
 use crate::commands::setup::load_setup_table;
 use crate::edge::clock::now_utc;
@@ -10,7 +9,7 @@ use crate::edge::goal_lock::lock_goal;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     append_line, goal_names, load_goal, logbook_path, metrics_path, read_logbook_noting,
-    receipt_findings, receipt_path, store_dir,
+    receipt_findings, receipt_path,
 };
 use crate::edge::slice_git::{
     Merged, current_key, load_policy, merge_base, merged_tree, on_first_parent_line, parents,
@@ -328,14 +327,14 @@ fn event(args: Args, event: &str) -> Result<Event, Failure> {
 // The receipt of this kind for the slice's current version, when it is there and can be read.
 fn read_seen(
     git: &Git,
-    common: &Path,
+    (goals, repo): (&Goals, &Repo),
     (goal, slice): (&GoalName, &SliceName),
     kind: ReceiptKind,
 ) -> Result<Option<Seen>, Failure> {
-    let Some(key) = current_key(git, common, (goal, slice), kind)? else {
+    let Some(key) = current_key(git, (goals, repo), (goal, slice), kind)? else {
         return Ok(None);
     };
-    let docs = read_json(&receipt_path(&store_dir(common), kind, &key));
+    let docs = read_json(&receipt_path(goals, repo, kind, &key));
     let findings = match docs.as_deref() {
         Some([doc]) => stored_findings(doc),
         Some(_) | None => None,
@@ -481,7 +480,7 @@ fn matches_by_patch_id(git: &Git, commit: &Oid, key: &str) -> Result<bool, Failu
 // A rerun of `shipit complete --confirm` goes on by the count of issues it made, so what groups the
 // issues stays as the failed run read it.
 fn refuse_to_change_made_issues(
-    (goals, store): (&Goals, &Path),
+    (goals, repo): (&Goals, &Repo),
     goal: &GoalName,
     (entries, slice, entry): (&[Logged], &SliceName, &Entry),
 ) -> Result<(), Failure> {
@@ -497,7 +496,7 @@ fn refuse_to_change_made_issues(
             entry: entry.clone(),
         }])
         .collect();
-    let findings = receipt_findings(store, &after);
+    let findings = receipt_findings(goals, repo, &after);
     if keeps_made_issues(goal, (entries, &after), &findings, made) {
         return Ok(());
     }
@@ -522,8 +521,8 @@ pub(crate) fn run(
     let flag_goal = args.goal.clone();
     let event = event(args, &name)?;
     let common = git.common_dir()?;
-    let goals = Goals::of(&Repo::of(&common));
-    let store = store_dir(&common);
+    let repo = Repo::of(&common);
+    let goals = Goals::of(&repo);
     let goal = which_goal(
         flag_goal.as_ref(),
         git.current_branch().as_deref(),
@@ -547,7 +546,7 @@ pub(crate) fn run(
         writeln!(err, "shipit: {warning}").ok();
     }
     let seen = match needs_receipt(&event, element) {
-        Some(kind) => read_seen(&git, &common, (&goal, &slice), kind)?,
+        Some(kind) => read_seen(&git, (&goals, &repo), (&goal, &slice), kind)?,
         None => None,
     };
     let case = Case {
@@ -560,11 +559,11 @@ pub(crate) fn run(
         Decided::Entry(entry) => entry,
         Decided::Ship(merge) => {
             let (policy, base_ref) = load_policy(&git, head, err)?;
-            let at = (&git, store.as_path(), &policy, &base_ref);
+            let at = (&git, (&goals, &repo), &policy, &base_ref);
             shipped_merge(at, (&slice, &entries), merge)?
         }
     };
-    refuse_to_change_made_issues((&goals, &store), &goal, (&entries, &slice, &entry))?;
+    refuse_to_change_made_issues((&goals, &repo), &goal, (&entries, &slice, &entry))?;
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
     append_line(&logbook_path(&goals, &goal), &text)?;
     writeln!(out, "logged {name} for {slice}").ok();
@@ -590,14 +589,14 @@ fn refuse_a_commit_before_the_change(
 
 // The receipt's rank must hold under the base's policy at log time, as status judges it.
 fn review_counts(
-    store: &Path,
+    (goals, repo): (&Goals, &Repo),
     policy: &Setup,
     (slice, entries): (&SliceName, &[Logged]),
     kind: ReceiptKind,
     key: &str,
 ) -> bool {
     Oid::parse(key).is_some_and(|oid| {
-        let docs = read_json(&receipt_path(store, kind, &oid));
+        let docs = read_json(&receipt_path(goals, repo, kind, &oid));
         read_receipt(docs.as_deref()).is_some_and(|view| {
             counts(
                 &view,
@@ -610,7 +609,7 @@ fn review_counts(
 }
 
 fn shipped_merge(
-    (git, store, policy, base_ref): (&Git, &Path, &Setup, &BaseRef),
+    (git, places, policy, base_ref): (&Git, (&Goals, &Repo), &Setup, &BaseRef),
     (slice, entries): (&SliceName, &[Logged]),
     Merge {
         commit: typed,
@@ -625,7 +624,7 @@ fn shipped_merge(
         ))
     })?;
     let counting = newest_review(entries, slice, |kind, key| {
-        review_counts(store, policy, (slice, entries), kind, key)
+        review_counts(places, policy, (slice, entries), kind, key)
     });
     let not_on_base = || Failure::no(format!("{typed} is not a commit on {base_ref}"));
     let commit = git.commit_of(OsStr::new(typed)).ok_or_else(not_on_base)?;

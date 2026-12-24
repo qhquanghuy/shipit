@@ -14,6 +14,10 @@ impl Repo {
     pub(crate) fn of(common: &Path) -> Self {
         Self(common.join("shipit"))
     }
+
+    pub(in crate::edge) fn dir(&self) -> &Path {
+        &self.0
+    }
 }
 
 impl Goals {

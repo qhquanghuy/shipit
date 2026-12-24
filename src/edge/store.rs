@@ -11,16 +11,15 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::edge::places::Goals;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::records::goal_dir;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::receipt::{Oid, json_values};
 use crate::pure::store_path::OwnerFile;
 
-pub(crate) fn check_receipt_path(common_dir: &Path, tree: &Oid) -> PathBuf {
-    common_dir
-        .join("shipit")
+pub(crate) fn check_receipt_path(repo: &Repo, tree: &Oid) -> PathBuf {
+    repo.dir()
         .join("receipts")
         .join("check")
         .join(format!("{tree}.json"))
@@ -94,7 +93,7 @@ mod tests {
     fn the_path_is_below_the_common_dir() {
         let tree = Oid::parse(&"a".repeat(40)).expect("40 hex digits");
         assert_eq!(
-            check_receipt_path(Path::new("/r/.git"), &tree),
+            check_receipt_path(&Repo::of(Path::new("/r/.git")), &tree),
             PathBuf::from(format!(
                 "/r/.git/shipit/receipts/check/{}.json",
                 "a".repeat(40)

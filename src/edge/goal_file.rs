@@ -70,7 +70,7 @@ mod tests {
         let common = scratch("goal-file");
         let goals = Goals::of(&Repo::of(&common));
         let goal = GoalName::parse("demo").expect("a goal name");
-        let dir = common.join("shipit").join("goals").join("demo");
+        let dir = goals.dir().join("goals").join("demo");
         fs::create_dir_all(&dir).expect("a folder");
         for name in [
             "goal.v2.md",
@@ -91,7 +91,7 @@ mod tests {
         let goal = GoalName::parse("demo").expect("a goal name");
         let missing = Err(Failure::usage("no goal \"demo\" in the store"));
         assert_eq!(newest_goal(&goals, &goal), missing);
-        let dir = common.join("shipit").join("goals").join("demo");
+        let dir = goals.dir().join("goals").join("demo");
         fs::create_dir_all(&dir).expect("a folder");
         fs::write(dir.join("roadmap.v1.md"), "x").expect("a file");
         assert_eq!(newest_goal(&goals, &goal), missing);

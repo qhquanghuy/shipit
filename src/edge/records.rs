@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::edge::files::read_text;
-use crate::edge::places::Goals;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::store::versions;
 use crate::pure::block::toml_block;
 use crate::pure::complete::Findings;
@@ -31,10 +31,6 @@ use crate::pure::setup::toml_table;
 use crate::pure::store_path::OwnerFile;
 
 const SLICES: &str = "## Slices";
-
-pub(crate) fn store_dir(common: &Path) -> PathBuf {
-    common.join("shipit")
-}
 
 // The path of `parts` below the goal store.
 pub(crate) fn store_file(goals: &Goals, parts: &[String]) -> PathBuf {
@@ -59,8 +55,8 @@ pub(crate) fn logbook_path(goals: &Goals, goal: &GoalName) -> PathBuf {
     goal_dir(goals, goal).join("logbook.jsonl")
 }
 
-pub(crate) fn coverage_record_path(store: &Path, tree: &Oid) -> PathBuf {
-    store
+pub(crate) fn coverage_record_path(repo: &Repo, tree: &Oid) -> PathBuf {
+    repo.dir()
         .join("receipts")
         .join("coverage")
         .join(format!("{tree}.json"))
@@ -84,10 +80,11 @@ pub(crate) fn kept_files(goals: &Goals) -> Vec<(GoalName, Option<String>)> {
 }
 
 // The receipt file of a kind and a key; None when it is missing or is not one document.
-pub(crate) fn receipt_doc(store: &Path, kind: &str, key: &str) -> Option<Value> {
+pub(crate) fn receipt_doc(goals: &Goals, repo: &Repo, kind: &str, key: &str) -> Option<Value> {
     let docs = json_values(
         &fs::read(receipt_path(
-            store,
+            goals,
+            repo,
             ReceiptKind::parse(kind)?,
             &Oid::parse(key)?,
         ))
@@ -112,13 +109,19 @@ pub(crate) fn build_plan_path(goals: &Goals, goal: &GoalName, slice: &SliceName)
 }
 
 // Reviews of work are keyed by the patch id and kept apart by kind; the others by their own key.
-pub(crate) fn receipt_path(store: &Path, kind: ReceiptKind, key: &Oid) -> PathBuf {
-    let receipts = store.join("receipts");
+// A plan review is kept with its goal, the receipts of work with the repository.
+pub(crate) fn receipt_path(goals: &Goals, repo: &Repo, kind: ReceiptKind, key: &Oid) -> PathBuf {
+    let own = |home: &Path| {
+        home.join("receipts")
+            .join(kind.name())
+            .join(format!("{key}.json"))
+    };
     match kind {
-        ReceiptKind::PlanReview | ReceiptKind::TestDrive => {
-            receipts.join(kind.name()).join(format!("{key}.json"))
-        }
-        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion => receipts
+        ReceiptKind::PlanReview => own(goals.dir()),
+        ReceiptKind::TestDrive => own(repo.dir()),
+        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion => repo
+            .dir()
+            .join("receipts")
             .join("review")
             .join(key.to_string())
             .join(format!("{}.json", kind.name())),
@@ -593,7 +596,7 @@ pub(crate) fn goal_runs(goals: &Goals, goal: &GoalName) -> Vec<RunLine> {
 
 // The findings of the receipts a logbook names, by (kind, key): those of its reviews and test
 // drives, and those its known issues came from.
-pub(crate) fn receipt_findings(store: &Path, entries: &[Logged]) -> Findings {
+pub(crate) fn receipt_findings(goals: &Goals, repo: &Repo, entries: &[Logged]) -> Findings {
     let mut found = Findings::new();
     for logged in entries {
         let (Entry::Receipt { kind, key, .. } | Entry::KnownIssue { kind, key, .. }) =
@@ -601,7 +604,7 @@ pub(crate) fn receipt_findings(store: &Path, entries: &[Logged]) -> Findings {
         else {
             continue;
         };
-        if let Some(all) = receipt_doc(store, kind, key)
+        if let Some(all) = receipt_doc(goals, repo, kind, key)
             .as_ref()
             .and_then(stored_findings)
         {
@@ -660,7 +663,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::edge::places::Repo;
     use crate::edge::testing::scratch;
     use crate::pure::goal::parse_done_when;
 

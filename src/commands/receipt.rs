@@ -11,7 +11,7 @@ use crate::edge::hook_process::record_text;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     WriteNew, append_line, build_plan_path, goal_names, load_goal, logbook_path, newest_roadmap,
-    receipt_path, store_dir, store_relative, write_new,
+    receipt_path, store_relative, write_new,
 };
 use crate::edge::slice_git::{branch_tip, file_hash, load_policy, tip_of};
 use crate::edge::store::read_json;
@@ -226,7 +226,7 @@ fn plan_target(
 
 fn work_target(
     git: &Git,
-    common: &Path,
+    repo: &Repo,
     (goal, roadmap): (&GoalName, &Roadmap),
     request: &Request,
 ) -> Result<Target, Failure> {
@@ -264,7 +264,7 @@ fn work_target(
         }
         None => branch_head,
     };
-    let tip = tip_of(git, common, commit)?;
+    let tip = tip_of(git, repo, commit)?;
     let checked = tip.checked.ok_or_else(|| {
         Failure::no(format!(
             "no check receipt for this content: run shipit check on {branch}"
@@ -482,8 +482,8 @@ pub(crate) fn run(
     let request = request(parse_args(args)?)?;
     let (policy, _base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
-    let goals = Goals::of(&Repo::of(&common));
-    let store = store_dir(&common);
+    let repo = Repo::of(&common);
+    let goals = Goals::of(&repo);
     let goal = which_goal(
         request.goal.as_ref(),
         git.current_branch().as_deref(),
@@ -498,7 +498,7 @@ pub(crate) fn run(
             &policy.agents.roles.planner,
         ),
         ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => (
-            work_target(&git, &common, (&goal, &roadmap), &request)?,
+            work_target(&git, &repo, (&goal, &roadmap), &request)?,
             "maker",
             &policy.agents.roles.maker,
         ),
@@ -540,7 +540,7 @@ pub(crate) fn run(
         time: time.clone(),
         tool: tool(),
     };
-    let path = receipt_path(&store, request.kind, &target.key);
+    let path = receipt_path(&goals, &repo, request.kind, &target.key);
     match write_new(&path, &receipt) {
         Ok(()) => {}
         Err(WriteNew::Exists) => {

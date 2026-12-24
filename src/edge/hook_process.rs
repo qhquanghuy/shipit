@@ -13,7 +13,7 @@ use crate::edge::git::Git;
 use crate::edge::input::read_stdin;
 use crate::edge::machine::on_path;
 use crate::edge::places::{Goals, Repo};
-use crate::edge::records::{read_logbook, store_dir};
+use crate::edge::records::read_logbook;
 use crate::edge::setup_file::load_setup_table;
 use crate::pure::agent_ledger::MAKERS_LOG;
 use crate::pure::claude_hook::{
@@ -128,7 +128,7 @@ pub(crate) fn shipit_project(git: &Git) -> bool {
         || default_branch_has_setup(git)
         || git
             .common_dir()
-            .is_ok_and(|common| exists(&store_dir(&common)))
+            .is_ok_and(|common| exists(Repo::of(&common).dir()))
 }
 
 // A session that starts in a project, or starts a role there, makes the store folder of its
@@ -145,7 +145,7 @@ pub(crate) fn settle_project(dir: &Path) -> Result<(), String> {
     let common = git
         .common_dir()
         .map_err(|_why| "cannot find the git folder of the project".to_owned())?;
-    make_folder(&store_dir(&common))
+    make_folder(Repo::of(&common).dir())
 }
 
 fn lines_of(git: &Git, args: &[&str]) -> Vec<String> {

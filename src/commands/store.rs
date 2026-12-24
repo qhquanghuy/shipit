@@ -218,8 +218,8 @@ fn put_placed(
     (goal, place): (GoalName, Place),
     (out, err): (&mut dyn Write, &mut dyn Write),
 ) -> Result<(), Failure> {
-    let common = git.common_dir()?;
-    let goals = Goals::of(&Repo::of(&common));
+    let repo = Repo::of(&git.common_dir()?);
+    let goals = Goals::of(&repo);
     let roadmap = load_goal(&goals, &goal)?;
     let slice = place.slice();
     match element_named(&roadmap, slice) {
@@ -244,7 +244,7 @@ fn put_placed(
     let how = if place.replaceable() && exists(&path) {
         let (policy, base_ref) = load_policy(git, setup, err)?;
         let loaded = [(goal.clone(), roadmap)];
-        let judged = judge_goals(git, (&goals, &common), (&policy, &base_ref), &loaded)?;
+        let judged = judge_goals(git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
         let started = judged
             .iter()
             .flat_map(|view| view.views.iter())

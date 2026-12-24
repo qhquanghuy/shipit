@@ -2,6 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
 use crate::edge::git::Git;
+use crate::edge::places::Repo;
 use crate::edge::store::{check_receipt_path, read_json};
 use crate::pure::failure::Failure;
 use crate::pure::receipt::{receipt_validity, valid_line};
@@ -54,7 +55,7 @@ pub(crate) fn verify_at(git: &Git, commit: Option<&OsStr>) -> Result<String, Fai
     }
 
     let tree = git.tree_of(target)?;
-    let path = check_receipt_path(&git.common_dir()?, &tree);
+    let path = check_receipt_path(&Repo::of(&git.common_dir()?), &tree);
     let docs = read_json(&path);
     let Some(valid) = receipt_validity(docs.as_deref(), &tree) else {
         return Err(Failure::no("no receipt for this content: run shipit check"));

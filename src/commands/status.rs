@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::Path;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -13,8 +12,8 @@ use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
-    metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path, store_dir,
-    stored_goals, used_path,
+    metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path, stored_goals,
+    used_path,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -100,15 +99,15 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
 }
 
 fn receipt_of(
-    store: &Path,
+    (goals, repo): (&Goals, &Repo),
     kind: ReceiptKind,
     key: &Oid,
 ) -> Option<crate::pure::review::ReceiptView> {
-    read_receipt(read_json(&receipt_path(store, kind, key)).as_deref())
+    read_receipt(read_json(&receipt_path(goals, repo, kind, key)).as_deref())
 }
 
-fn check_doc(common: &Path, tree: &Oid) -> Option<Value> {
-    read_json(&check_receipt_path(common, tree))?
+fn check_doc(repo: &Repo, tree: &Oid) -> Option<Value> {
+    read_json(&check_receipt_path(repo, tree))?
         .into_iter()
         .next()
 }
@@ -202,12 +201,12 @@ fn mapped_touched(
 
 fn diff_facts(
     git: &Git,
-    common: &Path,
+    repo: &Repo,
     base_ref: &BaseRef,
     (tip, checked): (&Tip, &Checked),
 ) -> Result<DiffFacts, Failure> {
     let changed = changed_with_status(git, &checked.merge_base, OsStr::new(tip.commit.as_str()))?;
-    let doc = check_doc(common, &tip.tree);
+    let doc = check_doc(repo, &tip.tree);
     let files = doc
         .as_ref()
         .and_then(|doc| doc.get("size")?.get("files")?.as_u64())
@@ -253,12 +252,11 @@ fn only_the_skeleton(
 // A shipped slice keeps its work, but its diff is never judged: status reads no diff for it.
 fn work_of(
     git: &Git,
-    common: &Path,
+    (goals, repo): (&Goals, &Repo),
     base_ref: &BaseRef,
     (branch, shipped): (&str, bool),
     (goal, slice): (&GoalName, &SliceName),
 ) -> Result<Option<Work>, Failure> {
-    let store = store_dir(common);
     let Some(commit) = branch_tip(git, branch) else {
         return Ok(None);
     };
@@ -268,19 +266,19 @@ fn work_of(
     let commits = commits_made(beyond, || {
         only_the_skeleton(git, base_ref, &commit, (goal, slice))
     });
-    let tip = tip_of(git, common, commit)?;
+    let tip = tip_of(git, repo, commit)?;
     let patch = tip
         .checked
         .as_ref()
         .and_then(|checked| checked.patch_id.clone());
-    let tested = read_json(&coverage_record_path(&store, &tip.tree))
+    let tested = read_json(&coverage_record_path(repo, &tip.tree))
         .and_then(|docs| docs.into_iter().next())
         .and_then(|doc| recorded(&doc, goal, slice));
     let checked = match &tip.checked {
         Some(_) if shipped => Some(Check::Unjudged),
         Some(checked) => Some(Check::Judged(diff_facts(
             git,
-            common,
+            repo,
             base_ref,
             (&tip, checked),
         )?)),
@@ -291,11 +289,11 @@ fn work_of(
         checked,
         informed: patch
             .as_ref()
-            .and_then(|key| receipt_of(&store, ReceiptKind::InformedReview, key)),
+            .and_then(|key| receipt_of((goals, repo), ReceiptKind::InformedReview, key)),
         second: patch
             .as_ref()
-            .and_then(|key| receipt_of(&store, ReceiptKind::SecondOpinion, key)),
-        drive: receipt_of(&store, ReceiptKind::TestDrive, &tip.tree),
+            .and_then(|key| receipt_of((goals, repo), ReceiptKind::SecondOpinion, key)),
+        drive: receipt_of((goals, repo), ReceiptKind::TestDrive, &tip.tree),
         tested,
         pushed,
         patch_id: patch.map(|key| key.to_string()),
@@ -359,11 +357,10 @@ fn changes_of(
 // The facts of every element of a goal, read and not judged.
 pub(crate) fn collect(
     git: &Git,
-    (goals, common): (&Goals, &Path),
+    (goals, repo): (&Goals, &Repo),
     base_ref: &BaseRef,
     (goal, roadmap): (&GoalName, &Roadmap),
 ) -> Result<(Vec<Facts>, Vec<String>), Failure> {
-    let store = store_dir(common);
     let history = read_history(goals, goal)?;
     let logbook: Vec<Logged> = history
         .iter()
@@ -398,7 +395,7 @@ pub(crate) fn collect(
             ),
             Element::Slice(slice) => {
                 let plan = file_hash(git, &plan_file).ok().map(|key| Plan {
-                    review: receipt_of(&store, ReceiptKind::PlanReview, &key),
+                    review: receipt_of((goals, repo), ReceiptKind::PlanReview, &key),
                     key: key.to_string(),
                 });
                 (
@@ -410,7 +407,7 @@ pub(crate) fn collect(
                     plan,
                     work_of(
                         git,
-                        common,
+                        (goals, repo),
                         base_ref,
                         (&branch, is_shipped(&entries)),
                         (goal, &name),
@@ -449,18 +446,17 @@ pub(crate) fn collect(
 
 fn roadmap_review_of(
     git: &Git,
-    (goals, common): (&Goals, &Path),
+    (goals, repo): (&Goals, &Repo),
     policy: &Setup,
     goal: &GoalName,
 ) -> RoadmapReview {
-    let store = store_dir(common);
     let Ok(file) = newest_roadmap(goals, goal) else {
         return RoadmapReview::NoRoadmap;
     };
     let Ok(key) = file_hash(git, &file) else {
         return RoadmapReview::Missing;
     };
-    let receipt = receipt_of(&store, ReceiptKind::PlanReview, &key);
+    let receipt = receipt_of((goals, repo), ReceiptKind::PlanReview, &key);
     roadmap_review(receipt.as_ref(), policy, key.as_str())
 }
 
@@ -473,13 +469,13 @@ fn merged_of(git: &Git, base_ref: &BaseRef, fact: &Facts) -> Option<Oid> {
 // Every goal of the store, judged; the cap counts across all of them.
 pub(crate) fn judge_goals(
     git: &Git,
-    (goals, common): (&Goals, &Path),
+    (goals, repo): (&Goals, &Repo),
     (policy, base_ref): (&Setup, &BaseRef),
     loaded: &[(GoalName, Roadmap)],
 ) -> Result<Vec<GoalView>, Failure> {
     let mut all = Vec::new();
     for (goal, roadmap) in loaded {
-        let (facts, flags) = collect(git, (goals, common), base_ref, (goal, roadmap))?;
+        let (facts, flags) = collect(git, (goals, repo), base_ref, (goal, roadmap))?;
         let splits = splits(roadmap);
         let done = shipped_names(&facts);
         let shipped = carried(&done, &splits);
@@ -503,7 +499,7 @@ pub(crate) fn judge_goals(
         }
         all.push(GoalView {
             goal: goal.clone(),
-            roadmap: roadmap_review_of(git, (goals, common), policy, goal),
+            roadmap: roadmap_review_of(git, (goals, repo), policy, goal),
             flags,
             views,
             unfinished,
@@ -582,7 +578,8 @@ pub(crate) fn stray_branches(
 
 // Everything the pull-request summary is made from, read and not judged.
 struct Reading<'a> {
-    common: &'a Path,
+    goals: &'a Goals,
+    repo: &'a Repo,
     fact: &'a Facts,
 }
 
@@ -593,7 +590,7 @@ fn check_row(reading: &Reading<'_>) -> Option<CheckRow> {
         .as_ref()
         .filter(|work| work.checked.is_some())?;
     let tree = Oid::parse(&work.tree)?;
-    let doc = check_doc(reading.common, &tree)?;
+    let doc = check_doc(reading.repo, &tree)?;
     let size = doc.get("size")?;
     Some(CheckRow {
         tree: short(&work.tree),
@@ -604,7 +601,6 @@ fn check_row(reading: &Reading<'_>) -> Option<CheckRow> {
 }
 
 fn rows_of(reading: &Reading<'_>) -> Vec<Row> {
-    let store = store_dir(reading.common);
     let mut rows = Vec::new();
     for logged in &reading.fact.entries {
         let Entry::Receipt {
@@ -619,7 +615,7 @@ fn rows_of(reading: &Reading<'_>) -> Vec<Row> {
         else {
             continue;
         };
-        let doc = receipt_doc(&store, kind, key);
+        let doc = receipt_doc(reading.goals, reading.repo, kind, key);
         let flag = |name: &str| {
             let doc = doc.as_ref()?;
             doc.get(name)?.as_bool()
@@ -651,7 +647,6 @@ fn rows_of(reading: &Reading<'_>) -> Vec<Row> {
 }
 
 fn known_issues(reading: &Reading<'_>) -> (Vec<Known>, Vec<Answered>) {
-    let store = store_dir(reading.common);
     let (mut known, mut answers) = (Vec::new(), Vec::new());
     // A fixed known issue is no known issue: complete opens no issue for it either.
     let fixed = fixed_notes(&reading.fact.entries, &reading.fact.name);
@@ -669,7 +664,7 @@ fn known_issues(reading: &Reading<'_>) -> (Vec<Known>, Vec<Answered>) {
                 reason,
                 by,
             } => {
-                let found = receipt_doc(&store, kind, key)
+                let found = receipt_doc(reading.goals, reading.repo, kind, key)
                     .as_ref()
                     .and_then(stored_findings)
                     .and_then(|all| all.into_iter().find(|stored| stored.id == *finding));
@@ -698,7 +693,7 @@ fn known_issues(reading: &Reading<'_>) -> (Vec<Known>, Vec<Answered>) {
                     Some(Verdict::Agree) | None => None,
                 };
                 let disputed = reason.map(|reason| {
-                    let found = receipt_doc(&store, kind, key)
+                    let found = receipt_doc(reading.goals, reading.repo, kind, key)
                         .as_ref()
                         .and_then(stored_findings)
                         .and_then(|all| all.into_iter().find(|stored| stored.id == *finding));
@@ -774,11 +769,11 @@ fn unfixed(fact: &Facts) -> Vec<Unfixed> {
 }
 
 fn summary_for(
-    (goals, common): (&Goals, &Path),
+    (goals, repo): (&Goals, &Repo),
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
     rechecked: bool,
 ) -> String {
-    let reading = Reading { common, fact };
+    let reading = Reading { goals, repo, fact };
     let (known, answers) = known_issues(&reading);
     let item_texts = match newest_goal_items(goals, goal) {
         Ok(Some((_, items))) => items
@@ -811,7 +806,7 @@ fn summary_for(
 }
 
 fn summary_command(
-    (git, (goals, common), policy, base_ref): (&Git, (&Goals, &Path), &Setup, &BaseRef),
+    (git, (goals, repo), policy, base_ref): (&Git, (&Goals, &Repo), &Setup, &BaseRef),
     loaded: &[(GoalName, Roadmap)],
     (typed, flag_goal): (&str, Option<&GoalName>),
     out: &mut dyn Write,
@@ -836,7 +831,7 @@ fn summary_command(
             )));
         }
     }
-    let (facts, flags) = collect(git, (goals, common), base_ref, (&goal, roadmap))?;
+    let (facts, flags) = collect(git, (goals, repo), base_ref, (&goal, roadmap))?;
     let splits = splits(roadmap);
     let shipped = carried(&shipped_names(&facts), &splits);
     let fact = facts
@@ -857,7 +852,7 @@ fn summary_command(
         out,
         "{}",
         summary_for(
-            (goals, common),
+            (goals, repo),
             (&goal, fact, &judged, &flags),
             policy.gate.recheck
         )
@@ -905,8 +900,8 @@ pub(crate) fn run(
     let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
     let args = parse_args(args)?;
     let (policy, base_ref) = load_policy(&git, head, err)?;
-    let common = git.common_dir()?;
-    let goals = Goals::of(&Repo::of(&common));
+    let repo = Repo::of(&git.common_dir()?);
+    let goals = Goals::of(&repo);
     let loaded = if args.goal.is_some() || args.summary.is_some() {
         load_goals(&goals)?
     } else {
@@ -921,13 +916,13 @@ pub(crate) fn run(
     }
     if let Some(typed) = &args.summary {
         return summary_command(
-            (&git, (&goals, &common), &policy, &base_ref),
+            (&git, (&goals, &repo), &policy, &base_ref),
             &loaded,
             (typed, args.goal.as_ref()),
             out,
         );
     }
-    let judged = judge_goals(&git, (&goals, &common), (&policy, &base_ref), &loaded)?;
+    let judged = judge_goals(&git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
     let (unknown, leftovers) = stray_branches(&git, &goals, &loaded)?;
     let all_views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let started = started_count(&all_views, unknown.len());

@@ -6,7 +6,7 @@ use crate::edge::base::settle_base;
 use crate::edge::check_env::given_merge_base;
 use crate::edge::clones::find_clones;
 use crate::edge::git::Git;
-use crate::edge::records::store_dir;
+use crate::edge::places::Repo;
 use crate::edge::slice_git::refuse_unclean_work;
 use crate::pure::failure::Failure;
 use crate::pure::measure::{
@@ -132,7 +132,7 @@ pub(crate) fn run(
     let marked = marked_in(&texts)?;
     let found = find_clones(
         git.top(),
-        &store_dir(&git.common_dir()?),
+        &Repo::of(&git.common_dir()?),
         if changed.is_empty() { &[] } else { &tracked },
     )?;
     for block in &marked {

@@ -165,7 +165,8 @@ pub(crate) fn run(
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
     let top = git.main_top()?;
-    let goals = Goals::of(&Repo::of(&common));
+    let repo = Repo::of(&common);
+    let goals = Goals::of(&repo);
     let loaded = load_goals(&goals)?;
     let names: Vec<GoalName> = loaded.iter().map(|(goal, _)| goal.clone()).collect();
     let goal = which_goal(flag_goal.as_ref(), git.current_branch().as_deref(), &names)?;
@@ -188,7 +189,7 @@ pub(crate) fn run(
         }
     };
 
-    let judged = judge_goals(&git, (&goals, &common), (&policy, &base_ref), &loaded)?;
+    let judged = judge_goals(&git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
     let (unknown, _leftovers) = stray_branches(&git, &goals, &loaded)?;
     let views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let this = views

@@ -13,7 +13,7 @@ use crate::edge::places::{Goals, Repo};
 use crate::edge::pull_request;
 use crate::edge::records::{
     goal_runs, kept_files, load_goal, mark_used, metrics_path, read_logbook, read_store_text,
-    receipt_findings, remove_goal, remove_kept, store_dir, write_text_atomic,
+    receipt_findings, remove_goal, remove_kept, write_text_atomic,
 };
 use crate::pure::base::BranchName;
 use crate::pure::complete::{
@@ -218,12 +218,12 @@ pub(crate) fn run(
     let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
     let (goal, confirm) = parse_args(args)?;
     let common = git.common_dir()?;
-    let goals = Goals::of(&Repo::of(&common));
-    let store = store_dir(&common);
+    let repo = Repo::of(&common);
+    let goals = Goals::of(&repo);
     let roadmap = load_goal(&goals, &goal)?;
     let entries = read_logbook(&goals, &goal)?;
     let runs = goal_runs(&goals, &goal);
-    let findings = receipt_findings(&store, &entries);
+    let findings = receipt_findings(&goals, &repo, &entries);
     let planned = plan(&goal, &roadmap, &entries, &findings)
         .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
     let folded = goal_fold(&git, &goals, &goal, &head.gate.base)?;
