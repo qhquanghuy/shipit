@@ -1,0 +1,27 @@
+[DW1]
+text = "The goal, roadmap, build plans, review texts, plan-review receipts, logbook, run records, completion records, and the session and agent records are written to and read from the user folder. Check, coverage, work-review and test-drive receipts, coverage maps, drafts and worktrees stay in the repository."
+tests = []
+
+[DW3]
+text = "A goal name can be used once on this machine, open or completed. A second use is refused and the message names the repository that has it, also when two sessions store the same name at the same moment. Goals completed before 0.3.1 still count for their repository."
+tests = []
+
+[DW4]
+text = "Each goal records its repository. Inside a repository, commands mean the goals of that repository. In any other folder `shipit status` lists all open goals, each with its repository and the `cd` command to get there."
+tests = []
+
+[DW5]
+text = "`shipit check` in a slice's worktree finds its goal in the user folder. When this repository started the slice and the goal cannot be read, the check fails. On a branch this repository did not start (a teammate's), it uses the committed coverage map and says so. Without `HOME` it fails. `shipit recheck` never reads the user folder."
+tests = []
+
+[DW6]
+text = "When a repository was moved, `shipit status` shows it as missing, never as \"not started\", and prints the command that sets the new path. That command refuses a repository without the branches of the started slices."
+tests = []
+
+[DW7]
+text = "A goal still in `.git/shipit/goals` stops every goal command there with one message that names docs/upgrade.md, and the steps written there move the goal so that work goes on."
+tests = []
+
+[DW11]
+text = "For a goal in one repository the commands and their flags are the same as in 0.3.0. The docs describe the new place, and `shipit --version` prints 0.3.1."
+tests = []
