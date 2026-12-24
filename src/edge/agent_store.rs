@@ -207,7 +207,12 @@ pub(crate) fn remove_stale(own: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
     use super::*;
+    use crate::edge::records::write_text_atomic;
     use crate::edge::testing::scratch;
     use crate::pure::agent_ledger::Group;
 
@@ -269,5 +274,23 @@ mod tests {
         left.sort();
         assert_eq!(left, ["blank", "own", "young"]);
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_record_stays_locked_when_it_is_replaced() {
+        let dir = scratch("record-lock");
+        let record = dir.join("record.jsonl");
+        let held = lock_record(&record).expect("locks");
+        write_text_atomic(&record, "").expect("replaces");
+        let (locked, waiting) = mpsc::channel();
+        let other = thread::spawn(move || {
+            let _lock = lock_record(&record).expect("locks");
+            locked.send(()).expect("sends");
+        });
+        assert!(waiting.recv_timeout(Duration::from_millis(200)).is_err());
+        drop(held);
+        assert!(waiting.recv_timeout(Duration::from_secs(10)).is_ok());
+        other.join().expect("joins");
+        fs::remove_dir_all(&dir).ok();
     }
 }

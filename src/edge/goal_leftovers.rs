@@ -172,6 +172,19 @@ fn drafts(git: &Git, goals: &Goals, of: &Belongs<'_>, out: &mut dyn Write) {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the record step of remove calls it")
+)]
+fn trim_files(
+    _makers: &Path,
+    _sessions: &Path,
+    _goal: &GoalName,
+    _repo: &Path,
+    _out: &mut dyn Write,
+) {
+}
+
 fn records(goal: &GoalName, path: &Path, found: &Rewrite, out: &mut dyn Write) {
     if found.removed == 0 {
         return;
@@ -186,5 +199,55 @@ fn records(goal: &GoalName, path: &Path, found: &Rewrite, out: &mut dyn Write) {
         writeln!(out, "{}", rewrite_line(goal, &file, found)).ok();
     } else {
         writeln!(out, "kept {file}: it cannot be written").ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::edge::agent_store::lock_record;
+    use crate::edge::testing::scratch;
+
+    #[test]
+    fn the_record_step_waits_for_the_record_lock() {
+        let dir = scratch("record-step");
+        let makers = dir.join("shipit-makers.jsonl");
+        let sessions = dir.join("sessions.jsonl");
+        let repo = dir.join("repo.git");
+        let admitted = |goal: &str, call: &str| {
+            let line = json!({"repo": repo.to_str(), "event": "admitted", "session": "s1",
+                "call": call, "role": "maker", "model": "sonnet", "effort": "medium",
+                "label": "a label", "goal": goal, "slice": "alpha", "owner_model": false,
+                "time": "2026-12-24T09:00:00Z"});
+            format!("{line}\n")
+        };
+        let (ours, other) = (admitted("demo", "t1"), admitted("other", "t2"));
+        let both = format!("{ours}{other}");
+        fs::write(&makers, &both).expect("writes");
+        let held = lock_record(&makers).expect("locks");
+        let step = thread::spawn({
+            let (makers, sessions, repo) = (makers.clone(), sessions, repo.clone());
+            move || {
+                let goal = GoalName::parse("demo").expect("a goal name");
+                let mut out = Vec::new();
+                trim_files(&makers, &sessions, &goal, &repo, &mut out);
+                String::from_utf8(out).expect("UTF-8")
+            }
+        });
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(fs::read_to_string(&makers).expect("reads"), both);
+        drop(held);
+        let told = step.join().expect("joins");
+        assert_eq!(fs::read_to_string(&makers).expect("reads"), other);
+        assert_eq!(
+            told,
+            format!("removed 1 line of goal demo from {}\n", makers.display())
+        );
+        fs::remove_dir_all(&dir).ok();
     }
 }
