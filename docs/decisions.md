@@ -208,6 +208,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **The planning files and the receipts live in one place that every working copy of the project shares, in the git common directory.** (lead's call)
   Every working copy sees the same roadmap, logbook and receipts.
   - Ruled out: a copy in each working copy.
+  - Replaced in part: the planning files and the plan-review receipts moved to the user folder (next entry); the receipts of work stay here.
+- **All goals live in the user folder.**
+  The goal, its roadmap, build plans, reviews, plan-review receipts and logbook are in `$XDG_DATA_HOME/shipit` (else `~/.local/share/shipit`), and each goal records its repository in `repos.toml`. One owner works in several repositories and parent folders, and a goal must outlive any one clone. A goal name is used once on the machine; a moved repository is set with `shipit store repo`.
+  - Ruled out: the goal in one "home" repository (it makes one repository special, needs links between repositories, and is lost with that clone); the goal in the parent folder (the owner starts in different parents); a copy in each repository (copies drift); only goals over several repositories in the user folder (two kinds of places).
 - **A slice's state is computed from receipts and the logbook, never set by hand.**
   A slice moves back by itself when the work changes, because its receipts no longer match.
   - Ruled out: a status field someone sets.

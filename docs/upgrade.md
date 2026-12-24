@@ -85,7 +85,9 @@ Two rules on a tier's `model` stop a 0.1.0 file, and so does a binary newer than
 - The measures `clone-ratio` and `cognitive-complexity`.
 - The skill pack.
 
-## From 0.3.0 to the next version
+## From 0.3.0 to 0.3.1
+
+After the update, `shipit --version` prints `shipit 0.3.1`.
 
 **The session and agent records move to the user folder**, `$XDG_DATA_HOME/shipit`, else `$HOME/.local/share/shipit` (docs/store.md, The user folder). `.git/shipit/sessions.jsonl` and `.git/shipit-makers.jsonl` are no longer read. For a slice in flight:
 

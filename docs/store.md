@@ -1,8 +1,9 @@
 # The store
 
-ShipIt keeps the receipts of work in one folder inside the git common directory, so every
-working copy of a project (including `git worktree` copies) sees the same files, and git never
-tracks them:
+ShipIt keeps two kinds of files, and git tracks neither. The receipts of work (check, review,
+test-drive and coverage receipts, and the start mark of each slice) are about one repository: they
+are in one folder inside its git common directory, so every working copy of the project (including
+`git worktree` copies) sees the same files:
 
 ```
 <git common dir>/shipit/
@@ -10,9 +11,10 @@ tracks them:
   receipts/review/<patch id>/<kind>.json        kind: informed-review | second-opinion
   receipts/test-drive/<tree>.json
   receipts/coverage/<tree>.json                 shipit coverage, run by shipit check
+  started/<goal>/<slice>                        empty; shipit start began the slice here (docs/formats.md)
 ```
 
-The goals, their records and the plan-review receipts are in the user folder (The user folder, below):
+The goals, their records and the plan-review receipts are about a goal, which can outlive a clone: they are in the user folder (The user folder, below), shared by every repository on the machine:
 
 ```
 <user folder>/
@@ -68,11 +70,11 @@ The goals and the session and agent records are in one folder of the user, share
   shipit-makers.jsonl.lock     its lock
 ```
 
-Every line starts with `"repo"`, the git common directory of its repository, and a command reads only the lines of its own repository. A record is written while its lock file is held, so a completion that rewrites a record loses no line that another session appends.
+Every line starts with `"repo"`, the git common directory of its repository, and a command reads only the lines of its own repository; the notice that the hooks are not loaded reads every line of `sessions.jsonl`, since a session id is unique on the machine. A record is written while its lock file is held, so a completion that rewrites a record loses no line that another session appends.
 
 A session start (`startup` and `resume`) or the return of a role agent's call makes the folder, in a repository whose setup file is in the working tree or at HEAD, and an admitted agent start makes it when it is gone. A session is noted only when the user folder and the repository's store folder are both there.
 
-When neither variable gives a folder, the message is `no user folder: HOME is not set`: a hook says it on stderr and the work goes on, the agent gate refuses the start, and a command exits 2. Every write there that fails (a goal file, a logbook line, a plan-review receipt, a completion record or mark, a lock or a delete) reads `<what failed>. <hint>`, where `<hint>` is `If Claude's sandbox refused it, add this to ~/.claude/settings.json: "sandbox": {"filesystem": {"allowWrite": ["<folder>"]}}` ([Claude's sandbox](claude-code.md#claudes-sandbox)).
+When neither variable gives a folder, the message is `no user folder: HOME is not set`: a hook says it on stderr and the work goes on, the agent gate refuses the start of a role, and every goal command exits 2. Every write there that fails (a goal file, a logbook line, a plan-review receipt, a completion record or mark, a lock or a delete) reads `<what failed>. <hint>`, where `<hint>` is `If Claude's sandbox refused it, add this to ~/.claude/settings.json: "sandbox": {"filesystem": {"allowWrite": ["<folder>"]}}` ([Claude's sandbox](claude-code.md#claudes-sandbox)).
 
 ## Which goals a command means
 
@@ -295,7 +297,7 @@ A failed write keeps `cannot write in <dir>`. A GitHub failure after the fold is
 
 **The pull request.** After the goal's folder is deleted and the leftovers are removed (below), a fold that was staged goes on a new branch `plain/<goal>-coverage` and into a plain pull request, when `gh` is on the PATH and logged in (`gh auth status`) and the repository has a remote `origin`: `git switch -c plain/<goal>-coverage`, `git commit` of the staged change with the title `Coverage <goal>: the <n> slice maps folded into .shipit/coverage/<goal>.toml (shipit complete <goal>)`, `git push -u origin plain/<goal>-coverage`, `gh pr create --base <base> --head plain/<goal>-coverage`, then `git switch <base>`. The done line ends `<n> coverage maps folded into .shipit/coverage/<goal>.toml and committed on plain/<goal>-coverage: pull request <address>`. Without `gh` or the remote, or when a step fails, the completion stays done (exit 0) and the done line says how far the fold got (`staged in this working copy`, `staged on the new branch ...` or `committed on plain/<goal>-coverage`) and why, and then prints, one per line, the commands that are left. The owner merges the pull request. A lost fold loses no proof: the maps stay committed and CI still reads them. But the fold cannot be made again, since the goal's folder is deleted.
 
-**Leftovers.** After the goal's folder is deleted `shipit complete --confirm` removes what the store says belongs to the goal, and says each removal in one line: the worktrees of its shipped slices (`.shipit/wt/<goal>/<slice>`) and of the agents its records name (`.claude/worktrees/agent-<id>`), only when clean (one with changes is listed as `kept, it has changes:` with the command that removes it); the local branches `slice/<goal>/<slice>` of its shipped slices (`git branch -D`; one a kept worktree holds stays); the drafts folders `.shipit/td/<name>` and `.shipit/drive/<name>` for the goal and its slices, except a name another goal's roadmap also holds; and the goal's lines in `shipit-makers.jsonl` (the calls whose admitted line or `slice/<goal>/…` branch names the goal) and in `sessions.jsonl` (a session only when every goal it names is this one). Both files are in the user folder: only the lines of this repository go, read again under each file's lock. A file left with no line is removed. A line that is not a record, or is of another repository, is never touched. A file that cannot be locked, read or written stays and is said: `kept <file>: it cannot be written. <hint>`. The dry run says it in one sentence. Nothing here stops the completion, which is already done.
+**Leftovers.** After the goal's folder is deleted `shipit complete --confirm` removes what the store says belongs to the goal, and says each removal in one line: the worktrees of its shipped slices (`.shipit/wt/<goal>/<slice>`) and of the agents its records name (`.claude/worktrees/agent-<id>`), only when clean (one with changes is listed as `kept, it has changes:` with the command that removes it); the local branches `slice/<goal>/<slice>` of its shipped slices (`git branch -D`; one a kept worktree holds stays); the drafts folders `.shipit/td/<name>` and `.shipit/drive/<name>` for the goal and its slices, except a name another goal's roadmap also holds; and the goal's lines in `shipit-makers.jsonl` (the calls whose admitted line or `slice/<goal>/…` branch names the goal) and in `sessions.jsonl` (a session only when every goal it names is this one). Both files are in the user folder: only the lines of this repository go, read again under each file's lock. A file left with no line is removed. A line that is not a record, or is of another repository, is never touched. A file that cannot be locked, read or written stays and is said: `kept <file>: it cannot be written. <hint>`. When one of the two cannot be locked or read, both keep the goal's lines, and only the one that failed is named. The dry run says it in one sentence. Nothing here stops the completion, which is already done.
 
 ## In code
 
