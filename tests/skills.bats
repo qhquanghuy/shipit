@@ -11,23 +11,23 @@ load helpers
 
 SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 
-# One limit for each skill and role file: its words when the limit was set, plus about 5%. A file
-# over its limit is cut, not given a higher limit.
+# One limit for each skill and role file: its words when the limit was set, plus at most about 5%. A file
+# over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
-  skills/shipit/SKILL.md:1100
-  skills/shipit-roadmap/SKILL.md:1480
-  skills/shipit-slice/SKILL.md:2160
-  skills/shipit-review/SKILL.md:2180
-  skills/shipit-test-drive/SKILL.md:710
-  agents/maker.md:690
-  agents/model-scout.md:260
-  agents/plan-reviewer.md:290
-  agents/planner.md:330
-  agents/reader.md:200
-  agents/scout.md:210
-  agents/slice.md:360
-  agents/tester.md:260
-  agents/work-reviewer.md:470
+  skills/shipit/SKILL.md:1095
+  skills/shipit-roadmap/SKILL.md:1475
+  skills/shipit-slice/SKILL.md:1880
+  skills/shipit-review/SKILL.md:1960
+  skills/shipit-test-drive/SKILL.md:680
+  agents/maker.md:685
+  agents/model-scout.md:255
+  agents/plan-reviewer.md:285
+  agents/planner.md:325
+  agents/reader.md:195
+  agents/scout.md:205
+  agents/slice.md:320
+  agents/tester.md:150
+  agents/work-reviewer.md:510
 )
 MAX_LINE_WORDS=130
 
@@ -378,7 +378,7 @@ check_plain_forms() {
       bad=1
     done < <(grep -nE 'shipit (template|validate) (decision-point|scout-report|model-advice|explanation|known-issue)|templates/(decision-point|scout-report|model-advice|explanation|known-issue)' "$file" || true)
   done
-  for name in shipit shipit-roadmap shipit-slice shipit-review; do
+  for name in shipit shipit-roadmap shipit-review; do
     found=0
     while IFS= read -r line; do
       has_all "$line" '[project · slice · phase]' What Context Recommendation Next 'stands on its own' && found=1
@@ -403,23 +403,25 @@ has_tool() {
   [[ -z $tools || $tools == *"$2"* ]]
 }
 
-# shared_files <root> <kind>: the files that must hold the shared paragraph of that kind.
+# shared_files <root> <kind>: the files that must hold the shared paragraph of that kind. shipit-slice is not one:
+# its one reader, the slice lead, loads shipit-review with it (claude-plugin.bats holds that), and it says so. A role
+# file that loads a skill that holds the paragraph needs none of its own.
 shared_files() {
   local root=$1 kind=$2 file
   case $kind in
     form)
-      printf '%s\n' "$root"/skills/*/SKILL.md
-      for file in "$root"/agents/*.md; do has_tool "$file" Bash && echo "$file"; done
+      printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-review,shipit-test-drive}/SKILL.md
+      for file in "$root"/agents/*.md; do has_tool "$file" Bash && ! grep -qE '^  - shipit:(shipit|shipit-roadmap|shipit-review|shipit-test-drive)$' "$file" && echo "$file"; done
       ;;
     write)
       for file in "$root"/agents/*.md; do has_tool "$file" Write && echo "$file"; done
       ;;
     # not the maker: it runs the program of its worktree, by a line of its own
     program) printf '%s\n' "$root"/agents/{plan-reviewer,work-reviewer,planner}.md ;;
-    wait) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;
-    owner | decision) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-slice,shipit-review}/SKILL.md "$root/agents/planner.md" ;;
+    wait) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-review}/SKILL.md ;;
+    owner | decision) printf '%s\n' "$root"/skills/{shipit,shipit-roadmap,shipit-review}/SKILL.md "$root/agents/planner.md" ;;
     scout) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice}/SKILL.md ;;
-    store) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-slice,shipit-review}/SKILL.md ;;
+    store) printf '%s\n' "$root"/skills/{shipit-roadmap,shipit-review}/SKILL.md ;;
   esac
 }
 
@@ -462,6 +464,7 @@ scout|
 store|
 EOF
   grep -qF "Run the project's program as \`cd .shipit/wt/<goal>/<slice> && ./<program> <args>\`" "$root/agents/maker.md" || { echo "agents/maker.md: no program line for its worktree"; bad=1; }
+  grep -qF 'are those of `shipit-review`, loaded with this skill' "$(skill_file "$root" shipit-slice)" || { echo "shipit-slice: does not say where its shared rules are"; bad=1; }
   while IFS= read -r file; do
     shared_text "$file" decision 'A `decision-point` is plain text' | grep -qF '```example' || { echo "${file#"$root"/}: the decision-point paragraph has no example block"; bad=1; }
   done < <(shared_files "$root" decision)
@@ -566,6 +569,24 @@ check_slice_roles() {
   return "$bad"
 }
 
+# check_status_named: a file that leans on the `main lead:` line also names `shipit status`, which prints it.
+check_status_named() {
+  local root=$1 file bad=0
+  five_skills "$root" || return 1
+  for file in "$root"/skills/*/SKILL.md "$root"/agents/*.md; do
+    if grep -qF 'main lead:' "$file" && ! grep -qF 'shipit status' "$file"; then
+      echo "${file#"$root"/}: names the main lead: line but not shipit status"
+      bad=1
+    fi
+  done
+  return "$bad"
+}
+
+@test "skills: a file that names the main lead: line also names the command that prints it" {
+  holds check_status_named
+  broken check_status_named agents/slice.md 's/shipit status/shipit state/g' "agents/slice.md: names the main lead: line but not shipit status"
+}
+
 @test "skills: the main lead starts the slice leads, and a slice lead starts every agent of its slice" {
   holds check_slice_roles
   broken check_slice_roles agents/slice.md 's/shipit:planner/planner/g' "agents/slice.md: does not name shipit:planner"
@@ -648,8 +669,10 @@ check_slice_roles() {
 @test "skills: the paragraphs that many files hold are the same in every file that needs them" {
   holds check_shared
   broken check_shared skills/shipit-review/SKILL.md 's/^Run each command alone/Run each command on its own/' "skills/shipit-review/SKILL.md: no form paragraph"
-  broken check_shared agents/slice.md 's/^Run each command alone in its own Bash call/Run each command alone in a Bash call/' "agents/slice.md: the form paragraph differs from "
-  broken check_shared skills/shipit-slice/SKILL.md 's/^- Read with /- Read it with /' "skills/shipit-slice/SKILL.md: the store paragraph differs from "
+  broken check_shared agents/tester.md 's/shipit:shipit-test-drive/shipit:shipit-slice/' "agents/tester.md: no form paragraph"
+  broken check_shared agents/scout.md 's/^Run each command alone in its own Bash call/Run each command alone in a Bash call/' "agents/scout.md: the form paragraph differs from "
+  broken check_shared skills/shipit-review/SKILL.md 's/^- Read with /- Read it with /' "skills/shipit-review/SKILL.md: the store paragraph differs from "
+  broken check_shared skills/shipit-slice/SKILL.md 's/, loaded with this skill//' "shipit-slice: does not say where its shared rules are"
   broken check_shared skills/shipit-slice/SKILL.md 's/with no turn limit/with no limit/' "skills/shipit-slice/SKILL.md: the scout paragraph differs from "
   broken check_shared agents/work-reviewer.md "s/^Run the project's program as/Run the program as/" "agents/work-reviewer.md: no program paragraph"
   broken check_shared agents/maker.md "s/^Run the project's program as .*/Run the project's program./" "agents/maker.md: no program line for its worktree"

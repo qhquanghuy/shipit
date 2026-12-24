@@ -7,19 +7,19 @@ input = "a roadmap or a build plan, and the goal it answers"
 ```
 
 ## Summary
-One short paragraph: what you reviewed and why you reached this outcome. Every outcome.
+One short paragraph: what you reviewed and why this outcome.
 
 ## Done-when
-One item per done-when item the roadmap or build plan has to meet (a roadmap: every item of the goal; a build plan: the items of its slice), each starting `[covered] ` or `[gap] `, then the done-when id (`- [covered] DW3: slice alpha`, `- [gap] DW4: no slice meets it`), then the slice or test that covers it, or what is missing. An approve with any `[gap] ` item is refused, wherever a line starts with it in the file, headings included, except inside a code fence. Every outcome.
+One item per done-when item to meet (a roadmap: every item of the goal; a build plan: the items of its slice): `[covered] ` or `[gap] `, its id, then the slice or test that covers it or what is missing, for example `- [covered] DW3: slice alpha`. With a gap the outcome is not approve.
 
 ## Findings
-Needed for approve-after-fixes and rework (at least one must-fix finding); allowed with approve only when none is a must fix. One item per finding, written as a Conventional Comment: `issue (blocking): text`, `suggestion (non-blocking): text`, `question: text` or `nitpick: text`. The owner reads blocking as must fix, non-blocking and nitpick as nice to fix, and a question as must answer. No praise.
+Needed for approve-after-fixes and rework, with at least one must fix; allowed with approve when none is a must fix. One item per finding: `issue (blocking): text`, `suggestion (non-blocking): text`, `question: text` or `nitpick: text`. Blocking is must fix, non-blocking and nitpick are nice to fix, a question is must answer.
 
 ## Verified
-Items that name the command or test that ran, in a code span that is not empty, then what it showed: `shipit validate roadmap`, a test name. Write `none` as the only item when nothing was run. Every outcome.
+One item per command or test you ran, in a code span (`shipit validate roadmap`), then what it showed, or the single item `none`.
 
 ## Inferred
-Items reasoned from the text and not run, each with what it rests on. This is the list the reader of the review must check. Write `none` as the only item when there are none. Every outcome.
+One item per thing you reasoned from the text and did not run, with what it rests on, or the single item `none`. The reader must check this list.
 
 ## Unverifiable
-Items that could not be checked here, each with why: no network, needs the owner's account, a live session. Write `none` as the only item when there are none. Every outcome.
+One item per thing you could not check here, with why, or the single item `none`.

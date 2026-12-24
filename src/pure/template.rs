@@ -1357,7 +1357,7 @@ mod tests {
 
         #[test]
         fn answers_need_a_why(
-            part in prop::sample::select(vec!["Security", "Performance"]),
+            part in prop::sample::select(vec!["Correctness", "Security", "Performance"]),
             start in prop::sample::select(vec!["none found: ", "concern: ", "not relevant: "]),
             why in "[a-z][a-z ]{0,8}",
         ) {
@@ -1653,17 +1653,6 @@ mod tests {
         assert!(validate(spec, &ctx(), &text).is_ok());
 
         let spec = spec_of("second-opinion");
-        let text = with_body(
-            spec,
-            "approve",
-            "Security",
-            &["concern: injection everywhere"],
-        );
-        let problems = problems_of(spec, &text);
-        assert!(
-            problems.len() == 1 && does_not_fit("Security", "concern:", "approve")(&problems[0]),
-            "{problems:?}"
-        );
         let with_finding = {
             let mut parts = bodies(spec, "approve", 0);
             for (name, body) in &mut parts {
@@ -2074,7 +2063,25 @@ mod tests {
             );
         }
 
-        // A code fence is the one place such a word may stand, and it is said in the forms.
+        // In each of the three review kinds, a concern in an answered part stops an approve and fits approve-after-fixes.
+        #[test]
+        fn an_approve_with_a_concern_in_an_answered_part_is_refused(
+            kind in prop::sample::select(vec!["informed-review", "second-opinion", "review"]),
+            part in prop::sample::select(vec!["Correctness", "Security", "Performance"]),
+            why in "[a-z][a-z ]{0,8}",
+        ) {
+            let spec = spec_of(kind);
+            let text = with_body(spec, "approve", part, &[&format!("concern: {why}")]);
+            let problems = problems_of(spec, &text);
+            prop_assert!(
+                problems.len() == 1 && does_not_fit(part, "concern:", "approve")(&problems[0]),
+                "{:?}", problems
+            );
+            let fixed = with_body(spec, "approve-after-fixes", part, &[&format!("concern: {why}")]);
+            prop_assert!(validate(spec, &ctx(), &fixed).is_ok());
+        }
+
+        // A code fence is the one place such a word may stand.
         #[test]
         fn a_contradiction_inside_a_code_fence_is_not_one(
             case in prop::sample::select(contradiction_cases()),

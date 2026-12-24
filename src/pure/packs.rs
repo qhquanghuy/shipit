@@ -107,6 +107,7 @@ fn coding_pack_covers_each_term() {
         "a bug fix starts with a test that reproduces the bug, committed failing before the fix",
         "recheck",
         "check commands",
+        "correctness",
         "security",
         "performance",
         "test drive",
