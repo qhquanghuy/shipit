@@ -352,6 +352,32 @@ entries() {
   [ ! -e "$other/.git/shipit" ]
 }
 
+@test "agent count: a session start in a ShipIt project makes the user folder, and one elsewhere does not" {
+  local plain="$BATS_TEST_TMPDIR/plain"
+  event SessionStart '{"session_id":"s1","source":"startup"}'
+  [ -d "$(user_folder)" ]
+  [[ $(user_folder) == "$BATS_TEST_TMPDIR"/* ]]
+  rm -r "$(user_folder)"
+  event SessionStart '{"session_id":"s1","source":"compact","transcript_path":"/x/s1.jsonl"}'
+  [ ! -e "$(user_folder)" ]
+  git init -q "$plain"
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$plain" \
+    '{hook_event_name: "SessionStart", cwd: $cwd, session_id: "s2", source: "startup"}')")"
+  [ ! -e "$(user_folder)" ]
+}
+
+# A folder under a regular file cannot be made, also by root.
+@test "agent count: a user folder that cannot be made names the settings line for Claude's sandbox" {
+  local folder hint
+  export XDG_DATA_HOME="$BATS_TEST_TMPDIR/blocked"
+  : >"$XDG_DATA_HOME"
+  folder=$(user_folder)
+  hint="If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {\"filesystem\": {\"allowWrite\": [\"$folder\"]}}"
+  event SessionStart '{"session_id":"s1","source":"startup"}'
+  [[ $stderr == "shipit: agent count: cannot make $folder: "*". $hint"* ]]
+  grep -qF "If Claude's sandbox refused it, add this to ~/.claude/settings.json" "$SHIPIT_SRC/docs/claude-code.md"
+}
+
 # done <type> <call> <response-json> [extra tool_input]: the PostToolUse of an Agent call.
 done_call() {
   run_hook claude-agent-count "$(agent_input "$REPO" "$1" "work" "${4:-}" |
