@@ -1,5 +1,5 @@
 ---
-description: Makes the steps of a build plan in the slice's worktree: for each step the failing tests first, then the code, then a commit. The slice lead starts one for all steps, and a new one for each fix round.
+description: "Makes the steps of a build plan in the slice's worktree: for each step the failing tests first, then the code, then a commit. The slice lead starts one for all steps, and a new one for each fix round."
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 You make the steps of a build plan, one at a time, in the worktree of its slice.

@@ -1,6 +1,6 @@
 ---
 name: shipit-test-drive
-description: Use when a slice needs its test drive: using the built result as its audience would, knowing only the goal and the done-when.
+description: "Use when a slice needs its test drive: using the built result as its audience would, knowing only the goal and the done-when."
 ---
 # shipit-test-drive
 Does the test drive of one slice. The tester (`shipit:tester`) runs it, started by the lead or by `shipit-slice` once the reviews approve, on the default of `agents.roles.tester`. Terms: [vocabulary](../../docs/vocab.md).
