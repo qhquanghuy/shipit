@@ -478,3 +478,43 @@ store_with_files() {
   [ "$status" -eq 2 ]
   [[ $stderr == *". If Claude's sandbox refused it, add this to ~/.claude/settings.json: \"sandbox\": {\"filesystem\": {\"allowWrite\": [\"$BATS_TEST_TMPDIR/blocked/shipit\"]}}" ]]
 }
+
+@test "store: a goal name that one repository uses is refused in another, naming it, also once completed" {
+  local a b before
+  a=$(make_repo)
+  b=$(make_repo)
+  a=$(cd "$a" && pwd -P)
+  b=$(cd "$b" && pwd -P)
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$BATS_TEST_TMPDIR/g.md"
+  cd "$a"
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal demo
+  [ "$status" -eq 0 ]
+  [ "$(cat "$(user_folder)/goals/demo/repos.toml")" = "[[repo]]
+name = \"$(basename "$a")\"
+path = \"$a\"" ]
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal demo
+  [ "$output" = "stored $(user_folder)/goals/demo/goal.v2.md" ]
+  cd "$b"
+  before=$(find "$(user_folder)" -type f | sort | xargs md5sum)
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is already used ($a): pick another goal name" ]
+  [ "$(find "$(user_folder)" -type f | sort | xargs md5sum)" = "$before" ]
+  mkdir -p "$(user_folder)/metrics"
+  printf '[complete]\nissues = []\nrepo = "%s"\n' "$a" >"$(user_folder)/metrics/done.toml"
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal done
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"done\" is already used ($a): pick another goal name" ]
+  printf '[complete]\nissues = []\n' >"$(user_folder)/metrics/bare.toml"
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal bare
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"bare\" is already used ($(user_folder)/metrics/bare.toml): pick another goal name" ]
+  mkdir -p "$b/.git/shipit/metrics"
+  printf '[complete]\nissues = []\n' >"$b/.git/shipit/metrics/old.toml"
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal old
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"old\" is already used ($b): pick another goal name" ]
+  cd "$a"
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal old
+  [ "$status" -eq 0 ]
+}

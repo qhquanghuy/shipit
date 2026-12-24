@@ -709,3 +709,58 @@ run_line() {
   st
   [[ $(the_line alpha) != *merged* ]]
 }
+
+@test "status: in a repository only its own goals count, and a goal of another repository is refused, naming it" {
+  local a b
+  a=$(make_repo)
+  b=$(make_repo)
+  a=$(cd "$a" && pwd -P)
+  b=$(cd "$b" && pwd -P)
+  (cd "$a" && add_goal demo)
+  cd "$b"
+  add_goal other
+  st
+  [ "$status" -eq 0 ]
+  grep -q '^goal other:' <<<"$output"
+  [[ $output != *demo* ]]
+  st --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run shipit there (cd $a)" ]
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run shipit there (cd $a)" ]
+  st --goal nope
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: no goal named "nope" in the store' ]
+}
+
+@test "status: outside a repository every open goal is listed with its repository and the cd command" {
+  local a b spaced
+  a=$(make_repo)
+  b=$(make_repo)
+  a=$(cd "$a" && pwd -P)
+  b=$(cd "$b" && pwd -P)
+  (cd "$a" && add_goal demo)
+  (cd "$b" && add_goal other)
+  mkdir -p "$(user_folder)/goals/stray" "$BATS_TEST_TMPDIR/my repo" "$(user_folder)/goals/spaced"
+  spaced=$(cd "$BATS_TEST_TMPDIR/my repo" && pwd -P)
+  printf '[[repo]]\nname = "my repo"\npath = "%s"\n' "$spaced" >"$(user_folder)/goals/spaced/repos.toml"
+  mkdir "$BATS_TEST_TMPDIR/plain"
+  cd "$BATS_TEST_TMPDIR/plain"
+  local want="demo in $(basename "$a"): cd $a
+other in $(basename "$b"): cd $b
+spaced in my repo: cd '$spaced'
+stray: no repository recorded; shipit store repo <path> --goal stray"
+  st
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  st --all
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  st --json
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: not inside a git repository; go to the project folder first: "* ]]
+  XDG_DATA_HOME="$BATS_TEST_TMPDIR/empty" st
+  [ "$status" -eq 0 ]
+  [ "$output" = "no open goal in $BATS_TEST_TMPDIR/empty/shipit" ]
+}
