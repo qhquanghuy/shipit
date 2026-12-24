@@ -149,7 +149,8 @@ decisions = "docs/decisions.md"
 
 # The setup file and gate.setup_files are always risky, so they are not repeated here. These add
 # the gate and hook files, rank and risk, the receipt, recheck, store and pre-commit commands,
-# hooks/, action.yml, data/git-hooks/, skills/ and docs/ (the owner's choice).
+# hooks/, action.yml, data/git-hooks/, and the texts that steer the agents: skills/, agents/,
+# docs/, data/packs/ and data/templates/ (the owner's choice).
 # No lock file is added to the built-in list.
 [review]
 full_paths = [
@@ -166,5 +167,8 @@ full_paths = [
   "action.yml",
   "data/git-hooks/",
   "skills/",
+  "agents/",
   "docs/",
+  "data/packs/",
+  "data/templates/",
 ]
