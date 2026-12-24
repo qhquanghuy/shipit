@@ -96,7 +96,7 @@ fn execute(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Resul
 fn session_notice(name: &str) -> Option<&'static str> {
     let claudecode = std::env::var("CLAUDECODE").ok();
     let id = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
-    let session = session_to_check(name, claudecode.as_deref(), id.as_deref())?;
+    let session = session_to_check(name, false, claudecode.as_deref(), id.as_deref())?;
     let git = Git::find().ok()?;
     let record = read_text(&sessions_path(&user_folder()?)).unwrap_or_default();
     let notice = hooks_notice(&session, &record)?;

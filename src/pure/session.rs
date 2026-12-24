@@ -62,6 +62,7 @@ pub(crate) struct ClaudeSession(String);
 // are missing; deciding this first keeps every effect out of a hook call.
 pub(crate) fn session_to_check(
     command: &str,
+    _under_recheck: bool,
     claudecode: Option<&str>,
     id: Option<&str>,
 ) -> Option<ClaudeSession> {
@@ -129,15 +130,21 @@ mod tests {
             command in prop_oneof![
                 Just("claude-agent-count".to_owned()),
                 Just("claude-agent-gate".to_owned()),
+                Just("recheck".to_owned()),
                 "[a-z][a-z-]{0,10}",
             ],
+            under_recheck in any::<bool>(),
             claudecode in proptest::option::of(prop_oneof!["1", ".{0,4}"]),
             id in proptest::option::of(".{0,12}"),
         ) {
             let due = !command.starts_with("claude-")
                 && claudecode.as_deref() == Some("1")
-                && id.as_deref().is_some_and(|id| !id.is_empty());
-            let got = session_to_check(&command, claudecode.as_deref(), id.as_deref());
+                && id.as_deref().is_some_and(|id| !id.is_empty())
+                && command != "recheck"
+                && !under_recheck;
+            let got = session_to_check(&command, under_recheck, claudecode.as_deref(), id.as_deref());
+            prop_assert_eq!(session_to_check("recheck", false, Some("1"), Some("s1")), None);
+            prop_assert_eq!(session_to_check("coverage", true, Some("1"), Some("s1")), None);
             prop_assert_eq!(got.is_some(), due);
             if due {
                 prop_assert_eq!(got, id.map(ClaudeSession));
