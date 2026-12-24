@@ -237,8 +237,7 @@ uncovered_commands() {
   run uncovered_commands "$SHIPIT_SRC" "$rules"
   [ "$output" = "" ]
   [ "$status" -eq 0 ]
-  diff <(allow_rules "$SHIPIT_SRC/README.md") <(allow_rules "$SHIPIT_SRC/docs/claude-code.md")
-  diff <(grep -vxF -e './test.sh *' -e './greet.sh *' <(allow_rules "$SHIPIT_SRC/README.md")) <(grep -vxF -e './test.sh *' -e './greet.sh *' "$rules")
+  diff <(grep -vxF -e './test.sh *' -e './greet.sh *' <(allow_rules "$SHIPIT_SRC/docs/claude-code.md")) <(grep -vxF -e './test.sh *' -e './greet.sh *' "$rules")
   local gone
   for gone in 'gh pr create *' 'shipit *' 'git push -u origin slice/*' 'git push -u origin plain/*' 'git switch main' './greet.sh *' 'git switch --detach *' \
     'git worktree remove .claude/worktrees/*' '.shipit/drive/*' 'cd .shipit/wt/*' 'git -C .shipit/wt/* commit *' 'git -C .shipit/wt/* checkout slice/*'; do

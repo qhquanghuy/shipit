@@ -106,9 +106,9 @@ foreign_hook() {
   [[ $output == *"add your other checks to check in .config/shipit.toml (the test run is there, wrapped in shipit coverage)"* ]]
 }
 
-# readme_list: the json block of the README's permission list.
-readme_list() {
-  sed -n '/^```json$/,/^```$/p' "$SHIPIT_SRC/README.md" | sed '1d;$d'
+# documented_list: the json block of the permission list in docs/claude-code.md.
+documented_list() {
+  sed -n '/^### Permissions the skills need$/,/^## /p' "$SHIPIT_SRC/docs/claude-code.md" | sed -n '/^```json$/,/^```$/p' | sed '1d;$d'
 }
 
 @test "init: one adoption pull request can be followed, with the permission list init wrote" {
@@ -121,7 +121,7 @@ readme_list() {
   [[ $output != *"No commits yet"* ]]
   [[ $output != *"No origin/"* ]]
   [[ $output != *"pull request 2"* ]]
-  [ "$(jq -S . .claude/settings.json)" = "$(readme_list | jq -S 'del(.permissions.allow[] | select(. == "Bash(./test.sh *)" or . == "Bash(./greet.sh *)"))')" ]
+  [ "$(jq -S . .claude/settings.json)" = "$(documented_list | jq -S 'del(.permissions.allow[] | select(. == "Bash(./test.sh *)" or . == "Bash(./greet.sh *)"))')" ]
   run "$SHIPIT_BIN" init --ci-job --base main
   [ "$status" -eq 0 ]
   git switch -q -c adopt/shipit
