@@ -100,7 +100,8 @@ skill_file() {
 }
 
 check_frontmatter() {
-  local root=$1 name file front desc bad=0
+  local root=$1 name file path line key val front desc bad=0
+  local mark='^[][{}&*!|>'\''"%@`,?-]'
   five_skills "$root" || return 1
   for name in "${SKILL_NAMES[@]}"; do
     file=$(skill_file "$root" "$name")
@@ -113,6 +114,22 @@ check_frontmatter() {
       echo "$name: a field a skill must not set"
       bad=1
     fi
+  done
+  # A plain value may not hold ": " or " #", end with ":" or start with a mark (a "[" makes a list);
+  # such a value stands in double quotes, with no bare " or \ inside.
+  for file in "$root"/skills/*/SKILL.md "$root"/agents/*.md; do
+    path=${file#"$root"/}
+    front=$(frontmatter "$file") || continue
+    while IFS= read -r line; do
+      [[ $line =~ ^([a-z-]+):\ (.*)$ ]] || continue
+      key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
+      if [[ $val == \"*\" ]]; then
+        [[ ${val:1:${#val}-2} != *[\"\\]* ]] || { echo "$path: $key has a bare double quote or backslash inside its quotes"; bad=1; }
+      elif [[ $val == *': '* || $val == *' #'* || $val == *: || $val =~ $mark ]]; then
+        echo "$path: $key needs double quotes"
+        bad=1
+      fi
+    done <<<"$front"
   done
   return "$bad"
 }
@@ -555,6 +572,9 @@ check_slice_roles() {
   holds check_frontmatter
   broken check_frontmatter skills/shipit-slice/SKILL.md 's/^name: shipit-slice$/name: shipit-slices/' "shipit-slice: name is not the folder name"
   broken check_frontmatter skills/shipit/SKILL.md '0,/^description: /s/^description: /description: <b> /' "shipit: angle bracket in the description"
+  broken check_frontmatter agents/planner.md '0,/^description: /s/^description: /description: a: /' "agents/planner.md: description needs double quotes"
+  broken check_frontmatter skills/shipit-roadmap/SKILL.md 's/^argument-hint: "\[goal\]"$/argument-hint: [goal]/' "skills/shipit-roadmap/SKILL.md: argument-hint needs double quotes"
+  broken check_frontmatter agents/planner.md 's/^description: .*/description: "a \\ b"/' "agents/planner.md: description has a bare double quote or backslash inside its quotes"
 }
 
 @test "skills: each skill has its parts in order, each outcome says Next, and the steps number 1 to N" {
