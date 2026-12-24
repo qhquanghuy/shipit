@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::pure::goal::GoalName;
+use crate::pure::logbook::Logged;
 use crate::pure::quote::{json_string, shell_word_if_needed};
+use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
 
 pub(crate) const REPOS_FILE: &str = "repos.toml";
@@ -105,11 +107,20 @@ pub(crate) fn used_refusal(goal: &GoalName, by: &Path) -> String {
     )
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "store repo uses it in the next commit")
+)]
+pub(crate) fn unshipped_started(_entries: &[Logged]) -> Vec<SliceName> {
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::logbook::Entry;
 
     const CHARS: &str = "[a-z\"\\\\é \u{1}-\u{1f}\u{7f}]";
 
@@ -143,6 +154,34 @@ mod tests {
             ] {
                 prop_assert!(parse_repos(&bad).is_err(), "{}", bad);
             }
+        }
+
+        #[test]
+        fn only_slices_started_and_not_shipped_need_their_branch(
+            drawn in proptest::collection::vec((0..4_usize, 0..3_u8), 0..12),
+        ) {
+            let names = ["a", "b", "c", "d"].map(|text| SliceName::parse(text).expect("a slice name"));
+            let entries: Vec<Logged> = drawn
+                .iter()
+                .filter_map(|(at, kind)| {
+                    let slice = names.get(*at)?.clone();
+                    let entry = match kind {
+                        0 => Entry::Started { branch: format!("slice/g/{slice}") },
+                        1 => Entry::ShippedMerge { commit: "c".repeat(40), matched: true, note: None },
+                        _ => Entry::ShippedProof { note: "n".to_owned() },
+                    };
+                    Some(Logged { slice, entry })
+                })
+                .collect();
+            let mut expected: Vec<SliceName> = Vec::new();
+            for (at, kind) in &drawn {
+                let Some(slice) = names.get(*at) else { continue };
+                let shipped = drawn.iter().any(|(other, kind)| other == at && *kind != 0);
+                if *kind == 0 && !shipped && !expected.contains(slice) {
+                    expected.push(slice.clone());
+                }
+            }
+            prop_assert_eq!(unshipped_started(&entries), expected);
         }
     }
 }
