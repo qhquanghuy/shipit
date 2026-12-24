@@ -12,7 +12,7 @@ load helpers
 SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 
 # One limit for each skill and role file: its words when the limit was set, plus about 5%. A file
-# over its limit is cut, not given a higher limit.
+# over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1100
   skills/shipit-roadmap/SKILL.md:1480
@@ -27,7 +27,7 @@ WORD_LIMITS=(
   agents/scout.md:210
   agents/slice.md:360
   agents/tester.md:260
-  agents/work-reviewer.md:570
+  agents/work-reviewer.md:550
 )
 MAX_LINE_WORDS=130
 
