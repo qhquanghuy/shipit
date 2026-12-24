@@ -39,7 +39,7 @@ Never: edit code, push, merge, or review the work itself as the lead. Post to th
 7. Merge into one `review` (`shipit template review`), then `shipit validate review <file>` (If missing: by hand, as step 6).
    - Reading path, diagrams, Other files and Look here come from the informed review, checked: each link's path is a changed file and its line is in a hunk of `git diff -U0 <base>...<branch> -- <path>`.
    - The Verified, Inferred and Unverifiable lists are joined (a claim one reviewer verified and the other only inferred counts as verified, naming the command). The outcome is the worse result.
-   - At light the merged review is the informed review, and its Teach-back says "none: light level".
+   - At light the merged review is the informed review, and its Teach-back is the one item `[unclear] no reader: light level`.
    - The review lead never edits a reviewer's claims and never resumes a reviewer: it starts a new `shipit:work-reviewer` and sends the report back to it, or records its own disagreement beside it.
 8. Hand over. In a slice the file stays in the drafts folder and the slice lead goes on with `shipit-slice`. Outside a slice the owner gets the file and one `decision-point`.
 
