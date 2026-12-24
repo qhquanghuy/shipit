@@ -43,6 +43,11 @@ repo_with() {
   grep -qF 'after `shipit pre-commit`' "$SHIPIT_SRC/agents/maker.md"
 }
 
+@test "pack: the work reviewer runs shipit pack and reads the guide, and the second opinion stays blind" {
+  grep -qF '`shipit pack`' "$SHIPIT_SRC/agents/work-reviewer.md"
+  grep -qF 'no goal or build plan' "$SHIPIT_SRC/agents/work-reviewer.md"
+}
+
 @test "pack: the slice skill tells the planner to run shipit pack before the build plan" { grep -qF '`shipit pack`' "$SHIPIT_SRC/skills/shipit-slice/SKILL.md"; }
 
 @test "pack: no skill, role file, embedded file or the README names packs.skill, packs.model, a skill pack or a model pack, and the README says ShipIt's flow wins" {

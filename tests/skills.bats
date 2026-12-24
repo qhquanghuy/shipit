@@ -27,7 +27,7 @@ WORD_LIMITS=(
   agents/scout.md:210
   agents/slice.md:360
   agents/tester.md:260
-  agents/work-reviewer.md:490
+  agents/work-reviewer.md:560
 )
 MAX_LINE_WORDS=130
 
