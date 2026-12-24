@@ -1,0 +1,7 @@
+[DW9]
+text = "A session start in a ShipIt project makes the user folder. When Claude's sandbox refuses a write there, the message gives the settings line to add, and the docs show it."
+tests = []
+
+[DW10]
+text = "No test touches the real user folder, and one test fails when a bats file runs without its own folder."
+tests = []
