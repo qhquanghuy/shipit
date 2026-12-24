@@ -12,6 +12,7 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::input::read_stdin;
 use crate::edge::machine::on_path;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{read_logbook, store_dir};
 use crate::edge::setup_file::load_setup_table;
 use crate::pure::agent_ledger::MAKERS_LOG;
@@ -221,7 +222,8 @@ pub(crate) fn slice_notes(
     slice: &SliceName,
 ) -> Result<Vec<String>, String> {
     let common = git.common_dir().map_err(|failure| failure.message)?;
-    let logged = read_logbook(&store_dir(&common), goal).map_err(|failure| failure.message)?;
+    let logged =
+        read_logbook(&Goals::of(&Repo::of(&common)), goal).map_err(|failure| failure.message)?;
     Ok(logged
         .into_iter()
         .filter(|line| line.slice == *slice)

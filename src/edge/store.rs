@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::edge::places::Goals;
 use crate::edge::records::goal_dir;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
@@ -70,8 +71,8 @@ pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(
 }
 
 // The versions of one kind in the goal's folder, lowest first; a missing folder has none.
-pub(crate) fn versions(store: &Path, goal: &GoalName, kind: OwnerFile) -> Vec<u64> {
-    let Ok(entries) = fs::read_dir(goal_dir(store, goal)) else {
+pub(crate) fn versions(goals: &Goals, goal: &GoalName, kind: OwnerFile) -> Vec<u64> {
+    let Ok(entries) = fs::read_dir(goal_dir(goals, goal)) else {
         return Vec::new();
     };
     let mut found: Vec<u64> = entries

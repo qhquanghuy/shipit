@@ -7,6 +7,7 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_lock::lock_goal;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     append_line, goal_names, load_goal, logbook_path, metrics_path, read_logbook_noting,
     receipt_findings, receipt_path, store_dir,
@@ -99,8 +100,8 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
 
 // A file that is no completion, or one whose first issue failed, made none: a rerun then opens
 // every issue anew, so nothing it reads can be skipped.
-fn issues_made(store: &Path, goal: &GoalName) -> usize {
-    read_text(&metrics_path(store, goal))
+fn issues_made(goals: &Goals, goal: &GoalName) -> usize {
+    read_text(&metrics_path(goals, goal))
         .ok()
         .and_then(|text| toml_table(text.as_bytes()).ok())
         .and_then(|table| recorded_issues(&table))
@@ -480,11 +481,11 @@ fn matches_by_patch_id(git: &Git, commit: &Oid, key: &str) -> Result<bool, Failu
 // A rerun of `shipit complete --confirm` goes on by the count of issues it made, so what groups the
 // issues stays as the failed run read it.
 fn refuse_to_change_made_issues(
-    store: &Path,
+    (goals, store): (&Goals, &Path),
     goal: &GoalName,
     (entries, slice, entry): (&[Logged], &SliceName, &Entry),
 ) -> Result<(), Failure> {
-    let made = issues_made(store, goal);
+    let made = issues_made(goals, goal);
     if made == 0 {
         return Ok(());
     }
@@ -521,13 +522,14 @@ pub(crate) fn run(
     let flag_goal = args.goal.clone();
     let event = event(args, &name)?;
     let common = git.common_dir()?;
+    let goals = Goals::of(&Repo::of(&common));
     let store = store_dir(&common);
     let goal = which_goal(
         flag_goal.as_ref(),
         git.current_branch().as_deref(),
-        &goal_names(&store),
+        &goal_names(&goals),
     )?;
-    let roadmap = load_goal(&common, &goal)?;
+    let roadmap = load_goal(&goals, &goal)?;
     let slice = SliceName::parse(&slice_text).ok_or_else(|| {
         Failure::usage(format!(
             "no slice named \"{slice_text}\" in the roadmap of goal \"{goal}\""
@@ -539,8 +541,8 @@ pub(crate) fn run(
         ))
     })?;
     // Read, decide and append under one lock, so a parallel `shipit log` decides on what it appends to.
-    let _lock = lock_goal(&store, &goal)?;
-    let (entries, unfinished) = read_logbook_noting(&store, &goal)?;
+    let _lock = lock_goal(&goals, &goal)?;
+    let (entries, unfinished) = read_logbook_noting(&goals, &goal)?;
     if let Some(warning) = unfinished {
         writeln!(err, "shipit: {warning}").ok();
     }
@@ -562,9 +564,9 @@ pub(crate) fn run(
             shipped_merge(at, (&slice, &entries), merge)?
         }
     };
-    refuse_to_change_made_issues(&store, &goal, (&entries, &slice, &entry))?;
+    refuse_to_change_made_issues((&goals, &store), &goal, (&entries, &slice, &entry))?;
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
-    append_line(&logbook_path(&store, &goal), &text)?;
+    append_line(&logbook_path(&goals, &goal), &text)?;
     writeln!(out, "logged {name} for {slice}").ok();
     Ok(())
 }

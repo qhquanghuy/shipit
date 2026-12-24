@@ -5,7 +5,8 @@ use std::path::Path;
 
 use crate::edge::base::settle_base;
 use crate::edge::git::Git;
-use crate::edge::records::{build_plan_path, store_dir};
+use crate::edge::places::{Goals, Repo};
+use crate::edge::records::build_plan_path;
 use crate::edge::store::{check_receipt_path, read_json};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::slice_branch;
@@ -468,9 +469,9 @@ pub(crate) fn current_key(
     (goal, slice): (&GoalName, &SliceName),
     kind: ReceiptKind,
 ) -> Result<Option<Oid>, Failure> {
-    let store = store_dir(common);
+    let goals = Goals::of(&Repo::of(common));
     match kind {
-        ReceiptKind::PlanReview => Ok(file_hash(git, &build_plan_path(&store, goal, slice)).ok()),
+        ReceiptKind::PlanReview => Ok(file_hash(git, &build_plan_path(&goals, goal, slice)).ok()),
         ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {
             let Some(commit) = branch_tip(git, &slice_branch(goal, slice)) else {
                 return Ok(None);

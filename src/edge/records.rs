@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::edge::files::read_text;
+use crate::edge::places::Goals;
 use crate::edge::store::versions;
 use crate::pure::block::toml_block;
 use crate::pure::complete::Findings;
@@ -35,12 +36,27 @@ pub(crate) fn store_dir(common: &Path) -> PathBuf {
     common.join("shipit")
 }
 
-pub(crate) fn goal_dir(store: &Path, goal: &GoalName) -> PathBuf {
-    store.join("goals").join(goal.to_string())
+// The path of `parts` below the goal store.
+pub(crate) fn store_file(goals: &Goals, parts: &[String]) -> PathBuf {
+    parts
+        .iter()
+        .fold(goals.dir().to_path_buf(), |path, part| path.join(part))
 }
 
-pub(crate) fn logbook_path(store: &Path, goal: &GoalName) -> PathBuf {
-    goal_dir(store, goal).join("logbook.jsonl")
+// `file` below the goal store, or the whole path when it is not below it.
+pub(crate) fn store_relative(goals: &Goals, file: &Path) -> String {
+    file.strip_prefix(goals.dir()).map_or_else(
+        |_why| file.display().to_string(),
+        |rest| rest.display().to_string(),
+    )
+}
+
+pub(crate) fn goal_dir(goals: &Goals, goal: &GoalName) -> PathBuf {
+    goals.dir().join("goals").join(goal.to_string())
+}
+
+pub(crate) fn logbook_path(goals: &Goals, goal: &GoalName) -> PathBuf {
+    goal_dir(goals, goal).join("logbook.jsonl")
 }
 
 pub(crate) fn coverage_record_path(store: &Path, tree: &Oid) -> PathBuf {
@@ -51,8 +67,8 @@ pub(crate) fn coverage_record_path(store: &Path, tree: &Oid) -> PathBuf {
 }
 
 // The files of the completed goals: the goal each is named for, and its text when it can be read.
-pub(crate) fn kept_files(store: &Path) -> Vec<(GoalName, Option<String>)> {
-    let Ok(files) = fs::read_dir(store.join("metrics")) else {
+pub(crate) fn kept_files(goals: &Goals) -> Vec<(GoalName, Option<String>)> {
+    let Ok(files) = fs::read_dir(goals.dir().join("metrics")) else {
         return Vec::new();
     };
     let mut kept: Vec<(GoalName, Option<String>)> = files
@@ -80,16 +96,16 @@ pub(crate) fn receipt_doc(store: &Path, kind: &str, key: &str) -> Option<Value> 
     <[Value; 1]>::try_from(docs).ok().map(|[doc]| doc)
 }
 
-pub(crate) fn metrics_path(store: &Path, goal: &GoalName) -> PathBuf {
-    store.join("metrics").join(format!("{goal}.toml"))
+pub(crate) fn metrics_path(goals: &Goals, goal: &GoalName) -> PathBuf {
+    goals.dir().join("metrics").join(format!("{goal}.toml"))
 }
 
 pub(crate) fn exists(path: &Path) -> bool {
     fs::metadata(path).is_ok()
 }
 
-pub(crate) fn build_plan_path(store: &Path, goal: &GoalName, slice: &SliceName) -> PathBuf {
-    goal_dir(store, goal)
+pub(crate) fn build_plan_path(goals: &Goals, goal: &GoalName, slice: &SliceName) -> PathBuf {
+    goal_dir(goals, goal)
         .join("slices")
         .join(slice.to_string())
         .join("build-plan.md")
@@ -110,8 +126,8 @@ pub(crate) fn receipt_path(store: &Path, kind: ReceiptKind, key: &Oid) -> PathBu
 }
 
 // The folders of `goals/` that are goal names; a missing store has none.
-pub(crate) fn goal_names(store: &Path) -> Vec<GoalName> {
-    let Ok(entries) = fs::read_dir(store.join("goals")) else {
+pub(crate) fn goal_names(goals: &Goals) -> Vec<GoalName> {
+    let Ok(entries) = fs::read_dir(goals.dir().join("goals")) else {
         return Vec::new();
     };
     let mut names: Vec<GoalName> = entries
@@ -123,8 +139,8 @@ pub(crate) fn goal_names(store: &Path) -> Vec<GoalName> {
     names
 }
 
-pub(crate) fn newest_roadmap(store: &Path, goal: &GoalName) -> Result<PathBuf, Failure> {
-    let dir = goal_dir(store, goal);
+pub(crate) fn newest_roadmap(goals: &Goals, goal: &GoalName) -> Result<PathBuf, Failure> {
+    let dir = goal_dir(goals, goal);
     if fs::metadata(&dir).is_err() {
         return Err(Failure::usage(format!(
             "no goal named \"{goal}\" in the store"
@@ -144,11 +160,10 @@ pub(crate) fn newest_roadmap(store: &Path, goal: &GoalName) -> Result<PathBuf, F
 // The newest `roadmap.vN.md` of the goal, which must name the goal it is filed under.
 // A goal that one slice meets stores no roadmap, so with none the goal is that one slice; a goal
 // with no readable done-when items keeps the missing roadmap's error.
-pub(crate) fn load_goal(common: &Path, goal: &GoalName) -> Result<Roadmap, Failure> {
-    let store = store_dir(common);
-    let path = match newest_roadmap(&store, goal) {
+pub(crate) fn load_goal(goals: &Goals, goal: &GoalName) -> Result<Roadmap, Failure> {
+    let path = match newest_roadmap(goals, goal) {
         Ok(path) => path,
-        Err(failure) => return one_slice(&store, goal).ok_or(failure),
+        Err(failure) => return one_slice(goals, goal).ok_or(failure),
     };
     let label = path.display().to_string();
     let text = read_text(&path)?;
@@ -180,8 +195,8 @@ pub(crate) fn load_goal(common: &Path, goal: &GoalName) -> Result<Roadmap, Failu
     Ok(roadmap)
 }
 
-fn one_slice(store: &Path, goal: &GoalName) -> Option<Roadmap> {
-    let (_version, items) = newest_goal_items(store, goal).ok()??;
+fn one_slice(goals: &Goals, goal: &GoalName) -> Option<Roadmap> {
+    let (_version, items) = newest_goal_items(goals, goal).ok()??;
     let name = SliceName::parse(&goal.to_string())?;
     let meets = items
         .into_iter()
@@ -200,13 +215,13 @@ fn one_slice(store: &Path, goal: &GoalName) -> Option<Roadmap> {
     })
 }
 
-pub(crate) fn goal_text_of(store: &Path, goal: &GoalName, version: u64) -> Result<String, String> {
+pub(crate) fn goal_text_of(goals: &Goals, goal: &GoalName, version: u64) -> Result<String, String> {
     let parts = [
         "goals".to_owned(),
         goal.to_string(),
         OwnerFile::Goal.name(version),
     ];
-    read_store_text(store, &parts).map_err(|_why| format!("goal v{version} cannot be read"))
+    read_store_text(goals, &parts).map_err(|_why| format!("goal v{version} cannot be read"))
 }
 
 pub(crate) type GoalItems = (u64, Vec<(DoneWhen, String)>);
@@ -214,33 +229,33 @@ pub(crate) type GoalItems = (u64, Vec<(DoneWhen, String)>);
 // The newest goal version of the store and the line of each of its done-when items; none when the
 // store holds no goal version. A version that cannot be read is an error, never a skipped item.
 pub(crate) fn newest_goal_items(
-    store: &Path,
+    goals: &Goals,
     goal: &GoalName,
 ) -> Result<Option<GoalItems>, String> {
-    let Some(version) = versions(store, goal, OwnerFile::Goal).last().copied() else {
+    let Some(version) = versions(goals, goal, OwnerFile::Goal).last().copied() else {
         return Ok(None);
     };
-    let text = goal_text_of(store, goal, version)?;
+    let text = goal_text_of(goals, goal, version)?;
     let items =
         goal_item_texts(&text).map_err(|why| format!("goal v{version} cannot be read: {why}"))?;
     Ok(Some((version, items)))
 }
 
 // Every goal of the store with its newest roadmap, by goal name; none in an empty store.
-pub(crate) fn stored_goals(common: &Path) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
-    goal_names(&store_dir(common))
+pub(crate) fn stored_goals(goals: &Goals) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
+    goal_names(goals)
         .into_iter()
-        .map(|goal| load_goal(common, &goal).map(|roadmap| (goal, roadmap)))
+        .map(|goal| load_goal(goals, &goal).map(|roadmap| (goal, roadmap)))
         .collect()
 }
 
 // For what needs a goal: an empty store is an error.
-pub(crate) fn load_goals(common: &Path) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
-    let goals = stored_goals(common)?;
-    if goals.is_empty() {
+pub(crate) fn load_goals(goals: &Goals) -> Result<Vec<(GoalName, Roadmap)>, Failure> {
+    let loaded = stored_goals(goals)?;
+    if loaded.is_empty() {
         return Err(Failure::usage("no goal in the store"));
     }
-    Ok(goals)
+    Ok(loaded)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -348,12 +363,12 @@ fn walk(
 // The text goes at `parts` below the store, every level a real folder from the store down. A new
 // file is never put over a name; a replacing put swaps the whole file with a rename.
 pub(crate) fn put_text(
-    store: &Path,
+    goals: &Goals,
     parts: &[String],
     text: &str,
     how: Put,
 ) -> Result<Written, Failure> {
-    let (dir, path) = walk(store, parts, true, "the store")?;
+    let (dir, path) = walk(goals.dir(), parts, true, "the store")?;
     let taken = match fs::symlink_metadata(&path) {
         Ok(found) if found.file_type().is_symlink() => return Err(link_refused(&path)),
         Ok(_other) => true,
@@ -383,8 +398,8 @@ pub(crate) fn put_text(
 
 // The text of the file at `parts` below the store; a link anywhere on the way, the file's own
 // name included, is refused, and nothing is made.
-pub(crate) fn read_store_text(store: &Path, parts: &[String]) -> Result<String, Failure> {
-    let (_dir, path) = walk(store, parts, false, "the store")?;
+pub(crate) fn read_store_text(goals: &Goals, parts: &[String]) -> Result<String, Failure> {
+    let (_dir, path) = walk(goals.dir(), parts, false, "the store")?;
     match fs::symlink_metadata(&path) {
         Ok(found) if found.file_type().is_symlink() => Err(link_refused(&path)),
         Ok(found) if found.is_file() => read_text(&path),
@@ -447,35 +462,35 @@ pub(crate) fn write_text_atomic(path: &Path, text: &str) -> Result<(), Failure> 
     })
 }
 
-pub(crate) fn remove_goal(store: &Path, goal: &GoalName) -> Result<(), Failure> {
-    let dir = goal_dir(store, goal);
+pub(crate) fn remove_goal(goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
+    let dir = goal_dir(goals, goal);
     fs::remove_dir_all(&dir)
         .map_err(|_why| Failure::usage(format!("cannot delete {}", dir.display())))
 }
 
-pub(crate) fn remove_kept(store: &Path, goal: &GoalName) -> Result<(), Failure> {
-    let path = metrics_path(store, goal);
+pub(crate) fn remove_kept(goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
+    let path = metrics_path(goals, goal);
     fs::remove_file(&path)
         .map_err(|_why| Failure::usage(format!("cannot delete {}", path.display())))
 }
 
 // The mark of a used goal name, left when no metrics file keeps it: empty, since its name is all it
 // says.
-pub(crate) fn used_path(store: &Path, goal: &GoalName) -> PathBuf {
-    store.join("used").join(goal.to_string())
+pub(crate) fn used_path(goals: &Goals, goal: &GoalName) -> PathBuf {
+    goals.dir().join("used").join(goal.to_string())
 }
 
-pub(crate) fn mark_used(store: &Path, goal: &GoalName) -> Result<(), Failure> {
-    let path = used_path(store, goal);
-    let dir = store.join("used");
+pub(crate) fn mark_used(goals: &Goals, goal: &GoalName) -> Result<(), Failure> {
+    let path = used_path(goals, goal);
+    let dir = goals.dir().join("used");
     fs::create_dir_all(&dir)
         .map_err(|_why| Failure::usage(format!("cannot write in {}", dir.display())))?;
     write_text_atomic(&path, "")
 }
 
 // A goal without a logbook yet has an empty one.
-fn logbook_text(store: &Path, goal: &GoalName) -> Result<String, Failure> {
-    let path = logbook_path(store, goal);
+fn logbook_text(goals: &Goals, goal: &GoalName) -> Result<String, Failure> {
+    let path = logbook_path(goals, goal);
     let shown = path.display();
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -494,18 +509,18 @@ fn unreadable_line(path: &Path, why: &str) -> Failure {
     ))
 }
 
-pub(crate) fn read_logbook(store: &Path, goal: &GoalName) -> Result<Vec<Logged>, Failure> {
-    read_entries(&logbook_text(store, goal)?)
-        .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
+pub(crate) fn read_logbook(goals: &Goals, goal: &GoalName) -> Result<Vec<Logged>, Failure> {
+    read_entries(&logbook_text(goals, goal)?)
+        .map_err(|why| unreadable_line(&logbook_path(goals, goal), &why))
 }
 
 // The entries, and a warning when a last line cut short was left out.
 pub(crate) fn read_logbook_noting(
-    store: &Path,
+    goals: &Goals,
     goal: &GoalName,
 ) -> Result<(Vec<Logged>, Option<String>), Failure> {
-    let path = logbook_path(store, goal);
-    let (events, ignored) = logbook::read_noting(&logbook_text(store, goal)?)
+    let path = logbook_path(goals, goal);
+    let (events, ignored) = logbook::read_noting(&logbook_text(goals, goal)?)
         .map_err(|why| unreadable_line(&path, &why))?;
     let entries = events
         .into_iter()
@@ -523,13 +538,13 @@ pub(crate) fn read_logbook_noting(
     Ok((entries, warning))
 }
 
-pub(crate) fn read_history(store: &Path, goal: &GoalName) -> Result<Vec<Event>, Failure> {
-    logbook::read_history(&logbook_text(store, goal)?)
-        .map_err(|why| unreadable_line(&logbook_path(store, goal), &why))
+pub(crate) fn read_history(goals: &Goals, goal: &GoalName) -> Result<Vec<Event>, Failure> {
+    logbook::read_history(&logbook_text(goals, goal)?)
+        .map_err(|why| unreadable_line(&logbook_path(goals, goal), &why))
 }
 
-pub(crate) fn runs_path(store: &Path, goal: &GoalName) -> PathBuf {
-    goal_dir(store, goal).join("runs.jsonl")
+pub(crate) fn runs_path(goals: &Goals, goal: &GoalName) -> PathBuf {
+    goal_dir(goals, goal).join("runs.jsonl")
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -541,28 +556,28 @@ pub(crate) enum RunNotRecorded {
 }
 
 // A run is told to a goal that is in the store, and no folder is made for one that is not.
-pub(crate) fn append_run(store: &Path, goal: &GoalName, line: &str) -> Result<(), RunNotRecorded> {
-    if !fs::metadata(goal_dir(store, goal)).is_ok_and(|found| found.is_dir()) {
-        return Err(if exists(&metrics_path(store, goal)) {
+pub(crate) fn append_run(goals: &Goals, goal: &GoalName, line: &str) -> Result<(), RunNotRecorded> {
+    if !fs::metadata(goal_dir(goals, goal)).is_ok_and(|found| found.is_dir()) {
+        return Err(if exists(&metrics_path(goals, goal)) {
             RunNotRecorded::Completed
         } else {
             RunNotRecorded::NotInStore
         });
     }
-    append_line(&runs_path(store, goal), line)
+    append_line(&runs_path(goals, goal), line)
         .map_err(|failure| RunNotRecorded::Write(failure.message))
 }
 
-pub(crate) fn sessions_path(store: &Path) -> PathBuf {
-    store.join("sessions.jsonl")
+pub(crate) fn sessions_path(goals: &Goals) -> PathBuf {
+    goals.dir().join("sessions.jsonl")
 }
 
 // A session is noted only in a store that is there: the hook never makes the folder for it.
-pub(crate) fn append_session(store: &Path, line: &str) -> Result<(), String> {
-    if !fs::metadata(store).is_ok_and(|found| found.is_dir()) {
+pub(crate) fn append_session(goals: &Goals, line: &str) -> Result<(), String> {
+    if !fs::metadata(goals.dir()).is_ok_and(|found| found.is_dir()) {
         return Ok(());
     }
-    append_line(&sessions_path(store), line).map_err(|failure| failure.message)
+    append_line(&sessions_path(goals), line).map_err(|failure| failure.message)
 }
 
 // A transcript as bytes, so that a byte that is not UTF-8 loses one line and not the file; None
@@ -572,8 +587,8 @@ pub(crate) fn transcript_bytes(path: &Path) -> Option<Vec<u8>> {
 }
 
 // The run lines of a goal's agents.
-pub(crate) fn goal_runs(store: &Path, goal: &GoalName) -> Vec<RunLine> {
-    read_runs(&read_text(&runs_path(store, goal)).unwrap_or_default())
+pub(crate) fn goal_runs(goals: &Goals, goal: &GoalName) -> Vec<RunLine> {
+    read_runs(&read_text(&runs_path(goals, goal)).unwrap_or_default())
 }
 
 // The findings of the receipts a logbook names, by (kind, key): those of its reviews and test
@@ -645,6 +660,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::edge::places::Repo;
     use crate::edge::testing::scratch;
     use crate::pure::goal::parse_done_when;
 
@@ -707,24 +723,25 @@ mod tests {
 
     #[test]
     fn the_newest_roadmap_version_is_read_and_a_missing_goal_is_named() {
-        let store = scratch("newest");
+        let root = scratch("newest");
+        let goals = Goals::of(&Repo::of(&root));
         let goal = GoalName::parse("demo").expect("a goal name");
         assert_eq!(
-            newest_roadmap(&store, &goal),
+            newest_roadmap(&goals, &goal),
             Err(Failure::usage("no goal named \"demo\" in the store"))
         );
-        let dir = goal_dir(&store, &goal);
+        let dir = goal_dir(&goals, &goal);
         fs::create_dir_all(&dir).expect("makes the goal");
-        assert_eq!(goal_names(&store), vec![goal.clone()]);
-        assert!(newest_roadmap(&store, &goal).is_err());
+        assert_eq!(goal_names(&goals), vec![goal.clone()]);
+        assert!(newest_roadmap(&goals, &goal).is_err());
         for name in ["roadmap.v2.md", "roadmap.v10.md", "roadmap.v3.txt"] {
             fs::write(dir.join(name), "x").expect("writes");
         }
         assert_eq!(
-            newest_roadmap(&store, &goal),
+            newest_roadmap(&goals, &goal),
             Ok(dir.join("roadmap.v10.md"))
         );
-        fs::remove_dir_all(&store).ok();
+        fs::remove_dir_all(&root).ok();
     }
 
     fn parts(names: &[&str]) -> Vec<String> {
@@ -752,23 +769,25 @@ mod tests {
             first in "[a-z ]{0,12}",
             second in "[a-z ]{0,12}",
         ) {
-            let store = scratch("put-new");
+            let root = scratch("put-new");
+            let goals = Goals::of(&Repo::of(&root));
+            let store = goals.dir();
             let way = parts(&["goals", "g", "slices", "a", "reviews", "round-1", "review.md"]);
             let path = store.join("goals/g/slices/a/reviews/round-1/review.md");
             prop_assert_eq!(
-                put_text(&store, &way, &first, Put::New),
+                put_text(&goals, &way, &first, Put::New),
                 Ok(Written::Stored(path.clone()))
             );
             let taken = Failure::no(format!("{} exists; a store file is never replaced", path.display()));
-            prop_assert_eq!(put_text(&store, &way, &second, Put::New), Err(taken));
+            prop_assert_eq!(put_text(&goals, &way, &second, Put::New), Err(taken));
             prop_assert_eq!(fs::read_to_string(&path).expect("reads"), first);
             let dangling = path.with_file_name("other.md");
             std::os::unix::fs::symlink(store.join("nowhere"), &dangling).expect("links");
             let way = parts(&["goals", "g", "slices", "a", "reviews", "round-1", "other.md"]);
-            prop_assert!(put_text(&store, &way, &second, Put::New).is_err());
+            prop_assert!(put_text(&goals, &way, &second, Put::New).is_err());
             prop_assert!(!store.join("nowhere").exists());
             prop_assert!(tmp_files(path.parent().expect("a folder")).is_empty());
-            fs::remove_dir_all(&store).ok();
+            fs::remove_dir_all(&root).ok();
         }
 
         #[test]
@@ -776,15 +795,17 @@ mod tests {
             first in "[a-z ]{0,12}",
             second in "[a-z ]{0,12}",
         ) {
-            let store = scratch("put-replace");
+            let root = scratch("put-replace");
+            let goals = Goals::of(&Repo::of(&root));
+            let store = goals.dir();
             let way = parts(&["goals", "g", "slices", "a", "build-plan.md"]);
             let path = store.join("goals/g/slices/a/build-plan.md");
             prop_assert_eq!(
-                put_text(&store, &way, &first, Put::Replace),
+                put_text(&goals, &way, &first, Put::Replace),
                 Ok(Written::Stored(path.clone()))
             );
             prop_assert_eq!(
-                put_text(&store, &way, &second, Put::Replace),
+                put_text(&goals, &way, &second, Put::Replace),
                 Ok(Written::Replaced(path.clone()))
             );
             prop_assert_eq!(fs::read_to_string(&path).expect("reads"), second);
@@ -795,11 +816,11 @@ mod tests {
             std::os::unix::fs::symlink(&target, &linked).expect("links");
             let way = parts(&["goals", "g", "slices", "a", "plan-review.md"]);
             prop_assert_eq!(
-                put_text(&store, &way, &first, Put::Replace),
+                put_text(&goals, &way, &first, Put::Replace),
                 Err(link_refused(&linked))
             );
             prop_assert_eq!(fs::read_to_string(&target).expect("reads"), "kept");
-            fs::remove_dir_all(&store).ok();
+            fs::remove_dir_all(&root).ok();
         }
 
         #[test]
@@ -807,9 +828,9 @@ mod tests {
             items in proptest::collection::btree_set(1_u64..50, 1..6),
         ) {
             let common = scratch("one-slice");
-            let store = store_dir(&common);
+            let goals = Goals::of(&Repo::of(&common));
             let goal = GoalName::parse("solo").expect("a goal name");
-            let dir = goal_dir(&store, &goal);
+            let dir = goal_dir(&goals, &goal);
             fs::create_dir_all(&dir).expect("makes the goal");
             let goal_file = |numbers: &[u64]| {
                 numbers
@@ -832,19 +853,19 @@ mod tests {
             };
             fs::write(dir.join("goal.v1.md"), goal_file(&[])).expect("writes");
             prop_assert_eq!(
-                load_goal(&common, &goal),
+                load_goal(&goals, &goal),
                 Err(Failure::usage(format!("no roadmap in {}", dir.display())))
             );
             let first: Vec<u64> = items.into_iter().collect();
             fs::write(dir.join("goal.v1.md"), goal_file(&first)).expect("writes");
-            prop_assert_eq!(load_goal(&common, &goal), Ok(one(&first)));
+            prop_assert_eq!(load_goal(&goals, &goal), Ok(one(&first)));
             let second: Vec<u64> = first.iter().copied().chain([50]).collect();
             fs::write(dir.join("goal.v2.md"), goal_file(&second)).expect("writes");
-            prop_assert_eq!(load_goal(&common, &goal), Ok(one(&second)));
+            prop_assert_eq!(load_goal(&goals, &goal), Ok(one(&second)));
             let roadmap = include_str!("../../tests/fixtures/roadmap.md")
                 .replace("goal = \"demo\"", "goal = \"solo\"");
             fs::write(dir.join("roadmap.v1.md"), roadmap).expect("writes");
-            let slices: Vec<String> = load_goal(&common, &goal)
+            let slices: Vec<String> = load_goal(&goals, &goal)
                 .expect("reads the roadmap")
                 .elements
                 .iter()
@@ -873,7 +894,8 @@ mod tests {
             let root = scratch(&format!("put-link-{at}"));
             let elsewhere = root.join("elsewhere");
             fs::create_dir(&elsewhere).expect("makes");
-            let store = root.join("shipit");
+            let goals = Goals::of(&Repo::of(&root));
+            let store = goals.dir().to_path_buf();
             let levels: Vec<PathBuf> = way
                 .iter()
                 .take(6)
@@ -887,7 +909,7 @@ mod tests {
             fs::remove_dir_all(linked).expect("removes");
             std::os::unix::fs::symlink(&elsewhere, linked).expect("links");
             assert_eq!(
-                put_text(&store, &way, "x", Put::New),
+                put_text(&goals, &way, "x", Put::New),
                 Err(link_refused(linked)),
                 "level {at}"
             );

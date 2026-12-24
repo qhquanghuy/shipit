@@ -8,6 +8,7 @@ use crate::edge::check_env::{branch_name, check_env};
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     build_plan_path, coverage_record_path, goal_names, load_goal, store_dir,
 };
@@ -90,12 +91,11 @@ fn local_check(git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Res
     let Some((goal, slice)) = parse_slice_branch(branch) else {
         return Ok(());
     };
-    let common = git.common_dir()?;
-    let store = store_dir(&common);
-    if !goal_names(&store).contains(&goal) {
+    let goals = Goals::of(&Repo::of(&git.common_dir()?));
+    if !goal_names(&goals).contains(&goal) {
         return Ok(());
     }
-    let Ok(roadmap) = load_goal(&common, &goal) else {
+    let Ok(roadmap) = load_goal(&goals, &goal) else {
         return Ok(());
     };
     let Some(Element::Slice(found)) = element_named(&roadmap, &slice) else {
@@ -109,7 +109,7 @@ fn local_check(git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Res
     let empty = CoverageMap {
         items: std::collections::BTreeMap::new(),
     };
-    let plan_block = read_text(&build_plan_path(&store, &goal, &slice))
+    let plan_block = read_text(&build_plan_path(&goals, &goal, &slice))
         .ok()
         .and_then(|text| {
             let block = toml_block(&text, COVERAGE_HEADING).ok().flatten()?;
@@ -117,7 +117,7 @@ fn local_check(git: &Git, branch: &str, maps: &[(MapPlace, CoverageMap)]) -> Res
         });
     let own = own.unwrap_or(&empty);
     let mut problems = local_problems(own, &found.meets, plan_block.as_ref());
-    if let Some((version, items)) = newest_goal_items(&store, &goal).map_err(Failure::usage)? {
+    if let Some((version, items)) = newest_goal_items(&goals, &goal).map_err(Failure::usage)? {
         problems.extend(text_problems(own, version, &items));
     }
     if problems.is_empty() {

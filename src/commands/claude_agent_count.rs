@@ -8,8 +8,9 @@ use crate::edge::git::Git;
 use crate::edge::hook_process::{
     input_folder, other_shipit, read_hook_input, record_text, settle_project,
 };
+use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    RunNotRecorded, append_line, append_run, append_session, store_dir, transcript_bytes,
+    RunNotRecorded, append_line, append_run, append_session, transcript_bytes,
 };
 use crate::pure::agent_ledger::{
     Change, Entry, MAKERS_LOG, MakerRecord, ProjectNote, admitted_of, on_failure, on_start,
@@ -223,8 +224,8 @@ fn record_run(input: &HookInput) -> Result<(), String> {
         ),
         &now_utc(),
     );
-    let store = store_dir(&git.common_dir().map_err(|failure| failure.message)?);
-    match append_run(&store, &goal, &run_text(&line)?) {
+    let repo = Repo::of(&git.common_dir().map_err(|failure| failure.message)?);
+    match append_run(&Goals::of(&repo), &goal, &run_text(&line)?) {
         Ok(()) | Err(RunNotRecorded::Completed) => Ok(()),
         Err(RunNotRecorded::NotInStore) => Err(format!(
             "goal {goal} is not in the store; the run of agent {agent} is not recorded"
@@ -253,7 +254,7 @@ fn note_session(input: &HookInput) -> Result<(), String> {
         time: now_utc(),
     };
     let common = git.common_dir().map_err(|failure| failure.message)?;
-    append_session(&store_dir(&common), &session_text(&line)?)
+    append_session(&Goals::of(&Repo::of(&common)), &session_text(&line)?)
 }
 
 pub(crate) fn run(

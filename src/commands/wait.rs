@@ -4,7 +4,8 @@ use std::io::Write;
 use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
 use crate::edge::merged_commit::merged_commit;
-use crate::edge::records::{goal_names, load_goal, read_logbook, store_dir};
+use crate::edge::places::{Goals, Repo};
+use crate::edge::records::{goal_names, load_goal, read_logbook};
 use crate::edge::slice_end::{fast_forward_base, fetch_base, pause, remove_slice};
 use crate::edge::slice_git::{branch_tip, load_policy};
 use crate::pure::branch::slice_branch;
@@ -107,13 +108,13 @@ pub(crate) fn run(
     let args = parse_args(args)?;
     let (_policy, base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
-    let store = store_dir(&common);
+    let goals = Goals::of(&Repo::of(&common));
     let goal = which_goal(
         args.goal.as_ref(),
         git.current_branch().as_deref(),
-        &goal_names(&store),
+        &goal_names(&goals),
     )?;
-    let roadmap = load_goal(&common, &goal)?;
+    let roadmap = load_goal(&goals, &goal)?;
     let unknown = || {
         Failure::usage(format!(
             "no slice named \"{}\" in the roadmap of goal \"{goal}\"",
@@ -134,7 +135,7 @@ pub(crate) fn run(
         if round > 0 {
             pause(args.every);
         }
-        let entries = read_logbook(&store, &goal)?;
+        let entries = read_logbook(&goals, &goal)?;
         if is_shipped_by(&entries, &slice) {
             writeln!(out, "{slice} is already shipped").ok();
             return Ok(());

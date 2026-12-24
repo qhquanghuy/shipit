@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
 
+use crate::edge::places::Goals;
 use crate::edge::records::goal_dir;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
@@ -29,8 +30,8 @@ impl Drop for GoalLock {
     }
 }
 
-pub(crate) fn lock_path(store: &Path, goal: &GoalName) -> PathBuf {
-    goal_dir(store, goal).join("logbook.lock")
+pub(crate) fn lock_path(goals: &Goals, goal: &GoalName) -> PathBuf {
+    goal_dir(goals, goal).join("logbook.lock")
 }
 
 // A holder that was killed leaves the file, and a dead process is not told from a live one here,
@@ -50,8 +51,8 @@ fn held(path: &Path, goal: &GoalName) -> Failure {
     ))
 }
 
-pub(crate) fn lock_goal(store: &Path, goal: &GoalName) -> Result<GoalLock, Failure> {
-    let path = lock_path(store, goal);
+pub(crate) fn lock_goal(goals: &Goals, goal: &GoalName) -> Result<GoalLock, Failure> {
+    let path = lock_path(goals, goal);
     for attempt in 0..TRIES {
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
@@ -78,23 +79,25 @@ fn cannot(path: &Path) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edge::places::Repo;
     use crate::edge::testing::scratch;
 
     #[test]
     fn a_held_lock_refuses_a_second_and_a_dropped_one_lets_it_in() {
-        let store = scratch("lock");
+        let root = scratch("lock");
+        let goals = Goals::of(&Repo::of(&root));
         let goal = GoalName::parse("demo").expect("a goal name");
-        fs::create_dir_all(goal_dir(&store, &goal)).expect("makes the goal");
-        let first = lock_goal(&store, &goal).expect("locks");
-        let refused = lock_goal(&store, &goal).expect_err("held");
+        fs::create_dir_all(goal_dir(&goals, &goal)).expect("makes the goal");
+        let first = lock_goal(&goals, &goal).expect("locks");
+        let refused = lock_goal(&goals, &goal).expect_err("held");
         assert!(
             refused.message.contains("delete that file"),
             "{}",
             refused.message
         );
         drop(first);
-        assert!(!lock_path(&store, &goal).exists());
-        drop(lock_goal(&store, &goal).expect("locks again"));
-        fs::remove_dir_all(&store).ok();
+        assert!(!lock_path(&goals, &goal).exists());
+        drop(lock_goal(&goals, &goal).expect("locks again"));
+        fs::remove_dir_all(&root).ok();
     }
 }

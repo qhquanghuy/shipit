@@ -11,6 +11,7 @@ use std::path::Path;
 
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::places::Goals;
 use crate::edge::records::{goal_names, load_goal, sessions_path, write_text_atomic};
 use crate::edge::slice_git::slice_branches;
 use crate::edge::worktrees::{list as list_worktrees, size};
@@ -45,12 +46,12 @@ fn clean(git: &Git, path: &Path) -> bool {
 pub(crate) fn remove(
     git: &Git,
     common: &Path,
-    store: &Path,
+    goals: &Goals,
     of: &Belongs<'_>,
     out: &mut dyn Write,
 ) {
     let makers_path = common.join(MAKERS_LOG);
-    let sessions_file = sessions_path(store);
+    let sessions_file = sessions_path(goals);
     let trimmed = trim_records(
         &read_text(&makers_path).unwrap_or_default(),
         &read_text(&sessions_file).unwrap_or_default(),
@@ -60,7 +61,7 @@ pub(crate) fn remove(
     agents.extend(of.run_agents.iter().cloned());
     worktrees(git, of, &agents, out);
     branches(git, of, out);
-    drafts(git, store, common, of, out);
+    drafts(git, goals, of, out);
     for (path, found) in [
         (&makers_path, &trimmed.makers),
         (&sessions_file, &trimmed.sessions),
@@ -134,17 +135,17 @@ fn branches(git: &Git, of: &Belongs<'_>, out: &mut dyn Write) {
 
 // A goal whose roadmap cannot be read leaves its slice names in doubt, so only the goal's own
 // folder goes then.
-fn drafts(git: &Git, store: &Path, common: &Path, of: &Belongs<'_>, out: &mut dyn Write) {
+fn drafts(git: &Git, goals: &Goals, of: &Belongs<'_>, out: &mut dyn Write) {
     let slices: Vec<SliceName> = of
         .roadmap
         .elements
         .iter()
         .map(|element| element_name(element).clone())
         .collect();
-    let others: Result<BTreeSet<SliceName>, ()> = goal_names(store)
+    let others: Result<BTreeSet<SliceName>, ()> = goal_names(goals)
         .iter()
         .filter(|other| *other != of.goal)
-        .map(|other| load_goal(common, other).map_err(|_why| ()))
+        .map(|other| load_goal(goals, other).map_err(|_why| ()))
         .try_fold(BTreeSet::new(), |mut all, roadmap| {
             all.extend(
                 roadmap?

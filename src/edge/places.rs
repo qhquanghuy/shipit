@@ -1,6 +1,31 @@
-#[expect(dead_code, reason = "used from the next commit")]
-pub(crate) type Repo = Goals;
-pub(crate) struct Goals;
+// Std only: the probe of the test compiles this file alone. So `Goals::of` cannot return
+// `Failure`: a place that can fail is settled by its caller.
+use std::path::{Path, PathBuf};
+
+// `<git common dir>/shipit`: what belongs to one repository.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Repo(PathBuf);
+
+// The folder that holds `goals/`, `metrics/`, `used/` and `sessions.jsonl`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Goals(PathBuf);
+
+impl Repo {
+    pub(crate) fn of(common: &Path) -> Self {
+        Self(common.join("shipit"))
+    }
+}
+
+impl Goals {
+    // The one place that decides where goal data lives.
+    pub(crate) fn of(repo: &Repo) -> Self {
+        Self(repo.0.clone())
+    }
+
+    pub(in crate::edge) fn dir(&self) -> &Path {
+        &self.0
+    }
+}
 
 #[cfg(test)]
 #[expect(

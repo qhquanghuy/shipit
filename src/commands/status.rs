@@ -10,6 +10,7 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::merged_commit::merged_commit;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
     metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path, store_dir,
@@ -308,7 +309,7 @@ const OWNER_FILES: [OwnerFile; 2] = [OwnerFile::Goal, OwnerFile::Roadmap];
 // each version that is not recorded or was changed by hand.
 fn flags_of(
     git: &Git,
-    (store, goal): (&Path, &GoalName),
+    (goals, goal): (&Goals, &GoalName),
     history: &[Event],
     held: &[(OwnerFile, Vec<u64>)],
 ) -> Vec<String> {
@@ -317,7 +318,7 @@ fn flags_of(
             let in_store: Vec<(u64, Option<Oid>)> = versions
                 .iter()
                 .map(|version| {
-                    let path = goal_dir(store, goal).join(kind.name(*version));
+                    let path = goal_dir(goals, goal).join(kind.name(*version));
                     (*version, file_hash(git, &path).ok())
                 })
                 .collect();
@@ -332,7 +333,7 @@ fn flags_of(
 // What changed in the goal and the roadmap since the slice started; nothing when no start is
 // logged.
 fn changes_of(
-    (store, goal): (&Path, &GoalName),
+    (goals, goal): (&Goals, &GoalName),
     history: &[Event],
     held: &[(OwnerFile, Vec<u64>)],
     slice: &SliceName,
@@ -345,8 +346,8 @@ fn changes_of(
             let (from, to) = span(history, start, *kind, versions)?;
             let items = match (kind, from) {
                 (OwnerFile::Goal, Some(from)) => Some(
-                    goal_text_of(store, goal, from)
-                        .and_then(|old| item_changes(&old, &goal_text_of(store, goal, to)?)),
+                    goal_text_of(goals, goal, from)
+                        .and_then(|old| item_changes(&old, &goal_text_of(goals, goal, to)?)),
                 ),
                 (OwnerFile::Goal, None) | (OwnerFile::Roadmap, _) => None,
             };
@@ -358,12 +359,12 @@ fn changes_of(
 // The facts of every element of a goal, read and not judged.
 pub(crate) fn collect(
     git: &Git,
-    common: &Path,
+    (goals, common): (&Goals, &Path),
     base_ref: &BaseRef,
     (goal, roadmap): (&GoalName, &Roadmap),
 ) -> Result<(Vec<Facts>, Vec<String>), Failure> {
     let store = store_dir(common);
-    let history = read_history(&store, goal)?;
+    let history = read_history(goals, goal)?;
     let logbook: Vec<Logged> = history
         .iter()
         .filter_map(|event| match event {
@@ -373,9 +374,9 @@ pub(crate) fn collect(
         .collect();
     let held: Vec<(OwnerFile, Vec<u64>)> = OWNER_FILES
         .iter()
-        .map(|kind| (*kind, versions(&store, goal, *kind)))
+        .map(|kind| (*kind, versions(goals, goal, *kind)))
         .collect();
-    let at = (store.as_path(), goal);
+    let at = (goals, goal);
     let mut all = Vec::new();
     for element in &roadmap.elements {
         let name = element_name(element).clone();
@@ -385,7 +386,7 @@ pub(crate) fn collect(
             .cloned()
             .collect();
         let branch = slice_branch(goal, &name);
-        let plan_file = build_plan_path(&store, goal, &name);
+        let plan_file = build_plan_path(goals, goal, &name);
         let (kind, after, meets, plan, work, owns) = match element {
             Element::Proof(proof) => (
                 Kind::Proof,
@@ -446,9 +447,14 @@ pub(crate) fn collect(
     Ok((all, flags_of(git, at, &history, &held)))
 }
 
-fn roadmap_review_of(git: &Git, common: &Path, policy: &Setup, goal: &GoalName) -> RoadmapReview {
+fn roadmap_review_of(
+    git: &Git,
+    (goals, common): (&Goals, &Path),
+    policy: &Setup,
+    goal: &GoalName,
+) -> RoadmapReview {
     let store = store_dir(common);
-    let Ok(file) = newest_roadmap(&store, goal) else {
+    let Ok(file) = newest_roadmap(goals, goal) else {
         return RoadmapReview::NoRoadmap;
     };
     let Ok(key) = file_hash(git, &file) else {
@@ -467,13 +473,13 @@ fn merged_of(git: &Git, base_ref: &BaseRef, fact: &Facts) -> Option<Oid> {
 // Every goal of the store, judged; the cap counts across all of them.
 pub(crate) fn judge_goals(
     git: &Git,
-    common: &Path,
+    (goals, common): (&Goals, &Path),
     (policy, base_ref): (&Setup, &BaseRef),
     loaded: &[(GoalName, Roadmap)],
 ) -> Result<Vec<GoalView>, Failure> {
-    let mut goals = Vec::new();
+    let mut all = Vec::new();
     for (goal, roadmap) in loaded {
-        let (facts, flags) = collect(git, common, base_ref, (goal, roadmap))?;
+        let (facts, flags) = collect(git, (goals, common), base_ref, (goal, roadmap))?;
         let splits = splits(roadmap);
         let done = shipped_names(&facts);
         let shipped = carried(&done, &splits);
@@ -495,16 +501,16 @@ pub(crate) fn judge_goals(
             judged.command = command_of((fact, &*judged), &context, merged.as_ref());
             judged.merged = merged.map(|commit| commit.to_string());
         }
-        goals.push(GoalView {
+        all.push(GoalView {
             goal: goal.clone(),
-            roadmap: roadmap_review_of(git, common, policy, goal),
+            roadmap: roadmap_review_of(git, (goals, common), policy, goal),
             flags,
             views,
             unfinished,
             acts: Vec::new(),
         });
     }
-    Ok(goals)
+    Ok(all)
 }
 
 // The slices whose question file holds text; one that is missing or cannot be read asks nothing.
@@ -524,14 +530,13 @@ fn asked_of(git: &Git, goals: &[GoalView]) -> Vec<SliceName> {
 }
 
 // A worktree that cannot be listed adds no line and refuses nothing.
-fn worktree_lines(git: &Git, common: &Path, shown: &[&GoalView]) -> Vec<String> {
+fn worktree_lines(git: &Git, goals: &Goals, shown: &[&GoalView]) -> Vec<String> {
     let Ok(listed) = list_worktrees(git) else {
         return Vec::new();
     };
-    let store = store_dir(common);
     let ended: Vec<String> = shown
         .iter()
-        .flat_map(|goal| read_runs(&read_text(&runs_path(&store, &goal.goal)).unwrap_or_default()))
+        .flat_map(|goal| read_runs(&read_text(&runs_path(goals, &goal.goal)).unwrap_or_default()))
         .map(|run| run.agent)
         .collect();
     let shipped: Vec<(GoalName, SliceName)> = shown
@@ -553,7 +558,7 @@ fn worktree_lines(git: &Git, common: &Path, shown: &[&GoalView]) -> Vec<String> 
 
 pub(crate) fn stray_branches(
     git: &Git,
-    store: &Path,
+    goals: &Goals,
     known: &[(GoalName, Roadmap)],
 ) -> Result<(Vec<Unknown>, Leftovers), Failure> {
     let listed = slice_branches(git)?;
@@ -568,7 +573,7 @@ pub(crate) fn stray_branches(
         .iter()
         .filter_map(|item| parse_slice_branch(&item.branch))
         .map(|(goal, _)| goal)
-        .filter(|goal| exists(&metrics_path(store, goal)) || exists(&used_path(store, goal)))
+        .filter(|goal| exists(&metrics_path(goals, goal)) || exists(&used_path(goals, goal)))
         .collect();
     completed.sort();
     completed.dedup();
@@ -769,13 +774,13 @@ fn unfixed(fact: &Facts) -> Vec<Unfixed> {
 }
 
 fn summary_for(
-    common: &Path,
+    (goals, common): (&Goals, &Path),
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
     rechecked: bool,
 ) -> String {
     let reading = Reading { common, fact };
     let (known, answers) = known_issues(&reading);
-    let item_texts = match newest_goal_items(&store_dir(common), goal) {
+    let item_texts = match newest_goal_items(goals, goal) {
         Ok(Some((_, items))) => items
             .into_iter()
             .map(|(id, text)| (QualifiedDoneWhen::of(goal, id), text))
@@ -806,7 +811,7 @@ fn summary_for(
 }
 
 fn summary_command(
-    (git, common, policy, base_ref): (&Git, &Path, &Setup, &BaseRef),
+    (git, (goals, common), policy, base_ref): (&Git, (&Goals, &Path), &Setup, &BaseRef),
     loaded: &[(GoalName, Roadmap)],
     (typed, flag_goal): (&str, Option<&GoalName>),
     out: &mut dyn Write,
@@ -831,7 +836,7 @@ fn summary_command(
             )));
         }
     }
-    let (facts, flags) = collect(git, common, base_ref, (&goal, roadmap))?;
+    let (facts, flags) = collect(git, (goals, common), base_ref, (&goal, roadmap))?;
     let splits = splits(roadmap);
     let shipped = carried(&shipped_names(&facts), &splits);
     let fact = facts
@@ -851,7 +856,11 @@ fn summary_command(
     write!(
         out,
         "{}",
-        summary_for(common, (&goal, fact, &judged, &flags), policy.gate.recheck)
+        summary_for(
+            (goals, common),
+            (&goal, fact, &judged, &flags),
+            policy.gate.recheck
+        )
     )
     .ok();
     Ok(())
@@ -897,10 +906,11 @@ pub(crate) fn run(
     let args = parse_args(args)?;
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
+    let goals = Goals::of(&Repo::of(&common));
     let loaded = if args.goal.is_some() || args.summary.is_some() {
-        load_goals(&common)?
+        load_goals(&goals)?
     } else {
-        stored_goals(&common)?
+        stored_goals(&goals)?
     };
     if let Some(goal) = &args.goal
         && !loaded.iter().any(|(name, _)| name == goal)
@@ -911,25 +921,29 @@ pub(crate) fn run(
     }
     if let Some(typed) = &args.summary {
         return summary_command(
-            (&git, &common, &policy, &base_ref),
+            (&git, (&goals, &common), &policy, &base_ref),
             &loaded,
             (typed, args.goal.as_ref()),
             out,
         );
     }
-    let goals = judge_goals(&git, &common, (&policy, &base_ref), &loaded)?;
-    let (unknown, leftovers) = stray_branches(&git, &store_dir(&common), &loaded)?;
-    let all_views: Vec<_> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
+    let judged = judge_goals(&git, (&goals, &common), (&policy, &base_ref), &loaded)?;
+    let (unknown, leftovers) = stray_branches(&git, &goals, &loaded)?;
+    let all_views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let started = started_count(&all_views, unknown.len());
     let cap = u64::from(&policy.agents.parallel.slices);
     // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
-    let acts = lead_acts(&goals, &asked_of(&git, &goals), cap.saturating_sub(started));
-    let goals: Vec<GoalView> = goals
+    let acts = lead_acts(
+        &judged,
+        &asked_of(&git, &judged),
+        cap.saturating_sub(started),
+    );
+    let judged: Vec<GoalView> = judged
         .into_iter()
         .zip(acts)
         .map(|(goal, acts)| GoalView { acts, ..goal })
         .collect();
-    let shown: Vec<&GoalView> = goals
+    let shown: Vec<&GoalView> = judged
         .iter()
         .filter(|goal| args.goal.as_ref().is_none_or(|wanted| *wanted == goal.goal))
         .collect();
@@ -971,7 +985,7 @@ pub(crate) fn run(
     }
     // The worktree lines are the ones to act on, so they sit under the first line; the one cut
     // is made after they are placed.
-    let worktrees = worktree_lines(&git, &common, &shown);
+    let worktrees = worktree_lines(&git, &goals, &shown);
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
     let lines = place_worktree_lines(render(&shown, &others, (started, cap)), worktrees, limit);
     for line in lines {
