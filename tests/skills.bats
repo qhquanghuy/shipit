@@ -101,7 +101,7 @@ skill_file() {
 
 check_frontmatter() {
   local root=$1 name file path line key val front desc bad=0
-  local mark='^[][{}&*!|>'\''"%@`,?-]'
+  local mark='^[][{}&*!|>'\''"%#@`,?-]'
   five_skills "$root" || return 1
   for name in "${SKILL_NAMES[@]}"; do
     file=$(skill_file "$root" "$name")
@@ -119,9 +119,15 @@ check_frontmatter() {
   # such a value stands in double quotes, with no bare " or \ inside.
   for file in "$root"/skills/*/SKILL.md "$root"/agents/*.md; do
     path=${file#"$root"/}
-    front=$(frontmatter "$file") || continue
+    front=$(frontmatter "$file") || {
+      # A skill was reported by the loop above.
+      [[ $path == agents/* ]] || continue
+      echo "$path: frontmatter does not open and close with ---"
+      bad=1
+      continue
+    }
     while IFS= read -r line; do
-      [[ $line =~ ^([a-z-]+):\ (.*)$ ]] || continue
+      [[ $line =~ ^([a-z-]+):\ +(.*)$ ]] || continue
       key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
       if [[ $val == \"*\" ]]; then
         [[ ${val:1:${#val}-2} != *[\"\\]* ]] || { echo "$path: $key has a bare double quote or backslash inside its quotes"; bad=1; }
