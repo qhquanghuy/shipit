@@ -948,6 +948,40 @@ no_work_receipts() {
   done
 }
 
+@test "complete: a goals folder that cannot be listed removes no receipt another open goal names or holds" {
+  a_finished_goal
+  local pushed path
+  a_remote
+  git switch -q -c v-only main
+  plain_commit v.txt
+  pushed=$(git rev-parse HEAD)
+  git push -q origin v-only:slice/w2/alpha
+  git switch -q main
+  git branch -q -D v-only
+  work_receipts "$pushed"
+  subject_receipt "$(store)/receipts/review/$(k 7)/informed-review.json" informed-review 7 '{"branch":"slice/demo/gamma"}'
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","result":"approve","findings":0,"author":"sonnet:high","by":"opus:high","rank":"full","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$(k 7)" >>"$(user_folder)/goals/w2/logbook.jsonl"
+  chmod a-r "$(user_folder)/goals"
+  complete_goal demo
+  chmod u+r "$(user_folder)/goals"
+  [ "$status" -eq 0 ]
+  [[ $output != *"- receipt "*"/$(k 7)/informed-review.json"* ]]
+  [[ $output != *"that no local branch or worktree holds"* ]]
+  grep -qFx -- "- kept the receipts of goal demo: the goals folder $(user_folder)/goals cannot be listed" <<<"$output"
+  grep -qFx -- "- kept the check and coverage receipts and red runs: the goals folder $(user_folder)/goals cannot be listed" <<<"$output"
+  chmod a-r "$(user_folder)/goals"
+  complete_goal demo --confirm
+  chmod u+r "$(user_folder)/goals"
+  [ "$status" -eq 0 ]
+  grep -qFx "kept the receipts of goal demo: the goals folder $(user_folder)/goals cannot be listed" <<<"$output"
+  grep -qFx "kept the check and coverage receipts and red runs: the goals folder $(user_folder)/goals cannot be listed" <<<"$output"
+  for path in "$(store)/receipts/review/$(k 1)/second-opinion.json" "$(store)/receipts/review/$(k 7)/informed-review.json"; do
+    [ -f "$path" ]
+  done
+  has_work_receipts "$pushed"
+}
+
 @test "complete: the dry run lists every removal that --confirm then makes" {
   a_finished_goal
   local before common git_files worktrees dry
