@@ -1,11 +1,32 @@
 [DW1]
 text = "In a git project with no committed setup, `shipit init --private` sets ShipIt up in the git folder, and `git status` shows nothing new, also after start, check, reviews and drafts."
-tests = []
+tests = [
+  "pure::private_init::tests::exclude_lines_add_each_needed_line_once",
+  "init --private: git status shows nothing new after the setup, drafts, a reviewer's worktree and a check",
+  "init: without --private, plain init, --hook-only and --ci-job refuse a private setup and write nothing",
+]
 
 [DW2]
 text = "A committed setup at the base or HEAD always wins: the private one is then never read and `init --private` refuses. `recheck` never reads a private setup. Every reader of the setup, the launch scripts and skills too, makes the same choice."
-tests = []
+tests = [
+  "pure::setup_source::tests::the_private_setup_counts_only_when_none_is_committed_and_outside_recheck",
+  "setup: a private setup is printed with its source, and a setup committed at HEAD or on the base wins over it",
+  "with only a private setup, no command stops for want of a setup file",
+  "setup readers: outside the one place, no command or edge file reads the setup file by its path",
+  "recheck never reads a private setup, nor do the check commands it runs",
+  "pre-push: a slice branch of a private project needs a check receipt",
+  "agent count: a session start in a project with a private setup makes the user folder",
+  "init --private refuses a setup committed at HEAD or on the base, and writes nothing",
+  "launcher without a build and the built tool agree on which folders are ShipIt projects, a private setup included",
+  "skills: a skill reads the setup with shipit setup, never as the file at HEAD",
+]
 
 [DW3]
 text = "Permission rules and git hooks change no tracked file: where a tracked file owns them, ShipIt changes nothing there and prints the lines."
-tests = []
+tests = [
+  "pure::private_init::tests::a_private_hook_step_changes_no_tracked_or_shown_file",
+  "pure::private_init::tests::merged_rules_keep_the_file_and_record_only_the_rules_added",
+  "init --private: a tracked settings.local.json and a tracked hooks file are left as they are and their lines printed",
+  "init --private: rules merge into an untracked settings.local.json, and the record lists only what was added",
+  "init --private: lefthook-local.yml gets the hooks and an exclude line",
+]
