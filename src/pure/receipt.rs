@@ -13,7 +13,7 @@ pub(crate) fn json_values(bytes: &[u8]) -> Option<Vec<Value>> {
         .ok()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub(crate) struct Oid(String);
 
