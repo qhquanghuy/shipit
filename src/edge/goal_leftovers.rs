@@ -181,8 +181,15 @@ fn drafts(git: &Git, goals: &Goals, of: &Belongs<'_>, out: &mut dyn Write) {
 
 // Both records are read again and written under their locks: every session of the machine appends
 // to them, and a line appended since the first read must not be lost. No other code takes both
-// locks.
+// locks, and they are taken only when a line must go.
 fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, repo: &Path, out: &mut dyn Write) {
+    let unlocked = record_of(makers)
+        .zip(record_of(sessions))
+        .map(|(maker_lines, session_lines)| trim_records(&maker_lines, &session_lines, goal, repo));
+    if unlocked.is_some_and(|trimmed| trimmed.makers.removed == 0 && trimmed.sessions.removed == 0)
+    {
+        return;
+    }
     let Ok(_makers_lock) = lock_record(makers) else {
         return kept(makers, out);
     };
@@ -200,7 +207,6 @@ fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, repo: &Path, out:
     records(goal, sessions, &trimmed.sessions, out);
 }
 
-// A record that is not there is empty; None when it cannot be read.
 fn record_of(path: &Path) -> Option<String> {
     if exists(path) {
         read_text(path).ok()
