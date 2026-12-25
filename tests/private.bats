@@ -376,6 +376,36 @@ nothing changed: run it again with --delete to delete them" ]
   [[ $output == *$'\n'"--confirm and --delete are refused while a slice is started and not shipped: g/s, g/t" ]]
 }
 
+@test "init --private --remove: --confirm and --delete refuse while a worktree in .claude/worktrees has uncommitted work or a lock, naming each, and change nothing; once clean, --confirm removes it" {
+  local repo top message
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  git worktree add -q .claude/worktrees/agent-1 -b plain/fix
+  echo 'fn work_in_progress() {}' >.claude/worktrees/agent-1/new.rs
+  git worktree add -q --detach .claude/worktrees/agent-2
+  git worktree lock .claude/worktrees/agent-2
+  git worktree add -q --detach .claude/worktrees/agent-3
+  message="a worktree in .claude/worktrees has uncommitted work or a lock ($top/.claude/worktrees/agent-1 (uncommitted), $top/.claude/worktrees/agent-2 (locked)): an agent may be working there; commit or remove its work and unlock it first; nothing was removed"
+  init_refused "$message" --remove --confirm
+  init_refused "$message" --remove --delete
+  [ -f .claude/worktrees/agent-1/new.rs ]
+  [ -d .claude/worktrees/agent-3 ]
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove
+  [ "$status" -eq 0 ]
+  grep -qxF "  work folder $top/.claude/worktrees/agent-1 (uncommitted)" <<<"$output"
+  grep -qxF "  work folder $top/.claude/worktrees/agent-2 (locked)" <<<"$output"
+  grep -qxF "  work folder $top/.claude/worktrees/agent-3" <<<"$output"
+  rm .claude/worktrees/agent-1/new.rs
+  git worktree unlock .claude/worktrees/agent-2
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --confirm
+  [ "$status" -eq 0 ]
+  [ ! -e .claude/worktrees ]
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]
+  git rev-parse --verify --quiet refs/heads/plain/fix >/dev/null
+}
+
 @test "init --private --remove refuses with no private setup in use, over earlier stopped notes, with a record it cannot read and outside the main working copy, and changes nothing" {
   local repo common before red top
   local none="no private setup is in use here: init --private --remove changes nothing"
