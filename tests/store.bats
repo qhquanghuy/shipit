@@ -615,3 +615,17 @@ path = \"$a\"" ]
   [ "$(the_line alpha old)" = "$before_a" ]
   [ "$(the_line proof old)" = "$before_b" ]
 }
+
+@test "store: a goal with no repository recorded is not taken by a goal put of another repository" {
+  make_slice_repo
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
+  plan_ready alpha
+  "$SHIPIT_BIN" start alpha >/dev/null
+  rm "$(user_folder)/goals/demo/repos.toml"
+  cd "$(make_repo)"
+  run --separate-stderr "$SHIPIT_BIN" store put goal "$SHIPIT_SRC/tests/fixtures/goal.md" --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: demo: no repository recorded; shipit store repo <path> --goal demo" ]
+  [ ! -e "$(user_folder)/goals/demo/repos.toml" ]
+  [ ! -e "$(user_folder)/goals/demo/goal.v2.md" ]
+}

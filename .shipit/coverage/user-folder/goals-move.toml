@@ -18,6 +18,7 @@ text = "A goal name can be used once on this machine, open or completed. A secon
 tests = [
   "store: a goal name that one repository uses is refused in another, naming it, also once completed",
   "edge::goal_place::tests::two_sessions_that_store_one_goal_name_at_once_leave_one_owner",
+  "store: a goal with no repository recorded is not taken by a goal put of another repository",
 ]
 
 [DW4]
