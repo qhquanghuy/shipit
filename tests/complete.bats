@@ -997,6 +997,40 @@ no_work_receipts() {
   has_work_receipts "$pushed"
 }
 
+@test "complete: the branches of the goal's agents go when they hold no commit of their own, and the others are kept and named" {
+  a_finished_goal
+  local mode
+  a_maker_record s1 c1 demo aa11
+  a_maker_record s2 c2 demo bb22
+  a_maker_record s3 c3 demo cc33
+  a_maker_record s4 c4 demo dd44
+  a_maker_record s5 c5 w2 ee55
+  git worktree add -q -b worktree-agent-aa11 .claude/worktrees/agent-aa11 main
+  git branch worktree-agent-bb22 main
+  git switch -q -c worktree-agent-cc33 main
+  plain_commit c.txt
+  git switch -q main
+  git worktree add -q -b worktree-agent-dd44 .claude/worktrees/agent-dd44 main
+  printf 'x\n' >.claude/worktrees/agent-dd44/new-file
+  git branch worktree-agent-ee55 main
+  for mode in dry confirm; do
+    if [ "$mode" = dry ]; then
+      complete_goal demo
+      output=$(sed -n 's/^- branch /deleted branch /; s/^- kept branch /kept branch /; /branch worktree-agent-/p' <<<"$output")
+    else
+      complete_goal demo --confirm
+    fi
+    [ "$status" -eq 0 ]
+    grep -qFx "deleted branch worktree-agent-aa11" <<<"$output"
+    grep -qFx "deleted branch worktree-agent-bb22" <<<"$output"
+    grep -qFx "kept branch worktree-agent-cc33: it has commits of its own (git branch -D worktree-agent-cc33)" <<<"$output"
+    grep -qFx "kept branch worktree-agent-dd44: a worktree has it checked out" <<<"$output"
+    [[ $output != *"worktree-agent-ee55"* ]]
+  done
+  [ -z "$(git branch --list worktree-agent-aa11 worktree-agent-bb22)" ]
+  [ "$(git branch --list --format='%(refname:short)' worktree-agent-cc33 worktree-agent-dd44 worktree-agent-ee55)" = $'worktree-agent-cc33\nworktree-agent-dd44\nworktree-agent-ee55' ]
+}
+
 @test "complete: the dry run lists every removal that --confirm then makes" {
   a_finished_goal
   local before common git_files worktrees dry
