@@ -91,10 +91,10 @@ pub(crate) fn private_record(
         hooks: hooks
             .iter()
             .filter_map(|step| match step {
-                HookStep::Write { path, .. } => Some(HookAdded {
+                HookStep::Write { path, text } => Some(HookAdded {
                     file: path.clone(),
                     created: true,
-                    text: None,
+                    text: Some(text.clone()),
                 }),
                 HookStep::Append { path, line } => Some(HookAdded {
                     file: path.clone(),
