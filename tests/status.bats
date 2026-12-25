@@ -780,9 +780,21 @@ stray: no repository recorded; shipit store repo <path> --goal stray"
   [ "$status" -eq 0 ]
   grep -qxF "$line" <<<"$output"
   [ "$(grep -cE 'not started|planned' <<<"$output" || true)" = 0 ]
+  # only the missing line speaks for the goal: no unknown goal, no branch to delete, no goal to write
+  [[ $output != *"unknown goal demo"* ]]
+  [[ $output != *"delete the branch"* ]]
+  [[ $output != *"no goal in the store"* ]]
+  [[ $output == *"started: 1 of "* ]]
   mkdir "$BATS_TEST_TMPDIR/plain"
   cd "$BATS_TEST_TMPDIR/plain"
   st
   [ "$status" -eq 0 ]
   grep -qxF "$line" <<<"$output"
+  rm "$(user_folder)/goals/demo/repos.toml"
+  cd "$a2"
+  st
+  [ "$status" -eq 0 ]
+  grep -qxF "demo: no repository recorded; shipit store repo <path> --goal demo" <<<"$output"
+  [[ $output != *"unknown goal demo"* ]]
+  [[ $output != *"no goal in the store"* ]]
 }
