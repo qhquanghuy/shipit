@@ -1191,6 +1191,25 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_cut_to_the_maker_itself_is_not_said_to_rank_below_it() {
+        let list = RoleList {
+            models: vec!["haiku".to_owned(), "sonnet".to_owned()],
+            default: choice("haiku:low"),
+            risky: None,
+            below: None,
+        };
+        let cut = below_maker(list, &ladder(), "haiku");
+        let refusal = role_refusal("shipit:reader", GateRole::Reader, &cut, None);
+        assert!(
+            refusal.contains(
+                "reader list that does not rank above the maker of this slice, haiku (agents.roles.reader.models: haiku)"
+            ),
+            "{refusal}"
+        );
+        assert!(!refusal.contains("ranks below"), "{refusal}");
+    }
+
+    #[test]
     fn the_other_fields_are_optional_and_read_when_present() {
         let input =
             parse_input(br#"{"cwd":"/r","tool_name":"Bash","tool_input":{"command":"ls"}}"#)
