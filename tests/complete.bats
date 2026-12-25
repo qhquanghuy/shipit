@@ -922,6 +922,21 @@ no_work_receipts() {
   [ ! -e "$(store)/receipts/check/$(k 9).json" ]
 }
 
+@test "complete: the work receipts of a local branch of another open goal stay, also when the base has its commits" {
+  a_finished_goal
+  local merged
+  git switch -q -c slice/w2/alpha main
+  plain_commit w.txt
+  merged=$(git rev-parse HEAD)
+  git switch -q main
+  git merge -q --ff-only slice/w2/alpha
+  work_receipts "$merged"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ -n "$(git branch --list slice/w2/alpha)" ]
+  has_work_receipts "$merged"
+}
+
 @test "complete: a logbook or a holder that cannot be read keeps the receipts it decides, in the dry run and in --confirm" {
   a_finished_goal
   local path
