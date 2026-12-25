@@ -1,0 +1,3 @@
+[DW9]
+text = "`shipit init --private --remove` shows what it would take away; `--confirm` removes it and keeps the notes in `.git/shipit-stopped`; `--delete` deletes them. `--confirm` and `--delete` refuse, naming the slice, while a private slice is started and not shipped; with none running they also remove the drafts and the slice work folders. Code, branches, pull requests and goals are untouched. A later `init --private` asks whether to bring the notes back."
+tests = []
