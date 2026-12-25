@@ -143,6 +143,15 @@ impl RepoGoals {
             .collect()
     }
 
+    // A goal that is gone or not recorded is in `away_lines` already.
+    pub(crate) fn elsewhere_lines(&self) -> Vec<String> {
+        self.found
+            .iter()
+            .filter(|(_, place)| matches!(place, Whereabouts::Elsewhere(_)))
+            .filter_map(|(goal, place)| goal_line(goal, place))
+            .collect()
+    }
+
     pub(crate) fn away_names(&self) -> Vec<GoalName> {
         self.away().map(|(goal, _)| goal.clone()).collect()
     }

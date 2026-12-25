@@ -41,7 +41,7 @@ use crate::pure::review::{
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::read_runs;
-use crate::pure::setup::{HEAD, Setup, toml_table};
+use crate::pure::setup::{HEAD, SETUP_PATH, Setup, toml_table};
 use crate::pure::state::{
     Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
     View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
@@ -63,7 +63,7 @@ pub(crate) use crate::edge::records::newest_goal_items;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; under the first line of each open goal, a `main lead:` line names what the main lead does next, which no slice lead does; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; under the first line of each open goal, a `main lead:` line names what the main lead does next, which no slice lead does; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line; outside a git repository it lists every open goal with its cd line; --all shows every line, then the cd line of each open goal of another repository, and in a git repository with no setup it lists every open goal.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -906,9 +906,8 @@ struct Json<'a> {
     goals: Vec<GoalJson<'a>>,
 }
 
-// With no flag but --all, outside a repository every open goal is listed; --all only lifts the
-// line cut.
-fn outside_repository(args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
+// With no flag but --all, outside a repository or in one with no setup every open goal is listed.
+fn every_goal(args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
     if args.goal.is_some() || args.json || args.summary.is_some() {
         return Err(failure);
     }
@@ -916,6 +915,23 @@ fn outside_repository(args: &Args, failure: Failure, out: &mut dyn Write) -> Res
         writeln!(out, "{line}").ok();
     }
     Ok(())
+}
+
+// A setup that is there but broken stops even --all.
+fn no_setup(git: &Git, args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
+    if args.all && git.show_file(OsStr::new(HEAD), SETUP_PATH).is_none() {
+        return every_goal(args, failure, out);
+    }
+    Err(failure)
+}
+
+// --all adds the goals of other repositories under this one's status; --goal shows one goal.
+fn elsewhere_lines(found: &RepoGoals, args: &Args) -> Vec<String> {
+    if args.all && args.goal.is_none() {
+        found.elsewhere_lines()
+    } else {
+        Vec::new()
+    }
 }
 
 pub(crate) fn run(
@@ -926,9 +942,12 @@ pub(crate) fn run(
     let args = parse_args(args)?;
     let git = match Git::find() {
         Ok(git) => git,
-        Err(failure) => return outside_repository(&args, failure, out),
+        Err(failure) => return every_goal(&args, failure, out),
     };
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let (head, _table) = match load_setup_table(&git, OsStr::new(HEAD)) {
+        Ok(loaded) => loaded,
+        Err(failure) => return no_setup(&git, &args, failure, out),
+    };
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let repo = Repo::of(&git.common_dir()?);
     let found = repo_goals(&git)?;
@@ -1018,7 +1037,8 @@ pub(crate) fn run(
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
     let away_lines = found.away_lines(args.goal.as_ref());
     let rendered = render(&shown, &others, &away_lines, (started, cap));
-    for line in place_worktree_lines(rendered, worktrees, limit) {
+    let lines = place_worktree_lines(rendered, worktrees, limit);
+    for line in lines.into_iter().chain(elsewhere_lines(&found, &args)) {
         writeln!(out, "{line}").ok();
     }
     Ok(())
