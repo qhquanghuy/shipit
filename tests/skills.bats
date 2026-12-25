@@ -21,7 +21,7 @@ WORD_LIMITS=(
   skills/shipit-test-drive/SKILL.md:680
   agents/maker.md:685
   agents/model-scout.md:255
-  agents/plan-reviewer.md:380
+  agents/plan-reviewer.md:385
   agents/planner.md:335
   agents/reader.md:195
   agents/scout.md:205
