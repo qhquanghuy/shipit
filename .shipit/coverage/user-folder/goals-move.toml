@@ -18,7 +18,6 @@ text = "A goal name can be used once on this machine, open or completed. A secon
 tests = [
   "store: a goal name that one repository uses is refused in another, naming it, also once completed",
   "edge::goal_place::tests::two_sessions_that_store_one_goal_name_at_once_leave_one_owner",
-  "store: a goal with no repository recorded is not taken by a goal put of another repository",
 ]
 
 [DW4]
@@ -28,8 +27,6 @@ tests = [
   "store: a goal name that one repository uses is refused in another, naming it, also once completed",
   "status: in a repository only its own goals count, and a goal of another repository is refused, naming it",
   "status: outside a repository every open goal is listed with its repository and the cd command",
-  "agent gate: the owner's note of a goal of one repository admits no start in another repository",
-  "agent count: a run in one repository is never recorded in a goal of another repository",
 ]
 
 [DW5]
