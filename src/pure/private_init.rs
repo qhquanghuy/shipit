@@ -66,6 +66,8 @@ pub(crate) struct SettingsAdded {
 pub(crate) struct HookAdded {
     pub(crate) file: String,
     pub(crate) created: bool,
+    // The record of private-read named it `line`.
+    #[serde(alias = "line")]
     pub(crate) text: Option<String>,
 }
 
