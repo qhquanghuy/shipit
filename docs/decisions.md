@@ -54,6 +54,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **The CI recheck is a setup choice; without it every pull request says "checked locally, not rechecked".**
   The owner sees the strength of the proof before merging.
   - Replaced: adoption that required the CI job.
+- **`shipit recheck` never reads the user folder, not even for the "hooks not loaded" notice.**
+  The recheck judges the change where the maker has no control. CI has no user folder, so nothing in one may change what a recheck says or decides.
+  - Ruled out: the notice on a recheck.
 
 ## Proof
 
@@ -209,9 +212,12 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   Every working copy sees the same roadmap, logbook and receipts.
   - Ruled out: a copy in each working copy.
   - Replaced in part: the planning files and the plan-review receipts moved to the user folder (next entry); the receipts of work stay here.
-- **All goals live in the user folder.**
-  The goal, its roadmap, build plans, reviews, plan-review receipts and logbook are in `$XDG_DATA_HOME/shipit` (else `~/.local/share/shipit`), and each goal records its repository in `repos.toml`. One owner works in several repositories and parent folders, and a goal must outlive any one clone. A goal name is used once on the machine; a moved repository is set with `shipit store repo`.
+- **All goals live in the user folder, and the session and agent records with them.**
+  The goal, its roadmap, build plans, reviews, plan-review receipts and logbook are in `$XDG_DATA_HOME/shipit` (else `~/.local/share/shipit`), and each goal records its repository in `repos.toml`. One owner works in several repositories and parent folders, and a goal must outlive any one clone. A goal name is used once on the machine, except the name of a goal completed with 0.3.0 or earlier (see "A completed goal's name stays taken"); a moved repository is set with `shipit store repo`. Session and agent records are goal data: a session start in a ShipIt project makes the folder before it writes.
   - Ruled out: the goal in one "home" repository (it makes one repository special, needs links between repositories, and is lost with that clone); the goal in the parent folder (the owner starts in different parents); a copy in each repository (copies drift); only goals over several repositories in the user folder (two kinds of places).
+- **Plain `shipit status` in a ShipIt repository shows that repository's goals; `shipit status --all` lists all open goals from any folder.**
+  The default is the repository the owner is in. In a git repository with no ShipIt setup, plain `shipit status` still stops.
+  - Ruled out: plain `shipit status` inside a ShipIt repository listing the open goals of another repository that is still there.
 - **A slice's state is computed from receipts and the logbook, never set by hand.**
   A slice moves back by itself when the work changes, because its receipts no longer match.
   - Ruled out: a status field someone sets.
@@ -229,7 +235,11 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   - Replaced: one issue for each finding in each round.
 - **A completed goal's name stays taken, also with `metrics.keep` false.**
   With `metrics.keep` false, `shipit complete` deletes the sums too, so it leaves a small mark that the name is used.
+  A goal completed with 0.3.0 or earlier keeps its name only in its own repository.
   - Ruled out: reusing a goal name.
+- **`shipit complete` cleans up in full and keeps only what is really needed.**
+  A completed goal should leave no leftovers. This also deletes the `worktree-agent-<id>` branches of the goal's agents that hold no commit of their own; one with commits of its own is kept and named.
+  - Ruled out: deleting an agent branch that has commits of its own.
 
 ## Code
 
@@ -239,6 +249,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A comment only for a decision the code cannot show.**
   Code is the source of truth: a name or a type says what a comment would say.
   - Ruled out: comments on what the code does, or on a state that will change.
+- **There is no limit on the size of the production code.**
+  The owner does not think a size test is needed.
+  - Replaced: `tests/size.bats`, which was removed, not given a higher limit.
 - **Keep a file only if a tool reads it or a test checks it against the code.**
   Prose that restates code drifts and misleads agents.
   - Ruled out: prose that restates code.
