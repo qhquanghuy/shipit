@@ -4,9 +4,9 @@
     reason = "this is the module that reads and writes the goals, receipts and logbooks of the store"
 )]
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Read as _, Write as _};
-use std::os::unix::fs::FileExt as _;
+use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -322,7 +322,7 @@ fn cannot_write_in(dir: &Path) -> Failure {
 fn link_new(path: &Path, bytes: &[u8]) -> Result<(), WriteNew> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let cannot = || WriteNew::Cannot(cannot_write_in(dir));
-    let temporary = write_temporary(dir, bytes).map_err(|_why| cannot())?;
+    let temporary = write_temporary(dir, bytes, None).map_err(|_why| cannot())?;
     let linked = fs::hard_link(&temporary, path);
     fs::remove_file(&temporary).ok();
     match linked {
@@ -474,8 +474,8 @@ fn put_text_unhinted(
     };
     match (how, taken) {
         (Put::Replace, true) => {
-            let temporary =
-                write_temporary(&dir, text.as_bytes()).map_err(|_why| cannot_write_in(&dir))?;
+            let temporary = write_temporary(&dir, text.as_bytes(), None)
+                .map_err(|_why| cannot_write_in(&dir))?;
             fs::rename(&temporary, &path).map_err(|_why| {
                 fs::remove_file(&temporary).ok();
                 cannot_write_in(&dir)
@@ -546,24 +546,33 @@ pub(crate) fn goal_has_history(goals: &Goals, goal: &GoalName) -> bool {
 }
 
 // The text under a name no other writer uses, in the folder it is meant for; a stale file of a
-// crashed run is skipped, never reused.
-fn write_temporary(dir: &Path, text: &[u8]) -> std::io::Result<PathBuf> {
+// crashed run is skipped, never reused. A given mode is the file's before any text is in it, so
+// the text is never readable by more than that mode allows.
+fn write_temporary(
+    dir: &Path,
+    text: &[u8],
+    mode: Option<&Permissions>,
+) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let (temporary, mut file) = (0_u32..)
         .find_map(|n| {
             let temporary = dir.join(format!("{TEMPORARY}{}.{n}", std::process::id()));
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)
-            {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            if let Some(mode) = mode {
+                options.mode(mode.mode());
+            }
+            match options.open(&temporary) {
                 Ok(file) => Some(Ok((temporary, file))),
                 Err(why) if why.kind() == ErrorKind::AlreadyExists => None,
                 Err(why) => Some(Err(why)),
             }
         })
         .ok_or_else(|| std::io::Error::from(ErrorKind::AlreadyExists))??;
-    let written = file.write_all(text).and_then(|()| file.flush());
+    let written = mode
+        .map_or(Ok(()), |mode| file.set_permissions(mode.clone()))
+        .and_then(|()| file.write_all(text))
+        .and_then(|()| file.flush());
     drop(file);
     if let Err(why) = written {
         fs::remove_file(&temporary).ok();
@@ -572,11 +581,14 @@ fn write_temporary(dir: &Path, text: &[u8]) -> std::io::Result<PathBuf> {
     Ok(temporary)
 }
 
-// A reader sees the old text or the whole new text.
+// A reader sees the old text or the whole new text, and a file that is replaced keeps its mode:
+// a file its owner made private stays private.
 pub(crate) fn write_text_atomic(path: &Path, text: &str) -> Result<(), Failure> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let cannot = || Failure::usage(format!("cannot write in {}", dir.display()));
-    let temporary = write_temporary(dir, text.as_bytes()).map_err(|_why| cannot())?;
+    let mode = fs::metadata(path).ok().map(|old| old.permissions());
+    let temporary =
+        write_temporary(dir, text.as_bytes(), mode.as_ref()).map_err(|_why| cannot())?;
     fs::rename(&temporary, path).map_err(|_why| {
         fs::remove_file(&temporary).ok();
         cannot()
