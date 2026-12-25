@@ -1,12 +1,16 @@
 use serde_json::{Map, Value, json};
 
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::unshipped_started;
 use crate::pure::hooks::{GitHook, already_installed};
 use crate::pure::logbook::Logged;
 use crate::pure::private_init::{
-    HookAdded, LEADS_OUTSIDE, LINKED, NOT_A_LIST, SettingsState, TRACKED,
+    HookAdded, LEADS_OUTSIDE, LINKED, NOT_A_LIST, SETTINGS_LOCAL, SettingsState, TRACKED,
 };
 use crate::pure::roadmap::SliceName;
+use crate::pure::text::comma_list;
+
+pub(crate) const EXCLUDE_LABEL: &str = ".git/info/exclude";
 
 const NO_LONGER: &str =
     "it no longer holds what init --private added: take ShipIt's lines out by hand";
@@ -147,23 +151,49 @@ pub(crate) fn exclude_undo(text: &str, lines: &[String]) -> Undo {
     expect(dead_code, reason = "init --private --remove calls it from step 3")
 )]
 pub(crate) fn running(
-    _goals: &[(GoalName, Vec<Logged>)],
-    _has_branch: impl Fn(&GoalName, &SliceName) -> bool,
+    goals: &[(GoalName, Vec<Logged>)],
+    has_branch: impl Fn(&GoalName, &SliceName) -> bool,
 ) -> Vec<(GoalName, SliceName)> {
-    Vec::new()
+    let mut sorted: Vec<&(GoalName, Vec<Logged>)> = goals.iter().collect();
+    sorted.sort_by(|left, right| left.0.cmp(&right.0));
+    sorted
+        .into_iter()
+        .flat_map(|(goal, entries)| {
+            unshipped_started(entries)
+                .into_iter()
+                .filter(|slice| has_branch(goal, slice))
+                .map(|slice| (goal.clone(), slice))
+        })
+        .collect()
+}
+
+fn slice_list(running: &[(GoalName, SliceName)]) -> String {
+    comma_list(
+        running
+            .iter()
+            .map(|(goal, slice)| format!("{goal}/{slice}")),
+    )
 }
 
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "init --private --remove calls it from step 3")
 )]
-pub(crate) fn stop_refusal(_running: &[(GoalName, SliceName)]) -> Option<String> {
-    None
+pub(crate) fn stop_refusal(running: &[(GoalName, SliceName)]) -> Option<String> {
+    (!running.is_empty()).then(|| {
+        format!(
+            "a private slice is started and not shipped ({}): ship it first, or delete its branch (local and on origin) if it was given up; nothing was removed",
+            slice_list(running)
+        )
+    })
 }
 
 // One file a stop changes, as the dry run names it.
 #[derive(Debug)]
-#[expect(dead_code, reason = "stop_lines reads it from the next commit")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "init --private --remove calls it from step 3")
+)]
 pub(crate) struct FileUndo {
     pub(crate) path: String,
     pub(crate) undo: Undo,
@@ -181,7 +211,10 @@ pub(crate) enum FolderKind {
 }
 
 #[derive(Debug)]
-#[expect(dead_code, reason = "stop_lines reads it from the next commit")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "init --private --remove calls it from step 3")
+)]
 pub(crate) struct WorkFolder {
     pub(crate) kind: FolderKind,
     pub(crate) path: String,
@@ -191,7 +224,10 @@ pub(crate) struct WorkFolder {
 
 // Every fact a stop reads, before the first change.
 #[derive(Debug)]
-#[expect(dead_code, reason = "stop_lines reads it from the next commit")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "init --private --remove calls it from step 3")
+)]
 pub(crate) struct StopPlan {
     pub(crate) settings: FileUndo,
     pub(crate) rules: usize,
@@ -212,8 +248,105 @@ pub(crate) struct StopPlan {
     not(test),
     expect(dead_code, reason = "init --private --remove calls it from step 3")
 )]
-pub(crate) fn stop_lines(_plan: &StopPlan) -> Vec<String> {
-    Vec::new()
+pub(crate) fn stop_lines(plan: &StopPlan) -> Vec<String> {
+    let mut lines = vec!["stopping ShipIt here takes away:".to_owned()];
+    match &plan.settings.undo {
+        Undo::Write(_) => lines.push(format!(
+            "  rules that init --private added to {SETTINGS_LOCAL}: {}",
+            plan.rules
+        )),
+        Undo::Delete => lines.push(format!("  {SETTINGS_LOCAL} (made by init --private)")),
+        Undo::Nothing | Undo::Kept(_) => {}
+    }
+    for hook in &plan.hooks {
+        match &hook.undo {
+            Undo::Delete => lines.push(format!("  {} (made by init --private)", hook.path)),
+            Undo::Write(_) => lines.push(format!("  ShipIt's lines in {}", hook.path)),
+            Undo::Nothing | Undo::Kept(_) => {}
+        }
+    }
+    match &plan.exclude.undo {
+        Undo::Write(_) | Undo::Delete => lines.push(format!(
+            "  lines of {EXCLUDE_LABEL}: {}",
+            comma_list(&plan.excludes)
+        )),
+        Undo::Nothing | Undo::Kept(_) => {}
+    }
+    for kind in [FolderKind::Drafts, FolderKind::Drive, FolderKind::Work] {
+        for folder in plan
+            .folders
+            .iter()
+            .filter(|folder| folder.kind == kind && folder.kept.is_none())
+        {
+            lines.push(match folder.kind {
+                FolderKind::Drafts => "  drafts .shipit/td".to_owned(),
+                FolderKind::Drive => "  the test drive folder .shipit/drive".to_owned(),
+                FolderKind::Work if folder.clean => format!("  work folder {}", folder.path),
+                FolderKind::Work => format!(
+                    "  work folder {} (changes not committed are lost)",
+                    folder.path
+                ),
+            });
+        }
+    }
+    if plan.notes {
+        lines.push(
+            "  notes .git/shipit: kept in .git/shipit-stopped with --confirm, deleted with --delete"
+                .to_owned(),
+        );
+    }
+    if plan.stopped {
+        lines.push("  earlier stopped notes .git/shipit-stopped: deleted with --delete".to_owned());
+    }
+    let kept_files = std::iter::once(&plan.settings)
+        .chain(&plan.hooks)
+        .chain(std::iter::once(&plan.exclude))
+        .filter_map(|file| match &file.undo {
+            Undo::Kept(reason) => Some((&file.path, reason)),
+            Undo::Nothing | Undo::Delete | Undo::Write(_) => None,
+        });
+    let kept_folders = plan
+        .folders
+        .iter()
+        .filter_map(|folder| folder.kept.as_ref().map(|reason| (&folder.path, reason)));
+    for (path, reason) in kept_files.chain(kept_folders) {
+        lines.push(format!("kept {path}: {reason}"));
+    }
+    if plan.notes && !plan.record {
+        lines.push("no record of what init --private added (.git/shipit/private-init.json): rules, hook lines and exclude lines stay".to_owned());
+    }
+    if !plan.goals.is_empty() {
+        lines.push(format!(
+            "goals of this repository stay in {}: {}",
+            plan.user_folder,
+            comma_list(&plan.goals)
+        ));
+    }
+    if !plan.old_names.is_empty() {
+        lines.push(format!(
+            "goals completed here before 0.3.1, whose names can be used again after this: {}",
+            comma_list(&plan.old_names)
+        ));
+    }
+    lines.push(last_line(plan));
+    lines
+}
+
+fn last_line(plan: &StopPlan) -> String {
+    if !plan.running.is_empty() {
+        return format!(
+            "--confirm and --delete are refused while a slice is started and not shipped: {}",
+            slice_list(&plan.running)
+        );
+    }
+    match (plan.notes, plan.stopped) {
+        (true, true) => "nothing changed: run it again with --delete to delete the notes too",
+        (true, false) => {
+            "nothing changed: run it again with --confirm, or with --delete to delete the notes too"
+        }
+        (false, _) => "nothing changed: run it again with --delete to delete them",
+    }
+    .to_owned()
 }
 
 #[cfg(test)]
@@ -222,7 +355,6 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use super::*;
-    use crate::pure::goal_repo::unshipped_started;
     use crate::pure::hooks::tests::{any_hook, manager_strategy, texts};
     use crate::pure::hooks::{GUARDED_LINE, HookFile, HookStep, Manager, hook_plan};
     use crate::pure::logbook::Entry;
