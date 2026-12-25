@@ -72,6 +72,16 @@ pub(crate) fn load_committed(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> 
     loaded(&label, &bytes, SetupSource::Committed)
 }
 
+// The label of the first place that holds a committed setup: HEAD, the base on origin, the local
+// base.
+pub(crate) fn committed_label(git: &Git, base: &BranchName) -> Option<String> {
+    if git.file_exists(OsStr::new(HEAD), SETUP_PATH) {
+        Some(setup_label(HEAD))
+    } else {
+        on_base(git, base)
+    }
+}
+
 // The label of the base on origin, else the local base, when it holds a committed setup.
 fn on_base(git: &Git, base: &BranchName) -> Option<String> {
     let base = base.as_str();
@@ -105,8 +115,13 @@ fn choose(git: &Git) -> Result<(SetupSource, Option<Vec<u8>>), Failure> {
 }
 
 // From the git object it is given, never the current folder, so every worktree finds the same file.
-fn private_file(git: &Git) -> Result<PathBuf, Failure> {
+pub(crate) fn private_file(git: &Git) -> Result<PathBuf, Failure> {
     Ok(Repo::of(&git.common_dir()?).dir().join("setup.toml"))
+}
+
+// What `init --private` added, so that stopping takes away only that.
+pub(crate) fn private_record_file(git: &Git) -> Result<PathBuf, Failure> {
+    Ok(Repo::of(&git.common_dir()?).dir().join("private-init.json"))
 }
 
 // A private file that names no branch as its base counts as having no committed base; its

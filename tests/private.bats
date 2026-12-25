@@ -139,7 +139,8 @@ init_refused() {
   printf '{"permissions":{"allow":[]}}\n' >.claude/settings.local.json
   printf '#!/bin/sh\necho hello\n' >.githooks/pre-push
   chmod +x .githooks/pre-push
-  git add .claude .githooks
+  # -f: a global ignore of the person running the tests may name the file.
+  git add -f .claude .githooks
   git commit -q -m "tracked settings and hook"
   git config core.hooksPath .githooks
   before=$(cksum .claude/settings.local.json .githooks/pre-push)

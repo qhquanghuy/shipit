@@ -1,48 +1,123 @@
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::pure::failure::Failure;
 use crate::pure::hooks::{HookStep, Manager, changes_a_project_file};
+use crate::pure::setup::SETUP_PATH;
+use crate::pure::setup_source::PRIVATE_LABEL;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
+pub(crate) const SETTINGS_LOCAL: &str = ".claude/settings.local.json";
+
 const TRACKED: &str = "it is tracked, and a private setup changes no tracked file";
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
 const SHOWN: &str = "a private setup writes no file that git status shows";
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
 const LEADS_OUTSIDE: &str = "its folder .claude leads outside this project";
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
 const NOT_A_LIST: &str = "it is not a JSON object with a permissions.allow list";
+// Git keeps these out of `git status`: drafts and slice worktrees, reviewers' worktrees.
+const ALWAYS_EXCLUDED: [&str; 2] = [".shipit/", ".claude/worktrees/"];
+
+#[derive(Debug)]
+pub(crate) struct PrivateFacts {
+    // The label of a committed setup at HEAD or on the base.
+    pub(crate) committed: Option<String>,
+    pub(crate) private_exists: bool,
+    pub(crate) setup_in_tree: bool,
+}
+
+pub(crate) fn private_exists() -> String {
+    format!("a private setup already exists at {PRIVATE_LABEL}; init never overwrites it")
+}
+
+// Every refusal is decided here, before the first file is written.
+pub(crate) fn private_plan(facts: &PrivateFacts) -> Result<(), Failure> {
+    if let Some(label) = &facts.committed {
+        return Err(Failure::no(format!(
+            "a setup is committed at {label}, and a committed setup always wins: init --private writes nothing"
+        )));
+    }
+    if facts.setup_in_tree {
+        return Err(Failure::no(format!(
+            "the setup file {SETUP_PATH} is in the working tree but not committed: commit it or remove it; init --private writes nothing"
+        )));
+    }
+    if facts.private_exists {
+        return Err(Failure::no(private_exists()));
+    }
+    Ok(())
+}
+
+// Written before anything else, so a run that stops halfway still names what it added.
+#[derive(Debug, Serialize)]
+pub(crate) struct PrivateRecord {
+    version: u32,
+    settings: Option<SettingsAdded>,
+    hooks: Vec<HookAdded>,
+    excludes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SettingsAdded {
+    file: String,
+    created: bool,
+    rules: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct HookAdded {
+    file: String,
+    created: bool,
+    line: Option<String>,
+}
+
+pub(crate) fn private_record(
+    settings: &SettingsStep,
+    hooks: &[HookStep],
+    excludes: &[String],
+) -> PrivateRecord {
+    let settings_added = |created: bool, rules: &[String]| SettingsAdded {
+        file: SETTINGS_LOCAL.to_owned(),
+        created,
+        rules: rules.to_vec(),
+    };
+    PrivateRecord {
+        version: 1,
+        settings: match settings {
+            SettingsStep::Write { added, .. } => Some(settings_added(true, added)),
+            SettingsStep::Merge { added, .. } if !added.is_empty() => {
+                Some(settings_added(false, added))
+            }
+            SettingsStep::Merge { .. } | SettingsStep::Print { .. } => None,
+        },
+        hooks: hooks
+            .iter()
+            .filter_map(|step| match step {
+                HookStep::Write { path, .. } => Some(HookAdded {
+                    file: path.clone(),
+                    created: true,
+                    line: None,
+                }),
+                HookStep::Append { path, line } => Some(HookAdded {
+                    file: path.clone(),
+                    created: false,
+                    line: Some(line.clone()),
+                }),
+                HookStep::Print { .. } | HookStep::Nothing(_) => None,
+            })
+            .collect(),
+        excludes: excludes.to_vec(),
+    }
+}
+
+// A tracked settings file is not hidden: git shows its changes whatever the exclude file says.
+pub(crate) fn needed_excludes(settings_tracked: bool, hooks: &[Option<String>]) -> Vec<String> {
+    ALWAYS_EXCLUDED
+        .iter()
+        .map(|line| (*line).to_owned())
+        .chain((!settings_tracked).then(|| SETTINGS_LOCAL.to_owned()))
+        .chain(hooks.iter().flatten().cloned())
+        .collect()
+}
 
 // Where the private setup's permission rules would go: `.claude/settings.local.json`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SettingsState {
     Missing,
@@ -52,13 +127,6 @@ pub(crate) enum SettingsState {
 }
 
 // `added` is what the record lists, so that stopping takes away only these rules.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SettingsStep {
     Write { text: String, added: Vec<String> },
@@ -66,13 +134,6 @@ pub(crate) enum SettingsStep {
     Print { reason: String, rules: Vec<String> },
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
 pub(crate) fn settings_step(state: &SettingsState, rules: &[String]) -> SettingsStep {
     let print = |reason: &str| SettingsStep::Print {
         reason: reason.to_owned(),
@@ -118,13 +179,6 @@ fn merged(text: &str, rules: &[String]) -> Option<SettingsStep> {
 
 // A step that would change a tracked or shown file is printed instead. The one write kept is to
 // an untracked lefthook-local file, which an exclude line hides in place of a .gitignore line.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
 pub(crate) fn private_hook(
     manager: Manager,
     step: HookStep,
@@ -175,13 +229,6 @@ fn excluded(manager: Manager) -> Manager {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "run_private calls it from the commit that writes the private setup"
-    )
-)]
 pub(crate) fn exclude_lines(existing: &str, needed: &[String]) -> Vec<String> {
     let have: Vec<&str> = existing.lines().map(str::trim).collect();
     let mut lines: Vec<String> = Vec::new();

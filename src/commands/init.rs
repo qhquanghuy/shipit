@@ -8,6 +8,9 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::machine::probe;
 use crate::edge::projectfiles::{config_names, inside_project, is_executable, path_exists};
+use crate::edge::records::write_text_atomic;
+use crate::edge::setup_file::{chosen, committed_label, private_file, private_record_file};
+use crate::edge::store::write_json_atomic;
 use crate::edge::write::{append_block, append_line, write_new};
 use crate::pure::base::BranchName;
 use crate::pure::failure::Failure;
@@ -18,10 +21,16 @@ use crate::pure::hooks::{
 use crate::pure::init::{
     Adoption, CI_FILE, CI_KEY, HookMode, InitFacts, PACK_KEY, SETTINGS_FILE, Settings,
     SettingsFile, Start, TestCommand, choose_base, ci_job, embedded, hook_keys, init_plan,
-    next_lines, permission_list, starting_setup, test_check, test_command, test_rule, tools_line,
+    next_lines, permission_list, permission_rules, starting_setup, test_check, test_command,
+    test_rule, tools_line,
+};
+use crate::pure::private_init::{
+    PrivateFacts, SETTINGS_LOCAL, SettingsState, SettingsStep, exclude_lines, needed_excludes,
+    private_exists, private_hook, private_plan, private_record, settings_step,
 };
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
+use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -29,13 +38,19 @@ pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook 
 pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
-    "a file exists that init never overwrites",
+    "a file exists that init never overwrites, a committed setup refuses --private, or a private setup refuses the other modes",
     "usage error, or the base cannot be told",
     "",
 ];
 
 const SETUP_EXISTS: &str = "a setup file already exists; init never overwrites it (in a new clone, run shipit init --hook-only)";
 const TOOLS: [&str; 6] = ["git", "bash", "gh", "jq", "rg", "nix"];
+// Slice private-to-team gives plain init its move to the team setup.
+const PRIVATE_PLAIN: &str =
+    "this project's setup is private, and shipit init without --private cannot change it yet";
+const PRIVATE_CI: &str = "this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing";
+const PARENT_LINE: &str = "a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):";
+const EXCLUDE_LABEL: &str = ".git/info/exclude";
 
 #[derive(Debug, PartialEq, Eq)]
 struct Init {
@@ -380,11 +395,127 @@ fn apply_hooks(
     Ok(())
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a stub until the commit that writes the private setup"
-)]
-fn run_private(_git: &Git, _init: &Init, _out: &mut dyn Write) -> Result<(), Failure> {
+fn tracked(git: &Git, file: &str) -> bool {
+    git_succeeds(git, &["ls-files", "--error-unmatch", "--", file])
+}
+
+fn settings_state(git: &Git, tracked: bool) -> SettingsState {
+    let path = git.top().join(SETTINGS_LOCAL);
+    let claude = git.top().join(".claude");
+    if tracked {
+        SettingsState::Tracked
+    } else if path_exists(&claude) && !inside_project(&claude, &[git.top()]) {
+        SettingsState::LeadsOutside
+    } else if path_exists(&path) {
+        // Text that cannot be read is no JSON object, so it is printed, never replaced.
+        SettingsState::Untracked(read_text(&path).unwrap_or_default())
+    } else {
+        SettingsState::Missing
+    }
+}
+
+fn private_hook_of(
+    git: &Git,
+    hook: GitHook,
+) -> Result<(Manager, HookStep, Option<String>), Failure> {
+    let (found, step) = plan_hook(git, hook)?;
+    let local_tracked = if let Manager::Lefthook {
+        local: Some((name, _hook)),
+        ..
+    } = &found
+    {
+        tracked(git, name)
+    } else {
+        false
+    };
+    Ok(private_hook(found, step, local_tracked))
+}
+
+fn apply_settings(
+    git: &Git,
+    step: &SettingsStep,
+    rules: &[String],
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let path = git.top().join(SETTINGS_LOCAL);
+    match step {
+        SettingsStep::Write { text, .. } => {
+            let exists = format!("{SETTINGS_LOCAL} already exists; init never overwrites it");
+            write_new(&path, text, false, &exists)?;
+            writeln!(out, "wrote {SETTINGS_LOCAL}").ok();
+        }
+        SettingsStep::Merge { text, added } if !added.is_empty() => {
+            write_text_atomic(&path, text)?;
+            writeln!(out, "added {} rules to {SETTINGS_LOCAL}", added.len()).ok();
+        }
+        SettingsStep::Merge { .. } => {}
+        SettingsStep::Print { reason, .. } => {
+            writeln!(
+                out,
+                "not added to {SETTINGS_LOCAL} ({reason}); add these rules to permissions.allow yourself:"
+            )
+            .ok();
+        }
+    }
+    // The rules are listed once, under both lines when the file got none of them.
+    writeln!(out, "{PARENT_LINE}").ok();
+    for rule in rules {
+        writeln!(out, "  {rule}").ok();
+    }
+    Ok(())
+}
+
+// Every fact is read and the record written before anything in the project changes.
+fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> {
+    let born = git.commit_of(OsStr::new(HEAD)).is_some();
+    let base = base_of(git, init.base.clone(), born)?;
+    let setup_path = private_file(git)?;
+    private_plan(&PrivateFacts {
+        committed: committed_label(git, &base),
+        private_exists: path_exists(&setup_path),
+        setup_in_tree: path_exists(&git.top().join(SETUP_PATH)),
+    })?;
+    let top_files = config_names(git.top());
+    let check = test_check(init.test.as_ref(), &top_files);
+    let text = checked_setup(&base, check.as_deref(), false)?;
+    let rules = permission_rules(&base, test_command(init.test.as_ref(), &top_files));
+    let settings_tracked = tracked(git, SETTINGS_LOCAL);
+    let settings = settings_step(&settings_state(git, settings_tracked), &rules);
+    let (push_manager, push_step, push_exclude) = private_hook_of(git, GitHook::Push)?;
+    let (commit_manager, commit_step, commit_exclude) = private_hook_of(git, GitHook::Commit)?;
+    let exclude_path = git_text(
+        git,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    )
+    .ok_or_else(|| Failure::usage("cannot find the exclude file of this repository"))?;
+    let exclude_path = Path::new(&exclude_path);
+    let needed = needed_excludes(settings_tracked, &[push_exclude, commit_exclude]);
+    let excludes = exclude_lines(&read_text(exclude_path).unwrap_or_default(), &needed);
+    let hooks = merge_steps(push_step.clone(), commit_step.clone());
+    write_json_atomic(
+        &private_record_file(git)?,
+        &private_record(&settings, &hooks, &excludes),
+    )?;
+
+    write_new(&setup_path, &text, false, &private_exists())?;
+    writeln!(out, "wrote {PRIVATE_LABEL} (private, base {base})").ok();
+    apply_settings(git, &settings, &rules, out)?;
+    apply_hooks(
+        git,
+        (push_manager, push_step),
+        (commit_manager, commit_step),
+        out,
+    )?;
+    for line in &excludes {
+        if append_line(exclude_path, line)? {
+            writeln!(out, "added to {EXCLUDE_LABEL}: {line}").ok();
+        }
+    }
     Ok(())
 }
 
@@ -397,6 +528,11 @@ pub(crate) fn run(
     let git = Git::find()?;
     if init.private {
         return run_private(&git, &init, out);
+    }
+    match chosen(&git)? {
+        SetupSource::Committed => {}
+        SetupSource::Private if init.ci_job => return Err(Failure::no(PRIVATE_CI)),
+        SetupSource::Private => return Err(Failure::no(PRIVATE_PLAIN)),
     }
     if init.ci_job {
         return write_ci_job(&git, init.base, out);
