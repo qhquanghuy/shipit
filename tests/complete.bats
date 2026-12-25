@@ -797,3 +797,131 @@ a_maker_record() {
   [ -f "$(user_folder)/used/other" ]
   [ ! -e "$(store)/used" ]
 }
+
+# k <n>: the key <n> as 40 digits.
+k() {
+  printf '%040d' "$1"
+}
+
+# subject_receipt <file> <kind> <n> <subject>: a receipt with no findings, the key k <n> and this
+# subject (JSON).
+subject_receipt() {
+  mkdir -p "$(dirname "$1")"
+  printf '{"kind":"%s","version":1,"key":"%s","subject":%s,"findings":[]}\n' "$2" "$(k "$3")" "$4" >"$1"
+}
+
+# work_receipts <commit>: a check and a coverage receipt by the commit's tree, and a red run by the
+# commit.
+work_receipts() {
+  local tree
+  tree=$(git rev-parse "$1^{tree}")
+  mkdir -p "$(store)/receipts/check" "$(store)/receipts/coverage" "$(store)/red-green"
+  printf '{}\n' >"$(store)/receipts/check/$tree.json"
+  printf '{}\n' >"$(store)/receipts/coverage/$tree.json"
+  printf '[]\n' >"$(store)/red-green/$1.json"
+}
+
+# has_work_receipts <commit>: all three of work_receipts are there.
+has_work_receipts() {
+  local tree
+  tree=$(git rev-parse "$1^{tree}")
+  [ -f "$(store)/receipts/check/$tree.json" ] && [ -f "$(store)/receipts/coverage/$tree.json" ] && [ -f "$(store)/red-green/$1.json" ]
+}
+
+# no_work_receipts <commit>: none of work_receipts is there.
+no_work_receipts() {
+  local tree
+  tree=$(git rev-parse "$1^{tree}")
+  [ ! -e "$(store)/receipts/check/$tree.json" ] && [ ! -e "$(store)/receipts/coverage/$tree.json" ] && [ ! -e "$(store)/red-green/$1.json" ]
+}
+
+@test "complete: --confirm removes the goal's start marks and its review, test-drive and plan-review receipts, and keeps those another open goal names" {
+  a_finished_goal
+  local gone kept path
+  mkdir -p "$(store)/started/demo" "$(store)/started/w2"
+  touch "$(store)/started/demo/alpha" "$(store)/started/w2/alpha"
+  subject_receipt "$(store)/receipts/review/$(k 3)/second-opinion.json" second-opinion 3 '{"branch":"slice/demo/alpha"}'
+  subject_receipt "$(store)/receipts/test-drive/$(k 4).json" test-drive 4 '{"branch":"slice/demo/beta"}'
+  subject_receipt "$(user_folder)/receipts/plan-review/$(k 5).json" plan-review 5 '{"file":"goals/demo/roadmap.v1.md"}'
+  subject_receipt "$(user_folder)/receipts/plan-review/$(k 6).json" plan-review 6 '{"file":"goals/w2/roadmap.v1.md"}'
+  subject_receipt "$(store)/receipts/review/$(k 7)/informed-review.json" informed-review 7 '{"branch":"slice/demo/gamma"}'
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","result":"approve","findings":0,"author":"sonnet:high","by":"opus:high","rank":"full","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$(k 7)" >>"$(user_folder)/goals/w2/logbook.jsonl"
+  printf '{}\n' >"$(store)/receipts/test-drive/.tmp.1.0"
+  gone=("$(store)/receipts/review/$(k 1)/second-opinion.json" "$(store)/receipts/review/$(k 2)/informed-review.json"
+    "$(store)/receipts/review/$(k 3)/second-opinion.json" "$(store)/receipts/test-drive/$(k 4).json"
+    "$(user_folder)/receipts/plan-review/$(k 5).json")
+  kept=("$(store)/started/w2/alpha" "$(user_folder)/receipts/plan-review/$(k 6).json"
+    "$(store)/receipts/review/$(k 7)/informed-review.json" "$(store)/receipts/test-drive/.tmp.1.0")
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qFx "removed start marks $(store)/started/demo" <<<"$output"
+  [ ! -e "$(store)/started/demo" ]
+  for path in "${gone[@]}"; do
+    grep -qFx "removed receipt $path" <<<"$output"
+    [ ! -e "$path" ]
+  done
+  [ ! -e "$(store)/receipts/review/$(k 1)" ]
+  [ ! -e "$(store)/receipts/review/$(k 3)" ]
+  for path in "${kept[@]}"; do
+    [ -f "$path" ]
+  done
+}
+
+@test "complete: check and coverage receipts and red runs go unless a local branch or worktree that stays holds them" {
+  a_finished_goal
+  local m kept_branch detached pushed shipped
+  plain_commit m.txt
+  m=$(git rev-parse HEAD)
+  a_remote
+  git switch -q -c plain/keep main
+  plain_commit k.txt
+  kept_branch=$(git rev-parse HEAD)
+  git switch -q -c slice/demo/alpha main
+  plain_commit s.txt
+  shipped=$(git rev-parse HEAD)
+  git switch -q -c v-only main
+  plain_commit v.txt
+  pushed=$(git rev-parse HEAD)
+  git push -q origin v-only:slice/w2/alpha
+  git switch -q main
+  git branch -q -D v-only
+  git branch slice/w2/beta main
+  git worktree add -q --detach .claude/worktrees/review-x main
+  (cd .claude/worktrees/review-x && plain_commit d.txt)
+  detached=$(git -C .claude/worktrees/review-x rev-parse HEAD)
+  for commit in "$kept_branch" "$detached" "$pushed" "$shipped" "$m"; do
+    work_receipts "$commit"
+  done
+  printf '{}\n' >"$(store)/receipts/check/$(k 9).json"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qFx "removed 3 check receipts, 2 coverage receipts and 2 red runs that no local branch or worktree holds, in $(store)" <<<"$output"
+  has_work_receipts "$kept_branch"
+  has_work_receipts "$detached"
+  has_work_receipts "$pushed"
+  no_work_receipts "$shipped"
+  no_work_receipts "$m"
+  [ ! -e "$(store)/receipts/check/$(k 9).json" ]
+}
+
+@test "complete: a logbook or a holder that cannot be read keeps the receipts it decides, in the dry run and in --confirm" {
+  a_finished_goal
+  local path
+  subject_receipt "$(store)/receipts/review/$(k 3)/second-opinion.json" second-opinion 3 '{"branch":"slice/demo/alpha"}'
+  mkdir -p "$(store)/receipts/check"
+  printf '{}\n' >"$(store)/receipts/check/$(k 9).json"
+  printf 'not an entry\n{"slice":"alpha","event":"note","text":"a note","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    >>"$(user_folder)/goals/w2/logbook.jsonl"
+  git worktree add -q --detach .claude/worktrees/review-y main
+  printf '%040d\n' 9 >"$(git rev-parse --path-format=absolute --git-common-dir)/worktrees/review-y/HEAD"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qFx "kept the receipts of goal demo: the logbook of goal w2 cannot be read" <<<"$output"
+  grep -qFx "kept the check and coverage receipts and red runs: git log failed" <<<"$output"
+  [[ $output != *"removed receipt"* && $output != *"that no local branch or worktree holds"* ]]
+  for path in "$(store)/receipts/review/$(k 1)/second-opinion.json" "$(store)/receipts/review/$(k 2)/informed-review.json" \
+    "$(store)/receipts/review/$(k 3)/second-opinion.json" "$(store)/receipts/check/$(k 9).json"; do
+    [ -f "$path" ]
+  done
+}
