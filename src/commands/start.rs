@@ -174,9 +174,9 @@ pub(crate) fn run(
     let repo = Repo::of(&common);
     let found = repo_goals(&git)?;
     let (goals, names) = (found.goals(), found.names());
-    let loaded = load_goals(goals, &names)?;
     let goal = which_goal(flag_goal.as_ref(), git.current_branch().as_deref(), &names)?;
     found.own(&goal)?;
+    let loaded = load_goals(goals, &names)?;
     let (_, roadmap) = loaded
         .iter()
         .find(|(name, _)| *name == goal)

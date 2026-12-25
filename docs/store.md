@@ -105,8 +105,8 @@ The bats tests give each test its own `XDG_DATA_HOME` (tests/helpers.bash), so n
 ## Store put
 
 `shipit store put goal|roadmap <draft> --goal <name>` and `shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>]` put a checked draft into the
-store, because Claude Code refuses a write under the git folder before any allow rule, and ShipIt writes
-the file itself. A goal or roadmap version is placed in `goals/<goal>/`; each other place is below `goals/<goal>/slices/<slice>/`:
+store, because the store is in the user folder, outside the project: a file-tool write there asks, and
+Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command, and ShipIt writes the file itself. A goal or roadmap version is placed in `goals/<goal>/`; each other place is below `goals/<goal>/slices/<slice>/`:
 
 | kind | flags | place | a taken place |
 |---|---|---|---|

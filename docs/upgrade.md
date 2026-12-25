@@ -147,7 +147,7 @@ The goals, their roadmaps, build plans, reviews, plan-review receipts and logboo
    shipit store repo <repository> --goal <goal>
    ```
 
-   A repository with no plan-review receipt skips the second `mv` (its `*.json` matches nothing, and `mv` fails). If `store repo` says `<repository> has no branch of the started slices of goal <goal> (slice/<goal>/<slice>)` for a slice that was merged and whose branch is gone, make the branch again at its merge commit with `git branch slice/<goal>/<slice> <merge commit>` in the repository, run `store repo` again, then log the slice as shipped as in step 1.
+   If the first `mv` of a goal fails because `<user folder>/goals/<goal>` is already there, stop for that goal: the name is taken by a goal of another repository, and `store repo` would give that goal to this repository. A repository with no plan-review receipt skips the second `mv` (its `*.json` matches nothing, and `mv` fails). If `store repo` says `<repository> has no branch of the started slices of goal <goal> (slice/<goal>/<slice>)` for a slice that was merged and whose branch is gone, make the branch again at its merge commit with `git branch slice/<goal>/<slice> <merge commit>` in the repository, run `store repo` again, then log the slice as shipped as in step 1.
 5. A goal whose completion stopped halfway also moves its `.git/shipit/metrics/<goal>.toml` to `<user folder>/metrics/`. The records of goals completed before 0.3.1 stay: they keep the name for that repository.
 
 The plan-review receipts move with the goals: a started slice whose plan review cannot be read falls back to planned, and its work would not go on. Receipts are named by the file's hash, so the receipts of two repositories never take one name.
