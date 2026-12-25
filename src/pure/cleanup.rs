@@ -119,8 +119,8 @@ pub(crate) struct Found {
     pub(crate) doc: Option<Value>,
 }
 
-// A goal name is used once on the machine, so a subject that names it names no other goal; the
-// logbook finds old receipts with no subject. Another goal's logbook always wins.
+// A goal name is used once on the machine, so a subject decides alone; the logbook finds old
+// receipts with no subject. Another goal's logbook always wins.
 pub(crate) fn goal_receipts(
     goal: &GoalName,
     found: &[Found],
@@ -132,26 +132,27 @@ pub(crate) fn goal_receipts(
         .iter()
         .filter(|one| {
             let pair = (one.kind.name().to_owned(), one.key.to_string());
-            (names_goal(goal, one.doc.as_ref()) || own.contains(&pair)) && !others.contains(&pair)
+            let goals = match subject_goal(one.doc.as_ref()) {
+                Some(named) => named == *goal,
+                None => own.contains(&pair),
+            };
+            goals && !others.contains(&pair)
         })
         .filter(|one| seen.insert((one.kind.name(), one.key.clone())))
         .map(|one| (one.kind, one.key.clone()))
         .collect()
 }
 
-fn names_goal(goal: &GoalName, doc: Option<&Value>) -> bool {
-    let Some(subject) = doc.and_then(|doc| doc.get("subject")) else {
-        return false;
-    };
+fn subject_goal(doc: Option<&Value>) -> Option<GoalName> {
+    let subject = doc?.get("subject")?;
     let text = |name: &str| subject.get(name).and_then(Value::as_str);
     let by_branch = text("branch")
         .and_then(parse_slice_branch)
-        .is_some_and(|(named, _slice)| named == *goal);
-    let folder = format!("goals/{goal}/");
-    let by_file = text("file")
-        .and_then(|file| file.strip_prefix(&folder))
-        .is_some_and(|rest| !rest.is_empty());
-    by_branch || by_file
+        .map(|(named, _slice)| named);
+    by_branch.or_else(|| {
+        let (named, rest) = text("file")?.strip_prefix("goals/")?.split_once('/')?;
+        (!rest.is_empty()).then(|| GoalName::parse(named)).flatten()
+    })
 }
 
 // What the completion removes, as the edge found it; the dry run prints it and --confirm does it.
