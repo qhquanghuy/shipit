@@ -478,6 +478,10 @@ nothing changed: run it again with --delete to delete them" ]
   git add Makefile
   git commit -q -m "a Makefile"
   "$SHIPIT_BIN" init --private --base main --test "make test" >/dev/null
+  # The check runs shipit coverage by its name.
+  mkdir "$BATS_TEST_TMPDIR/bin"
+  ln -s "$SHIPIT_BIN" "$BATS_TEST_TMPDIR/bin/shipit"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   git checkout -q -b try
   echo one >f1
   git add f1

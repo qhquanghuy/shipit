@@ -16,6 +16,8 @@ use crate::edge::places::Repo;
 use crate::edge::projectfiles::{inside_project, is_link, path_exists};
 use crate::edge::records::{old_completed_names, read_logbook, write_text_atomic};
 use crate::edge::worktrees::list;
+use crate::pure::base::BranchName;
+use crate::pure::baseline::parse_baseline;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::logbook::Logged;
@@ -23,6 +25,8 @@ use crate::pure::private_init::{PrivateRecord, TRACKED};
 use crate::pure::private_stop::{
     FolderKind, LINKED_FILE, OUTSIDE, Stop, Undo, WorkFolder, folder_part, kept_line,
 };
+use crate::pure::rules::invalid;
+use crate::pure::setup::toml_table;
 
 const STOPPED: &str = ".git/shipit-stopped";
 
@@ -235,6 +239,10 @@ fn cannot_remove(path: &Path) -> Failure {
     Failure::usage(format!("cannot remove {}", path.display()))
 }
 
+fn cannot_move(path: &Path) -> Failure {
+    Failure::usage(format!("cannot move {}", path.display()))
+}
+
 // Only with a private setup in use: with a committed one, `.git/shipit` and `.git/shipit-red`
 // are the team's notes and the folder of a check that may be running.
 pub(crate) fn put_notes_away(git: &Git, stop: Stop, out: &mut dyn Write) -> Result<(), Failure> {
@@ -242,7 +250,7 @@ pub(crate) fn put_notes_away(git: &Git, stop: Stop, out: &mut dyn Write) -> Resu
     match stop {
         Stop::Show => return Ok(()),
         Stop::Confirm => {
-            fs::rename(&notes, stopped_dir(git)?).map_err(|_why| cannot_remove(&notes))?;
+            fs::rename(&notes, stopped_dir(git)?).map_err(|_why| cannot_move(&notes))?;
             writeln!(out, "moved .git/shipit to {STOPPED}").ok();
         }
         Stop::Delete => {
@@ -260,6 +268,27 @@ pub(crate) fn put_notes_away(git: &Git, stop: Stop, out: &mut dyn Write) -> Resu
         fs::remove_dir_all(&red).ok();
     }
     Ok(())
+}
+
+// The base of the stopped setup; none when it holds no setup.toml.
+pub(crate) fn stopped_base(git: &Git) -> Result<Option<BranchName>, Failure> {
+    let path = stopped_dir(git)?.join("setup.toml");
+    if !path_exists(&path) {
+        return Ok(None);
+    }
+    let label = format!("{STOPPED}/setup.toml");
+    let table = toml_table(read_text(&path)?.as_bytes())
+        .map_err(|why| Failure::usage(format!("{label} is not TOML: {why}")))?;
+    let flow =
+        parse_baseline(&table).map_err(|problems| Failure::usage(invalid(&label, &problems)))?;
+    BranchName::parse(flow.base())
+        .map(Some)
+        .ok_or_else(|| Failure::usage(format!("{label} names no base branch")))
+}
+
+pub(crate) fn bring_back(git: &Git) -> Result<(), Failure> {
+    let stopped = stopped_dir(git)?;
+    fs::rename(&stopped, notes_dir(git)?).map_err(|_why| cannot_move(&stopped))
 }
 
 pub(crate) fn delete_stopped(git: &Git, out: &mut dyn Write) -> Result<(), Failure> {

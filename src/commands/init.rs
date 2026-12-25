@@ -8,8 +8,9 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::machine::probe;
 use crate::edge::private_stop::{
-    GoalLogs, apply_undo, delete_stopped, goal_logs, old_names, put_notes_away, read_record,
-    recorded_file, remove_empty, remove_work_folders, stopped_dir, work_folders,
+    GoalLogs, apply_undo, bring_back, delete_stopped, goal_logs, old_names, put_notes_away,
+    read_record, recorded_file, remove_empty, remove_work_folders, stopped_base, stopped_dir,
+    work_folders,
 };
 use crate::edge::projectfiles::{
     config_names, inside_project, is_executable, is_link, path_exists,
@@ -65,6 +66,12 @@ const TOOLS: [&str; 6] = ["git", "bash", "gh", "jq", "rg", "nix"];
 const PRIVATE_PLAIN: &str =
     "this project's setup is private, and shipit init without --private cannot change it yet";
 const PRIVATE_CI: &str = "this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing";
+const STOPPED_HERE: &str = "ShipIt was stopped here and its notes are in .git/shipit-stopped: shipit init --private --restore brings them back, shipit init --private --fresh deletes them; init --private writes nothing";
+const NOTHING_TO_BRING_BACK: &str = "nothing to bring back: .git/shipit-stopped is missing";
+const NO_STOPPED_SETUP: &str =
+    ".git/shipit-stopped holds no setup.toml: use shipit init --private --fresh";
+const NOTES_THERE: &str =
+    ".git/shipit is already there, and --restore never overwrites it: move it away first";
 const PARENT_LINE: &str = "a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -565,8 +572,63 @@ fn exclude_path(git: &Git) -> Result<PathBuf, Failure> {
     .ok_or_else(|| Failure::usage("cannot find the exclude file of this repository"))
 }
 
-// Every fact is read and the record written before anything in the project changes.
-fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> {
+// What a first `init --private` adds beside the setup, planned before the first write.
+struct PrivateSteps {
+    settings: SettingsStep,
+    push: (Manager, HookStep),
+    commit: (Manager, HookStep),
+    exclude_path: PathBuf,
+    excludes: Vec<String>,
+}
+
+fn private_steps(git: &Git, rules: &[String]) -> Result<PrivateSteps, Failure> {
+    let settings_tracked = tracked(git, SETTINGS_LOCAL);
+    let settings = settings_step(&settings_state(git, settings_tracked), rules);
+    let (push_manager, push_step, push_exclude) = private_hook_of(git, GitHook::Push)?;
+    let (commit_manager, commit_step, commit_exclude) = private_hook_of(git, GitHook::Commit)?;
+    let exclude_path = exclude_path(git)?;
+    let needed = needed_excludes(settings_tracked, &[push_exclude, commit_exclude]);
+    let excludes = exclude_lines(&read_text(&exclude_path).unwrap_or_default(), &needed);
+    Ok(PrivateSteps {
+        settings,
+        push: (push_manager, push_step),
+        commit: (commit_manager, commit_step),
+        exclude_path,
+        excludes,
+    })
+}
+
+fn write_record(git: &Git, steps: &PrivateSteps) -> Result<(), Failure> {
+    let hooks = merge_steps(steps.push.1.clone(), steps.commit.1.clone());
+    write_json_atomic(
+        &private_record_file(git)?,
+        &private_record(&steps.settings, &hooks, &steps.excludes),
+    )
+}
+
+fn apply_private_steps(
+    git: &Git,
+    steps: PrivateSteps,
+    rules: &[String],
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    apply_settings(git, &steps.settings, rules, out)?;
+    apply_hooks(git, steps.push, steps.commit, out)?;
+    for line in &steps.excludes {
+        if append_line(&steps.exclude_path, line)? {
+            writeln!(out, "added to {EXCLUDE_LABEL}: {line}").ok();
+        }
+    }
+    Ok(())
+}
+
+// Every fact is read and the record written before anything in the project changes; --fresh
+// deletes the notes of an earlier stop only then.
+fn run_private(git: &Git, init: &Init, fresh: bool, out: &mut dyn Write) -> Result<(), Failure> {
+    let stopped = path_exists(&stopped_dir(git)?);
+    if stopped && !fresh {
+        return Err(Failure::no(STOPPED_HERE));
+    }
     let born = git.commit_of(OsStr::new(HEAD)).is_some();
     let base = base_of(git, init.base.clone(), born)?;
     let setup_path = private_file(git)?;
@@ -579,35 +641,57 @@ fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failur
     let check = test_check(init.test.as_ref(), &top_files);
     let text = checked_setup(&base, check.as_deref(), false)?;
     let rules = permission_rules(&base, test_command(init.test.as_ref(), &top_files));
-    let settings_tracked = tracked(git, SETTINGS_LOCAL);
-    let settings = settings_step(&settings_state(git, settings_tracked), &rules);
-    let (push_manager, push_step, push_exclude) = private_hook_of(git, GitHook::Push)?;
-    let (commit_manager, commit_step, commit_exclude) = private_hook_of(git, GitHook::Commit)?;
-    let exclude_path = exclude_path(git)?;
-    let exclude_path = exclude_path.as_path();
-    let needed = needed_excludes(settings_tracked, &[push_exclude, commit_exclude]);
-    let excludes = exclude_lines(&read_text(exclude_path).unwrap_or_default(), &needed);
-    let hooks = merge_steps(push_step.clone(), commit_step.clone());
-    write_json_atomic(
-        &private_record_file(git)?,
-        &private_record(&settings, &hooks, &excludes),
-    )?;
+    let steps = private_steps(git, &rules)?;
+    if stopped {
+        delete_stopped(git, out)?;
+    }
+    write_record(git, &steps)?;
 
     write_new(&setup_path, &text, false, &private_exists())?;
     writeln!(out, "wrote {PRIVATE_LABEL} (private, base {base})").ok();
-    apply_settings(git, &settings, &rules, out)?;
-    apply_hooks(
-        git,
-        (push_manager, push_step),
-        (commit_manager, commit_step),
-        out,
-    )?;
-    for line in &excludes {
-        if append_line(exclude_path, line)? {
-            writeln!(out, "added to {EXCLUDE_LABEL}: {line}").ok();
-        }
+    apply_private_steps(git, steps, &rules, out)
+}
+
+// The setup comes back as it was; the rules are those the stopped record lists, so a rule of
+// --test comes back too.
+fn run_restore(git: &Git, out: &mut dyn Write) -> Result<(), Failure> {
+    let stopped = stopped_dir(git)?;
+    if !path_exists(&stopped) {
+        return Err(Failure::no(NOTHING_TO_BRING_BACK));
     }
-    Ok(())
+    let setup_path = private_file(git)?;
+    if path_exists(&setup_path) {
+        return Err(Failure::no(private_exists()));
+    }
+    if setup_path.parent().is_some_and(path_exists) {
+        return Err(Failure::no(NOTES_THERE));
+    }
+    let base = stopped_base(git)?.ok_or_else(|| Failure::no(NO_STOPPED_SETUP))?;
+    private_plan(&PrivateFacts {
+        committed: committed_label(git, &base),
+        private_exists: false,
+        setup_in_tree: path_exists(&git.top().join(SETUP_PATH)),
+    })?;
+    let listed: Vec<String> = read_record(&stopped.join("private-init.json"))
+        .ok()
+        .flatten()
+        .and_then(|record| record.settings)
+        .map(|settings| settings.rules)
+        .unwrap_or_default();
+    let rules = if listed.is_empty() {
+        permission_rules(&base, test_command(None, &config_names(git.top())))
+    } else {
+        listed
+    };
+    let steps = private_steps(git, &rules)?;
+    bring_back(git)?;
+    writeln!(
+        out,
+        "brought back .git/shipit-stopped as .git/shipit (private, base {base})"
+    )
+    .ok();
+    write_record(git, &steps)?;
+    apply_private_steps(git, steps, &rules, out)
 }
 
 fn print_lines(lines: &[String], out: &mut dyn Write) {
@@ -783,9 +867,9 @@ pub(crate) fn run(
     let init = parse_args(args)?;
     let git = Git::find()?;
     match init.private {
-        Some(Private::Init | Private::Restore | Private::Fresh) => {
-            return run_private(&git, &init, out);
-        }
+        Some(Private::Init) => return run_private(&git, &init, false, out),
+        Some(Private::Fresh) => return run_private(&git, &init, true, out),
+        Some(Private::Restore) => return run_restore(&git, out),
         Some(Private::Remove(stop)) => return run_stop(&git, stop, out),
         None => {}
     }
