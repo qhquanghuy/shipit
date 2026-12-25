@@ -49,7 +49,7 @@ pub(crate) struct Belongs<'a> {
 }
 
 // --no-optional-locks: the dry run writes nothing, not even an index refresh.
-fn clean(git: &Git, path: &Path) -> bool {
+pub(crate) fn clean(git: &Git, path: &Path) -> bool {
     git.output(&[
         OsStr::new("--no-optional-locks"),
         OsStr::new("-C"),
@@ -380,7 +380,7 @@ fn branches(
 }
 
 // A link is not followed: only a folder of the project's own is removed.
-fn own_folder(path: &Path) -> bool {
+pub(crate) fn own_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
 }
 

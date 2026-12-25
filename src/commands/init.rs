@@ -1,21 +1,28 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::commands::check::base_argument;
 use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::machine::probe;
+use crate::edge::private_stop::{
+    GoalLogs, apply_undo, delete_stopped, goal_logs, old_names, put_notes_away, read_record,
+    recorded_file, remove_empty, remove_work_folders, stopped_dir, work_folders,
+};
 use crate::edge::projectfiles::{
     config_names, inside_project, is_executable, is_link, path_exists,
 };
 use crate::edge::records::write_text_atomic;
 use crate::edge::setup_file::{chosen, committed_label, private_file, private_record_file};
+use crate::edge::slice_git::branch_tip;
 use crate::edge::store::write_json_atomic;
 use crate::edge::write::{append_block, append_line, write_new};
 use crate::pure::base::BranchName;
+use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
+use crate::pure::goal::GoalName;
 use crate::pure::hooks::{
     GitHook, HookFacts, HookFile, HookStep, Manager, ManagerFacts, Texts, changes_a_project_file,
     follow_up, hook_plan, hooks_file, is_lefthook_local, manager, merge_steps,
@@ -27,10 +34,16 @@ use crate::pure::init::{
     test_rule, tools_line,
 };
 use crate::pure::private_init::{
-    PrivateFacts, SETTINGS_LOCAL, SettingsState, SettingsStep, exclude_lines, needed_excludes,
-    private_exists, private_hook, private_plan, private_record, settings_step,
+    HookAdded, PrivateFacts, PrivateRecord, SETTINGS_LOCAL, SettingsState, SettingsStep,
+    exclude_lines, needed_excludes, private_exists, private_hook, private_plan, private_record,
+    settings_step,
 };
-use crate::pure::private_stop::Stop;
+use crate::pure::private_stop::{
+    EXCLUDE_LABEL, FileUndo, NOT_IN_USE, STOPPED_THERE, Stop, StopPlan, Undo, exclude_part,
+    exclude_undo, hook_file_undo, hook_part, not_main, running, settings_part, settings_undo,
+    stop_lines, stop_refusal, unreadable_record,
+};
+use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
@@ -41,7 +54,7 @@ pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook 
 pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
-    "a file exists that init never overwrites, a committed setup refuses --private, or a private setup refuses the other modes",
+    "a file exists that init never overwrites, a committed setup refuses --private, a private setup refuses the other modes, or stopping is refused",
     "usage error, or the base cannot be told",
     "",
 ];
@@ -53,7 +66,6 @@ const PRIVATE_PLAIN: &str =
     "this project's setup is private, and shipit init without --private cannot change it yet";
 const PRIVATE_CI: &str = "this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing";
 const PARENT_LINE: &str = "a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):";
-const EXCLUDE_LABEL: &str = ".git/info/exclude";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Private {
@@ -539,6 +551,20 @@ fn apply_settings(
     Ok(())
 }
 
+fn exclude_path(git: &Git) -> Result<PathBuf, Failure> {
+    git_text(
+        git,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    )
+    .map(PathBuf::from)
+    .ok_or_else(|| Failure::usage("cannot find the exclude file of this repository"))
+}
+
 // Every fact is read and the record written before anything in the project changes.
 fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> {
     let born = git.commit_of(OsStr::new(HEAD)).is_some();
@@ -557,17 +583,8 @@ fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failur
     let settings = settings_step(&settings_state(git, settings_tracked), &rules);
     let (push_manager, push_step, push_exclude) = private_hook_of(git, GitHook::Push)?;
     let (commit_manager, commit_step, commit_exclude) = private_hook_of(git, GitHook::Commit)?;
-    let exclude_path = git_text(
-        git,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "info/exclude",
-        ],
-    )
-    .ok_or_else(|| Failure::usage("cannot find the exclude file of this repository"))?;
-    let exclude_path = Path::new(&exclude_path);
+    let exclude_path = exclude_path(git)?;
+    let exclude_path = exclude_path.as_path();
     let needed = needed_excludes(settings_tracked, &[push_exclude, commit_exclude]);
     let excludes = exclude_lines(&read_text(exclude_path).unwrap_or_default(), &needed);
     let hooks = merge_steps(push_step.clone(), commit_step.clone());
@@ -593,8 +610,169 @@ fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failur
     Ok(())
 }
 
-fn run_stop(_git: &Git, _stop: Stop, _out: &mut dyn Write) -> Result<(), Failure> {
+fn print_lines(lines: &[String], out: &mut dyn Write) {
+    for line in lines {
+        writeln!(out, "{line}").ok();
+    }
+}
+
+// The entries of each recorded hook file, files in the order the record first names them.
+fn hook_files(record: Option<&PrivateRecord>) -> Vec<(&str, Vec<&HookAdded>)> {
+    let mut files: Vec<(&str, Vec<&HookAdded>)> = Vec::new();
+    for added in record
+        .map(|record| record.hooks.as_slice())
+        .unwrap_or_default()
+    {
+        match files.iter_mut().find(|(file, _)| *file == added.file) {
+            Some((_, entries)) => entries.push(added),
+            None => files.push((added.file.as_str(), vec![added])),
+        }
+    }
+    files
+}
+
+// Every fact of a stop, read before the first change.
+fn stop_plan(
+    git: &Git,
+    record: Option<&PrivateRecord>,
+    stopped: bool,
+    (goals, running): (GoalLogs, Vec<(GoalName, SliceName)>),
+) -> Result<StopPlan, Failure> {
+    let top = git.top();
+    let common = git.common_dir()?;
+    let roots = [top, common.as_path()];
+    let settings_added = record.and_then(|record| record.settings.as_ref());
+    let settings = FileUndo {
+        path: SETTINGS_LOCAL.to_owned(),
+        undo: settings_added.map_or(Undo::Nothing, |added| {
+            let state = settings_state(git, tracked(git, SETTINGS_LOCAL));
+            settings_undo(&state, &added.rules, added.created)
+        }),
+    };
+    let hooks = hook_files(record)
+        .into_iter()
+        .map(|(file, entries)| {
+            let path = top.join(file);
+            let undo = match recorded_file(&roots, &path, tracked(git, file)) {
+                Ok(text) => hook_file_undo(text.as_deref(), &entries),
+                Err(reason) => Undo::Kept(reason.to_owned()),
+            };
+            FileUndo {
+                path: path.display().to_string(),
+                undo,
+            }
+        })
+        .collect();
+    let excludes: Vec<String> = record
+        .map(|record| record.excludes.clone())
+        .unwrap_or_default();
+    let exclude_file = exclude_path(git)?;
+    let exclude = FileUndo {
+        path: exclude_file.display().to_string(),
+        undo: if excludes.is_empty() {
+            Undo::Nothing
+        } else {
+            match recorded_file(&roots, &exclude_file, false) {
+                Ok(Some(text)) => exclude_undo(&text, &excludes),
+                Ok(None) => Undo::Nothing,
+                Err(reason) => Undo::Kept(reason.to_owned()),
+            }
+        },
+    };
+    Ok(StopPlan {
+        settings,
+        rules: settings_added.map_or(0, |added| added.rules.len()),
+        hooks,
+        exclude,
+        excludes,
+        record: record.is_some(),
+        folders: work_folders(git)?,
+        notes: true,
+        stopped,
+        user_folder: goals.user_folder,
+        goals: goals.here,
+        old_names: old_names(git)?,
+        running,
+    })
+}
+
+// In the order that lets a run stopped halfway run again: each undo is idempotent and the record
+// goes last, with the notes.
+fn apply_stop(git: &Git, plan: &StopPlan, stop: Stop, out: &mut dyn Write) -> Result<(), Failure> {
+    remove_work_folders(git, &plan.folders, out);
+    let top = git.top();
+    apply_undo(
+        &top.join(SETTINGS_LOCAL),
+        &plan.settings.path,
+        &plan.settings.undo,
+        settings_part(&plan.settings, plan.rules),
+        out,
+    )?;
+    let mut lefthook = false;
+    for hook in &plan.hooks {
+        let path = PathBuf::from(&hook.path);
+        apply_undo(&path, &hook.path, &hook.undo, hook_part(hook), out)?;
+        let changed = matches!(hook.undo, Undo::Delete | Undo::Write(_));
+        lefthook |= changed
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_lefthook_local);
+    }
+    apply_undo(
+        Path::new(&plan.exclude.path),
+        &plan.exclude.path,
+        &plan.exclude.undo,
+        exclude_part(&plan.exclude, &plan.excludes),
+        out,
+    )?;
+    if lefthook {
+        writeln!(out, "run lefthook install").ok();
+    }
+    put_notes_away(git, stop, out)?;
+    remove_empty(&top.join(".claude"));
     Ok(())
+}
+
+// Refusals in this order: not the main working copy, no private setup in use, a record that
+// cannot be read, --confirm over earlier stopped notes, a slice started and not shipped.
+fn run_stop(git: &Git, stop: Stop, out: &mut dyn Write) -> Result<(), Failure> {
+    let main = git.main_top()?;
+    if main != git.top() {
+        return Err(Failure::no(not_main(&main)));
+    }
+    let stopped = path_exists(&stopped_dir(git)?);
+    if chosen(git)? != SetupSource::Private {
+        return match (stop, stopped) {
+            (Stop::Show, true) => {
+                print_lines(&stop_lines(&StopPlan::only_stopped()), out);
+                Ok(())
+            }
+            (Stop::Delete, true) => delete_stopped(git, out),
+            (Stop::Confirm, _) | (Stop::Show | Stop::Delete, false) => Err(Failure::no(NOT_IN_USE)),
+        };
+    }
+    let record = read_record(&private_record_file(git)?)
+        .map_err(|why| Failure::no(unreadable_record(&why)))?;
+    if stop == Stop::Confirm && stopped {
+        return Err(Failure::no(STOPPED_THERE));
+    }
+    let goals = goal_logs(git)?;
+    let running = running(&goals.logs, |goal, slice| {
+        branch_tip(git, &slice_branch(goal, slice)).is_some()
+    });
+    match (stop, stop_refusal(&running)) {
+        (Stop::Confirm | Stop::Delete, Some(refusal)) => return Err(Failure::no(refusal)),
+        (Stop::Show, _) | (Stop::Confirm | Stop::Delete, None) => {}
+    }
+    let plan = stop_plan(git, record.as_ref(), stopped, (goals, running))?;
+    match stop {
+        Stop::Show => {
+            print_lines(&stop_lines(&plan), out);
+            Ok(())
+        }
+        Stop::Confirm | Stop::Delete => apply_stop(git, &plan, stop, out),
+    }
 }
 
 pub(crate) fn run(

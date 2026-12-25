@@ -342,7 +342,7 @@ user_state() {
   [ ! -e .claude ]
   [ -z "$(git status --porcelain --untracked-files=all)" ]
   [ "$(user_state)" = "$user" ]
-  "$SHIPIT_BIN" init --private >/dev/null
+  "$SHIPIT_BIN" init --private --base main >/dev/null
   "$SHIPIT_BIN" init --private --remove --confirm >/dev/null
   run --separate-stderr "$SHIPIT_BIN" init --private --remove
   [ "$status" -eq 0 ]
@@ -458,10 +458,10 @@ nothing changed: run it again with --delete to delete them" ]
   for flag in "" --confirm; do
     run --separate-stderr "$SHIPIT_BIN" init --private --remove ${flag:+"$flag"}
     [ "$status" -eq 0 ]
-    [[ $output == *$'\n'"kept $outside: it is outside this project and its git folder"$'\n'* ]]
-    [[ $output == *$'\n'"kept $top/.git/hooks/pre-commit: it is a link"$'\n'* ]]
-    [[ $output == *$'\n'"kept $top/lefthook-local.yml: it is tracked, and a private setup changes no tracked file"$'\n'* ]]
-    [[ $output == *$'\n'"kept $top/.shipit/td: it is a link"$'\n'* ]]
+    grep -qxF "kept $outside: it is outside this project and its git folder" <<<"$output"
+    grep -qxF "kept $top/.git/hooks/pre-commit: it is a link" <<<"$output"
+    grep -qxF "kept $top/lefthook-local.yml: it is tracked, and a private setup changes no tracked file" <<<"$output"
+    grep -qxF "kept $top/.shipit/td: it is a link" <<<"$output"
   done
   [ -L .git/hooks/pre-commit ]
   [ -L .shipit/td ]
