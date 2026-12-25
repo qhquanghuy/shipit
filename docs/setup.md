@@ -218,6 +218,30 @@ After it `git status` shows nothing new, also after drafts, reviewers' worktrees
 
 `--private` with another flag is a usage error (exit 2): `--private takes only --base and --test; <usage>`.
 
+### Stopping
+
+`shipit init --private --remove` lists what stopping takes away and changes nothing (exit 0). `--confirm` takes it away and keeps the notes: it moves `.git/shipit` to `<git common dir>/shipit-stopped`, named `.git/shipit-stopped` in messages (docs/store.md). `--delete` takes it away and deletes `.git/shipit` and `.git/shipit-stopped`. Every fact is read and every refusal decided before the first change; each change prints one line, such as `removed <part>`, `deleted .git/shipit-stopped` or `kept <path>: it cannot be removed`, and a run that stops halfway can be run again.
+
+**What goes.** The rules, hook lines, hook files and exclude lines that the record `.git/shipit/private-init.json` lists, each only while the file still holds what init added; the drafts `.shipit/td`, the test drive folder `.shipit/drive` and the work folders `.shipit/wt` and `.claude/worktrees`, every worktree in them included (`git worktree remove`, forced), whatever they hold; the folder of the red runs of `shipit check`; an empty `.shipit` or `.claude`. **What stays:** code, commits, tracked files, branches (`slice/*` and `worktree-*` too), the remote, pull requests and the goals in the user folder. A recorded file that is a link, is outside the project and its git folder, or is tracked, and a folder that is a link, are kept and named: `kept <path>: <reason>`. A link is never followed.
+
+**Started and not shipped.** A slice counts when its goal's logbook has a `started` line for it and no `shipped` line, and its branch `slice/<goal>/<slice>` is in this repository, local or on origin. The goals read are those of this repository and those whose repository is gone or not recorded. A slice with a `started` line and no branch in either place does not count: none of its work is left here, and the logbook has no line that ends a slice given up, so counting it would block stopping for good.
+
+**The dry run** names each part, each kept file or folder, the goals that stay in the user folder, and the names that goals completed here before 0.3.1 hold, which can be used again after a stop. Its last line says what comes next: `nothing changed: run it again with --confirm, or with --delete to delete the notes too`, or, while a slice is started and not shipped, `--confirm and --delete are refused while a slice is started and not shipped: <goal>/<slice>, ...`.
+
+**Refusals** (exit 1, nothing changed), the first that applies:
+1. `shipit: init --private --remove runs only in the main working copy <path>`
+2. `shipit: no private setup is in use here: init --private --remove changes nothing`: no `.git/shipit/setup.toml`, or a committed setup wins over it. With earlier stopped notes, `--remove` lists them and `--delete` deletes `.git/shipit-stopped` and nothing else, also beside a committed setup; `--confirm` is refused.
+3. `shipit: .git/shipit/private-init.json cannot be read (<why>): nothing was removed; move that file away to stop without it, and take its rules, hook lines and exclude lines out by hand`
+4. with `--confirm`: `shipit: .git/shipit-stopped already holds the notes of an earlier stop, and --confirm never overwrites it: move that folder away, or delete both with --delete`
+5. with `--confirm` or `--delete`: `shipit: a private slice is started and not shipped (<slices>): ship it first, or delete its branch (local and on origin) if it was given up; nothing was removed`
+
+**Starting again.** While `.git/shipit-stopped` is there, `shipit init --private` refuses: `shipit: ShipIt was stopped here and its notes are in .git/shipit-stopped: shipit init --private --restore brings them back, shipit init --private --fresh deletes them; init --private writes nothing`. `--restore` moves the notes back (`brought back .git/shipit-stopped as .git/shipit (private, base <base>)`) and adds the rules the stopped record lists, the hooks and the exclude lines as a first `init --private` does; it writes no setup. `--fresh` deletes the stopped notes (`deleted .git/shipit-stopped`) and is then a first `init --private`. `--restore` refuses, nothing moved, with the refusals of a first `init --private` and:
+- `shipit: nothing to bring back: .git/shipit-stopped is missing`
+- `shipit: .git/shipit-stopped holds no setup.toml: use shipit init --private --fresh`
+- `shipit: <path> is already there, and --restore never overwrites it: move it away first`, where `<path>` is a `.git/shipit` with no `setup.toml`
+
+Usage errors (exit 2): `shipit: --remove, --restore and --fresh need --private; <usage>`, `shipit: --confirm and --delete need --remove; <usage>`, `shipit: --confirm and --delete cannot be given together; <usage>`, `shipit: --remove takes only --confirm or --delete; <usage>`, `shipit: --restore takes no other flag; <usage>`, `shipit: --restore and --fresh cannot be given together; <usage>`.
+
 ## What a local check cannot stop
 
 The setup is the branch's own word, so `--base` is trusted: CI passes the pull request's real base there. A local check
