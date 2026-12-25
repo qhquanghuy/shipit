@@ -559,6 +559,24 @@ check_no_stale() {
   return "$bad"
 }
 
+# check_setup_read: a skill reads the setup with shipit setup, which picks the committed or the private
+# one: no line names the setup file together with HEAD, and each skill that reads the setup names
+# shipit setup.
+check_setup_read() {
+  local root=$1 name bad=0
+  five_skills "$root" || return 1
+  for name in "${SKILL_NAMES[@]}"; do
+    if grep -F '.config/shipit.toml' "$(skill_file "$root" "$name")" | grep -qF 'HEAD'; then
+      echo "$name: a line reads the setup file at HEAD"
+      bad=1
+    fi
+  done
+  for name in shipit shipit-slice shipit-roadmap shipit-review; do
+    grep -qF 'shipit setup' "$(skill_file "$root" "$name")" || { echo "$name: does not name shipit setup"; bad=1; }
+  done
+  return "$bad"
+}
+
 # check_slice_roles: the main lead starts slice leads in the background and no other agent of a slice; a slice lead starts
 # the planner and every other agent of its slice in the foreground, because a background one answers the main session.
 check_slice_roles() {
@@ -590,6 +608,12 @@ check_status_named() {
     fi
   done
   return "$bad"
+}
+
+@test "skills: a skill reads the setup with shipit setup, never as the file at HEAD" {
+  holds check_setup_read
+  appended check_setup_read skills/shipit-slice/SKILL.md 'Run `git show HEAD:.config/shipit.toml`.' "shipit-slice: a line reads the setup file at HEAD"
+  broken check_setup_read skills/shipit-roadmap/SKILL.md 's/shipit setup/shipit settings/g' "shipit-roadmap: does not name shipit setup"
 }
 
 @test "skills: a file that names the main lead: line also names the command that prints it" {
