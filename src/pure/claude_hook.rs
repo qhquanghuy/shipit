@@ -1132,6 +1132,7 @@ mod tests {
                 return Ok(());
             };
             let some_below = models.iter().any(|name| rung(name) < Some(ceiling));
+            prop_assume!(some_below || models.contains(&maker));
             let allowed = |name: &str| {
                 if some_below { rung(name) < Some(ceiling) } else { name == maker }
             };
@@ -1147,6 +1148,35 @@ mod tests {
             if let Some(model) = model.filter(|model| rung(model) >= Some(ceiling) && some_below) {
                 prop_assert_eq!(verdict, Verdict::Off, "{}", model);
             }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_reader_list_wholly_above_the_maker_is_left_as_it_is(
+            at in 0..LADDER.len() - 1,
+            take in proptest::collection::vec(any::<bool>(), LADDER.len()),
+            risky in any::<bool>(),
+        ) {
+            let models: Vec<String> = LADDER
+                .iter()
+                .enumerate()
+                .filter(|(rung, _)| *rung > at && take[*rung])
+                .map(|(_, name)| (*name).to_owned())
+                .collect();
+            prop_assume!(!models.is_empty());
+            let list = RoleList {
+                default: choice(&format!("{}:low", models[0])),
+                risky: risky.then(|| choice(&format!("{}:high", models[0]))),
+                models,
+                below: None,
+            };
+            prop_assert_eq!(below_maker(list.clone(), &ladder(), LADDER[at]), list);
         }
     }
 
