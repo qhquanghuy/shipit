@@ -1,0 +1,3 @@
+[DW8]
+text = "`shipit complete` works from the user folder and cleans up fully. Of the goal only two things stay: the small completion record (it keeps the name taken and holds the issue links) and the joined coverage file in the repository. Its folder, worktrees, branches, drafts, start marks, and review and test-drive receipts are removed; a worktree with uncommitted changes is kept and named, as today. Check and coverage receipts and remembered red runs, which name no goal, are removed in that repository unless they belong to a local branch or worktree that is still there. Receipts of another open goal are never removed. The dry run lists all of it, and the deletion comes after the GitHub issues are made."
+tests = []
