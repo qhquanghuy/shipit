@@ -25,10 +25,27 @@ shopt -s execfail
 if [[ -x $exe ]]; then
   exec "$exe" "$@"
 fi
+# The four rules of the tool's shipit_project: the setup file in the working tree, at HEAD or at the
+# tip of the default branch, or the folder ShipIt keeps in the git folder, which holds a private
+# setup too.
 in_project() {
-  local top
+  local top common origin tip
+  local tips=()
   top=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || return 1
-  [[ -e $top/.config/shipit.toml ]] || git -C "$top" cat-file -e HEAD:.config/shipit.toml 2>/dev/null
+  [[ -e $top/.config/shipit.toml ]] && return 0
+  git -C "$top" cat-file -e HEAD:.config/shipit.toml 2>/dev/null && return 0
+  common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [[ -e $common/shipit || -L $common/shipit ]] && return 0
+  origin=$(git -C "$top" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)
+  if [[ -z $origin ]]; then
+    tips=(refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master)
+  elif [[ $origin == origin/* ]]; then
+    tips=("refs/remotes/origin/${origin#origin/}")
+  fi
+  for tip in "${tips[@]}"; do
+    git -C "$top" cat-file -e "$tip:.config/shipit.toml" 2>/dev/null && return 0
+  done
+  return 1
 }
 # The worktree Claude Code would make, so an isolated agent starts without a tool too. The
 # event is read with bash only (the plugin needs git and bash); no name or folder: no path.
