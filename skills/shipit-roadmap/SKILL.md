@@ -7,7 +7,7 @@ argument-hint: "[goal]"
 The main lead (the owner's session, "the lead" below) runs it. Terms: [vocabulary](../../docs/vocab.md).
 ## Inputs
 - The goal (the argument): the newest `goal.vN.md` in the store.
-- The setup (`.config/shipit.toml`): `gate.max_files` (the cap), `agents.order`, `agents.roles`, `agents.max_fix_rounds` and `agents.parallel`.
+- The setup (`shipit setup`): `gate.max_files` (the cap), `agents.order`, `agents.roles`, `agents.max_fix_rounds` and `agents.parallel`.
 - The domain pack ([coding pack](../../data/packs/domain/coding.md)): what a slice is and how its size is measured.
 ## Output
 One `roadmap`: `shipit template roadmap`, checked with `shipit validate roadmap <file> --goal <goal>`.

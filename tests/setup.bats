@@ -2,12 +2,13 @@
 
 bats_require_minimum_version 1.5.0
 load helpers
+load private-helpers
 
 # What `shipit setup` prints for the fixture: the setup as compact JSON.
-PRINTED='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:high"},"slice_lead":{"models":["sonnet"],"default":"sonnet:high"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["fable"],"default":"fable:high"},"maker":{"models":["sonnet"],"default":"sonnet:high"},"informed_review":{"models":["opus"],"default":"opus:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku"],"default":"haiku:medium"},"tester":{"models":["opus"],"default":"opus:medium"},"scout":{"models":["haiku","sonnet"],"default":"haiku:medium","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["opus"],"default":"opus:high"}},"parallel":{"slices":5,"agents":10}},"packs":{"domain":"coding","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true}}'
+PRINTED='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:high"},"slice_lead":{"models":["sonnet"],"default":"sonnet:high"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["fable"],"default":"fable:high"},"maker":{"models":["sonnet"],"default":"sonnet:high"},"informed_review":{"models":["opus"],"default":"opus:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku"],"default":"haiku:medium"},"tester":{"models":["opus"],"default":"opus:medium"},"scout":{"models":["haiku","sonnet"],"default":"haiku:medium","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["opus"],"default":"opus:high"}},"parallel":{"slices":5,"agents":10}},"packs":{"domain":"coding","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true},"source":"committed"}'
 
 # What it prints for the model-order fixture.
-PRINTED_RANGES='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:medium"},"slice_lead":{"models":["sonnet"],"default":"sonnet:medium"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["opus","fable"],"default":"fable:medium","risky":"fable:high"},"maker":{"models":["sonnet","opus"],"default":"sonnet:medium"},"informed_review":{"models":["opus","fable"],"default":"opus:high","risky":"fable:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku","sonnet"],"default":"haiku:high","risky":"sonnet:medium"},"tester":{"models":["opus"],"default":"opus:high"},"scout":{"models":["haiku","sonnet"],"default":"haiku:high","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["sonnet"],"default":"sonnet:high"}},"parallel":{"slices":5,"agents":10}},"packs":{"domain":"coding","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true}}'
+PRINTED_RANGES='{"version":1,"gate":{"base":"main","max_files":60,"check":["nix flake check --print-build-logs"],"environment":{"prefix":[]},"setup_files":[],"recheck":true},"agents":{"max_fix_rounds":2,"order":["haiku","sonnet","opus","fable"],"other_vendors":[],"roles":{"lead":{"models":["opus"],"default":"opus:medium"},"slice_lead":{"models":["sonnet"],"default":"sonnet:medium"},"planner":{"models":["opus"],"default":"opus:high"},"build_plan_reviewer":{"models":["opus","fable"],"default":"fable:medium","risky":"fable:high"},"maker":{"models":["sonnet","opus"],"default":"sonnet:medium"},"informed_review":{"models":["opus","fable"],"default":"opus:high","risky":"fable:high"},"second_opinion":{"models":["opus"],"default":"opus:high"},"reader":{"models":["haiku","sonnet"],"default":"haiku:high","risky":"sonnet:medium"},"tester":{"models":["opus"],"default":"opus:high"},"scout":{"models":["haiku","sonnet"],"default":"haiku:high","retries":1,"escalate_to":"sonnet:medium"},"model_scout":{"models":["sonnet"],"default":"sonnet:high"}},"parallel":{"slices":5,"agents":10}},"packs":{"domain":"coding","addons":[]},"owner":{"max_lines":30,"status_update_max_lines":10,"example_max_lines":15,"decisions":null},"review":{"full_paths":[],"light_max_files":10,"lock_files":[]},"metrics":{"keep":true},"source":"committed"}'
 
 # The 0.1.0 [agents] tables, which this ShipIt refuses.
 TIER_AGENTS='[agents]
@@ -227,4 +228,33 @@ in_repo() {
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: empty ref; usage: shipit setup [ref]" ]
   [ -z "$output" ]
+}
+
+@test "setup: a private setup is printed with its source, and a setup committed at HEAD or on the base wins over it" {
+  repo=$(private_repo)
+  cd "$repo"
+  private_setup "$(fixture_with gate.max_files=7)"
+  stub_run
+  [ "$status" -eq 0 ]
+  [ "$(jq .gate.max_files <<<"$output")" = 7 ]
+  [ "$(jq -r .source <<<"$output")" = private ]
+  git worktree add -q "$BATS_TEST_TMPDIR/linked" -b linked
+  (
+    cd "$BATS_TEST_TMPDIR/linked"
+    stub_run
+    [ "$status" -eq 0 ]
+    [ "$(jq .gate.max_files <<<"$output")" = 7 ]
+    [ "$(jq -r .source <<<"$output")" = private ]
+  )
+  write_setup "$(cat "$FIXTURE")"
+  stub_run
+  [ "$status" -eq 0 ]
+  [ "$(jq .gate.max_files <<<"$output")" = 60 ]
+  [ "$(jq -r .source <<<"$output")" = committed ]
+  git checkout -q --orphan other
+  git rm -rqf .
+  git commit -q --allow-empty -m "no setup here"
+  stub_run
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: no setup file at .config/shipit.toml (see docs/setup.md)" ]
 }

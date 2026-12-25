@@ -14,6 +14,7 @@ use crate::edge::records::{
     build_plan_path, coverage_record_path, exists, load_goal, mark_started, started_mark,
 };
 use crate::edge::run::run_words;
+use crate::edge::setup_file::setup_bytes;
 use crate::edge::slice_git::{changed_with_status, map_paths_at, refuse_unclean_work};
 use crate::edge::store::write_json_atomic;
 use crate::pure::baseline::parse_baseline;
@@ -27,7 +28,7 @@ use crate::pure::repo_path::RepoPath;
 use crate::pure::review::tool;
 use crate::pure::roadmap::Element;
 use crate::pure::rules::invalid;
-use crate::pure::setup::{HEAD, SETUP_PATH, toml_table};
+use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::tests_ran::{
     CoverageRecord, MapPlace, MapRule, local_problems, map_path, map_rule, passed_tests,
     text_problems, verdict,
@@ -47,8 +48,8 @@ pub(crate) const EXITS: [&str; 4] = [
 // The files the base tip lists, the list `shipit check` judges by; none when that setup cannot be
 // read.
 fn setup_files_at(git: &Git, rev: &OsStr) -> Vec<RepoPath> {
-    git.show_file(rev, SETUP_PATH)
-        .and_then(|bytes| toml_table(&bytes).ok())
+    setup_bytes(git, rev)
+        .and_then(|(bytes, _source)| toml_table(&bytes).ok())
         .and_then(|table| parse_baseline(&table).ok())
         .map(|flow| flow.setup_files())
         .unwrap_or_default()

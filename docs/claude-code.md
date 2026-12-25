@@ -1,7 +1,8 @@
 # ShipIt in Claude Code
 
 ShipIt installs as a Claude Code plugin from its own repository. In a ShipIt project (a repository
-whose `.config/shipit.toml` is in the working tree or at `HEAD`) its hooks enforce the gates below. In
+with a committed or private setup: `.config/shipit.toml` in the working tree, at `HEAD` or at the tip of the
+default branch, or ShipIt's folder in the git folder, which holds a private setup) its hooks enforce the gates below. In
 any other folder the agent gate refuses only a ShipIt role that cannot work there (The gates, Outside a
 project), and the other hooks give no decision: the clean-up of the plugin's agent
 ledgers still runs, and the WorktreeCreate hook still makes each agent worktree (its limits are under
@@ -213,7 +214,7 @@ The owner may start Claude Code in a folder that is in no git repository, with t
 
 Name the skill and the project in the first message, for example `/shipit:shipit Continue the goal in <project folder>`. Without the skill named, the lead explored the folders first (measured). `shipit session-name <goal>` works only inside a project: run it there first and give its output to `claude -n` in the parent folder, or give any name.
 
-1. Copy the `permissions.allow` rules of each project's `.claude/settings.json` into the `.claude/settings.json` of the parent folder, unchanged, and its `permissions.deny` rules too: Claude Code does not read a project's own file in such a session, so a deny rule that is not copied is lost, and nothing says so. In auto mode most commands should run without the allow rules (not measured). `shipit init` writes only the project's file.
+1. Copy the `permissions.allow` rules of each project's `.claude/settings.json` into the `.claude/settings.json` of the parent folder, unchanged, and its `permissions.deny` rules too: Claude Code does not read a project's own file in such a session, so a deny rule that is not copied is lost, and nothing says so. In auto mode most commands should run without the allow rules (not measured). `shipit init` writes only the project's file. With a private setup the project's rules are in `.claude/settings.local.json`, and `shipit init --private` prints every rule for the parent's own settings.
 
    For two projects, one with the check `./test.sh` and one with `npm test` and a deny rule (the other rules of the list are left out here):
 
@@ -270,7 +271,7 @@ The call id pairs a `run` line with its `start` and `admitted` lines, in any ord
 
 **The commit hook.** `shipit init` adds a pre-commit hook next to the pre-push hook, with the same guards: `shipit pre-commit` runs only where ShipIt is installed. A commit in a slice's worktree (`<project>/.shipit/wt/<goal>/<slice>`) on any branch but `slice/<goal>/<slice>` is refused, and every other commit passes. A detached HEAD (a rebase stop, an amend) is a warning, not a refusal.
 
-In a ShipIt project (a setup file at `HEAD`), a commit on the base branch `gate.base` is refused too, in any folder. The lead only fast-forwards the base (a fast-forward runs no pre-commit hook), so this is how the rule that a lead never commits is checked. The hook cannot tell the owner from the lead: the owner's own commit there passes with `git commit -n` (skip hooks).
+In a ShipIt project (a committed or private setup, as `shipit setup` reads it), a commit on the base branch `gate.base` is refused too, in any folder. The lead only fast-forwards the base (a fast-forward runs no pre-commit hook), so this is how the rule that a lead never commits is checked. The hook cannot tell the owner from the lead: the owner's own commit there passes with `git commit -n` (skip hooks).
 
 **Limits.**
 - A guardrail, not security: an agent can skip the hook with git's no-verify option, or edit the record file. The reviews and the receipt still judge the commits. Only `shipit complete` removes lines from the record (the goal's own).

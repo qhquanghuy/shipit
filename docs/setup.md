@@ -172,7 +172,7 @@ An `agents` table with `tiers` or `effort_cap` and no `order` is the 0.1.0 shape
 
 ## Loading
 
-Every command that reads the setup reads it as committed at a ref (default `HEAD`), never from the working tree. A missing file, a file that is not TOML and a file
+Every command that reads the setup reads it as committed at a ref (default `HEAD`), never from the working tree; in a project with no committed setup it reads the private setup instead (Private setup). A missing file, a file that is not TOML and a file
 that breaks a rule above each stop the command with exit 2 and a message that says what to fix. The message for
 a file that is not TOML is `shipit: .config/shipit.toml is not valid TOML: <the parser's message>` (the path takes a `<ref>:` prefix for a ref other than HEAD; for the base branch's file, there is no
 parser message). A setup file named `.config/shipit.json` is not read: there is no fallback.
@@ -191,6 +191,32 @@ A diff that changes a listed file together with any other file is refused with t
 base instead of the setup's `gate.base` (a branch name too).
 
 An old file gets one `unknown key` line for each old top-level key (`base`, `cap`, `check`, `fix_rounds`, `effort_cap`, `environment`, `tiers`, `roles`, `messages_to_owner`) and `missing` for `gate`, `agents` and `owner`. There is no migration.
+
+## Private setup
+
+One person can try ShipIt in a project with no committed setup. `shipit init --private [--base <branch>] [--test <command>]` writes the setup to `<git common dir>/shipit/setup.toml`, named `.git/shipit/setup.toml` in messages, and changes no tracked file. Every working copy of the repository (`git worktree` copies too) shares it; git never commits it.
+
+**The choice.** A setup committed at `HEAD`, or at the base branch the private setup names (`origin/<base>`, then `<base>`), always wins: the private file is then never read, for any ref. Otherwise the private setup is used for every ref. Every reader makes this choice in one place: the commands, the hooks, the launcher (`bin/shipit`) and the skills, which ask `shipit setup`. `shipit setup` prints the setup in use with a last key, `"source":"committed"` or `"source":"private"`. `shipit doctor` prints `setup: .git/shipit/setup.toml ok (private)` or `setup: .git/shipit/setup.toml invalid: <problem>`. In the messages of Loading the private label `.git/shipit/setup.toml` takes the place of `.config/shipit.toml`: `no setup file at`, `is not valid TOML` and `is invalid:`.
+
+**Recheck.** `shipit recheck` (CI), and every command run with `SHIPIT_RECHECK=1`, never reads a private setup: with none committed it stops with `shipit: no setup file at .config/shipit.toml (see docs/setup.md)`. A private setup is never rechecked in CI.
+
+**What `init --private` writes.** Every fact is read before the first write. Then, in this order:
+1. the record `<git common dir>/shipit/private-init.json` (docs/store.md): the rules, hook files and exclude lines it adds, so that stopping takes away only those;
+2. the setup, with `gate.recheck = false`: `wrote .git/shipit/setup.toml (private, base <base>)`;
+3. the permission rules, into `.claude/settings.local.json`: `wrote .claude/settings.local.json` for a new file; `added <n> rules to .claude/settings.local.json` for an untracked file, whose keys may come back sorted and whose every key and value is kept; for a tracked file, a `.claude` that leads outside the project, a file or a `.claude` that is a link, or a file that is not a JSON object or whose `permissions.allow` is not a list, `not added to .claude/settings.local.json (<reason>); add these rules to permissions.allow yourself:`. Then `a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):`, and under both lines every rule, one indented rule per line;
+4. the pre-push and pre-commit hooks, only in places git status does not show: `.git/hooks`, or an untracked `lefthook-local.yml` that gets an exclude line. A hook that would change a tracked or shown file is printed with `it is tracked, and a private setup changes no tracked file` or `a private setup writes no file that git status shows`;
+5. the lines `.shipit/`, `.claude/worktrees/`, `.claude/settings.local.json` (when it is not tracked) and the lefthook-local name, appended to `.git/info/exclude`: `added to .git/info/exclude: <line>`.
+
+After it `git status` shows nothing new, also after drafts, reviewers' worktrees and a check. With a private setup the pre-commit hook refuses a commit on the base branch, as in a committed project; `git commit -n` passes.
+
+**Refusals** (exit 1, nothing written):
+- `a setup is committed at <label>, and a committed setup always wins: init --private writes nothing`
+- `the setup file .config/shipit.toml is in the working tree but not committed: commit it or remove it; init --private writes nothing`
+- `a private setup already exists at .git/shipit/setup.toml; init never overwrites it`
+- with a private setup in use, plain `shipit init` and `--hook-only`: `this project's setup is private, and shipit init without --private cannot change it yet`; `--ci-job`: `this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing`
+- `shipit start`: `this project's setup is private, and shipit start cannot start a slice with a private setup yet`
+
+`--private` with another flag is a usage error (exit 2): `--private takes only --base and --test; <usage>`.
 
 ## What a local check cannot stop
 

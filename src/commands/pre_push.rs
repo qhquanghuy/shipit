@@ -5,11 +5,11 @@ use crate::commands::setup::load_setup_table;
 use crate::commands::verify::verify_at;
 use crate::edge::git::Git;
 use crate::edge::input::read_stdin;
+use crate::edge::setup_file::has_setup;
 use crate::pure::branch::is_slice_branch;
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::push::{PushTarget, branch_pushes, is_base, parse_push};
 use crate::pure::quote::json_string;
-use crate::pure::setup::SETUP_PATH;
 use crate::pure::slice_history;
 
 pub(crate) const HIDDEN: bool = false;
@@ -61,7 +61,7 @@ fn check_target(git: &Git, target: &PushTarget, err: &mut dyn Write) -> Result<(
     }
     let rev = OsStr::new(target.commit.as_str());
     let short = git.short(&target.commit)?;
-    if !git.file_exists(rev, SETUP_PATH) {
+    if !has_setup(git, rev) {
         writeln!(
             err,
             "shipit: {branch} has no setup file at {short}; not checked (ShipIt is not adopted there)"

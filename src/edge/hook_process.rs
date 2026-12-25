@@ -16,7 +16,7 @@ use crate::edge::input::read_stdin;
 use crate::edge::machine::on_path;
 use crate::edge::places::Repo;
 use crate::edge::records::{makers_path, read_logbook};
-use crate::edge::setup_file::load_setup_table;
+use crate::edge::setup_file::{has_setup, load_setup_table};
 use crate::pure::claude_hook::{
     Answer, FolderKind, HookInput, answer_json, from_published_plugin, parse_input, plugin_manifest,
 };
@@ -134,13 +134,13 @@ pub(crate) fn shipit_project(git: &Git) -> bool {
 
 // A session that starts in a project, or starts a role there, makes the store folder of its
 // repository, so that the repository stays one when a commit, a checkout or a branch no longer
-// shows the setup file, and then the user folder. Only the working tree and HEAD count here: a
-// repository whose setup is elsewhere is not made one.
+// shows the setup file, and then the user folder. Only the working tree, HEAD and a private setup
+// in use count here: a repository whose setup is elsewhere is not made one.
 pub(crate) fn settle_project(dir: &Path) -> Result<(), String> {
     let Ok(git) = Git::at(dir) else {
         return Ok(());
     };
-    if !exists(&git.top().join(SETUP_PATH)) && !git.file_exists(OsStr::new(HEAD), SETUP_PATH) {
+    if !exists(&git.top().join(SETUP_PATH)) && !has_setup(&git, OsStr::new(HEAD)) {
         return Ok(());
     }
     let common = git

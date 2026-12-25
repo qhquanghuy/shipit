@@ -51,8 +51,8 @@ Fix rounds: from round 2 every reviewer of the level is a short review of the fi
 | Case | How it is told | Agents | Skipped, listed in the review with why |
 |---|---|---|---|
 | 1. in a slice (called by `shipit-slice`) | a slice branch with a check receipt | one `shipit:work-reviewer` at light; at full `shipit:reader` and `shipit:work-reviewer` twice. Each prompt has the line `shipit-branch: slice/<goal>/<slice>` | at light: the reader and the second opinion |
-| 2. a ShipIt project, not a slice | `.config/shipit.toml` at HEAD, and no slice branch under review | `shipit:reader`; `shipit:work-reviewer` twice, no `shipit-branch:` line | receipt, rank, coverage |
-| 3. outside a ShipIt project | no `.config/shipit.toml` at HEAD | as case 2 | receipt, rank, coverage, validation (check by hand) |
+| 2. a ShipIt project, not a slice | `shipit setup` prints the setup, and no slice branch under review | `shipit:reader`; `shipit:work-reviewer` twice, no `shipit-branch:` line | receipt, rank, coverage |
+| 3. outside a ShipIt project | `shipit setup` exits 2 with `no setup file` | as case 2 | receipt, rank, coverage, validation (check by hand) |
 | 4. a plain pull request (called by `shipit`) | a branch `plain/<name>` that touches a risky path (`[review] full_paths`) or a setup file | one `shipit:work-reviewer`, no `shipit-branch:` line | the reader, the second opinion, receipt, rank, coverage |
 
 A reviewer starts at the lead's commit and takes the change itself, so its prompt names it: the slice branch (case 1), the pull request number (cases 2 and 3), `plain/<name>` (case 4), else the branch under review.

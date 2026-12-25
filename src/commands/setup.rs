@@ -1,11 +1,15 @@
 use std::ffi::OsString;
 use std::io::Write;
 
+use serde::Serialize;
+
 use crate::edge::git::Git;
+use crate::edge::setup_file::load_chosen;
 // Commands import it from here; it lives in the edge because the edge reads it too.
 pub(crate) use crate::edge::setup_file::load_setup_table;
 use crate::pure::failure::Failure;
-use crate::pure::setup::HEAD;
+use crate::pure::setup::{HEAD, Setup};
+use crate::pure::setup_source::SetupSource;
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = true;
@@ -19,6 +23,14 @@ pub(crate) const EXITS: [&str; 4] = [
     "",
 ];
 
+// The setup's own JSON with its source as the last key.
+#[derive(Debug, Serialize)]
+struct Printed<'a> {
+    #[serde(flatten)]
+    setup: &'a Setup,
+    source: SetupSource,
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -31,8 +43,12 @@ pub(crate) fn run(
         [_, _, ..] => return Err(Failure::usage(USAGE)),
     };
     let git = Git::find()?;
-    let (setup, _table) = load_setup_table(&git, &rev)?;
-    let text = serde_json::to_string(&setup)
+    let loaded = load_chosen(&git, &rev)?;
+    let printed = Printed {
+        setup: &loaded.setup,
+        source: loaded.source,
+    };
+    let text = serde_json::to_string(&printed)
         .map_err(|why| Failure::usage(format!("cannot print the setup: {why}")))?;
     writeln!(out, "{text}").ok();
     Ok(())

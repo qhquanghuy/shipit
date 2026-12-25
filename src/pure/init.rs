@@ -154,17 +154,21 @@ const ALLOW_FROM_ADD: &[&str] = &[
 
 const PLUGIN_READ: &str = "Read(~/.claude/plugins/cache/shipit/**)";
 
-pub(crate) fn permission_list(base: &BranchName, test: Option<&str>) -> String {
+pub(crate) fn permission_rules(base: &BranchName, test: Option<&str>) -> Vec<String> {
     let own =
         |rules: &[&str]| -> Vec<String> { rules.iter().map(|rule| (*rule).to_owned()).collect() };
-    let rules: Vec<String> = own(ALLOW_TO_BASE)
+    own(ALLOW_TO_BASE)
         .into_iter()
         .chain(rule_for(&format!("git switch {base}"), ""))
         .chain(rule_for(&format!("git merge --ff-only origin/{base}"), ""))
         .chain(own(ALLOW_FROM_ADD))
         .chain(test.and_then(test_rule))
         .chain([PLUGIN_READ.to_owned()])
-        .collect();
+        .collect()
+}
+
+pub(crate) fn permission_list(base: &BranchName, test: Option<&str>) -> String {
+    let rules = permission_rules(base, test);
     format!("{:#}\n", json!({ "permissions": { "allow": rules } }))
 }
 

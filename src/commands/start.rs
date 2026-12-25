@@ -2,7 +2,6 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
-use crate::commands::setup::load_setup_table;
 use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
@@ -12,6 +11,7 @@ use crate::edge::records::{
     append_logbook, exists, load_goals, mark_started, metrics_path, old_metrics_path,
     old_used_path, read_logbook, used_path,
 };
+use crate::edge::setup_file::load_chosen;
 use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
 use crate::edge::worktrees::ensure_slice_worktree;
 use crate::edge::write;
@@ -26,7 +26,8 @@ use crate::pure::logbook::{Entry, line};
 use crate::pure::overlap::{Owner, overlap_refusal};
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
-use crate::pure::setup::HEAD;
+use crate::pure::setup::{HEAD, Setup};
+use crate::pure::setup_source::SetupSource;
 use crate::pure::state::{StartFacts, State, View, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
 use crate::pure::worktrees::slice_worktree;
@@ -40,7 +41,7 @@ pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
 pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
-    "refused: a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, or a started slice owns overlapping paths",
+    "refused: a private setup, a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, or a started slice owns overlapping paths",
     "usage, setup, goal or roadmap error, or a goal name that is already used",
     "",
 ];
@@ -160,13 +161,24 @@ fn tell_started(
     told.ok();
 }
 
+// Slice private-coverage lifts this refusal.
+fn committed_setup(git: &Git) -> Result<Setup, Failure> {
+    let loaded = load_chosen(git, OsStr::new(HEAD))?;
+    match loaded.source {
+        SetupSource::Committed => Ok(loaded.setup),
+        SetupSource::Private => Err(Failure::no(
+            "this project's setup is private, and shipit start cannot start a slice with a private setup yet",
+        )),
+    }
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let git = Git::find()?;
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let head = committed_setup(&git)?;
     let (typed, flag_goal) = parse_args(args)?;
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;

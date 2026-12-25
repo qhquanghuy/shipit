@@ -6,11 +6,11 @@ description: Use when the owner starts or resumes work with ShipIt, asks what to
 The owner or the lead runs it. Terms: [guide](../../docs/guide.md), [vocabulary](../../docs/vocab.md).
 ## Inputs
 - Where each goal and slice stands: `shipit status --all`.
-- The setup (`.config/shipit.toml` at HEAD), the guide and the vocabulary, as far as the owner's question needs.
+- The setup (`shipit setup`, committed or private), the guide and the vocabulary, as far as the owner's question needs.
 ## Output
 One `decision-point` (Effects): its Context is the status lines, its Recommendation the `main lead:` acts, or a skill and its input.
 ## Effects
-Reads only: `shipit status`, `shipit help`, `shipit doctor`, `git show` and `git grep`. The outcomes **small change** and **a slice was merged** do more. Starts `shipit:model-scout` and `shipit:scout`. It reads no source file itself: for a fact it searches the exact lines, or reads a scout's report. Drafts in `.shipit/td/lead` (made with mkdir -p, with a `.gitignore` of the one line `*`; never ask the owner for a folder).
+Reads only: `shipit status`, `shipit setup`, `shipit help`, `shipit doctor`, `git show` and `git grep`. The outcomes **small change** and **a slice was merged** do more. Starts `shipit:model-scout` and `shipit:scout`. It reads no source file itself: for a fact it searches the exact lines, or reads a scout's report. Drafts in `.shipit/td/lead` (made with mkdir -p, with a `.gitignore` of the one line `*`; never ask the owner for a folder).
 Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 A background agent's result comes back by itself, but only to the main lead: it waits, never with `sleep`, `tail` or the Monitor tool. A slice lead starts every agent with `run_in_background: false`.
 Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
@@ -18,7 +18,7 @@ A `decision-point` is plain text, at most `owner.max_lines` lines: the label `[p
 Never: change a project file itself (a plain agent makes a small change), merge a branch (the fast-forward of the local base is not one), or tag.
 ## Outcomes
 - **waiting-for-the-owner**: the decision point is written. Next: the owner picks; the act or skill it names runs.
-- **not a ShipIt project**: HEAD has no `.config/shipit.toml`. Next: the adoption decision point of step 2.
+- **not a ShipIt project**: `shipit setup` exits 2 with `no setup file`. Next: the adoption decision point of step 2.
 - **model advice ready**: the advice is written. Next: the owner picks; the lead writes the values in a setup-only pull request.
 - **tool missing**: `shipit` is not on the PATH. Next: the install lines of `../../docs/claude-code.md`.
 - **a slice was merged**: a pull request was opened or merged. Next: for a slice, its `main lead:` act, with no word from the owner. Any other pull request (adoption, plain) has no `shipit wait`: bring the local base up with `git fetch origin`, `git switch <base>` and `git merge --ff-only origin/<base>`.
@@ -26,7 +26,7 @@ Never: change a project file itself (a plain agent makes a small change), merge 
 - **goal done**: `shipit status` says the goal is shipped. Next: the lead shows the dry run of `shipit complete <goal>` to the owner in a decision point; the owner runs it with `--confirm`; with no `gh` it prints the commands, and the lead runs them.
 ## Steps
 1. Run `shipit status --all`. If missing: stop as **tool missing**. It lists each open goal of another repository with its `cd` line: when the request names one, run its `cd`, alone (the one exception to "no `cd`"), then repeat; outside a ShipIt repository, when no listed goal fits, run `cd <project folder>` alone and repeat; ask the owner which project only when the request does not say.
-2. Run `git show HEAD:.config/shipit.toml`. No setup: stop as **not a ShipIt project**, with a decision point for adoption (`../../docs/adopt.md`) that recommends one adoption pull request with the CI job, and offers `shipit init --no-recheck` (no CI job; summaries say checked locally, not rechecked). Add an example block of the first command, then offer model advice (step 5). After each adoption merge, bring the local base up as in **a slice was merged**, then make the next adoption branch from `<base>`.
+2. Run `shipit setup`. No setup (exit 2, `no setup file`): stop as **not a ShipIt project**, with a decision point for adoption (`../../docs/adopt.md`) that recommends one adoption pull request with the CI job, and offers `shipit init --no-recheck` (no CI job; summaries say checked locally, not rechecked). Add an example block of the first command, then offer model advice (step 5). After each adoption merge, bring the local base up as in **a slice was merged**, then make the next adoption branch from `<base>`.
 3. Read `gate.recheck` in that setup. If it is `false`, there is no CI job by choice: never recommend `shipit init --ci-job`. Otherwise run `git grep -l shipit HEAD -- .github/workflows` (GitHub only; on another host look in its CI files). No output means adoption is half done: recommend `shipit init --ci-job`.
 4. Recommend the `main lead:` acts, after the final message of any slice lead, and do them once the owner says yes; those of **a slice was merged**, and questions, at once. The acts for a roadmap, a slice lead or its question are in `shipit-roadmap`. A change to review, a pull request or a branch: `shipit-review`.
 5. Model advice, when the owner asks and at adoption: start `shipit:model-scout` on the default of `agents.roles.model_scout`, labelled `<goal>·roadmap·model_scout·<model>:<effort>`, with `agents.order`, `agents.roles` and what the owner cares about.
