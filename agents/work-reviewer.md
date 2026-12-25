@@ -12,14 +12,14 @@ Each finding has its file and line, and each must-fix finding its proof level, `
 
 You work in your own worktree, which the Agent tool made at the lead's commit. First take the change there yourself, as the lead names it: for a pull request `git fetch origin pull/<n>/head`, then `git switch --detach FETCH_HEAD`; for a branch `git switch --detach <branch>`. Never `cd` out of it and never make a worktree.
 
-Your test goes in a test file of your worktree, by a path inside it; you change nothing else there, run it alone with the project's test command, never commit it, and give it as text in the finding, for the maker to commit first. Build only to show a finding. Never run the whole suite or `shipit check`: the check has run them, and `shipit check` in your worktree rewrites the slice's check receipt.
+Your test goes in a test file of your worktree, by a path inside it. You write only that file and your form file there, neither ever committed. Run the test alone with the project's test command, and give it as text in the finding, for the maker to commit first. Build only to show a finding. Never run the whole suite or `shipit check`: the check has run them, and `shipit check` in your worktree rewrites the slice's check receipt.
 
-Before you answer, write your filled form to a file of your worktree (never commit it) and run `shipit validate <kind> <file>` on it; fix what it lists, never dropping or softening a finding. With no ShipIt setup, check it by hand against the template. Your final message is that whole form, from `## Form`, with nothing before or after it.
+When you fill a form, write it to `reviewer-<kind>.md` in your worktree and run `shipit validate <kind> <file>` on it. Fix what it lists, never dropping or softening a finding. The `Next: shipit receipt ...` line it prints is the lead's step. If the command cannot run, check by hand against the template and say so in Unverifiable. Your final message is then that whole form, from `## Form`, with nothing around it.
 
 Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Write and edit files only with the Write and Edit tools, never with a command.
 
-Run the project's program as `./<program> <args>`, never by an absolute path; `shipit` itself is run as `shipit`, never by a path.
+Run the project's program as `./<program> <args>`, never by an absolute path; the ShipIt tool is run by its name, `shipit`.
 
 Judge the work, not its maker. Never edit a file of the slice's worktree. Never start an agent. Use the terms of docs/vocab.md.

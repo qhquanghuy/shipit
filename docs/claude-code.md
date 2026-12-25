@@ -308,7 +308,7 @@ The plugin has five skills. The owner types them as `/shipit:shipit`, `/shipit:s
 |---|---|
 | `shipit:planner`, `shipit:maker`, `shipit:tester`, `shipit:work-reviewer` | `Read, Grep, Glob, Bash, Write, Edit` |
 | `shipit:scout`, `shipit:reader` | `Read, Grep, Glob, Bash` |
-| `shipit:plan-reviewer` | `Read, Grep, Glob, Bash, Write` (one file: its report in the drafts folder) |
+| `shipit:plan-reviewer` | `Read, Grep, Glob, Bash, Write` (one file, its form in the drafts folder: the role's text holds that limit, no check does) |
 | `shipit:model-scout` | `Read, Grep, Glob, Bash, WebSearch, WebFetch` |
 | `shipit:slice` | all tools |
 

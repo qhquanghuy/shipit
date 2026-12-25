@@ -21,13 +21,13 @@ WORD_LIMITS=(
   skills/shipit-test-drive/SKILL.md:680
   agents/maker.md:685
   agents/model-scout.md:255
-  agents/plan-reviewer.md:370
+  agents/plan-reviewer.md:380
   agents/planner.md:335
   agents/reader.md:195
   agents/scout.md:205
   agents/slice.md:320
   agents/tester.md:150
-  agents/work-reviewer.md:555
+  agents/work-reviewer.md:570
 )
 MAX_LINE_WORDS=130
 
