@@ -3,6 +3,7 @@
 bats_require_minimum_version 1.5.0
 load helpers
 load claude-helpers
+load private-helpers
 
 # The repository root is the plugin root.
 PLUGIN=$SHIPIT_SRC
@@ -150,6 +151,52 @@ fake_uname() {
   run --separate-stderr "$COPY/bin/shipit" check
   [ "$status" -eq 2 ]
   [[ $stderr == "ShipIt: the shipit tool is not built for this plugin yet"* ]]
+}
+
+# counted_as_project <bare> <built> <folder>: "<launcher> <tool>", each yes or no, for whether the
+# launcher of the copy without a build and the one with the build count the folder as a ShipIt
+# project: the agent gate blocks (exit 2) or denies input it cannot read.
+counted_as_project() {
+  local launcher=no tool=no
+  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" claude-agent-gate <<<"{}"' \
+    _ "$BATS_TEST_TMPDIR" "$3" "$1/bin/shipit"
+  [ "$status" -eq 2 ] && launcher=yes
+  run --separate-stderr bash -c 'cd "$1" && CLAUDE_PROJECT_DIR="$2" exec "$3" claude-agent-gate <<<"not json"' \
+    _ "$BATS_TEST_TMPDIR" "$3" "$2/bin/shipit"
+  [ "$(decision)" = deny ] && tool=yes
+  printf '%s %s\n' "$launcher" "$tool"
+}
+
+@test "launcher without a build and the built tool agree on which folders are ShipIt projects, a private setup included" {
+  local bare built plain head default store private linked both i
+  plugin_copy
+  bare=$COPY
+  plugin_copy
+  built=$COPY
+  mkdir -p "$built/target/plugin/shipit/bin"
+  ln -s "$SHIPIT_BIN" "$built/target/plugin/shipit/bin/shipit"
+  plain=$(private_repo)
+  head=$(shipit_repo)
+  default=$(make_repo)
+  git -C "$default" checkout -q --orphan other
+  git -C "$default" rm -rqf .
+  git -C "$default" commit -q --allow-empty -m "no setup here"
+  store=$(private_repo)
+  mkdir "$store/.git/shipit"
+  private=$(private_repo)
+  (cd "$private" && private_setup "$(cat "$FIXTURE")")
+  linked="$BATS_TEST_TMPDIR/linked"
+  git -C "$private" worktree add -q "$linked" -b linked
+  both=$(make_repo)
+  (cd "$both" && private_setup "$(cat "$FIXTURE")")
+  local folders=("$plain" "$head" "$default" "$store" "$private" "$linked" "$both")
+  local wanted=(no yes yes yes yes yes yes)
+  for i in "${!folders[@]}"; do
+    [ "$(counted_as_project "$bare" "$built" "${folders[$i]}")" = "${wanted[$i]} ${wanted[$i]}" ] || {
+      echo "${folders[$i]}: $(counted_as_project "$bare" "$built" "${folders[$i]}")"
+      return 1
+    }
+  done
 }
 
 @test "launcher with ready binaries: each system runs its own" {
