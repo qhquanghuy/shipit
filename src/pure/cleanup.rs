@@ -228,8 +228,13 @@ pub(crate) fn kept_branch_line(kept: &KeptBranch) -> String {
 }
 
 // Claude Code names an agent's branch `worktree-agent-<id>`; only one that is there can go.
-pub(crate) fn agent_branches(_agents: &[String], _local: &[String]) -> Vec<String> {
-    Vec::new()
+pub(crate) fn agent_branches(agents: &[String], local: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    agents
+        .iter()
+        .map(|id| format!("worktree-agent-{id}"))
+        .filter(|branch| local.contains(branch) && seen.insert(branch.clone()))
+        .collect()
 }
 
 pub(crate) fn kept_receipts_line(goal: &GoalName, why: &str) -> String {
