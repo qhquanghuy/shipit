@@ -544,7 +544,7 @@ pub(crate) fn changes_a_project_file(manager: &Manager, step: &HookStep) -> bool
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use proptest::prelude::*;
 
     use super::*;
@@ -556,7 +556,7 @@ mod tests {
         embedded(hook_keys(hook)[0]).expect("the hook is embedded")
     }
 
-    fn any_hook() -> impl Strategy<Value = GitHook> {
+    pub(crate) fn any_hook() -> impl Strategy<Value = GitHook> {
         prop_oneof![Just(GitHook::Push), Just(GitHook::Commit)]
     }
 
@@ -675,7 +675,7 @@ mod tests {
         }
     }
 
-    fn texts(hook: GitHook) -> Texts<'static> {
+    pub(crate) fn texts(hook: GitHook) -> Texts<'static> {
         let [file, lefthook, pre_commit] = hook_keys(hook);
         Texts {
             hook: embedded(file).expect("embedded"),
@@ -704,7 +704,7 @@ mod tests {
         ]
     }
 
-    fn manager_strategy() -> impl Strategy<Value = Manager> {
+    pub(crate) fn manager_strategy() -> impl Strategy<Value = Manager> {
         let file = prop_oneof![Just(".husky/pre-push".to_owned()), "[a-z/.]{1,10}"];
         prop_oneof![
             (file.clone(), any::<bool>(), any::<bool>(), hook_file()).prop_map(
