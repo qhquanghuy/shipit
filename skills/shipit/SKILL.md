@@ -35,6 +35,6 @@ Never: change a project file itself (a plain agent makes a small change), merge 
 7. For a missing tool tell the owner the `missing tool:` line of `shipit doctor`; never install globally.
 ## Small change
 - The lead starts one `general-purpose` agent with `isolation: "worktree"` on the default of `agents.roles.maker`, with `../../agents/maker.md` at the top of its prompt. Its first command is `git switch -c plain/<name> <base>`; it commits there and runs `shipit check`. Tell it each call starts in its own worktree, so the two worktree forms do not apply.
-- Then the lead frees its worktree (`git worktree list`, `git worktree remove .claude/worktrees/agent-<id>`, `git branch -d worktree-agent-<id>`).
+- The lead frees its worktree (`git worktree list`, `git worktree remove .claude/worktrees/agent-<id>`, `git branch -d worktree-agent-<id>`).
 - One reviewer (`shipit-review`, its plain case) only when the change touches a risky path (`[review] full_paths`) or a setup file (`gate.setup_files` or `.config/shipit.toml`).
-- The lead pushes with `git push -u origin plain/<name>`, writes the body in `.shipit/td/<name>`, and opens it with `gh pr create --head plain/<name> --title <title> --body-file <file>`. With `gate.recheck` false the body says checked locally, not rechecked. The owner merges.
+- The lead pushes with `git push -u origin plain/<name>`, the branch typed in full, writes the body in `.shipit/td/<name>`, and opens it with `gh pr create --head plain/<name> --title <title> --body-file <file>`. With `gate.recheck` false the body says checked locally, not rechecked. The owner merges.
