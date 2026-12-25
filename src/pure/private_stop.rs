@@ -15,13 +15,6 @@ pub(crate) const EXCLUDE_LABEL: &str = ".git/info/exclude";
 const NO_LONGER: &str =
     "it no longer holds what init --private added: take ShipIt's lines out by hand";
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "parse_args builds every value from the next commit"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stop {
     Show,

@@ -37,7 +37,7 @@ use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
-pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --private [--base <branch>] [--test <command>] | shipit init --ci-job [--base <branch>]";
+pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --private [--base <branch>] [--test <command>] | shipit init --private --restore | shipit init --private --fresh [--base <branch>] [--test <command>] | shipit init --private --remove [--confirm | --delete] | shipit init --ci-job [--base <branch>]";
 pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
@@ -55,13 +55,6 @@ const PRIVATE_CI: &str = "this project's setup is private, and a private setup i
 const PARENT_LINE: &str = "a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):";
 const EXCLUDE_LABEL: &str = ".git/info/exclude";
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "parse_args builds every value from the next commit"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Private {
     Init,
@@ -84,6 +77,8 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
     let mut base: Option<BranchName> = None;
     let (mut no_hook, mut hook_only, mut ci_job, mut no_recheck) = (false, false, false, false);
     let mut private = false;
+    let (mut remove, mut confirm, mut delete, mut restore, mut fresh) =
+        (false, false, false, false, false);
     let mut test: Option<TestCommand> = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -114,6 +109,16 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             no_recheck = true;
         } else if arg == "--private" {
             private = true;
+        } else if arg == "--remove" {
+            remove = true;
+        } else if arg == "--confirm" {
+            confirm = true;
+        } else if arg == "--delete" {
+            delete = true;
+        } else if arg == "--restore" {
+            restore = true;
+        } else if arg == "--fresh" {
+            fresh = true;
         } else {
             return Err(Failure::usage(format!(
                 "unknown argument '{}'; {USAGE}",
@@ -126,6 +131,9 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             "--private takes only --base and --test; {USAGE}"
         )));
     }
+    let private = private_mode(private, (remove, confirm, delete), (restore, fresh), {
+        base.is_some() || test.is_some()
+    })?;
     if no_hook && hook_only {
         return Err(Failure::usage(format!(
             "--no-hook and --hook-only cannot be given together; {USAGE}"
@@ -159,8 +167,52 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
         ci_job,
         recheck: !no_recheck,
         test,
-        private: private.then_some(Private::Init),
+        private,
     })
+}
+
+// The flags of a stop and a later start; `--base` and `--test` are `given`.
+fn private_mode(
+    private: bool,
+    (remove, confirm, delete): (bool, bool, bool),
+    (restore, fresh): (bool, bool),
+    given: bool,
+) -> Result<Option<Private>, Failure> {
+    let refuse = |message: &str| Err(Failure::usage(format!("{message}; {USAGE}")));
+    if (remove || restore || fresh) && !private {
+        return refuse("--remove, --restore and --fresh need --private");
+    }
+    if (confirm || delete) && !remove {
+        return refuse("--confirm and --delete need --remove");
+    }
+    if confirm && delete {
+        return refuse("--confirm and --delete cannot be given together");
+    }
+    if remove && (given || restore || fresh) {
+        return refuse("--remove takes only --confirm or --delete");
+    }
+    if restore && fresh {
+        return refuse("--restore and --fresh cannot be given together");
+    }
+    if restore && given {
+        return refuse("--restore takes no other flag");
+    }
+    let stop = if confirm {
+        Stop::Confirm
+    } else if delete {
+        Stop::Delete
+    } else {
+        Stop::Show
+    };
+    Ok(private.then_some(if remove {
+        Private::Remove(stop)
+    } else if restore {
+        Private::Restore
+    } else if fresh {
+        Private::Fresh
+    } else {
+        Private::Init
+    }))
 }
 
 fn git_text(git: &Git, args: &[&str]) -> Option<String> {
