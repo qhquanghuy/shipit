@@ -278,4 +278,35 @@ mod tests {
         );
         fs::remove_dir_all(&dir).ok();
     }
+
+    #[test]
+    fn a_record_step_with_no_line_to_remove_takes_no_lock_and_writes_nothing() {
+        let dir = scratch("record-step-none");
+        let makers = dir.join("shipit-makers.jsonl");
+        let sessions = dir.join("sessions.jsonl");
+        let repo = dir.join("repo.git");
+        let line = json!({"repo": repo.to_str(), "event": "admitted", "session": "s1",
+            "call": "t1", "role": "maker", "model": "sonnet", "effort": "medium",
+            "label": "a label", "goal": "other", "slice": "alpha", "owner_model": false,
+            "time": "2026-12-24T09:00:00Z"});
+        let text = format!("{line}\n");
+        fs::write(&makers, &text).expect("writes");
+        let goal = GoalName::parse("demo").expect("a goal name");
+        let mut out = Vec::new();
+        trim_files(&makers, &sessions, &goal, &repo, &mut out);
+        assert_eq!(String::from_utf8(out).expect("UTF-8"), "");
+        assert_eq!(fs::read_to_string(&makers).expect("reads"), text);
+        let names: Vec<String> = fs::read_dir(&dir)
+            .expect("lists")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["shipit-makers.jsonl"]);
+        fs::remove_dir_all(&dir).ok();
+    }
 }
