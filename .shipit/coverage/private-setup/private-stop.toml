@@ -16,4 +16,5 @@ tests = [
   "init --private after a stop writes nothing and names --restore and --fresh; --restore brings the notes back and --fresh deletes them",
   "init --private --remove: --confirm and --delete refuse while a worktree in .claude/worktrees has uncommitted work or a lock, naming each, and change nothing; once clean, --confirm removes it",
   "init --private --restore keeps naming a hook file that the stop kept",
+  "init --private --restore refuses with a stopped record it cannot read, and moves nothing",
 ]

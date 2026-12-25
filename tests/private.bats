@@ -573,3 +573,19 @@ nothing changed: run it again with --delete to delete them" ]
   [ "$status" -eq 0 ]
   grep -qF "$top/.git/hooks/pre-push" <<<"$output"
 }
+
+@test "init --private --restore refuses with a stopped record it cannot read, and moves nothing" {
+  local repo common before
+  repo=$(private_repo)
+  cd "$repo"
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  "$SHIPIT_BIN" init --private >/dev/null
+  "$SHIPIT_BIN" init --private --remove --confirm >/dev/null
+  printf '{\n' >"$common/shipit-stopped/private-init.json"
+  before=$(private_state && find "$common/shipit-stopped" -type f -exec cksum {} + | sort)
+  run --separate-stderr "$SHIPIT_BIN" init --private --restore
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: .git/shipit-stopped/private-init.json cannot be read ("?*"): nothing was moved; move that file away to bring the notes back without it" ]]
+  [ ! -e "$common/shipit" ]
+  [ "$(private_state && find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
+}
