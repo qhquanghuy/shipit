@@ -29,4 +29,7 @@ tests = [
   "init --private: a tracked settings.local.json and a tracked hooks file are left as they are and their lines printed",
   "init --private: rules merge into an untracked settings.local.json, and the record lists only what was added",
   "init --private: lefthook-local.yml gets the hooks and an exclude line",
+  "init --private: a merge keeps the mode of settings.local.json",
+  "init --private: a settings.local.json that is a link stays a link",
+  "init --private: a .claude link to a folder inside the project changes no tracked file and git status stays clean",
 ]

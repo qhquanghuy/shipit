@@ -173,6 +173,48 @@ init_refused() {
   status_is_clean
 }
 
+@test "init --private: a merge keeps the mode of settings.local.json" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  mkdir .claude
+  printf '{"env":{"TOKEN":"secret"},"permissions":{"allow":[]}}\n' >.claude/settings.local.json
+  chmod 600 .claude/settings.local.json
+  umask 022
+  run --separate-stderr "$SHIPIT_BIN" init --private
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .env.TOKEN .claude/settings.local.json)" = secret ]
+  [ "$(stat -c %a .claude/settings.local.json)" = 600 ]
+}
+
+@test "init --private: a settings.local.json that is a link stays a link" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  mkdir .claude "$BATS_TEST_TMPDIR/elsewhere"
+  printf '{"permissions":{"allow":[]}}\n' >"$BATS_TEST_TMPDIR/elsewhere/settings.json"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere/settings.json" .claude/settings.local.json
+  run --separate-stderr "$SHIPIT_BIN" init --private
+  [ "$status" -eq 0 ]
+  [ -L .claude/settings.local.json ]
+}
+
+@test "init --private: a .claude link to a folder inside the project changes no tracked file and git status stays clean" {
+  local repo before
+  repo=$(private_repo)
+  cd "$repo"
+  mkdir -p config/claude
+  printf '{"permissions":{"allow":[]}}\n' >config/claude/settings.local.json
+  ln -s config/claude .claude
+  git add -f config .claude
+  git commit -q -m "claude settings in a tracked folder"
+  before=$(cksum config/claude/settings.local.json)
+  run --separate-stderr "$SHIPIT_BIN" init --private
+  [ "$status" -eq 0 ]
+  [ "$(cksum config/claude/settings.local.json)" = "$before" ]
+  status_is_clean
+}
+
 @test "init --private: lefthook-local.yml gets the hooks and an exclude line" {
   local repo
   repo=$(private_repo)
