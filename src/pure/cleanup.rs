@@ -213,13 +213,6 @@ pub(crate) fn kept_work_line(why: &str) -> String {
     format!("kept the check and coverage receipts and red runs: {why}")
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn dry_run_lines(goal: &GoalName, cleanup: &Cleanup) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for (found, clean, size) in &cleanup.worktrees {

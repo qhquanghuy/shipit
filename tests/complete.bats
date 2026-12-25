@@ -122,7 +122,9 @@ complete_goal() {
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo is complete. Keeps: metrics/demo.toml. GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Owner: confirm, then run it again with --confirm." ]
+  [ "$output" = "goal demo is complete. Keeps: metrics/demo.toml. GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. After the issues it also removes what the lines below name. Owner: confirm, then run it again with --confirm.
+- receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+- receipt $(store)/receipts/review/$(k 2)/informed-review.json" ]
   [ "$(fingerprint)" = "$before" ]
   [ ! -e "$GH_LOG" ]
 }
@@ -263,7 +265,9 @@ repo = \"$(git rev-parse --show-toplevel)\"" ]
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo is complete. Keeps: nothing ([metrics] keep = false). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/ and metrics/demo.toml. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Owner decisions (1): alpha second-opinion F2: owner: keep the name. Owner: check that each owner decision is in docs/decisions.md, then confirm, then run it again with --confirm." ]
+  [ "$output" = "goal demo is complete. Keeps: nothing ([metrics] keep = false). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/ and metrics/demo.toml. After the issues it also removes what the lines below name. Owner decisions (1): alpha second-opinion F2: owner: keep the name. Owner: check that each owner decision is in docs/decisions.md, then confirm, then run it again with --confirm.
+- receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+- receipt $(store)/receipts/review/$(k 2)/informed-review.json" ]
   [ "$(fingerprint)" = "$before" ]
 }
 
@@ -478,7 +482,7 @@ GOAL
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [[ $output == *"Deletes: goals/demo/. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Folds: 2 coverage maps into .shipit/coverage/demo.toml. Owner: confirm"* ]]
+  [[ $output == *"Deletes: goals/demo/. After the issues it also removes what the lines below name. Folds: 2 coverage maps into .shipit/coverage/demo.toml. Owner: confirm"* ]]
   [ "$(fingerprint)" = "$before" ]
   [ -z "$(git status --porcelain)" ]
   GH_FAIL_AT=2 complete_goal demo --confirm

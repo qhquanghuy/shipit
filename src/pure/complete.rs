@@ -380,7 +380,7 @@ pub(crate) struct Ending<'a> {
     pub(crate) decisions: Option<(&'a RepoPath, Vec<String>)>,
 }
 
-const LEFTOVERS: &str = "Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records.";
+const LEFTOVERS: &str = "After the issues it also removes what the lines below name.";
 
 fn maps_noun(count: usize) -> String {
     if count == 1 {

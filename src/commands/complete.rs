@@ -16,7 +16,7 @@ use crate::edge::records::{
     remove_goal, remove_kept, write_completion, write_text_atomic,
 };
 use crate::pure::base::BranchName;
-use crate::pure::cleanup::named_receipts;
+use crate::pure::cleanup::{dry_run_lines, named_receipts};
 use crate::pure::complete::{
     Ending, PullRequest, coverage_body, coverage_title, done_text, dry_run_text, maps_refusal,
     metrics_toml, not_complete_text, owner_decisions, plan, recorded_issues,
@@ -267,6 +267,10 @@ pub(crate) fn run(
             )
         )
         .ok();
+        let cleanup = goal_leftovers::gather(&git, (&common, goals), &of, &head.gate.base);
+        for line in dry_run_lines(&goal, &cleanup) {
+            writeln!(out, "{line}").ok();
+        }
         return Ok(());
     }
 
