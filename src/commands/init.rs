@@ -41,8 +41,8 @@ use crate::pure::private_init::{
 };
 use crate::pure::private_stop::{
     EXCLUDE_LABEL, FileUndo, NOT_IN_USE, STOPPED_THERE, Stop, StopPlan, Undo, exclude_part,
-    exclude_undo, hook_file_undo, hook_part, not_main, running, settings_part, settings_undo,
-    stop_lines, stop_refusal, unreadable_record,
+    exclude_undo, held_refusal, hook_file_undo, hook_part, not_main, running, settings_part,
+    settings_undo, stop_lines, stop_refusal, unreadable_record,
 };
 use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
@@ -827,7 +827,8 @@ fn apply_stop(git: &Git, plan: &StopPlan, stop: Stop, out: &mut dyn Write) -> Re
 }
 
 // Refusals in this order: not the main working copy, no private setup in use, a record that
-// cannot be read, --confirm over earlier stopped notes, a slice started and not shipped.
+// cannot be read, --confirm over earlier stopped notes, a slice started and not shipped, a
+// worktree in .claude/worktrees with uncommitted work or a lock.
 fn run_stop(git: &Git, stop: Stop, out: &mut dyn Write) -> Result<(), Failure> {
     let main = git.main_top()?;
     if main != git.top() {
@@ -858,6 +859,10 @@ fn run_stop(git: &Git, stop: Stop, out: &mut dyn Write) -> Result<(), Failure> {
         (Stop::Show, _) | (Stop::Confirm | Stop::Delete, None) => {}
     }
     let plan = stop_plan(git, record.as_ref(), stopped, (goals, running))?;
+    match (stop, held_refusal(&plan.folders)) {
+        (Stop::Confirm | Stop::Delete, Some(refusal)) => return Err(Failure::no(refusal)),
+        (Stop::Show, _) | (Stop::Confirm | Stop::Delete, None) => {}
+    }
     match stop {
         Stop::Show => {
             print_lines(&stop_lines(&plan), out);

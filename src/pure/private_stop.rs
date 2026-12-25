@@ -224,6 +224,8 @@ pub(crate) enum FolderKind {
     Drafts,
     Drive,
     Work,
+    // A worktree in .claude/worktrees: an agent of any session may be working in it.
+    Agent,
 }
 
 #[derive(Debug)]
@@ -231,7 +233,31 @@ pub(crate) struct WorkFolder {
     pub(crate) kind: FolderKind,
     pub(crate) path: String,
     pub(crate) clean: bool,
+    pub(crate) locked: bool,
     pub(crate) kept: Option<String>,
+}
+
+fn held(folder: &WorkFolder) -> Option<&'static str> {
+    match (folder.kind, folder.clean, folder.locked) {
+        (FolderKind::Agent, false, true) => Some("uncommitted, locked"),
+        (FolderKind::Agent, false, false) => Some("uncommitted"),
+        (FolderKind::Agent, true, true) => Some("locked"),
+        (FolderKind::Agent, true, false)
+        | (FolderKind::Drafts | FolderKind::Drive | FolderKind::Work, _, _) => None,
+    }
+}
+
+pub(crate) fn held_refusal(folders: &[WorkFolder]) -> Option<String> {
+    let held: Vec<String> = folders
+        .iter()
+        .filter_map(|folder| held(folder).map(|why| format!("{} ({why})", folder.path)))
+        .collect();
+    (!held.is_empty()).then(|| {
+        format!(
+            "a worktree in .claude/worktrees has uncommitted work or a lock ({}): an agent may be working there; commit or remove its work and unlock it first; nothing was removed",
+            comma_list(&held)
+        )
+    })
 }
 
 // Every fact a stop reads, before the first change.
@@ -310,7 +336,7 @@ pub(crate) fn folder_part(folder: &WorkFolder) -> String {
     match folder.kind {
         FolderKind::Drafts => "drafts .shipit/td".to_owned(),
         FolderKind::Drive => "the test drive folder .shipit/drive".to_owned(),
-        FolderKind::Work => format!("work folder {}", folder.path),
+        FolderKind::Work | FolderKind::Agent => format!("work folder {}", folder.path),
     }
 }
 
@@ -323,18 +349,22 @@ pub(crate) fn stop_lines(plan: &StopPlan) -> Vec<String> {
     parts.extend(settings_part(&plan.settings, plan.rules));
     parts.extend(plan.hooks.iter().filter_map(hook_part));
     parts.extend(exclude_part(&plan.exclude, &plan.excludes));
-    for kind in [FolderKind::Drafts, FolderKind::Drive, FolderKind::Work] {
+    for kinds in [
+        &[FolderKind::Drafts][..],
+        &[FolderKind::Drive],
+        &[FolderKind::Work, FolderKind::Agent],
+    ] {
         for folder in plan
             .folders
             .iter()
-            .filter(|folder| folder.kind == kind && folder.kept.is_none())
+            .filter(|folder| kinds.contains(&folder.kind) && folder.kept.is_none())
         {
-            let lost = if folder.clean {
-                ""
-            } else {
-                " (changes not committed are lost)"
+            let mark = match held(folder) {
+                Some(why) => format!(" ({why})"),
+                None if !folder.clean => " (changes not committed are lost)".to_owned(),
+                None => String::new(),
             };
-            parts.push(format!("{}{lost}", folder_part(folder)));
+            parts.push(format!("{}{mark}", folder_part(folder)));
         }
     }
     if plan.notes {
@@ -709,6 +739,7 @@ mod tests {
             kind,
             path: path.to_owned(),
             clean,
+            locked: false,
             kept: kept.map(str::to_owned),
         }
     }

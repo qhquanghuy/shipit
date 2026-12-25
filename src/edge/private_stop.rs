@@ -92,9 +92,15 @@ pub(crate) fn work_folders(git: &Git) -> Result<Vec<WorkFolder>, Failure> {
         .into_iter()
         .filter(|listed| listed.path.starts_with(&shipit) || listed.path.starts_with(&worktrees))
         .map(|listed| WorkFolder {
-            kind: FolderKind::Work,
+            kind: if listed.path.starts_with(&worktrees) {
+                FolderKind::Agent
+            } else {
+                FolderKind::Work
+            },
             path: shown(&listed.path),
-            clean: clean(git, &listed.path),
+            // A worktree whose folder is gone holds no work.
+            clean: listed.prunable || clean(git, &listed.path),
+            locked: listed.locked,
             kept: None,
         })
         .collect();
@@ -117,12 +123,14 @@ pub(crate) fn work_folders(git: &Git) -> Result<Vec<WorkFolder>, Failure> {
                 kind,
                 path: at,
                 clean: true,
+                locked: false,
                 kept: Some(reason.to_owned()),
             }),
             None => own_folder(&path).then(|| WorkFolder {
                 kind,
                 path: shown(&path),
                 clean: true,
+                locked: false,
                 kept: None,
             }),
         };
@@ -154,15 +162,18 @@ pub(crate) fn remove_work_folders(git: &Git, folders: &[WorkFolder], out: &mut d
             continue;
         }
         let path = Path::new(&folder.path);
-        if folder.kind == FolderKind::Work {
-            git.output(&[
-                OsStr::new("worktree"),
-                OsStr::new("remove"),
-                OsStr::new("--force"),
-                OsStr::new("--force"),
-                path.as_os_str(),
-            ])
-            .ok();
+        match folder.kind {
+            FolderKind::Work | FolderKind::Agent => {
+                git.output(&[
+                    OsStr::new("worktree"),
+                    OsStr::new("remove"),
+                    OsStr::new("--force"),
+                    OsStr::new("--force"),
+                    path.as_os_str(),
+                ])
+                .ok();
+            }
+            FolderKind::Drafts | FolderKind::Drive => {}
         }
         if path_exists(path) && remove_path(path).is_err() {
             writeln!(out, "{}", kept_line(&folder.path, "it cannot be removed")).ok();

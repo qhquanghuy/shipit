@@ -270,7 +270,7 @@ user_state() {
   [[ $output == *$'\n'"  $top/.git/hooks/pre-push (made by init --private)"$'\n'* ]]
   [[ $output == *$'\n'"  lines of .git/info/exclude: .shipit/, .claude/worktrees/, .claude/settings.local.json"$'\n'* ]]
   [[ $output == *$'\n'"  drafts .shipit/td"$'\n'* ]]
-  [[ $output == *$'\n'"  work folder $top/.claude/worktrees/r (changes not committed are lost)"$'\n'* ]]
+  [[ $output == *$'\n'"  work folder $top/.claude/worktrees/r (uncommitted)"$'\n'* ]]
   [[ $output == *$'\n'"goals of this repository stay in $(user_folder): g"$'\n'* ]]
   [[ $output == *$'\n'"goals completed here before 0.3.1, whose names can be used again after this: old"$'\n'* ]]
   [[ $output == *$'\n'"nothing changed: run it again with --confirm, or with --delete to delete the notes too" ]]
@@ -297,7 +297,6 @@ user_state() {
   git worktree add -q .shipit/wt/g/s -b slice/g/s
   echo change >.shipit/wt/g/s/new
   git worktree add -q --detach .claude/worktrees/r
-  git worktree lock .claude/worktrees/r
   mkdir -p .claude/worktrees/plain
   echo plain >.claude/worktrees/plain/f
   head=$(git rev-parse HEAD)
