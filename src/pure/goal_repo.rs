@@ -1,0 +1,204 @@
+use std::path::{Path, PathBuf};
+
+use crate::pure::goal::GoalName;
+use crate::pure::logbook::{Entry, Logged, is_shipped_by};
+use crate::pure::quote::{json_string, shell_word_if_needed};
+use crate::pure::roadmap::SliceName;
+use crate::pure::setup::toml_table;
+use crate::pure::text::comma_list;
+
+pub(crate) const REPOS_FILE: &str = "repos.toml";
+
+// A goal's repository: its name and its main working copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GoalRepo {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+}
+
+// Where a goal's repository is, seen from one folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Whereabouts {
+    Here,
+    Elsewhere(GoalRepo),
+    Missing(GoalRepo),
+    Unrecorded,
+}
+
+// A JSON string is a TOML basic string once U+007F, which JSON leaves raw, is escaped.
+pub(crate) fn toml_string(text: &str) -> String {
+    json_string(text).replace('\u{7f}', "\\u007f")
+}
+
+// An array of tables, so that a goal of several repositories adds entries in the same format.
+pub(crate) fn repos_toml(repo: &GoalRepo) -> Option<String> {
+    let path = repo.path.to_str()?;
+    Some(format!(
+        "[[repo]]\nname = {}\npath = {}\n",
+        toml_string(&repo.name),
+        toml_string(path)
+    ))
+}
+
+pub(crate) fn parse_repos(text: &str) -> Result<GoalRepo, String> {
+    let table = toml_table(text.as_bytes())?;
+    let entries = table
+        .get("repo")
+        .and_then(toml::Value::as_array)
+        .ok_or("no [[repo]] entry")?;
+    let [entry] = entries.as_slice() else {
+        return Err(format!("{} [[repo]] entries, not one", entries.len()));
+    };
+    let field = |key: &str| {
+        entry
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .ok_or(format!("[[repo]] has no {key}"))
+    };
+    let path = PathBuf::from(field("path")?);
+    if !path.is_absolute() {
+        return Err(format!("[[repo]] path {} is not absolute", path.display()));
+    }
+    Ok(GoalRepo {
+        name: field("name")?.to_owned(),
+        path,
+    })
+}
+
+fn cd(path: &Path) -> String {
+    format!("cd {}", shell_word_if_needed(&path.to_string_lossy()))
+}
+
+// The line of a goal whose repository is not this folder.
+pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> {
+    match place {
+        Whereabouts::Here => None,
+        Whereabouts::Elsewhere(repo) => {
+            Some(format!("{goal} in {}: {}", repo.name, cd(&repo.path)))
+        }
+        Whereabouts::Missing(repo) => Some(format!(
+            "{goal} in {}: missing, {} is gone; if it moved: shipit store repo <new path> --goal {goal}",
+            repo.name,
+            repo.path.display()
+        )),
+        Whereabouts::Unrecorded => Some(unrecorded_line(goal)),
+    }
+}
+
+pub(crate) fn unrecorded_line(goal: &GoalName) -> String {
+    format!("{goal}: no repository recorded; shipit store repo <path> --goal {goal}")
+}
+
+// Why a command in this repository may not take the goal; None when it may.
+pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String> {
+    match place {
+        Whereabouts::Elsewhere(repo) => Some(format!(
+            "goal \"{goal}\" is a goal of {}: run ShipIt there ({})",
+            repo.path.display(),
+            cd(&repo.path)
+        )),
+        Whereabouts::Here | Whereabouts::Missing(_) | Whereabouts::Unrecorded => {
+            goal_line(goal, place)
+        }
+    }
+}
+
+pub(crate) fn old_goals_refusal(dir: &Path, names: &[GoalName]) -> String {
+    format!(
+        "{} still holds goals that ShipIt no longer reads there ({}): move them to the user folder by the steps of docs/upgrade.md, \"The goals move to the user folder\"",
+        dir.display(),
+        comma_list(names)
+    )
+}
+
+pub(crate) fn used_refusal(goal: &GoalName, by: &Path) -> String {
+    format!(
+        "goal \"{goal}\" is already used ({}): pick another goal name",
+        by.display()
+    )
+}
+
+// The slices whose branch a repository must hold to be the goal's: a shipped slice's branch is
+// deleted after the merge.
+pub(crate) fn unshipped_started(entries: &[Logged]) -> Vec<SliceName> {
+    entries
+        .iter()
+        .filter(|logged| matches!(logged.entry, Entry::Started { .. }))
+        .filter(|logged| !is_shipped_by(entries, &logged.slice))
+        .fold(Vec::new(), |mut found, logged| {
+            if !found.contains(&logged.slice) {
+                found.push(logged.slice.clone());
+            }
+            found
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const CHARS: &str = "[a-z\"\\\\é \u{1}-\u{1f}\u{7f}]";
+
+    fn repo_strategy() -> impl Strategy<Value = GoalRepo> {
+        let regex = |text: String| proptest::string::string_regex(&text).expect("a regex");
+        let name = regex(format!("{CHARS}{{1,8}}"));
+        let path = regex(format!("(/{CHARS}{{1,5}}){{1,3}}"));
+        (name, path).prop_map(|(name, path)| GoalRepo {
+            name,
+            path: PathBuf::from(path),
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_repos_file_reads_back_the_repository_it_was_written_with(repo in repo_strategy()) {
+            let text = repos_toml(&repo).expect("a UTF-8 path");
+            prop_assert_eq!(parse_repos(&text), Ok(repo.clone()));
+            let entry = "[[repo]]\nname = \"a\"\npath = \"/a\"\n";
+            for bad in [
+                String::new(),
+                "name = \"a\"\npath = \"/a\"\n".to_owned(),
+                format!("{entry}{entry}"),
+                "[[repo]]\nname = \"a\"\npath = \"a\"\n".to_owned(),
+                "[[repo]]\npath = \"/a\"\n".to_owned(),
+            ] {
+                prop_assert!(parse_repos(&bad).is_err(), "{}", bad);
+            }
+        }
+
+        #[test]
+        fn only_slices_started_and_not_shipped_need_their_branch(
+            drawn in proptest::collection::vec((0..4_usize, 0..3_u8), 0..12),
+        ) {
+            let names = ["a", "b", "c", "d"].map(|text| SliceName::parse(text).expect("a slice name"));
+            let entries: Vec<Logged> = drawn
+                .iter()
+                .filter_map(|(at, kind)| {
+                    let slice = names.get(*at)?.clone();
+                    let entry = match kind {
+                        0 => Entry::Started { branch: format!("slice/g/{slice}") },
+                        1 => Entry::ShippedMerge { commit: "c".repeat(40), matched: true, note: None },
+                        _ => Entry::ShippedProof { note: "n".to_owned() },
+                    };
+                    Some(Logged { slice, entry })
+                })
+                .collect();
+            let mut expected: Vec<SliceName> = Vec::new();
+            for (at, kind) in &drawn {
+                let Some(slice) = names.get(*at) else { continue };
+                let shipped = drawn.iter().any(|(other, kind)| other == at && *kind != 0);
+                if *kind == 0 && !shipped && !expected.contains(slice) {
+                    expected.push(slice.clone());
+                }
+            }
+            prop_assert_eq!(unshipped_started(&entries), expected);
+        }
+    }
+}

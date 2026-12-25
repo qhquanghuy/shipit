@@ -149,6 +149,7 @@ fn plain(
             ("SHIPIT_MERGE_BASE", OsStr::new(merge_base.as_str())),
             ("SHIPIT_CHECK", OsStr::new(command)),
             ("SHIPIT_BASE_TIP", OsStr::new(base_tip.as_str())),
+            ("SHIPIT_RECHECK", OsStr::new("1")),
         ];
         let code =
             run_check(git.top(), &checks.prefix, command, &vars).unwrap_or_else(|not_started| {

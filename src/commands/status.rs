@@ -8,12 +8,13 @@ use serde_json::Value;
 use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::goal_place::{RepoGoals, open_goal_lines, repo_goals};
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    build_plan_path, coverage_record_path, exists, goal_dir, goal_text_of, load_goals,
-    metrics_path, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path, stored_goals,
-    used_path,
+    build_plan_path, completed_here, completed_in_user_folder, coverage_record_path, goal_dir,
+    goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
+    stored_goals,
 };
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
@@ -40,7 +41,7 @@ use crate::pure::review::{
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::read_runs;
-use crate::pure::setup::{HEAD, Setup, toml_table};
+use crate::pure::setup::{HEAD, SETUP_PATH, Setup, toml_table};
 use crate::pure::state::{
     Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
     View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
@@ -62,7 +63,7 @@ pub(crate) use crate::edge::records::newest_goal_items;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; under the first line of each open goal, a `main lead:` line names what the main lead does next, which no slice lead does; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; under the first line of each open goal, a `main lead:` line names what the main lead does next, which no slice lead does; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line; outside a git repository it lists every open goal with its cd line; --all shows every line, then the cd line of each open goal of another repository, and in a git repository with no setup it lists every open goal.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -552,12 +553,23 @@ fn worktree_lines(git: &Git, goals: &Goals, shown: &[&GoalView]) -> Vec<String> 
         .collect()
 }
 
+// The branches of a goal whose repository is gone or not recorded are left to that goal's own line:
+// they are neither unknown nor leftovers, and they still count as started.
 pub(crate) fn stray_branches(
     git: &Git,
-    goals: &Goals,
+    (found, repo): (&RepoGoals, &Repo),
     known: &[(GoalName, Roadmap)],
-) -> Result<(Vec<Unknown>, Leftovers), Failure> {
-    let listed = slice_branches(git)?;
+) -> Result<(Vec<Unknown>, Vec<GoalName>, Leftovers), Failure> {
+    let goals = found.goals();
+    let away_goals = found.away_names();
+    let goal_of = |branch: &str| parse_slice_branch(branch).map(|(goal, _)| goal);
+    let (away, listed): (Vec<_>, Vec<_>) = slice_branches(git)?
+        .into_iter()
+        .partition(|item| goal_of(&item.branch).is_some_and(|goal| away_goals.contains(&goal)));
+    let away = away
+        .iter()
+        .filter_map(|item| goal_of(&item.branch))
+        .collect();
     let names: Vec<(GoalName, Vec<SliceName>)> = known
         .iter()
         .map(|(goal, roadmap)| {
@@ -569,11 +581,14 @@ pub(crate) fn stray_branches(
         .iter()
         .filter_map(|item| parse_slice_branch(&item.branch))
         .map(|(goal, _)| goal)
-        .filter(|goal| exists(&metrics_path(goals, goal)) || exists(&used_path(goals, goal)))
+        .filter(|goal| {
+            completed_in_user_folder(goals, goal).is_some() || completed_here(repo, goal)
+        })
         .collect();
     completed.sort();
     completed.dedup();
-    Ok(sort_branches(&listed, &names, &completed))
+    let (unknown, leftovers) = sort_branches(&listed, &names, &completed);
+    Ok((unknown, away, leftovers))
 }
 
 // Everything the pull-request summary is made from, read and not judged.
@@ -891,21 +906,59 @@ struct Json<'a> {
     goals: Vec<GoalJson<'a>>,
 }
 
+// With no flag but --all, outside a repository or in one with no setup every open goal is listed.
+fn every_goal(args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
+    if args.goal.is_some() || args.json || args.summary.is_some() {
+        return Err(failure);
+    }
+    for line in open_goal_lines()? {
+        writeln!(out, "{line}").ok();
+    }
+    Ok(())
+}
+
+// A setup that is there but broken stops even --all.
+fn no_setup(git: &Git, args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
+    if args.all && git.show_file(OsStr::new(HEAD), SETUP_PATH).is_none() {
+        return every_goal(args, failure, out);
+    }
+    Err(failure)
+}
+
+// --all adds the goals of other repositories under this one's status; --goal shows one goal.
+fn elsewhere_lines(found: &RepoGoals, args: &Args) -> Vec<String> {
+    if args.all && args.goal.is_none() {
+        found.elsewhere_lines()
+    } else {
+        Vec::new()
+    }
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
     let args = parse_args(args)?;
+    let git = match Git::find() {
+        Ok(git) => git,
+        Err(failure) => return every_goal(&args, failure, out),
+    };
+    let (head, _table) = match load_setup_table(&git, OsStr::new(HEAD)) {
+        Ok(loaded) => loaded,
+        Err(failure) => return no_setup(&git, &args, failure, out),
+    };
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let repo = Repo::of(&git.common_dir()?);
-    let goals = Goals::of(&repo);
+    let found = repo_goals(&git)?;
+    if let Some(goal) = &args.goal {
+        found.own(goal)?;
+    }
+    let (goals, names) = (found.goals(), found.names());
     let loaded = if args.goal.is_some() || args.summary.is_some() {
-        load_goals(&goals)?
+        load_goals(goals, &names)?
     } else {
-        stored_goals(&goals)?
+        stored_goals(goals, &names)?
     };
     if let Some(goal) = &args.goal
         && !loaded.iter().any(|(name, _)| name == goal)
@@ -916,16 +969,16 @@ pub(crate) fn run(
     }
     if let Some(typed) = &args.summary {
         return summary_command(
-            (&git, (&goals, &repo), &policy, &base_ref),
+            (&git, (goals, &repo), &policy, &base_ref),
             &loaded,
             (typed, args.goal.as_ref()),
             out,
         );
     }
-    let judged = judge_goals(&git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, leftovers) = stray_branches(&git, &goals, &loaded)?;
+    let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
+    let (unknown, away, leftovers) = stray_branches(&git, (&found, &repo), &loaded)?;
     let all_views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
-    let started = started_count(&all_views, unknown.len());
+    let started = started_count(&all_views, unknown.len() + away.len());
     let cap = u64::from(&policy.agents.parallel.slices);
     // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
     let acts = lead_acts(
@@ -980,10 +1033,12 @@ pub(crate) fn run(
     }
     // The worktree lines are the ones to act on, so they sit under the first line; the one cut
     // is made after they are placed.
-    let worktrees = worktree_lines(&git, &goals, &shown);
+    let worktrees = worktree_lines(&git, goals, &shown);
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
-    let lines = place_worktree_lines(render(&shown, &others, (started, cap)), worktrees, limit);
-    for line in lines {
+    let away_lines = found.away_lines(args.goal.as_ref());
+    let rendered = render(&shown, &others, &away_lines, (started, cap));
+    let lines = place_worktree_lines(rendered, worktrees, limit);
+    for line in lines.into_iter().chain(elsewhere_lines(&found, &args)) {
         writeln!(out, "{line}").ok();
     }
     Ok(())

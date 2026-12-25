@@ -9,6 +9,7 @@ use crate::commands::verify::verify_at;
 use crate::edge::agent_store::{Ledger, RecordLock, append_record, lock_makers};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
+use crate::edge::goal_place::owned_goal;
 use crate::edge::hook_process::{
     base_names, exists, folder_kind, gate_folder, record_text, run_gate, slice_notes,
 };
@@ -171,7 +172,10 @@ fn note_left(git: &Git, place: &Place, role: GateRole, model: &str) -> Result<bo
     else {
         return Ok(false);
     };
-    let notes = slice_notes(git, &goal, &slice)?;
+    let Some(goal) = owned_goal(git, goal).map_err(|failure| failure.message)? else {
+        return Ok(false);
+    };
+    let notes = slice_notes(&goal, &slice)?;
     let record = record_text(git)?;
     Ok(owner_note_left(
         &notes,

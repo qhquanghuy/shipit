@@ -156,7 +156,8 @@ hook table it loaded.
 one run, the lead logs a note first, in this fixed text, before it starts the agent:
 `shipit log <slice> note --text "owner model: <role> <model>:<effort>"`. `<role>` is a key of the
 table above (`owner model: maker opus:high`). Any other note is only a note. The note admits one
-start of that role on that model for that slice (the effort is not compared): the gate counts the
+start of that role on that model for that slice (the effort is not compared), and only in the
+repository whose goal it is (its `repos.toml`; docs/store.md): the gate counts the
 notes of the slice's logbook and the `admitted` lines of the record that used one, and a note is left
 when the uses are fewer than the notes. When no note is left the start is refused, before the agent
 cap is read. The gate counts again, and writes the `admitted` line, while it holds the lock of the
@@ -256,7 +257,7 @@ The makers of the slices of a wave run at the same time: the main lead starts on
 
 A slice lead never continues a maker or a reviewer with `SendMessage`: it starts a new one with what it needs.
 
-**The record.** The agent hooks write one append-only file, `<user folder>/shipit-makers.jsonl` (docs/store.md, The user folder), shared by every repository on the machine. Every line is one JSON object that starts with `"repo"`, the git common directory of its repository, and a command reads only its repository's lines. A line is written whole, under the record's lock, so parallel writers never mix:
+**The record.** The agent hooks write one append-only file, `<user folder>/shipit-makers.jsonl` (docs/store.md, The user folder), shared by every repository on the machine. Every line is one JSON object that starts with `"repo"`, the git common directory of its repository, and a command reads only its repository's lines. The notice that the hooks are not loaded reads every line of `sessions.jsonl`: a session id is unique on the machine. A line is written whole, under the record's lock, so parallel writers never mix:
 
 | Line | Written by | When |
 |---|---|---|
@@ -331,7 +332,7 @@ Only `shipit:slice` may start agents: leaving `Agent` out of `tools` is what sto
 - A slice lead cannot ask the owner. A decision point ends it as blocked. Its final message carries the decision point, which it also writes to `.shipit/td/<slice>/question.md`, so a closed session does not lose it. The main lead asks the owner and sends the answer to the same slice lead, or to a new one in a new session. While the file of an open slice holds text, the goal's `main lead:` line of `shipit status` says `ask the owner: <path>`, but not for a slice with a ready build plan that waits for another one and has no branch, one that is merged and not logged as shipped, or a goal that still needs the choice between one slice and a roadmap. Status cannot know that the owner has answered: the line stays until the slice lead empties the file. Status also cannot see that a slice lead ended as stopped: the line still says to start or continue it, so the slice lead's final message comes first. The path names no goal, so when two open goals have a slice of the same name, the line of each shows the question.
 - Seen in goal v0-2: about 25 slice leads ran planners and reviewers as nested agents. Seen on 2.1.347 (headless): a `shipit:planner` that wrote the build plan and returned to its slice lead (twice), and a maker that was started nested, whose end was not seen. Not yet seen nested to its end: a maker in its slice's worktree, a work reviewer with `isolation: "worktree"` and the freeing of its worktree, the reader and the tester.
 
-**Pushes, pull requests and the store.** A skill pushes only `git push -u origin slice/<goal>/<slice>`, and the `shipit` skill's plain pull request `git push -u origin plain/<name>`, each alone in its Bash call, and opens the pull request with `gh pr create --title <title> --body-file <file>` (a plain pull request adds `--head plain/<name>`). No hook stops a gh write: the skills' rule, to post to a pull request only when the owner says yes, is prose. Store files go in with `shipit store put`, because the harness protects the git folder: a file-tool write there, or a Bash command that names a path under it, asks in default mode, goes to the classifier in auto mode, and is refused in a headless run, whatever the allow rules say.
+**Pushes, pull requests and the store.** A skill pushes only `git push -u origin slice/<goal>/<slice>`, and the `shipit` skill's plain pull request `git push -u origin plain/<name>`, each alone in its Bash call, and opens the pull request with `gh pr create --title <title> --body-file <file>` (a plain pull request adds `--head plain/<name>`). No hook stops a gh write: the skills' rule, to post to a pull request only when the owner says yes, is prose. Store files go in with `shipit store put`, because the store is in the user folder, outside the project: a file-tool write there asks, and Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command.
 
 ### Permissions the skills need
 
@@ -402,7 +403,7 @@ A skill makes its drafts folder inside the project, `.shipit/td/<name>` (`<name>
 
 **The worktree.** `shipit start` makes the slice's worktree and names it, at the absolute path `.shipit/wt/<goal>/<slice>` under the top of the main working copy, whatever folder or worktree it ran in: the worktree sits inside the project, where the session may read, write and run commands, so no `--add-dir` is needed (it needs a folder that exists when the session starts, and the worktree is made after). `shipit start` adds `/.shipit/wt/` to `<git common dir>/info/exclude`, so git, and the search tools that read git's ignore rules, skip it in every working copy; nothing is committed. A tool of the project that walks the folder without git's rules (a test runner, a linter) may still see it: add `.shipit/wt` to its own ignore list. Each maker of the slice works there, named by its prompt, and no other working copy may hold its slice branch (Parallel makers).
 
-**The store.** The harness asks for a write under the git folder and a headless run refuses it, whatever the allow rules say; `shipit store put` writes build plans, plan reviews and reviews instead, and `Bash(shipit *)` allows it. A goal or roadmap version is the owner's decision: once the owner approves it, the owner or the lead stores it with `shipit store put goal` or `shipit store put roadmap`, and every put is recorded (docs/store.md).
+**The store.** The store is in the user folder, outside the project: a file-tool write there asks, and Claude's sandbox may refuse it; `shipit store put` writes build plans, plan reviews and reviews instead, and `Bash(shipit *)` allows it. A goal or roadmap version is the owner's decision: once the owner approves it, the owner or the lead stores it with `shipit store put goal` or `shipit store put roadmap`, and every put is recorded (docs/store.md).
 
 **Trust and headless runs.** Claude Code reads the project's `.claude/settings.json` only in a folder that was trusted, and a headless run never shows the trust question, so there the list above is not read. Trust the folder once in an interactive session (`claude` in the project folder) before the first headless run. The `adopt/*` push rule is read only in a trusted folder too: in an untrusted one the push asks.
 

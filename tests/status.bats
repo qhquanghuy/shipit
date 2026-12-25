@@ -17,7 +17,7 @@ ready() {
 # split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
 split_alpha() {
   local road
-  road="$(store)/goals/demo/roadmap.v1.md"
+  road="$(user_folder)/goals/demo/roadmap.v1.md"
   sed -i '/^name = "alpha"$/a split_into = ["alpha-a"]' "$road"
   sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"alpha-a\"\nafter = []\nmeets = [${1:-}]\nowns = [\"src/alpha.rs\", \"docs/alpha/\"]\ntest_drive = false\n" "$road"
 }
@@ -31,7 +31,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   [ "$status" -eq 0 ]
   [ "$(sed -n 1p <<<"$output")" = "open findings: must fix 0, must answer 0, nice to fix 0 · started: 0 of 5" ]
   [ "$(sed -n 2p <<<"$output")" = "goal demo: roadmap needs a review (shipit receipt plan-review roadmap --goal demo). roadmap v1: stored by hand, not recorded." ]
-  [ "$(the_line alpha)" = "demo/alpha: planned. Next: planner: write the build plan at $(store)/goals/demo/slices/alpha/build-plan.md" ]
+  [ "$(the_line alpha)" = "demo/alpha: planned. Next: planner: write the build plan at $(user_folder)/goals/demo/slices/alpha/build-plan.md" ]
   [ "$(the_line proof)" = "demo/proof: planned. Next: wait for beta, gamma to ship" ]
   write_build_plan alpha "the plan"
   st
@@ -102,7 +102,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   write_setup "$(cat .config/shipit.toml)"$'\n\n[review]\nfull_paths = ["docs/"]'
   st
   [ "$status" -eq 0 ]
-  [ "$(the_line alpha)" = "demo/alpha: planned. Next: planner: write the build plan at $(store)/goals/demo/slices/alpha/build-plan.md. Review estimate: full (risky path docs/alpha)." ]
+  [ "$(the_line alpha)" = "demo/alpha: planned. Next: planner: write the build plan at $(user_folder)/goals/demo/slices/alpha/build-plan.md. Review estimate: full (risky path docs/alpha)." ]
   [[ $(the_line beta) != *Review* ]]
   st --json
   [ "$(jq -c '.goals[0].slices[] | select(.name == "alpha") | .review' <<<"$output")" = '{"level":"full","from":"owns","reasons":["risky path docs/alpha"]}' ]
@@ -222,7 +222,7 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   st
   [[ $(the_line alpha) == "demo/alpha: made."* ]]
   mv "$file.away" "$file"
-  file=$(ls "$(store)"/receipts/plan-review/*.json)
+  file=$(ls "$(user_folder)"/receipts/plan-review/*.json)
   mv "$file" "$file.away"
   st
   [[ $(the_line alpha) == "demo/alpha: planned. Next: build plan reviewer"* ]]
@@ -315,11 +315,11 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
 
 @test "status: a damaged logbook line exits 2 naming it" {
   make_slice_repo
-  mkdir -p "$(store)/goals/demo"
-  printf '{\n' >"$(store)/goals/demo/logbook.jsonl"
+  mkdir -p "$(user_folder)/goals/demo"
+  printf '{\n' >"$(user_folder)/goals/demo/logbook.jsonl"
   st
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: logbook $(store)/goals/demo/logbook.jsonl line 1 is not a logbook entry; fix that line by hand" ]
+  [ "$stderr" = "shipit: logbook $(user_folder)/goals/demo/logbook.jsonl line 1 is not a logbook entry; fix that line by hand" ]
 }
 
 @test "status: writes nothing and creates no folder" {
@@ -327,19 +327,19 @@ READY="lead: git push -u origin slice/demo/alpha; $PUSHED"
   ready alpha DW1
   git checkout -q main
   local before after
-  before=$(find "$(store)" | sort | xargs stat -c '%n %s %Y' | md5sum)
+  before=$(find "$(store)" "$(user_folder)" | sort | xargs stat -c '%n %s %Y' | md5sum)
   st
   [ "$status" -eq 0 ]
   st --json
-  after=$(find "$(store)" | sort | xargs stat -c '%n %s %Y' | md5sum)
+  after=$(find "$(store)" "$(user_folder)" | sort | xargs stat -c '%n %s %Y' | md5sum)
   [ "$before" = "$after" ]
-  rm -rf "$(store)/goals" "$(store)/receipts"
-  mkdir -p "$(store)/goals/demo"
-  cp "$SHIPIT_SRC/tests/fixtures/roadmap.md" "$(store)/goals/demo/roadmap.v1.md"
+  rm -rf "$(user_folder)/goals" "$(store)/receipts"
+  mkdir -p "$(user_folder)/goals/demo"
+  cp "$SHIPIT_SRC/tests/fixtures/roadmap.md" "$(user_folder)/goals/demo/roadmap.v1.md"
   st
   [ "$status" -eq 0 ]
   [ ! -e "$(store)/receipts" ]
-  [ ! -e "$(store)/goals/demo/logbook.jsonl" ]
+  [ ! -e "$(user_folder)/goals/demo/logbook.jsonl" ]
   [ -z "$(git status --porcelain)" ]
 }
 
@@ -401,7 +401,7 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
   make_slice_repo
   write_setup "$(fixture_with 'gate.check=[]'; printf '\n[agents.parallel]\nslices = 4\n')"
   add_goal w2
-  sed -i 's/^after = \["alpha"\]$/after = []/' "$(store)"/goals/{demo,w2}/roadmap.v1.md
+  sed -i 's/^after = \["alpha"\]$/after = []/' "$(user_folder)"/goals/{demo,w2}/roadmap.v1.md
   roadmap_ready demo
   roadmap_ready w2
   git branch slice/demo/alpha main
@@ -433,7 +433,7 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
 
 @test "status: a store with no goal names the next step and exits 0" {
   make_slice_repo
-  rm -r "$(store)/goals"
+  rm -r "$(user_folder)/goals"
   git branch slice/ghost/one main
   st
   [ "$status" -eq 0 ]
@@ -454,7 +454,7 @@ unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or dele
 
 @test "status: a roadmap whose goal differs from its folder exits 2" {
   make_slice_repo
-  sed -i 's/^goal = "demo"/goal = "other"/' "$(store)/goals/demo/roadmap.v1.md"
+  sed -i 's/^goal = "demo"/goal = "other"/' "$(user_folder)/goals/demo/roadmap.v1.md"
   st
   [ "$status" -eq 2 ]
   [[ $stderr == *'roadmap.v1.md: goal "other" does not match its folder "demo"' ]]
@@ -510,8 +510,8 @@ unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or dele
   sed -e 's/^2\. The second item\./2. The second item, reworded./' -e '/^3\. The third item\./d' g.md >g2.md
   run "$SHIPIT_BIN" store put goal g2.md --goal demo
   [ "$status" -eq 0 ]
-  cp g2.md "$(store)/goals/demo/goal.v3.md"
-  printf 'edited\n' >>"$(store)/goals/demo/goal.v2.md"
+  cp g2.md "$(user_folder)/goals/demo/goal.v3.md"
+  printf 'edited\n' >>"$(user_folder)/goals/demo/goal.v2.md"
   st
   [ "$status" -eq 0 ]
   [[ $output == *"goal v2: changed by hand after it was stored; goal v3: stored by hand, not recorded; roadmap v1: stored by hand, not recorded."* ]]
@@ -543,7 +543,7 @@ unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or dele
   st
   [ "$status" -eq 0 ]
   [ "$(the_line alpha)" = "demo/alpha: split. Next: planner: name demo:DW1 in the meets of a part or of a slice after alpha in a new roadmap version" ]
-  sed -i '/^name = "alpha-a"$/{n;n;s/meets = \[\]/meets = ["DW1"]/}' "$(store)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "alpha-a"$/{n;n;s/meets = \[\]/meets = ["DW1"]/}' "$(user_folder)/goals/demo/roadmap.v1.md"
   plan_ready beta
   st
   [ "$(the_line alpha)" = "demo/alpha: split. Next: nothing: its work moved to alpha-a" ]
@@ -555,8 +555,8 @@ unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or dele
 
 @test "status: a goal with no roadmap shows its one slice and hides no other goal" {
   make_slice_repo
-  mkdir -p "$(store)/goals/solo"
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/solo/goal.v1.md"
+  own_goal solo
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/solo/goal.v1.md"
   st
   [ "$status" -eq 0 ]
   grep -q '^goal solo: one slice, no roadmap' <<<"$output"
@@ -572,9 +572,9 @@ unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or dele
   git worktree add -q -b worktree-agent-a1 "$a1"
   git worktree add -q -b worktree-agent-b2 .claude/worktrees/agent-b2
   head -c 2000000 /dev/zero >"$a1/big.bin"
-  mkdir -p "$(store)/goals/demo"
+  mkdir -p "$(user_folder)/goals/demo"
   printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","goal":"demo","slice":"alpha","time":"2026-11-29T10:02:00Z"}' \
-    >>"$(store)/goals/demo/runs.jsonl"
+    >>"$(user_folder)/goals/demo/runs.jsonl"
   bytes=$(find "$a1" -type f -printf '%s\n' | awk '{ sum += $1 } END { print sum }')
   size=$(awk -v bytes="$bytes" 'BEGIN { printf "%d.%d MB", bytes / 1000000, (bytes % 1000000) / 100000 }')
   st --all
@@ -592,9 +592,9 @@ unknown goal ghost: slice/ghost/one. Next: put its roadmap in the store, or dele
 # ended_agent <id>: a worktree of agent <id> in the repo, and the run line of the agent that ended.
 ended_agent() {
   git worktree add -q -b "worktree-agent-$1" ".claude/worktrees/agent-$1"
-  mkdir -p "$(store)/goals/demo"
+  mkdir -p "$(user_folder)/goals/demo"
   printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"'"$1"'","role":"maker","goal":"demo","slice":"alpha","time":"2026-11-29T10:02:00Z"}' \
-    >>"$(store)/goals/demo/runs.jsonl"
+    >>"$(user_folder)/goals/demo/runs.jsonl"
 }
 
 @test "status: a worktree Claude Code left locked is named with the command that forces its removal" {
@@ -708,4 +708,112 @@ run_line() {
   git merge -q --ff-only other
   st
   [[ $(the_line alpha) != *merged* ]]
+}
+
+@test "status: in a repository only its own goals count, and a goal of another repository is refused, naming it" {
+  local a b
+  a=$(make_repo)
+  b=$(make_repo)
+  a=$(cd "$a" && pwd -P)
+  b=$(cd "$b" && pwd -P)
+  (cd "$a" && add_goal demo)
+  cd "$b"
+  add_goal other
+  st
+  [ "$status" -eq 0 ]
+  grep -q '^goal other:' <<<"$output"
+  [[ $output != *demo* ]]
+  mkdir -p "$(user_folder)/goals/stray"
+  st
+  local plain=$output
+  st --all
+  [ "$status" -eq 0 ]
+  [ "$output" = "$plain
+demo in $(basename "$a"): cd $a" ]
+  st --goal other
+  plain=$output
+  st --goal other --all
+  [ "$output" = "$plain" ]
+  st --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run ShipIt there (cd $a)" ]
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run ShipIt there (cd $a)" ]
+  st --goal nope
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: no goal named "nope" in the store' ]
+}
+
+@test "status: outside a repository every open goal is listed with its repository and the cd command" {
+  local a b spaced
+  a=$(make_repo)
+  b=$(make_repo)
+  a=$(cd "$a" && pwd -P)
+  b=$(cd "$b" && pwd -P)
+  (cd "$a" && add_goal demo)
+  (cd "$b" && add_goal other)
+  mkdir -p "$(user_folder)/goals/stray" "$BATS_TEST_TMPDIR/my repo" "$(user_folder)/goals/spaced"
+  spaced=$(cd "$BATS_TEST_TMPDIR/my repo" && pwd -P)
+  printf '[[repo]]\nname = "my repo"\npath = "%s"\n' "$spaced" >"$(user_folder)/goals/spaced/repos.toml"
+  mkdir "$BATS_TEST_TMPDIR/plain"
+  cd "$BATS_TEST_TMPDIR/plain"
+  local want="demo in $(basename "$a"): cd $a
+other in $(basename "$b"): cd $b
+spaced in my repo: cd '$spaced'
+stray: no repository recorded; shipit store repo <path> --goal stray"
+  st
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  st --all
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  st --json
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: not inside a git repository; go to the project folder first: "* ]]
+  XDG_DATA_HOME="$BATS_TEST_TMPDIR/empty" st
+  [ "$status" -eq 0 ]
+  [ "$output" = "no open goal in $BATS_TEST_TMPDIR/empty/shipit" ]
+  git init -q -b main "$BATS_TEST_TMPDIR/no-setup"
+  cd "$BATS_TEST_TMPDIR/no-setup"
+  st --all
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  st
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: no setup file at .config/shipit.toml (see docs/setup.md)" ]
+}
+
+@test "status: a goal whose repository moved shows as missing with the command that sets the new path, never as not started" {
+  make_slice_repo
+  plan_ready alpha
+  "$SHIPIT_BIN" start alpha >/dev/null
+  local a a2 line
+  a=$(pwd -P)
+  a2="$a-moved"
+  cd "$BATS_TEST_TMPDIR"
+  mv "$a" "$a2"
+  line="demo in $(basename "$a"): missing, $a is gone; if it moved: shipit store repo <new path> --goal demo"
+  cd "$a2"
+  st
+  [ "$status" -eq 0 ]
+  grep -qxF "$line" <<<"$output"
+  [ "$(grep -cE 'not started|planned' <<<"$output" || true)" = 0 ]
+  # only the missing line speaks for the goal: no unknown goal, no branch to delete, no goal to write
+  [[ $output != *"unknown goal demo"* ]]
+  [[ $output != *"delete the branch"* ]]
+  [[ $output != *"no goal in the store"* ]]
+  [[ $output == *"started: 1 of "* ]]
+  mkdir "$BATS_TEST_TMPDIR/plain"
+  cd "$BATS_TEST_TMPDIR/plain"
+  st
+  [ "$status" -eq 0 ]
+  grep -qxF "$line" <<<"$output"
+  rm "$(user_folder)/goals/demo/repos.toml"
+  cd "$a2"
+  st
+  [ "$status" -eq 0 ]
+  grep -qxF "demo: no repository recorded; shipit store repo <path> --goal demo" <<<"$output"
+  [[ $output != *"unknown goal demo"* ]]
+  [[ $output != *"no goal in the store"* ]]
 }

@@ -1,0 +1,309 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "this module compares the canonical paths of the goals' repositories"
+)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::edge::git::Git;
+use crate::edge::home::user_folder;
+use crate::edge::places::{Goals, Repo};
+use crate::edge::records::{
+    WriteNew, completed_here, completed_in_user_folder, exists, goal_has_history, goal_names,
+    hinted, old_goal_names, old_goals_dir, put_new, read_store_text, store_file, write_text_atomic,
+};
+use crate::pure::failure::Failure;
+use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::{
+    GoalRepo, REPOS_FILE, Whereabouts, goal_line, old_goals_refusal, own_refusal, parse_repos,
+    repos_toml, unrecorded_line, used_refusal,
+};
+use crate::pure::session::project_of;
+use crate::pure::user_folder::NO_USER_FOLDER;
+
+// The goals of the user folder, seen from one repository.
+pub(crate) struct RepoGoals {
+    goals: Goals,
+    here: GoalRepo,
+    found: Vec<(GoalName, Whereabouts)>,
+}
+
+// The name is the folder of the main working copy; a name that is not UTF-8 is shown lossy.
+fn this_repo(git: &Git) -> Result<GoalRepo, Failure> {
+    let path = git.main_top()?;
+    let name = project_of(&git.common_dir()?).unwrap_or_else(|| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
+    Ok(GoalRepo { name, path })
+}
+
+// A symlinked folder is the same repository; a path that is gone compares as written.
+fn canonical(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_why| path.to_path_buf())
+}
+
+fn repos_parts(goal: &GoalName) -> [String; 3] {
+    ["goals".to_owned(), goal.to_string(), REPOS_FILE.to_owned()]
+}
+
+fn place_of(goals: &Goals, goal: &GoalName, here: Option<&Path>) -> Whereabouts {
+    let recorded = read_store_text(goals, &repos_parts(goal))
+        .ok()
+        .and_then(|text| parse_repos(&text).ok());
+    let Some(repo) = recorded else {
+        return Whereabouts::Unrecorded;
+    };
+    match fs::canonicalize(&repo.path) {
+        Err(_why) => Whereabouts::Missing(repo),
+        Ok(path) if Some(path.as_path()) == here => Whereabouts::Here,
+        Ok(_path) => Whereabouts::Elsewhere(repo),
+    }
+}
+
+fn places(goals: &Goals, here: Option<&Path>) -> Vec<(GoalName, Whereabouts)> {
+    goal_names(goals)
+        .into_iter()
+        .map(|goal| {
+            let place = place_of(goals, &goal, here);
+            (goal, place)
+        })
+        .collect()
+}
+
+pub(crate) fn user_goals() -> Result<Goals, Failure> {
+    user_folder().ok_or_else(|| Failure::usage(NO_USER_FOLDER))
+}
+
+fn not_utf8(path: &Path) -> Failure {
+    Failure::usage(format!("the path {} is not UTF-8", path.display()))
+}
+
+// A goal left in the repository by 0.3.0 stops every goal command there: read nowhere, it would
+// look like no goal at all, and a check would pass without it.
+pub(crate) fn repo_goals(git: &Git) -> Result<RepoGoals, Failure> {
+    let repo = Repo::of(&git.common_dir()?);
+    let old = old_goal_names(&repo);
+    if !old.is_empty() {
+        return Err(Failure::usage(old_goals_refusal(
+            &old_goals_dir(&repo),
+            &old,
+        )));
+    }
+    let goals = user_goals()?;
+    let here = this_repo(git)?;
+    let found = places(&goals, Some(&canonical(&here.path)));
+    Ok(RepoGoals { goals, here, found })
+}
+
+// Outside any repository: one line per goal, by name.
+pub(crate) fn open_goal_lines() -> Result<Vec<String>, Failure> {
+    let goals = user_goals()?;
+    let lines: Vec<String> = places(&goals, None)
+        .iter()
+        .filter_map(|(goal, place)| goal_line(goal, place))
+        .collect();
+    if lines.is_empty() {
+        return Ok(vec![format!("no open goal in {}", goals.dir().display())]);
+    }
+    Ok(lines)
+}
+
+impl RepoGoals {
+    pub(crate) fn goals(&self) -> &Goals {
+        &self.goals
+    }
+
+    pub(crate) fn here(&self) -> &GoalRepo {
+        &self.here
+    }
+
+    pub(crate) fn names(&self) -> Vec<GoalName> {
+        self.found
+            .iter()
+            .filter(|(_, place)| *place == Whereabouts::Here)
+            .map(|(goal, _)| goal.clone())
+            .collect()
+    }
+
+    // The goals that no command here can take until `shipit store repo` sets their repository.
+    fn away(&self) -> impl Iterator<Item = &(GoalName, Whereabouts)> {
+        self.found
+            .iter()
+            .filter(|(_, place)| matches!(place, Whereabouts::Missing(_) | Whereabouts::Unrecorded))
+    }
+
+    // Filtered as the unknown branches are, though `own` has refused a named goal that is away.
+    pub(crate) fn away_lines(&self, wanted: Option<&GoalName>) -> Vec<String> {
+        self.away()
+            .filter(|(goal, _)| wanted.is_none_or(|wanted| wanted == goal))
+            .filter_map(|(goal, place)| goal_line(goal, place))
+            .collect()
+    }
+
+    // A goal that is gone or not recorded is in `away_lines` already.
+    pub(crate) fn elsewhere_lines(&self) -> Vec<String> {
+        self.found
+            .iter()
+            .filter(|(_, place)| matches!(place, Whereabouts::Elsewhere(_)))
+            .filter_map(|(goal, place)| goal_line(goal, place))
+            .collect()
+    }
+
+    pub(crate) fn away_names(&self) -> Vec<GoalName> {
+        self.away().map(|(goal, _)| goal.clone()).collect()
+    }
+
+    // A name with no folder passes: the loader then says the store has no such goal.
+    pub(crate) fn own(&self, goal: &GoalName) -> Result<(), Failure> {
+        let refusal = self
+            .found
+            .iter()
+            .find(|(name, _)| name == goal)
+            .and_then(|(_, place)| own_refusal(goal, place));
+        refusal.map_or(Ok(()), |text| Err(Failure::usage(text)))
+    }
+}
+
+// A goal whose repos.toml names this repository: the only goal a hook reads or writes, so that a
+// note or a run never reaches a goal of the same name of another repository.
+pub(crate) struct OwnedGoal {
+    goals: Goals,
+    goal: GoalName,
+}
+
+impl OwnedGoal {
+    pub(crate) fn goals(&self) -> &Goals {
+        &self.goals
+    }
+
+    pub(crate) fn name(&self) -> &GoalName {
+        &self.goal
+    }
+}
+
+// One goal's repos.toml only: a hook lists no other goal, and a goal left in the old place stops
+// nothing.
+pub(crate) fn owned_goal(git: &Git, goal: GoalName) -> Result<Option<OwnedGoal>, Failure> {
+    let goals = user_goals()?;
+    let here = canonical(&git.main_top()?);
+    let owned = place_of(&goals, &goal, Some(&here)) == Whereabouts::Here;
+    Ok(owned.then_some(OwnedGoal { goals, goal }))
+}
+
+// The goal's repos.toml names this repository (a later version of the same goal), or another.
+fn judge_owner(found: &RepoGoals, goal: &GoalName) -> Result<(), Failure> {
+    let parts = repos_parts(goal);
+    let text = read_store_text(&found.goals, &parts)?;
+    let owner = parse_repos(&text).map_err(|why| {
+        let path = store_file(&found.goals, &parts);
+        Failure::usage(format!("{} cannot be read: {why}", path.display()))
+    })?;
+    if canonical(&owner.path) == canonical(&found.here.path) {
+        Ok(())
+    } else {
+        Err(Failure::usage(used_refusal(goal, &owner.path)))
+    }
+}
+
+// The hard link of repos.toml is the claim: of two sessions that store one name at once exactly
+// one links it. A bare folder, which a crash can leave, is taken by the next claim; a folder with
+// a history and no repos.toml (the upgrade's mv before store repo) is not.
+pub(crate) fn claim(found: &RepoGoals, repo: &Repo, goal: &GoalName) -> Result<(), Failure> {
+    let parts = repos_parts(goal);
+    if exists(&store_file(&found.goals, &parts)) {
+        return judge_owner(found, goal);
+    }
+    if let Some(by) = completed_in_user_folder(&found.goals, goal) {
+        return Err(Failure::usage(used_refusal(goal, &by)));
+    }
+    if completed_here(repo, goal) {
+        return Err(Failure::usage(used_refusal(goal, &found.here.path)));
+    }
+    if goal_has_history(&found.goals, goal) {
+        return Err(Failure::usage(unrecorded_line(goal)));
+    }
+    let text = repos_toml(&found.here).ok_or_else(|| not_utf8(&found.here.path))?;
+    match put_new(&found.goals, &parts, &text) {
+        Ok(_path) => Ok(()),
+        Err(WriteNew::Exists) => judge_owner(found, goal),
+        Err(WriteNew::Cannot(failure)) => Err(hinted(&found.goals)(failure)),
+    }
+}
+
+// The main working copy of the repository becomes the goal's; the old file is replaced whole.
+pub(crate) fn set_repo(goals: &Goals, goal: &GoalName, git: &Git) -> Result<GoalRepo, Failure> {
+    let repo = this_repo(git)?;
+    let text = repos_toml(&repo).ok_or_else(|| not_utf8(&repo.path))?;
+    write_text_atomic(&store_file(goals, &repos_parts(goal)), &text).map_err(hinted(goals))?;
+    Ok(repo)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the scratch user folder"
+)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    use super::*;
+    use crate::edge::testing::scratch;
+
+    // A property cannot draw a race: eight claims of one name meet at a barrier.
+    #[test]
+    fn two_sessions_that_store_one_goal_name_at_once_leave_one_owner() {
+        let dir = scratch("claim-race");
+        let user = dir.join("shipit");
+        let gate = Arc::new(Barrier::new(8));
+        let claims: Vec<_> = (0..8)
+            .map(|n| {
+                let (user, dir, gate) = (user.clone(), dir.clone(), Arc::clone(&gate));
+                thread::spawn(move || {
+                    let found = RepoGoals {
+                        goals: Goals::user(user),
+                        here: GoalRepo {
+                            name: n.to_string(),
+                            path: PathBuf::from(format!("/r/{n}")),
+                        },
+                        found: Vec::new(),
+                    };
+                    let goal = GoalName::parse("demo").expect("a goal name");
+                    let repo = Repo::of(&dir.join(format!("r{n}")));
+                    gate.wait();
+                    (n, claim(&found, &repo, &goal))
+                })
+            })
+            .collect();
+        let results: Vec<_> = claims
+            .into_iter()
+            .map(|claim| claim.join().expect("a claim"))
+            .collect();
+        let winners: Vec<_> = results.iter().filter(|(_, got)| got.is_ok()).collect();
+        assert_eq!(winners.len(), 1, "{results:?}");
+        let winner = winners.first().map(|(n, _)| *n).expect("one winner");
+        let refusal = Failure::usage(format!(
+            "goal \"demo\" is already used (/r/{winner}): pick another goal name"
+        ));
+        for (n, got) in &results {
+            if *n != winner {
+                assert_eq!(got, &Err(Failure::usage(refusal.message.clone())));
+            }
+        }
+        let folder = user.join("goals").join("demo");
+        let text = fs::read_to_string(folder.join("repos.toml")).expect("the claim");
+        assert!(text.contains(&format!("path = \"/r/{winner}\"")), "{text}");
+        let left: Vec<_> = fs::read_dir(&folder)
+            .expect("lists")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(left, ["repos.toml"]);
+        fs::remove_dir_all(&dir).ok();
+    }
+}

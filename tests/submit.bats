@@ -20,11 +20,11 @@ write_plan_review() {
   run --separate-stderr "$SHIPIT_BIN" submit plan-review review.md --goal demo --slice beta --author opus:high --by fable:high
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = 'valid plan-review: approve (0 must fix, 0 nice to fix, 0 must answer)' ]
-  [ "${lines[1]}" = "stored $(store)/goals/demo/slices/beta/plan-review.md" ]
+  [ "${lines[1]}" = "stored $(user_folder)/goals/demo/slices/beta/plan-review.md" ]
   [[ ${lines[2]} == 'receipt written: plan-review for beta'* ]]
-  [ "$(cat "$(store)/goals/demo/slices/beta/plan-review.md")" = "$(cat review.md)" ]
-  key=$(git hash-object --no-filters "$(store)/goals/demo/slices/beta/build-plan.md")
-  [ -e "$(store)/receipts/plan-review/$key.json" ]
+  [ "$(cat "$(user_folder)/goals/demo/slices/beta/plan-review.md")" = "$(cat review.md)" ]
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/slices/beta/build-plan.md")
+  [ -e "$(user_folder)/receipts/plan-review/$key.json" ]
 }
 
 @test "submit: a draft that is not valid exits 1 with validate's message and stores and records nothing" {
@@ -35,6 +35,6 @@ write_plan_review() {
   [ "$status" -eq 1 ]
   [[ $stderr == "shipit: review.md is not a valid plan-review:"* ]]
   [ -z "$output" ]
-  [ ! -e "$(store)/goals/demo/slices/beta/plan-review.md" ]
+  [ ! -e "$(user_folder)/goals/demo/slices/beta/plan-review.md" ]
   [ ! -e "$(store)/receipts" ]
 }

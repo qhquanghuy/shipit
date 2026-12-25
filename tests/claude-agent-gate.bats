@@ -60,11 +60,14 @@ record() {
   [ ! -e "$log" ] || jq -c 'select(.event == "admitted") | del(.time)' "$log"
 }
 
-# note <slice> <text>: a note in the logbook of goal v1, as shipit log writes it.
+# note <slice> <text>: a note in the logbook of goal v1, as shipit log writes it; v1 is the repo's
+# goal unless its repos.toml names another.
 note() {
-  local dir
-  dir="$(common)/shipit/goals/v1"
+  local dir top
+  dir="$(user_folder)/goals/v1"
+  top=$(cd "$REPO" && pwd -P)
   mkdir -p "$dir"
+  [ -e "$dir/repos.toml" ] || printf '[[repo]]\nname = "%s"\npath = "%s"\n' "$(basename "$top")" "$top" >"$dir/repos.toml"
   jq -cn --arg slice "$1" --arg text "$2" \
     '{slice: $slice, event: "note", text: $text, time: "2026-11-29T00:00:00Z", tool: "shipit 0.2.0"}' >>"$dir/logbook.jsonl"
 }
@@ -659,4 +662,38 @@ passed_in() {
   git checkout -q --detach "$old"
   git branch -q -D main
   denied_in "$REPO"
+}
+
+# slice_wt_in <repo> <slice>: the slice's worktree in that repository.
+slice_wt_in() {
+  git -C "$1" branch "slice/v1/$2"
+  git -C "$1" worktree add -q "$1/.shipit/wt/v1/$2" "slice/v1/$2"
+}
+
+# maker_in <repo> <tool_use_id> <session>: the gate on a maker for slice w of that repository, off
+# the maker list.
+maker_in() {
+  run_hook claude-agent-gate "$(agent_input "$1" shipit:maker $'shipit-branch: slice/v1/w\ncd .shipit/wt/v1/w' '{"model":"opus","effort":"low"}' | jq -c --arg id "$2" --arg s "$3" '.tool_use_id = $id | .session_id = $s')"
+}
+
+@test "agent gate: the owner's note of a goal of one repository admits no start in another repository" {
+  local a b dir
+  git -C "$REPO" checkout -q main
+  a=$(cd "$REPO" && pwd -P)
+  b=$(shipit_repo)
+  b=$(cd "$b" && pwd -P)
+  slice_wt_in "$a" w
+  slice_wt_in "$b" w
+  dir="$(user_folder)/goals/v1"
+  mkdir -p "$dir"
+  printf '[[repo]]\nname = "%s"\npath = "%s"\n' "$(basename "$a")" "$a" >"$dir/repos.toml"
+  maker_in "$b" t0 s2
+  [ "$(decision)" = deny ]
+  jq -cn '{slice: "w", event: "note", text: "owner model: maker opus:high", time: "2026-11-29T00:00:00Z", tool: "shipit 0.3.1"}' >>"$dir/logbook.jsonl"
+  maker_in "$a" t1 s1
+  [ "$(decision)" != deny ]
+  maker_in "$a" t2 s1
+  [ "$(decision)" = deny ]
+  maker_in "$b" t3 s2
+  [ "$(decision)" = deny ]
 }

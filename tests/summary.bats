@@ -85,11 +85,11 @@ load slice-helpers
 
 @test "summary: each done-when item shows its line from the newest goal" {
   make_slice_repo
-  printf '## Done-when\n\n1. The first item, reworded.\n2. The second item.\n' >"$(store)/goals/demo/goal.v1.md"
+  printf '## Done-when\n\n1. The first item, reworded.\n2. The second item.\n' >"$(user_folder)/goals/demo/goal.v1.md"
   run --separate-stderr "$SHIPIT_BIN" status --summary alpha
   [ "$status" -eq 0 ]
   [[ $output == *$'\n- demo:DW1 ✗ not confirmed for this version — The first item, reworded.\n\n'* ]]
-  printf '## Done-when\n\n1. a\n1. b\n' >"$(store)/goals/demo/goal.v2.md"
+  printf '## Done-when\n\n1. a\n1. b\n' >"$(user_folder)/goals/demo/goal.v2.md"
   run --separate-stderr "$SHIPIT_BIN" status --summary alpha
   [ "$status" -eq 0 ]
   [[ $output == *$'\n- demo:DW1 ✗ not confirmed for this version\n'* ]]

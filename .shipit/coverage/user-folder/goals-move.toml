@@ -1,0 +1,62 @@
+[DW1]
+text = "The goal, roadmap, build plans, review texts, plan-review receipts, logbook, run records, completion records, and the session and agent records are written to and read from the user folder. Check, coverage, work-review and test-drive receipts, coverage maps, drafts and worktrees stay in the repository."
+tests = [
+  "agent gate: the agent record is kept in the user folder, each line with its repository",
+  "agent count: the session record is kept in the user folder, each line with its repository",
+  "receipt: the models come from this repository's lines of the user folder's agent record",
+  "pure::user_folder::tests::a_repository_reads_back_exactly_its_own_lines",
+  "pure::complete::tests::completion_never_touches_a_line_of_another_repository",
+  "store: the goal, its roadmap, build plans, reviews, plan-review receipts and logbook are written to the user folder and read from there",
+  "agent count: a role agent's run is recorded in its goal's folder in the user folder",
+  "complete: the completion record is written to the user folder and the receipts of work stay in the repository",
+  "a pass writes a receipt that matches the commit and tree",
+  "coverage: every named test ran: writes the record and passes",
+]
+
+[DW3]
+text = "A goal name can be used once on this machine, open or completed. A second use is refused and the message names the repository that has it, also when two sessions store the same name at the same moment. Goals completed before 0.3.1 still count for their repository."
+tests = [
+  "store: a goal name that one repository uses is refused in another, naming it, also once completed",
+  "edge::goal_place::tests::two_sessions_that_store_one_goal_name_at_once_leave_one_owner",
+]
+
+[DW4]
+text = "Each goal records its repository. Inside a repository, commands mean the goals of that repository. In any other folder `shipit status` lists all open goals, each with its repository and the `cd` command to get there. `shipit status --all` lists all open goals from any folder, also inside a repository."
+tests = [
+  "pure::goal_repo::tests::a_repos_file_reads_back_the_repository_it_was_written_with",
+  "store: a goal name that one repository uses is refused in another, naming it, also once completed",
+  "status: in a repository only its own goals count, and a goal of another repository is refused, naming it",
+  "status: outside a repository every open goal is listed with its repository and the cd command",
+]
+
+[DW5]
+text = "`shipit check` in a slice's worktree finds its goal in the user folder. When this repository started the slice and the goal cannot be read, the check fails. On a branch this repository did not start (a teammate's), it uses the committed coverage map and says so. Without `HOME` it fails. `shipit recheck` never reads the user folder."
+tests = [
+  "check: in a slice's worktree the goal is read from the user folder and compared, and a missing start mark is written",
+  "check: a slice this repository started fails when its goal cannot be read",
+  "check: on a slice branch this repository did not start, only the committed map is checked, with a notice",
+  "check: without HOME the check fails",
+  "recheck: it reads no user folder, neither for the goal nor for the notice of the commands it runs",
+  "pure::session::tests::a_session_is_checked_only_inside_claude_code_with_an_id_and_for_no_hook_command",
+]
+
+[DW6]
+text = "When a repository was moved, `shipit status` shows it as missing, never as \"not started\", and prints the command that sets the new path. That command refuses a repository without the branches of the started slices."
+tests = [
+  "status: a goal whose repository moved shows as missing with the command that sets the new path, never as not started",
+  "store repo: a repository without the branches of the started slices is refused, and the moved one is set",
+  "pure::goal_repo::tests::only_slices_started_and_not_shipped_need_their_branch",
+]
+
+[DW7]
+text = "A goal still in `.git/shipit/goals` stops every goal command there with one message that names docs/upgrade.md, and the steps written there move the goal so that work goes on."
+tests = [
+  "a goal still in .git/shipit/goals stops every goal command there with one message, and the steps of docs/upgrade.md move it so that work goes on",
+]
+
+[DW11]
+text = "For a goal in one repository the commands and their flags are the same as in 0.3.0. The docs describe the new place, and `shipit --version` prints 0.3.1."
+tests = [
+  "the version docs/upgrade.md says --version prints is the binary's",
+  "everything the reference docs name exists in the code",
+]

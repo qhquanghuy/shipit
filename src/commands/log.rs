@@ -6,10 +6,10 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_lock::lock_goal;
+use crate::edge::goal_place::repo_goals;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    append_line, goal_names, load_goal, logbook_path, metrics_path, read_logbook_noting,
-    receipt_findings, receipt_path,
+    append_logbook, load_goal, metrics_path, read_logbook_noting, receipt_findings, receipt_path,
 };
 use crate::edge::slice_git::{
     Merged, current_key, load_policy, merge_base, merged_tree, on_first_parent_line, parents,
@@ -522,13 +522,15 @@ pub(crate) fn run(
     let event = event(args, &name)?;
     let common = git.common_dir()?;
     let repo = Repo::of(&common);
-    let goals = Goals::of(&repo);
+    let found = repo_goals(&git)?;
+    let goals = found.goals();
     let goal = which_goal(
         flag_goal.as_ref(),
         git.current_branch().as_deref(),
-        &goal_names(&goals),
+        &found.names(),
     )?;
-    let roadmap = load_goal(&goals, &goal)?;
+    found.own(&goal)?;
+    let roadmap = load_goal(goals, &goal)?;
     let slice = SliceName::parse(&slice_text).ok_or_else(|| {
         Failure::usage(format!(
             "no slice named \"{slice_text}\" in the roadmap of goal \"{goal}\""
@@ -540,13 +542,13 @@ pub(crate) fn run(
         ))
     })?;
     // Read, decide and append under one lock, so a parallel `shipit log` decides on what it appends to.
-    let _lock = lock_goal(&goals, &goal)?;
-    let (entries, unfinished) = read_logbook_noting(&goals, &goal)?;
+    let _lock = lock_goal(goals, &goal)?;
+    let (entries, unfinished) = read_logbook_noting(goals, &goal)?;
     if let Some(warning) = unfinished {
         writeln!(err, "shipit: {warning}").ok();
     }
     let seen = match needs_receipt(&event, element) {
-        Some(kind) => read_seen(&git, (&goals, &repo), (&goal, &slice), kind)?,
+        Some(kind) => read_seen(&git, (goals, &repo), (&goal, &slice), kind)?,
         None => None,
     };
     let case = Case {
@@ -559,13 +561,13 @@ pub(crate) fn run(
         Decided::Entry(entry) => entry,
         Decided::Ship(merge) => {
             let (policy, base_ref) = load_policy(&git, head, err)?;
-            let at = (&git, (&goals, &repo), &policy, &base_ref);
+            let at = (&git, (goals, &repo), &policy, &base_ref);
             shipped_merge(at, (&slice, &entries), merge)?
         }
     };
-    refuse_to_change_made_issues((&goals, &repo), &goal, (&entries, &slice, &entry))?;
+    refuse_to_change_made_issues((goals, &repo), &goal, (&entries, &slice, &entry))?;
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
-    append_line(&logbook_path(&goals, &goal), &text)?;
+    append_logbook(goals, &goal, &text)?;
     writeln!(out, "logged {name} for {slice}").ok();
     Ok(())
 }

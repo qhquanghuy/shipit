@@ -9,28 +9,32 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
-use crate::edge::places::{Goals, Repo};
+use crate::edge::goal_place::{claim, repo_goals, set_repo, user_goals};
+use crate::edge::places::Repo;
 use crate::edge::records::{
-    Put, Written, append_line, copy_text, exists, load_goal, logbook_path, newest_roadmap,
-    put_text, read_store_text, store_file,
+    Put, Written, append_logbook, copy_text, exists, goal_names, load_goal, newest_roadmap,
+    put_text, read_logbook, read_store_text, store_file,
 };
 use crate::edge::slice_git::{file_hash, load_policy};
 use crate::edge::store::versions;
+use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, goal_items};
 use crate::pure::goal_pick::element_named;
+use crate::pure::goal_repo::unshipped_started;
 use crate::pure::logbook::{StoredVersion, stored_line};
 use crate::pure::review::tool;
 use crate::pure::roadmap::Element;
 use crate::pure::setup::{HEAD, Setup};
 use crate::pure::state::State;
 use crate::pure::store_path::{OwnerFile, Place, PutKind, Shown, put_kind, roadmap_goal, shown};
+use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit store put goal|roadmap <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy]";
-pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy.";
+pub(crate) const USAGE: &str = "usage: shipit store put goal|roadmap <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy] | shipit store repo <path> --goal <name>";
+pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store repo sets the repository of a goal, from any folder, once it holds the branches of the goal's started slices.";
 pub(crate) const EXITS: [&str; 4] = [
     "stored, shown or copied",
     "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, or the file to show is not in the store",
@@ -85,11 +89,59 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
     match args.first().and_then(|verb| verb.to_str()) {
-        Some("show") => run_show(&git, args, out),
-        Some(_) | None => run_put(&git, args, out, err),
+        Some("repo") => run_repo(args, out),
+        Some("show") => run_show(&Git::find()?, args, out),
+        Some(_) | None => run_put(&Git::find()?, args, out, err),
     }
+}
+
+// From any folder and with no setup read: the repository it names may have none yet.
+fn run_repo(args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
+    let [_verb, path, flags @ ..] = args else {
+        return Err(Failure::usage(USAGE));
+    };
+    let given = parse_flags(flags, false)?;
+    if given.slice.is_some() || given.round.is_some() {
+        return Err(Failure::usage(USAGE));
+    }
+    let goal = given.goal;
+    let goals = user_goals()?;
+    if !goal_names(&goals).contains(&goal) {
+        return Err(Failure::usage(format!(
+            "no goal named \"{goal}\" in the store"
+        )));
+    }
+    let path = Path::new(path);
+    let git = Git::at(path)
+        .map_err(|_why| Failure::usage(format!("{} is not a git repository", path.display())))?;
+    let has = |branch: &str| {
+        ["refs/heads", "refs/remotes/origin"].iter().any(|refs| {
+            git.commit_of(OsStr::new(&format!("{refs}/{branch}")))
+                .is_some()
+        })
+    };
+    let lacking: Vec<String> = unshipped_started(&read_logbook(&goals, &goal)?)
+        .iter()
+        .map(|slice| slice_branch(&goal, slice))
+        .filter(|branch| !has(branch))
+        .collect();
+    if !lacking.is_empty() {
+        return Err(Failure::no(format!(
+            "{} has no branch of the started slices of goal {goal} ({}): name the repository that holds them",
+            path.display(),
+            comma_list(&lacking)
+        )));
+    }
+    let repo = set_repo(&goals, &goal, &git)?;
+    writeln!(
+        out,
+        "goal {goal}: repository {} at {}",
+        repo.name,
+        repo.path.display()
+    )
+    .ok();
+    Ok(())
 }
 
 fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
@@ -100,9 +152,10 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
     let kind = kind.to_string_lossy();
     let shown =
         shown(&kind, given.slice.as_deref(), given.round.as_deref()).map_err(Failure::usage)?;
-    let common = git.common_dir()?;
-    let goals = Goals::of(&Repo::of(&common));
+    let found = repo_goals(git)?;
     let goal = given.goal;
+    found.own(&goal)?;
+    let goals = found.goals();
     let named = |path: PathBuf| {
         path.file_name()
             .and_then(OsStr::to_str)
@@ -111,11 +164,11 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
     };
     let (below_goal, copy_name) = match &shown {
         Shown::Goal => {
-            let name = named(newest_goal(&goals, &goal)?)?;
+            let name = named(newest_goal(goals, &goal)?)?;
             (vec![name.clone()], name)
         }
         Shown::Roadmap => {
-            let name = named(newest_roadmap(&goals, &goal)?)?;
+            let name = named(newest_roadmap(goals, &goal)?)?;
             (vec![name.clone()], name)
         }
         Shown::Placed(place) => (place.parts(), place.copy_name()),
@@ -124,7 +177,7 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
         .into_iter()
         .chain(below_goal)
         .collect();
-    let text = read_store_text(&goals, &parts)?;
+    let text = read_store_text(goals, &parts)?;
     if given.copy {
         let at: Vec<String> = [
             ".shipit".to_owned(),
@@ -172,16 +225,19 @@ fn put_owned(
     goal: &GoalName,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let goals = Goals::of(&Repo::of(&git.common_dir()?));
+    let found = repo_goals(git)?;
+    let goals = found.goals();
     let label = draft.to_string_lossy();
     let text = match owned {
         OwnerFile::Goal => {
             let text = read_text(Path::new(draft))?;
             goal_items(&text)
                 .map_err(|why| Failure::no(format!("{label} is not a valid goal:\n  {why}")))?;
+            claim(&found, &Repo::of(&git.common_dir()?), goal)?;
             text
         }
         OwnerFile::Roadmap => {
+            found.own(goal)?;
             let name = goal.to_string();
             let (text, _verdict) =
                 valid_text(git, "roadmap", draft, &Goal::Stored(OsStr::new(&name)))?;
@@ -193,11 +249,11 @@ fn put_owned(
             text
         }
     };
-    let newest = versions(&goals, goal, owned).last().copied();
+    let newest = versions(goals, goal, owned).last().copied();
     let version = OwnerFile::next(newest);
     let parts = ["goals".to_owned(), goal.to_string(), owned.name(version)];
     let (Written::Stored(path) | Written::Replaced(path)) =
-        put_text(&goals, &parts, &text, Put::New)?;
+        put_text(goals, &parts, &text, Put::New)?;
     let hash = file_hash(git, &path)?;
     let stored = StoredVersion {
         kind: owned,
@@ -206,7 +262,7 @@ fn put_owned(
     };
     let line = stored_line(&stored, &now_utc(), &tool())
         .map_err(|why| Failure::usage(format!("cannot write the logbook line: {why}")))?;
-    append_line(&logbook_path(&goals, goal), &line)?;
+    append_logbook(goals, goal, &line)?;
     writeln!(out, "stored {}", path.display()).ok();
     Ok(())
 }
@@ -219,8 +275,10 @@ fn put_placed(
     (out, err): (&mut dyn Write, &mut dyn Write),
 ) -> Result<(), Failure> {
     let repo = Repo::of(&git.common_dir()?);
-    let goals = Goals::of(&repo);
-    let roadmap = load_goal(&goals, &goal)?;
+    let found = repo_goals(git)?;
+    found.own(&goal)?;
+    let goals = found.goals();
+    let roadmap = load_goal(goals, &goal)?;
     let slice = place.slice();
     match element_named(&roadmap, slice) {
         Some(Element::Slice(_)) => {}
@@ -240,11 +298,11 @@ fn put_placed(
         .into_iter()
         .chain(place.parts())
         .collect();
-    let path = store_file(&goals, &parts);
+    let path = store_file(goals, &parts);
     let how = if place.replaceable() && exists(&path) {
         let (policy, base_ref) = load_policy(git, setup, err)?;
         let loaded = [(goal.clone(), roadmap)];
-        let judged = judge_goals(git, (&goals, &repo), (&policy, &base_ref), &loaded)?;
+        let judged = judge_goals(git, (goals, &repo), (&policy, &base_ref), &loaded)?;
         let started = judged
             .iter()
             .flat_map(|view| view.views.iter())
@@ -259,7 +317,7 @@ fn put_placed(
     } else {
         Put::New
     };
-    match put_text(&goals, &parts, &text, how)? {
+    match put_text(goals, &parts, &text, how)? {
         Written::Stored(path) => writeln!(out, "stored {}", path.display()).ok(),
         Written::Replaced(path) => writeln!(out, "replaced {}", path.display()).ok(),
     };

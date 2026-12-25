@@ -462,7 +462,7 @@ admit() {
 
 # runs_file [goal]: the run lines of a goal.
 runs_file() {
-  printf '%s/goals/%s/runs.jsonl\n' "$(store)" "${1:-demo}"
+  printf '%s/goals/%s/runs.jsonl\n' "$(user_folder)" "${1:-demo}"
 }
 
 # agent_return <type> <call> <agent>: the PostToolUse of a role's call that launched an agent.
@@ -508,15 +508,36 @@ agent_return() {
   admit s1 c3 maker nogoal alpha a3
   event SubagentStop '{"session_id":"s1","agent_id":"a3"}'
   [ "$stderr" = "shipit: agent count: goal nogoal is not in the store; the run of agent a3 is not recorded" ]
-  [ ! -e "$(store)/goals/nogoal" ]
-  mkdir -p "$(store)/metrics"
-  : >"$(store)/metrics/nogoal.toml"
+  [ ! -e "$(user_folder)/goals/nogoal" ]
+  mkdir -p "$(user_folder)/metrics"
+  : >"$(user_folder)/metrics/nogoal.toml"
   event SubagentStop '{"session_id":"s1","agent_id":"a3"}'
   [ -z "$stderr" ]
-  [ ! -e "$(store)/goals/nogoal" ]
+  [ ! -e "$(user_folder)/goals/nogoal" ]
   # 6. an agent no role admitted
   before=$(wc -l <"$runs")
   event SubagentStop '{"session_id":"s1","agent_id":"a7"}'
   [ -z "$stderr" ]
   [ "$(wc -l <"$runs")" -eq "$before" ]
+}
+
+@test "agent count: a role agent's run is recorded in its goal's folder in the user folder" {
+  add_goal demo
+  admit s1 c1 maker demo alpha a1
+  event SubagentStop '{"session_id":"s1","agent_id":"a1"}'
+  [ -z "$stderr" ]
+  jq -e '.agent == "a1" and .goal == "demo"' "$(user_folder)/goals/demo/runs.jsonl"
+  [ ! -e "$(store)/goals/demo/runs.jsonl" ]
+}
+
+@test "agent count: a run in one repository is never recorded in a goal of another repository" {
+  local other
+  add_goal demo
+  other=$(make_repo)
+  other=$(cd "$other" && pwd -P)
+  printf '[[repo]]\nname = "%s"\npath = "%s"\n' "$(basename "$other")" "$other" >"$(user_folder)/goals/demo/repos.toml"
+  admit s1 c1 maker demo alpha a1
+  event SubagentStop '{"session_id":"s1","agent_id":"a1"}'
+  [ -z "$stderr" ]
+  [ ! -e "$(runs_file)" ]
 }

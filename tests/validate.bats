@@ -171,8 +171,8 @@ bigger_goal() {
   repo=$(make_repo)
   cd "$repo"
   write_roadmap road.md
-  store=$(git rev-parse --path-format=absolute --git-common-dir)/shipit/goals/demo
-  mkdir -p "$store"
+  store="$(user_folder)/goals/demo"
+  own_goal demo
   bigger_goal >"$store/goal.v9.md"
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$store/goal.v10.md"
   run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
@@ -190,7 +190,7 @@ add_slice() {
 # delta_repo: a stored roadmap v1 whose alpha has shipped and whose beta has started.
 delta_repo() {
   make_slice_repo
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   ship_entry alpha
   logged_start beta
 }
@@ -209,7 +209,7 @@ delta_repo() {
   run --separate-stderr "$SHIPIT_BIN" store put roadmap a.md --goal demo
   [ "$status" -eq 1 ]
   [ "${#stderr_lines[@]}" -eq 3 ]
-  [ ! -e "$(store)/goals/demo/roadmap.v2.md" ]
+  [ ! -e "$(user_folder)/goals/demo/roadmap.v2.md" ]
   write_roadmap b.md
   sed -i -e '/^name = "beta"$/a split_into = ["beta-a", "beta-b"]' -e 's|"src/beta.rs"\]|"src/beta.rs", "src/beta2.rs"]|' b.md
   add_slice b.md beta-a src/beta.rs
@@ -231,14 +231,14 @@ delta_repo() {
   [ "$output" = 'valid roadmap: ready-for-review' ]
   run --separate-stderr "$SHIPIT_BIN" store put roadmap c.md --goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "stored $(store)/goals/demo/roadmap.v2.md" ]
+  [ "$output" = "stored $(user_folder)/goals/demo/roadmap.v2.md" ]
 }
 
 @test "validate: a goal with no stored roadmap compares no entry, even with a shipped slice" {
   repo=$(make_repo)
   cd "$repo"
-  mkdir -p "$(store)/goals/demo"
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
+  own_goal demo
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
   ship_entry alpha
   write_roadmap road.md
   sed -i 's|, "docs/alpha/"||' road.md
@@ -249,13 +249,13 @@ delta_repo() {
 
 @test "validate: entries that cannot be told apart stop a stored roadmap with exit 2 and refuse a draft with exit 1" {
   make_slice_repo
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
-  sed -i 's/^\[\[slice\]\]$/[["slice"]]/' "$(store)/goals/demo/roadmap.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
+  sed -i 's/^\[\[slice\]\]$/[["slice"]]/' "$(user_folder)/goals/demo/roadmap.v1.md"
   write_roadmap road.md
   run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: $(store)/goals/demo/roadmap.v1.md: cannot tell the entries of the Slices block apart; write each header as a plain [[slice]] or [[proof]] line" ]
-  cp "$SHIPIT_SRC/tests/fixtures/roadmap.md" "$(store)/goals/demo/roadmap.v1.md"
+  [ "$stderr" = "shipit: $(user_folder)/goals/demo/roadmap.v1.md: cannot tell the entries of the Slices block apart; write each header as a plain [[slice]] or [[proof]] line" ]
+  cp "$SHIPIT_SRC/tests/fixtures/roadmap.md" "$(user_folder)/goals/demo/roadmap.v1.md"
   sed -i 's/^\[\[slice\]\]$/[["slice"]]/' road.md
   run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
   [ "$status" -eq 1 ]
@@ -265,8 +265,8 @@ delta_repo() {
 
 @test "validate: with no stored roadmap, split_into on a slice that has not started is refused" {
   make_slice_repo
-  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(store)/goals/demo/goal.v1.md"
-  rm "$(store)/goals/demo/roadmap.v1.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
+  rm "$(user_folder)/goals/demo/roadmap.v1.md"
   write_roadmap d.md
   sed -i '/^name = "gamma"$/a split_into = ["gamma-a"]' d.md
   add_slice d.md gamma-a src/gamma.rs

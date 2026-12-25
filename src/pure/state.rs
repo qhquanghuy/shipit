@@ -1523,22 +1523,26 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
 const NO_GOAL: &str =
     "no goal in the store. Next: main lead: write the goal with the owner (skill shipit-roadmap)";
 
+// A goal whose repository is gone or not recorded is still this repository's goal: its away line
+// says what to do, and no goal is to be written.
 pub(crate) fn render(
     shown: &[&GoalView],
     others: &[String],
+    away: &[String],
     (started, cap): (u64, u64),
 ) -> Vec<String> {
     let open = shown
         .iter()
         .fold(Counts::default(), |all, goal| all.sum(goal.open()));
     let mut lines = vec![header(open, started, cap)];
-    if shown.is_empty() {
+    if shown.is_empty() && away.is_empty() {
         lines.push(NO_GOAL.to_owned());
     }
     for goal in shown {
         goal_lines(goal, &mut lines);
     }
     lines.extend(others.iter().cloned());
+    lines.extend(away.iter().cloned());
     lines
 }
 
@@ -2269,7 +2273,7 @@ mod tests {
                 started_count(&one, 0) + started_count(&b.iter().collect::<Vec<_>>(), unknown)
             );
             let shown = GoalView { goal: goal(), roadmap: RoadmapReview::Reviewed(Claimed::default()), flags: Vec::new(), views: a, unfinished: Vec::new(), acts: Vec::new() };
-            let lines = render(&[&shown], &[], (total, 3));
+            let lines = render(&[&shown], &[], &[], (total, 3));
             let wanted = format!("started: {total} of 3");
             prop_assert!(lines.first().is_some_and(|line| line.contains(&wanted)));
         }
@@ -3191,7 +3195,7 @@ mod tests {
             unfinished: vec![Open::NotShipped(name("beta"))],
             acts: Vec::new(),
         };
-        let lines = render(&[&shown], &[], (1, 3));
+        let lines = render(&[&shown], &[], &[], (1, 3));
         assert!(
             lines.iter().any(|line| {
                 line.ends_with(
@@ -3250,7 +3254,7 @@ mod tests {
                 unfinished: vec![Open::NotShipped(name("beta"))],
                 acts: Vec::new(),
             };
-            let lines = render(&[&shown], &[], (1, 3));
+            let lines = render(&[&shown], &[], &[], (1, 3));
             let line = lines.iter().find(|line| line.starts_with("demo/beta:")).cloned().unwrap_or_default();
             let head = lines.get(1).cloned().unwrap_or_default();
             if let Some(who) = claimed.who() {
@@ -3334,7 +3338,7 @@ mod tests {
         ];
         let line = "demo/beta: made. Next: run shipit check on slice/demo/beta. Open: must fix 1, nice to fix 2. Changed: goal v1 -> v3 since start: DW2 reworded, DW3 removed.";
         assert_eq!(
-            render(&[&shown], &[], (1, 3)),
+            render(&[&shown], &[], &[], (1, 3)),
             [
                 head[0].to_owned(),
                 head[1].to_owned(),
@@ -3349,7 +3353,7 @@ mod tests {
             view.review = Some(estimate(&setup_with(&[]), &owns, &[]));
         }
         assert_eq!(
-            render(&[&shown], &[], (1, 3)),
+            render(&[&shown], &[], &[], (1, 3)),
             [
                 head[0].to_owned(),
                 head[1].to_owned(),
@@ -3385,7 +3389,9 @@ mod tests {
             acts: Vec::new(),
         };
         assert_eq!(
-            render(&[&stuck], &[], (0, 3)).last().map(String::as_str),
+            render(&[&stuck], &[], &[], (0, 3))
+                .last()
+                .map(String::as_str),
             Some("goal demo is not complete: x, y not shipped")
         );
     }
@@ -3415,7 +3421,9 @@ mod tests {
             acts: Vec::new(),
         };
         assert_eq!(
-            render(&[&done], &[], (0, 3)).last().map(String::as_str),
+            render(&[&done], &[], &[], (0, 3))
+                .last()
+                .map(String::as_str),
             Some(
                 "goal demo is shipped. Next: lead: shipit complete demo (a dry run); owner: shipit complete demo --confirm"
             )
@@ -3488,7 +3496,7 @@ mod tests {
                 unfinished: Vec::new(),
                 acts: Vec::new(),
             };
-            let lines = render(&[&shown], &[], (0, 3));
+            let lines = render(&[&shown], &[], &[], (0, 3));
             prop_assert_eq!(lines.get(1), Some(&head));
         }
 

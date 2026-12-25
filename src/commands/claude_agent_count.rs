@@ -5,12 +5,15 @@ use crate::edge::agent_store::{Ledger, append_record, lock_makers, remove_stale}
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
+use crate::edge::goal_place::owned_goal;
 use crate::edge::home::user_folder;
 use crate::edge::hook_process::{
     input_folder, other_shipit, read_hook_input, record_text, settle_project,
 };
-use crate::edge::places::{Goals, Repo};
-use crate::edge::records::{RunNotRecorded, append_run, append_session, transcript_bytes};
+use crate::edge::places::Repo;
+use crate::edge::records::{
+    RunNotRecorded, append_run, append_session, run_without_folder, transcript_bytes,
+};
 use crate::pure::agent_ledger::{
     Change, Entry, MakerRecord, ProjectNote, admitted_of, on_failure, on_start, on_stop, reconcile,
     record_line, seconds,
@@ -222,14 +225,21 @@ fn record_run(input: &HookInput) -> Result<(), String> {
         ),
         &now_utc(),
     );
-    let repo = Repo::of(&git.common_dir().map_err(|failure| failure.message)?);
-    match append_run(&Goals::of(&repo), &goal, &run_text(&line)?) {
-        Ok(()) | Err(RunNotRecorded::Completed) => Ok(()),
-        Err(RunNotRecorded::NotInStore) => Err(format!(
-            "goal {goal} is not in the store; the run of agent {agent} is not recorded"
-        )),
-        Err(RunNotRecorded::Write(why)) => Err(why),
+    let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
+    match run_without_folder(&user, &goal) {
+        Some(RunNotRecorded::Completed) => return Ok(()),
+        Some(RunNotRecorded::NotInStore) => {
+            return Err(format!(
+                "goal {goal} is not in the store; the run of agent {agent} is not recorded"
+            ));
+        }
+        None => {}
     }
+    // A goal of the same name of another repository gets no line, and nothing is told.
+    let Some(goal) = owned_goal(&git, goal).map_err(|failure| failure.message)? else {
+        return Ok(());
+    };
+    append_run(&goal, &run_text(&line)?)
 }
 
 // A session is noted when it starts and when it runs a role agent, so that the notice that a session

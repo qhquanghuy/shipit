@@ -7,11 +7,12 @@ use crate::commands::validate::not_valid;
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::goal_place::repo_goals;
 use crate::edge::hook_process::record_text;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    WriteNew, append_line, build_plan_path, goal_names, load_goal, logbook_path, newest_roadmap,
-    receipt_path, store_relative, write_new,
+    WriteNew, append_logbook, build_plan_path, hinted, load_goal, newest_roadmap, receipt_path,
+    store_relative, write_new,
 };
 use crate::edge::slice_git::{branch_tip, file_hash, load_policy, tip_of};
 use crate::edge::store::read_json;
@@ -314,7 +315,7 @@ fn log_receipt(
         rank: basis.to_string(),
     };
     let text = line(&entry, slice, time, &tool()).map_err(Failure::usage)?;
-    append_line(&logbook_path(goals, goal), &text)
+    append_logbook(goals, goal, &text)
 }
 
 // One side of a receipt: the run of the record when there is one, else the typed flag, claimed.
@@ -472,6 +473,16 @@ fn print_written(
     .ok();
 }
 
+// Only a plan review's receipt is in the user folder.
+fn write_failed(goals: &Goals, kind: ReceiptKind, failure: Failure) -> Failure {
+    match kind {
+        ReceiptKind::PlanReview => hinted(goals)(failure),
+        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion | ReceiptKind::TestDrive => {
+            failure
+        }
+    }
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -483,17 +494,19 @@ pub(crate) fn run(
     let (policy, _base_ref) = load_policy(&git, head, err)?;
     let common = git.common_dir()?;
     let repo = Repo::of(&common);
-    let goals = Goals::of(&repo);
+    let found = repo_goals(&git)?;
+    let goals = found.goals();
     let goal = which_goal(
         request.goal.as_ref(),
         git.current_branch().as_deref(),
-        &goal_names(&goals),
+        &found.names(),
     )?;
-    let roadmap = load_goal(&goals, &goal)?;
+    found.own(&goal)?;
+    let roadmap = load_goal(goals, &goal)?;
 
     let (target, role, role_of) = match request.kind {
         ReceiptKind::PlanReview => (
-            plan_target(&git, &goals, &goal, &roadmap, &request.target)?,
+            plan_target(&git, goals, &goal, &roadmap, &request.target)?,
             "planner",
             &policy.agents.roles.planner,
         ),
@@ -540,7 +553,7 @@ pub(crate) fn run(
         time: time.clone(),
         tool: tool(),
     };
-    let path = receipt_path(&goals, &repo, request.kind, &target.key);
+    let path = receipt_path(goals, &repo, request.kind, &target.key);
     match write_new(&path, &receipt) {
         Ok(()) => {}
         Err(WriteNew::Exists) => {
@@ -551,10 +564,10 @@ pub(crate) fn run(
                 request.kind.name()
             )));
         }
-        Err(WriteNew::Cannot(failure)) => return Err(failure),
+        Err(WriteNew::Cannot(failure)) => return Err(write_failed(goals, request.kind, failure)),
     }
     log_receipt(
-        &goals,
+        goals,
         &goal,
         (&request, &target),
         (&author.worker, &by.worker),

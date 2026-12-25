@@ -7,12 +7,22 @@ store() {
   printf '%s/shipit\n' "$(git rev-parse --path-format=absolute --git-common-dir)"
 }
 
+# own_goal <name>: the goal's folder in the user folder, with a repos.toml that names the current
+# repository's main working copy.
+own_goal() {
+  local dir top
+  dir="$(user_folder)/goals/$1"
+  top=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P)
+  mkdir -p "$dir"
+  printf '[[repo]]\nname = "%s"\npath = "%s"\n' "$(basename "$top")" "$top" >"$dir/repos.toml"
+}
+
 # add_goal <name>: the goal <name> in the store, with the roadmap of tests/fixtures/roadmap.md
 # (slices alpha, beta, gamma and the proof step "proof") as its first version.
 add_goal() {
   local dir
-  dir="$(store)/goals/$1"
-  mkdir -p "$dir"
+  dir="$(user_folder)/goals/$1"
+  own_goal "$1"
   sed "s/^goal = \"demo\"/goal = \"$1\"/" "$SHIPIT_SRC/tests/fixtures/roadmap.md" >"$dir/roadmap.v1.md"
 }
 
@@ -31,7 +41,7 @@ make_slice_repo() {
 # write_build_plan <slice> <text> [goal]: the build plan of a slice, in the store.
 write_build_plan() {
   local dir
-  dir="$(store)/goals/${3:-demo}/slices/$1"
+  dir="$(user_folder)/goals/${3:-demo}/slices/$1"
   mkdir -p "$dir"
   printf '%s\n' "$2" >"$dir/build-plan.md"
 }
@@ -93,7 +103,7 @@ plan_ready() {
 # ship_entry <slice> [goal]: a shipped line in the goal's logbook, as the owner's merge leaves it.
 ship_entry() {
   local book
-  book="$(store)/goals/${2:-demo}/logbook.jsonl"
+  book="$(user_folder)/goals/${2:-demo}/logbook.jsonl"
   mkdir -p "$(dirname "$book")"
   printf '{"slice":"%s","event":"shipped","commit":"%s","matched":true,"time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
     "$1" "$(printf '%040d' 0)" >>"$book"
@@ -159,7 +169,7 @@ GH
 # writes it from the author rule on, without it as the older tool wrote it.
 logged_start() {
   local book rule=''
-  book="$(store)/goals/demo/logbook.jsonl"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
   mkdir -p "$(dirname "$book")"
   [[ ${2:-} == rule ]] && rule=',"author_rule":true'
   printf '{"slice":"%s","event":"started","branch":"slice/demo/%s"%s,"time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
