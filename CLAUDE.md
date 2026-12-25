@@ -8,6 +8,7 @@ Rust CLI: checks and receipts for agent work. Terms: `docs/vocab.md`. Behaviour:
 - `rustfmt $(git ls-files '*.rs')` (not `cargo fmt`: it cannot see the generated `mod` lines)
 - `cargo build && bats tests` (or `SHIPIT_BIN=<path> bats tests`)
 - `nix flake check`: what CI runs. `git add` new files first; flakes only see tracked files.
+- `shipit` by its name is the installed tool; the build under test is run with `cargo run --`.
 
 ## Layout
 

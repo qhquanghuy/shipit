@@ -21,13 +21,13 @@ WORD_LIMITS=(
   skills/shipit-test-drive/SKILL.md:680
   agents/maker.md:685
   agents/model-scout.md:255
-  agents/plan-reviewer.md:285
-  agents/planner.md:325
+  agents/plan-reviewer.md:385
+  agents/planner.md:335
   agents/reader.md:195
   agents/scout.md:205
   agents/slice.md:320
   agents/tester.md:150
-  agents/work-reviewer.md:510
+  agents/work-reviewer.md:570
 )
 MAX_LINE_WORDS=130
 
@@ -396,6 +396,16 @@ check_plain_forms() {
   return "$bad"
 }
 
+# check_validate_named: the roles that fill a checked form (the planner and the two reviewers; the tester
+# gets the command from its skill) name `shipit validate`, so they fix the form before they answer.
+check_validate_named() {
+  local root=$1 file bad=0
+  for file in plan-reviewer work-reviewer planner; do
+    grep -qF 'shipit validate' "$root/agents/$file.md" || { echo "agents/$file.md: does not name shipit validate"; bad=1; }
+  done
+  return "$bad"
+}
+
 # has_tool <agent file> <tool>: an agent file with no tools line has every tool.
 has_tool() {
   local tools
@@ -664,6 +674,13 @@ check_status_named() {
   broken check_plain_forms skills/shipit-roadmap/SKILL.md 's/stands on its own/is clear/' "shipit-roadmap: does not name the parts of a decision-point"
   broken check_plain_forms agents/scout.md 's/(source: /(from: /g' "agents/scout.md: does not name the parts of its report"
   broken check_plain_forms skills/shipit-slice/SKILL.md 's/who found it/who saw it/g' "shipit-slice: does not name the parts of a known issue"
+}
+
+@test "skills: each role that fills a checked form names shipit validate" {
+  holds check_validate_named
+  broken check_validate_named agents/planner.md 's/shipit validate/shipit check/' "agents/planner.md: does not name shipit validate"
+  broken check_validate_named agents/work-reviewer.md 's/shipit validate/shipit check/g' "agents/work-reviewer.md: does not name shipit validate"
+  broken check_validate_named agents/plan-reviewer.md 's/shipit validate/shipit check/g' "agents/plan-reviewer.md: does not name shipit validate"
 }
 
 @test "skills: the paragraphs that many files hold are the same in every file that needs them" {
