@@ -9,7 +9,7 @@ The slice lead (`shipit:slice`) runs it, one for each slice. The main lead (the 
 `shipit status` prints a `run:` line for each open slice: run what it prints. This skill says what to do between those commands.
 ## Inputs
 - The slice (the argument) and its goal: `shipit status`; the roadmap entry, the goal and the build plan: the store. A goal with no roadmap has one slice, named after the goal.
-- The setup (`.config/shipit.toml`) and the domain pack. The machine facts: `shipit doctor`; for a missing tool follow its `missing tool:` line, never install globally.
+- The setup (`shipit setup`) and the domain pack. The machine facts: `shipit doctor`; for a missing tool follow its `missing tool:` line, never install globally.
 ## Output
 The pull request body, which has no form (step 7).
 ## Effects

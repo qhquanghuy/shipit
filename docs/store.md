@@ -12,6 +12,8 @@ are in one folder inside its git common directory, so every working copy of the 
   receipts/test-drive/<tree>.json
   receipts/coverage/<tree>.json                 shipit coverage, run by shipit check
   started/<goal>/<slice>                        empty; shipit start began the slice here (docs/formats.md); removed by `shipit complete`
+  setup.toml                                    the private setup: shipit init --private (docs/setup.md, Private setup)
+  private-init.json                             the record of what shipit init --private added
 ```
 
 The goals, their records and the plan-review receipts are about a goal, which can outlive a clone: they are in the user folder (The user folder, below), shared by every repository on the machine:
