@@ -4,6 +4,7 @@ use std::fmt;
 use serde::Serialize;
 
 use crate::pure::agent_ledger::{Admitted, goal_runs, seconds};
+use crate::pure::claude_hook::GateRole;
 use crate::pure::failure::Failure;
 use crate::pure::model_order::Model;
 use crate::pure::setup::{Effort, Role, Setup};
@@ -203,6 +204,16 @@ pub(crate) fn pick_run(
         }),
     };
     chosen.map(|(agent, line)| recorded_of(agent, line))
+}
+
+// The model of the highest ranked maker run of a slice: the ceiling of its reader.
+pub(crate) fn highest_maker(policy: &Setup, log: &str, goal: &str, slice: &str) -> Option<String> {
+    let of = AuthorRole {
+        goal,
+        slice,
+        role: GateRole::Maker.key(),
+    };
+    pick_run(policy, &role_runs(log, &of), Pick::Highest).map(|run| run.model)
 }
 
 // Effort never counts for rank, so the typed effort can change nothing the rule judges.
@@ -475,6 +486,37 @@ mod tests {
                 .map(|(agent, _)| agent)
                 .collect();
             prop_assert_eq!(found, expected);
+        }
+
+        #[test]
+        fn the_highest_maker_is_the_top_model_of_the_slices_maker_runs(
+            specs in proptest::collection::vec(
+                (0..GOALS.len(), 0..SLICES.len(), 0..ROLES.len(), 0..MODELS.len(), any::<bool>()),
+                0..8,
+            ),
+        ) {
+            let mut records = Vec::new();
+            let mut top: Option<usize> = None;
+            for (at, (goal, slice, role, model, run)) in specs.iter().enumerate() {
+                let call = format!("c{at}");
+                records.push(MakerRecord::Admitted(line(
+                    &call,
+                    (ROLES[*role], GOALS[*goal], SLICES[*slice]),
+                    (MODELS[*model], None),
+                )));
+                if *run {
+                    records.push(MakerRecord::Run {
+                        session: "s1".to_owned(),
+                        call,
+                        agent: format!("a{at}"),
+                    });
+                    if (*goal, *slice, *role) == (0, 0, 0) {
+                        top = top.max(Some(*model));
+                    }
+                }
+            }
+            let found = highest_maker(&ranges_with(&[]), &log_of(&records), "demo", "beta");
+            prop_assert_eq!(found, top.map(|model| MODELS[model].to_owned()));
         }
 
         #[test]

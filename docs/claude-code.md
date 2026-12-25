@@ -133,6 +133,21 @@ hook table it loaded.
   A work-reviewer's role is the lead's claim, written in the label. Any other type (`general-purpose`,
   `Explore`) is no role: no check, no label, no record line; the agent cap counts it.
 
+  A reader stays below the maker. For a reader of a slice the list above is cut to the models that
+  rank below the highest-ranked maker run of that slice in `agents.order`, from the base branch's
+  setup; effort never counts. The default and the risky choice count only when they are left. When no
+  model of the list ranks below that maker, only the maker's own model is left; when the maker's
+  model is not on the list either (the whole list ranks above it), the list is judged as above; the same holds
+  when the maker's model has no place in `agents.order` (another vendor's, by owner note). A maker run is an
+  `admitted` line of the role `maker` for the slice whose `run` line is in the record (The record,
+  below). With no maker run, or for a reader with no slice, the list is judged as above. The refusal
+  names the maker's model and the models left (with only the maker's own model left it says "that does
+  not rank above the maker" for "that ranks below the maker"): `ShipIt: start shipit:reader on a model of the setup's
+  reader list that ranks below the maker of this slice, <maker model> (agents.roles.reader.models:
+  <models left>[; risky: <choice>])[, or on the default (<choice>)], or ask the owner once; ...`, then the
+  text of any refusal. The owner's model for one run admits a start the
+  same way.
+
   A refused start leaves no ledger entry and writes no record line, except that the `admitted` line
   stays when the maker's `start` line after it cannot be written.
 
