@@ -930,6 +930,7 @@ no_work_receipts() {
   merged=$(git rev-parse HEAD)
   git switch -q main
   git merge -q --ff-only slice/w2/alpha
+  plain_commit m.txt
   work_receipts "$merged"
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
@@ -1005,10 +1006,12 @@ no_work_receipts() {
   a_maker_record s3 c3 demo cc33
   a_maker_record s4 c4 demo dd44
   a_maker_record s5 c5 w2 ee55
+  a_maker_record s6 c6 demo ff66
   git worktree add -q -b worktree-agent-aa11 .claude/worktrees/agent-aa11 main
   git branch worktree-agent-bb22 main
   git switch -q -c worktree-agent-cc33 main
   plain_commit c.txt
+  git branch worktree-agent-ff66
   git switch -q main
   git worktree add -q -b worktree-agent-dd44 .claude/worktrees/agent-dd44 main
   printf 'x\n' >.claude/worktrees/agent-dd44/new-file
@@ -1024,11 +1027,12 @@ no_work_receipts() {
     grep -qFx "deleted branch worktree-agent-aa11" <<<"$output"
     grep -qFx "deleted branch worktree-agent-bb22" <<<"$output"
     grep -qFx "kept branch worktree-agent-cc33: it has commits of its own (git branch -D worktree-agent-cc33)" <<<"$output"
+    grep -qFx "kept branch worktree-agent-ff66: it has commits of its own (git branch -D worktree-agent-ff66)" <<<"$output"
     grep -qFx "kept branch worktree-agent-dd44: a worktree has it checked out" <<<"$output"
     [[ $output != *"worktree-agent-ee55"* ]]
   done
   [ -z "$(git branch --list worktree-agent-aa11 worktree-agent-bb22)" ]
-  [ "$(git branch --list --format='%(refname:short)' worktree-agent-cc33 worktree-agent-dd44 worktree-agent-ee55)" = $'worktree-agent-cc33\nworktree-agent-dd44\nworktree-agent-ee55' ]
+  [ "$(git branch --list --format='%(refname:short)' worktree-agent-cc33 worktree-agent-dd44 worktree-agent-ee55 worktree-agent-ff66)" = $'worktree-agent-cc33\nworktree-agent-dd44\nworktree-agent-ee55\nworktree-agent-ff66' ]
 }
 
 @test "complete: the dry run lists every removal that --confirm then makes" {
