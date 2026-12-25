@@ -418,13 +418,16 @@ pub(crate) fn role_list(roles: &Roles, role: GateRole) -> RoleList {
 
 // A reader stays below the highest maker run of its slice: of its list only the models that rank
 // below that maker may start it, or the maker's own model when none does. A maker with no place
-// in the order leaves the list as it is.
+// in the order, or a list wholly above it, is left as it is: no reader could start otherwise.
 pub(crate) fn below_maker(list: RoleList, order: &Order, maker: &str) -> RoleList {
     let Some(ceiling) = order.place(maker) else {
         return list;
     };
     let below = |model: &str| order.place(model).is_some_and(|place| place < ceiling);
     let some_below = list.models.iter().any(|model| below(model));
+    if !some_below && !list.models.iter().any(|model| model == maker) {
+        return list;
+    }
     let allowed = |model: &str| {
         if some_below {
             below(model)
@@ -502,11 +505,7 @@ pub(crate) fn role_refusal(
         // A default that the cut left out is no way to start.
         Some(maker) => (
             format!(" that ranks below the maker of this slice, {maker}"),
-            if list.models.is_empty() {
-                "none".to_owned()
-            } else {
-                list.models.join(", ")
-            },
+            list.models.join(", "),
             if list
                 .models
                 .iter()
