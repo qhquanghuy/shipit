@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::edge::agent_store::{append_record, lock_record};
 use crate::edge::files::read_text;
+use crate::edge::goal_place::OwnedGoal;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::store::versions;
 use crate::pure::agent_ledger::MAKERS_LOG;
@@ -683,20 +684,23 @@ pub(crate) enum RunNotRecorded {
     // The goal was completed: its folder is gone and its metrics are kept.
     Completed,
     NotInStore,
-    Write(String),
 }
 
-// A run is told to a goal that is in the store, and no folder is made for one that is not.
-pub(crate) fn append_run(goals: &Goals, goal: &GoalName, line: &str) -> Result<(), RunNotRecorded> {
-    if !fs::metadata(goal_dir(goals, goal)).is_ok_and(|found| found.is_dir()) {
-        return Err(if completed_in_user_folder(goals, goal).is_some() {
-            RunNotRecorded::Completed
-        } else {
-            RunNotRecorded::NotInStore
-        });
+// Why a run of the goal has no folder to go to; None when the folder is there.
+pub(crate) fn run_without_folder(goals: &Goals, goal: &GoalName) -> Option<RunNotRecorded> {
+    if fs::metadata(goal_dir(goals, goal)).is_ok_and(|found| found.is_dir()) {
+        return None;
     }
-    append_line(&runs_path(goals, goal), line)
-        .map_err(|failure| RunNotRecorded::Write(failure.message))
+    Some(if completed_in_user_folder(goals, goal).is_some() {
+        RunNotRecorded::Completed
+    } else {
+        RunNotRecorded::NotInStore
+    })
+}
+
+// A run is told only to a goal of this repository.
+pub(crate) fn append_run(goal: &OwnedGoal, line: &str) -> Result<(), String> {
+    append_line(&runs_path(goal.goals(), goal.name()), line).map_err(|failure| failure.message)
 }
 
 pub(crate) fn sessions_path(goals: &Goals) -> PathBuf {

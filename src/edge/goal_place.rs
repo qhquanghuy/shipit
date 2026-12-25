@@ -158,6 +158,32 @@ impl RepoGoals {
     }
 }
 
+// A goal whose repos.toml names this repository: the only goal a hook reads or writes, so that a
+// note or a run never reaches a goal of the same name of another repository.
+pub(crate) struct OwnedGoal {
+    goals: Goals,
+    goal: GoalName,
+}
+
+impl OwnedGoal {
+    pub(crate) fn goals(&self) -> &Goals {
+        &self.goals
+    }
+
+    pub(crate) fn name(&self) -> &GoalName {
+        &self.goal
+    }
+}
+
+// One goal's repos.toml only: a hook lists no other goal, and a goal left in the old place stops
+// nothing.
+pub(crate) fn owned_goal(git: &Git, goal: GoalName) -> Result<Option<OwnedGoal>, Failure> {
+    let goals = user_goals()?;
+    let here = canonical(&git.main_top()?);
+    let owned = place_of(&goals, &goal, Some(&here)) == Whereabouts::Here;
+    Ok(owned.then_some(OwnedGoal { goals, goal }))
+}
+
 // The goal's repos.toml names this repository (a later version of the same goal), or another.
 fn judge_owner(found: &RepoGoals, goal: &GoalName) -> Result<(), Failure> {
     let parts = repos_parts(goal);

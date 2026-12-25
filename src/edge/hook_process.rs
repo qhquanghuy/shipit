@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::edge::base::settle_base;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::goal_place::OwnedGoal;
 use crate::edge::home::user_folder;
 use crate::edge::input::read_stdin;
 use crate::edge::machine::on_path;
@@ -20,7 +21,6 @@ use crate::pure::claude_hook::{
     Answer, FolderKind, HookInput, answer_json, from_published_plugin, parse_input, plugin_manifest,
 };
 use crate::pure::failure::Failure;
-use crate::pure::goal::GoalName;
 use crate::pure::logbook::Entry;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{HEAD, SETUP_PATH};
@@ -219,9 +219,8 @@ pub(crate) fn gate_folder(input: &Result<HookInput, String>) -> Option<Git> {
 }
 
 // The texts of the notes of one slice's logbook; a goal with no logbook has none.
-pub(crate) fn slice_notes(goal: &GoalName, slice: &SliceName) -> Result<Vec<String>, String> {
-    let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
-    let logged = read_logbook(&user, goal).map_err(|failure| failure.message)?;
+pub(crate) fn slice_notes(goal: &OwnedGoal, slice: &SliceName) -> Result<Vec<String>, String> {
+    let logged = read_logbook(goal.goals(), goal.name()).map_err(|failure| failure.message)?;
     Ok(logged
         .into_iter()
         .filter(|line| line.slice == *slice)

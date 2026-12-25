@@ -156,7 +156,8 @@ hook table it loaded.
 one run, the lead logs a note first, in this fixed text, before it starts the agent:
 `shipit log <slice> note --text "owner model: <role> <model>:<effort>"`. `<role>` is a key of the
 table above (`owner model: maker opus:high`). Any other note is only a note. The note admits one
-start of that role on that model for that slice (the effort is not compared): the gate counts the
+start of that role on that model for that slice (the effort is not compared), and only in the
+repository whose goal it is (its `repos.toml`; docs/store.md): the gate counts the
 notes of the slice's logbook and the `admitted` lines of the record that used one, and a note is left
 when the uses are fewer than the notes. When no note is left the start is refused, before the agent
 cap is read. The gate counts again, and writes the `admitted` line, while it holds the lock of the

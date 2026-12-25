@@ -262,7 +262,7 @@ git at the checked commit, with the tests of each done-when item; every one of t
 
 `shipit complete` deletes `runs.jsonl` with the goal's folder. Lines are only appended, never rewritten.
 
-The message of the hook, after `shipit: agent count: `: `goal <goal> is not in the store; the run of agent <id> is not recorded`. A goal that was completed (its `metrics/<goal>.toml` exists) is told nothing. A failure is told on stderr; the hook never stops the work (exit 0).
+The message of the hook, after `shipit: agent count: `: `goal <goal> is not in the store; the run of agent <id> is not recorded`. A goal that was completed (its `metrics/<goal>.toml` exists) is told nothing, and so is a goal whose `repos.toml` names no repository or another one: its run gets no line. A failure is told on stderr; the hook never stops the work (exit 0).
 
 ## Completion record
 
