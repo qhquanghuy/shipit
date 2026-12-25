@@ -928,6 +928,11 @@ no_work_receipts() {
     >>"$(user_folder)/goals/w2/logbook.jsonl"
   git worktree add -q --detach .claude/worktrees/review-y main
   printf '%040d\n' 9 >"$(git rev-parse --path-format=absolute --git-common-dir)/worktrees/review-y/HEAD"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  grep -qFx -- "- kept the receipts of goal demo: the logbook of goal w2 cannot be read" <<<"$output"
+  grep -qFx -- "- kept the check and coverage receipts and red runs: git log failed" <<<"$output"
+  [[ $output != *"- receipt "* && $output != *"that no local branch or worktree holds"* ]]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   grep -qFx "kept the receipts of goal demo: the logbook of goal w2 cannot be read" <<<"$output"
@@ -937,4 +942,38 @@ no_work_receipts() {
     "$(store)/receipts/review/$(k 3)/second-opinion.json" "$(store)/receipts/check/$(k 9).json"; do
     [ -f "$path" ]
   done
+}
+
+@test "complete: the dry run lists every removal that --confirm then makes" {
+  a_finished_goal
+  local before common git_files worktrees dry
+  a_maker_record s1 c1 demo aa11
+  a_maker_record s2 c2 w2 bb22
+  git branch slice/demo/alpha main
+  git branch slice/demo/beta main
+  mkdir -p .shipit/wt/demo
+  git worktree add -q .shipit/wt/demo/alpha slice/demo/alpha
+  git worktree add -q .shipit/wt/demo/beta slice/demo/beta
+  printf 'x\n' >.shipit/wt/demo/beta/new-file
+  # A plain git status would refresh this entry in the worktree's index.
+  touch -d 2020-01-01 .shipit/wt/demo/alpha/.config/shipit.toml
+  mkdir -p .shipit/td/demo "$(store)/started/demo" "$(store)/receipts/check"
+  touch "$(store)/started/demo/alpha"
+  subject_receipt "$(store)/receipts/review/$(k 3)/second-opinion.json" second-opinion 3 '{"branch":"slice/demo/alpha"}'
+  printf '{}\n' >"$(store)/receipts/check/$(k 9).json"
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  before=$(fingerprint)
+  git_files=$(find "$common" -type f -exec md5sum {} + | sort)
+  worktrees=$(git worktree list)
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [ "$(fingerprint)" = "$before" ]
+  [ "$(find "$common" -type f -exec md5sum {} + | sort)" = "$git_files" ]
+  [ "$(git worktree list)" = "$worktrees" ]
+  dry=$(grep '^- ' <<<"$output" | sed -e 's/^- worktree /removed worktree /' -e 's/^- branch /deleted branch /' \
+    -e 's/^- kept/kept/' -e 's/^- \(drafts\|start marks\|receipt\|[0-9]\)/removed \1/' \
+    -e 's/^- \(.*\): no line of another goal is in it$/removed \1: no line of another goal was in it/')
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  diff <(printf '%s\n' "$dry") <(sed '$d' <<<"$output")
 }
