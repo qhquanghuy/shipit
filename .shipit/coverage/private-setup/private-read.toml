@@ -1,0 +1,11 @@
+[DW1]
+text = "In a git project with no committed setup, `shipit init --private` sets ShipIt up in the git folder, and `git status` shows nothing new, also after start, check, reviews and drafts."
+tests = []
+
+[DW2]
+text = "A committed setup at the base or HEAD always wins: the private one is then never read and `init --private` refuses. `recheck` never reads a private setup. Every reader of the setup, the launch scripts and skills too, makes the same choice."
+tests = []
+
+[DW3]
+text = "Permission rules and git hooks change no tracked file: where a tracked file owns them, ShipIt changes nothing there and prints the lines."
+tests = []
