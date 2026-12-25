@@ -3,6 +3,7 @@
 bats_require_minimum_version 1.5.0
 load helpers
 load slice-helpers
+load private-helpers
 
 # cap_setup <n>: the setup with [agents.parallel] slices = <n>, committed on main.
 cap_setup() {
@@ -449,4 +450,15 @@ WRAP
   [[ $map == *'text = "The first item."'* ]]
   st
   [[ $(the_line solo solo) == "solo/solo: build plan ready."* ]]
+}
+
+@test "start: a private setup is refused until private slices can start" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  private_setup "$(fixture_with 'gate.check=[]')"
+  sh_start x --goal g
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: this project's setup is private, and shipit start cannot start a slice with a private setup yet" ]
+  [ -z "$(git branch --list 'slice/*')" ]
 }
