@@ -15,4 +15,5 @@ tests = [
   "init --private --remove keeps a recorded file that is outside the project, a link or tracked, and a folder that is a link, and says why",
   "init --private after a stop writes nothing and names --restore and --fresh; --restore brings the notes back and --fresh deletes them",
   "init --private --remove: --confirm and --delete refuse while a worktree in .claude/worktrees has uncommitted work or a lock, naming each, and change nothing; once clean, --confirm removes it",
+  "init --private --restore keeps naming a hook file that the stop kept",
 ]

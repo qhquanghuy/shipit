@@ -557,3 +557,19 @@ nothing changed: run it again with --delete to delete them" ]
   [ ! -e "$common/shipit" ]
   [ "$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
 }
+
+@test "init --private --restore keeps naming a hook file that the stop kept" {
+  local repo top
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  sed -i 's/^if command/  if command/' .git/hooks/pre-push
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --confirm
+  [ "$status" -eq 0 ]
+  grep -qF "kept $top/.git/hooks/pre-push: it no longer holds what init --private added" <<<"$output"
+  "$SHIPIT_BIN" init --private --restore >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove
+  [ "$status" -eq 0 ]
+  grep -qF "$top/.git/hooks/pre-push" <<<"$output"
+}
