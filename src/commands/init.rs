@@ -197,24 +197,32 @@ fn private_mode(
     (restore, fresh): (bool, bool),
     given: bool,
 ) -> Result<Option<Private>, Failure> {
-    let refuse = |message: &str| Err(Failure::usage(format!("{message}; {USAGE}")));
+    let refuse = |message: String| Err(Failure::usage(message));
     if (remove || restore || fresh) && !private {
-        return refuse("--remove, --restore and --fresh need --private");
+        return refuse(format!(
+            "--remove, --restore and --fresh need --private; {USAGE}"
+        ));
     }
     if (confirm || delete) && !remove {
-        return refuse("--confirm and --delete need --remove");
+        return refuse(format!("--confirm and --delete need --remove; {USAGE}"));
     }
     if confirm && delete {
-        return refuse("--confirm and --delete cannot be given together");
+        return refuse(format!(
+            "--confirm and --delete cannot be given together; {USAGE}"
+        ));
     }
     if remove && (given || restore || fresh) {
-        return refuse("--remove takes only --confirm or --delete");
+        return refuse(format!(
+            "--remove takes only --confirm or --delete; {USAGE}"
+        ));
     }
     if restore && fresh {
-        return refuse("--restore and --fresh cannot be given together");
+        return refuse(format!(
+            "--restore and --fresh cannot be given together; {USAGE}"
+        ));
     }
     if restore && given {
-        return refuse("--restore takes no other flag");
+        return refuse(format!("--restore takes no other flag; {USAGE}"));
     }
     let stop = if confirm {
         Stop::Confirm
