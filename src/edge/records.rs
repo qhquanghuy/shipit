@@ -23,6 +23,7 @@ use crate::pure::complete::{Findings, recorded_repo};
 use crate::pure::failure::Failure;
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, goal_item_texts};
 use crate::pure::goal_pick::roadmap_version;
+use crate::pure::goal_repo::REPOS_FILE;
 use crate::pure::logbook::{self, Entry, Event, Logged, read_entries};
 use crate::pure::messages::{FILE_PROBLEM, NO_BLOCK, NOT_TOML, say};
 use crate::pure::receipt::{Oid, json_values};
@@ -505,13 +506,30 @@ pub(crate) fn copy_text(top: &Path, parts: &[String], text: &str) -> Result<Path
     Ok(path)
 }
 
+const TEMPORARY: &str = ".tmp.";
+
+// A file of the goal's folder that is not its claim or a writer's temporary file, which a claim
+// that wins a race may leave there for a moment.
+pub(crate) fn goal_has_history(goals: &Goals, goal: &GoalName) -> bool {
+    fs::read_dir(goal_dir(goals, goal))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_none_or(|name| name != REPOS_FILE && !name.starts_with(TEMPORARY))
+        })
+}
+
 // The text under a name no other writer uses, in the folder it is meant for; a stale file of a
 // crashed run is skipped, never reused.
 fn write_temporary(dir: &Path, text: &[u8]) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let (temporary, mut file) = (0_u32..)
         .find_map(|n| {
-            let temporary = dir.join(format!(".tmp.{}.{n}", std::process::id()));
+            let temporary = dir.join(format!("{TEMPORARY}{}.{n}", std::process::id()));
             match OpenOptions::new()
                 .write(true)
                 .create_new(true)

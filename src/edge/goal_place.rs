@@ -10,14 +10,14 @@ use crate::edge::git::Git;
 use crate::edge::home::user_folder;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    WriteNew, completed_here, completed_in_user_folder, exists, goal_names, hinted, old_goal_names,
-    old_goals_dir, put_new, read_store_text, store_file, write_text_atomic,
+    WriteNew, completed_here, completed_in_user_folder, exists, goal_has_history, goal_names,
+    hinted, old_goal_names, old_goals_dir, put_new, read_store_text, store_file, write_text_atomic,
 };
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_repo::{
     GoalRepo, REPOS_FILE, Whereabouts, goal_line, old_goals_refusal, own_refusal, parse_repos,
-    repos_toml, used_refusal,
+    repos_toml, unrecorded_line, used_refusal,
 };
 use crate::pure::session::project_of;
 use crate::pure::user_folder::NO_USER_FOLDER;
@@ -200,7 +200,8 @@ fn judge_owner(found: &RepoGoals, goal: &GoalName) -> Result<(), Failure> {
 }
 
 // The hard link of repos.toml is the claim: of two sessions that store one name at once exactly
-// one links it. A bare folder, which a crash can leave, is taken by the next claim.
+// one links it. A bare folder, which a crash can leave, is taken by the next claim; a folder with
+// a history and no repos.toml (the upgrade's mv before store repo) is not.
 pub(crate) fn claim(found: &RepoGoals, repo: &Repo, goal: &GoalName) -> Result<(), Failure> {
     let parts = repos_parts(goal);
     if exists(&store_file(&found.goals, &parts)) {
@@ -211,6 +212,9 @@ pub(crate) fn claim(found: &RepoGoals, repo: &Repo, goal: &GoalName) -> Result<(
     }
     if completed_here(repo, goal) {
         return Err(Failure::usage(used_refusal(goal, &found.here.path)));
+    }
+    if goal_has_history(&found.goals, goal) {
+        return Err(Failure::usage(unrecorded_line(goal)));
     }
     let text = repos_toml(&found.here).ok_or_else(|| not_utf8(&found.here.path))?;
     match put_new(&found.goals, &parts, &text) {

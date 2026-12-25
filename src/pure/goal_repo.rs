@@ -81,10 +81,12 @@ pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> 
             repo.name,
             repo.path.display()
         )),
-        Whereabouts::Unrecorded => Some(format!(
-            "{goal}: no repository recorded; shipit store repo <path> --goal {goal}"
-        )),
+        Whereabouts::Unrecorded => Some(unrecorded_line(goal)),
     }
+}
+
+pub(crate) fn unrecorded_line(goal: &GoalName) -> String {
+    format!("{goal}: no repository recorded; shipit store repo <path> --goal {goal}")
 }
 
 // Why a command in this repository may not take the goal; None when it may.
