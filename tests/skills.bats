@@ -366,7 +366,8 @@ has_all() {
 }
 
 # check_plain_forms: the five plain forms have no template, so no text runs the tool on them, and
-# the texts that give their shape still name its parts.
+# the texts that give their shape still name its parts. A role that returns a checked form names
+# `shipit validate`, so it fixes its form before it answers.
 check_plain_forms() {
   local root=$1 file n line name found bad=0
   five_skills "$root" || return 1
@@ -393,6 +394,9 @@ check_plain_forms() {
   has_all "$(cat "$root/agents/scout.md")" '(source: ' || { echo "agents/scout.md: does not name the parts of its report"; bad=1; }
   has_all "$(cat "$root/agents/model-scout.md")" Sources Next || { echo "agents/model-scout.md: does not name the parts of its report"; bad=1; }
   has_all "$(cat "$root/agents/reader.md")" 'path:line' unclear || { echo "agents/reader.md: does not name the parts of its report"; bad=1; }
+  for file in plan-reviewer work-reviewer planner; do
+    grep -qF 'shipit validate' "$root/agents/$file.md" || { echo "agents/$file.md: does not name shipit validate"; bad=1; }
+  done
   return "$bad"
 }
 
@@ -657,12 +661,15 @@ check_status_named() {
   broken check_claim_lists skills/shipit-test-drive/SKILL.md 's/Unverifiable/Unknown/g' "shipit-test-drive: no line names Verified, Inferred and Unverifiable"
 }
 
-@test "skills: no text runs the tool on a plain form, and each plain form names its parts" {
+@test "skills: no text runs the tool on a plain form, each plain form names its parts, and a role with a checked form names shipit validate" {
   holds check_plain_forms
   appended check_plain_forms agents/scout.md 'Then run `shipit validate scout-report out.md`.' "agents/scout.md:"
   broken check_plain_forms skills/shipit-review/SKILL.md 's/Recommendation/Advice/g' "shipit-review: does not name the parts of a decision-point"
   broken check_plain_forms skills/shipit-roadmap/SKILL.md 's/stands on its own/is clear/' "shipit-roadmap: does not name the parts of a decision-point"
   broken check_plain_forms agents/scout.md 's/(source: /(from: /g' "agents/scout.md: does not name the parts of its report"
+  broken check_plain_forms agents/planner.md 's/shipit validate/shipit check/' "agents/planner.md: does not name shipit validate"
+  broken check_plain_forms agents/work-reviewer.md 's/shipit validate/shipit check/g' "agents/work-reviewer.md: does not name shipit validate"
+  broken check_plain_forms agents/plan-reviewer.md 's/shipit validate/shipit check/g' "agents/plan-reviewer.md: does not name shipit validate"
   broken check_plain_forms skills/shipit-slice/SKILL.md 's/who found it/who saw it/g' "shipit-slice: does not name the parts of a known issue"
 }
 
