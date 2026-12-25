@@ -239,6 +239,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   - Ruled out: reusing a goal name.
 - **`shipit complete` cleans up in full and keeps only what is really needed.**
   A completed goal should leave no leftovers. This also deletes the `worktree-agent-<id>` branches of the goal's agents that hold no commit of their own; one with commits of its own is kept and named.
+  - Ruled out: deleting an agent branch that has commits of its own.
 
 ## Code
 
