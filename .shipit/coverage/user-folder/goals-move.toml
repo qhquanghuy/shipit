@@ -21,7 +21,7 @@ tests = [
 ]
 
 [DW4]
-text = "Each goal records its repository. Inside a repository, commands mean the goals of that repository. In any other folder `shipit status` lists all open goals, each with its repository and the `cd` command to get there."
+text = "Each goal records its repository. Inside a repository, commands mean the goals of that repository. In any other folder `shipit status` lists all open goals, each with its repository and the `cd` command to get there. `shipit status --all` lists all open goals from any folder, also inside a repository."
 tests = [
   "pure::goal_repo::tests::a_repos_file_reads_back_the_repository_it_was_written_with",
   "store: a goal name that one repository uses is refused in another, naming it, also once completed",

@@ -723,6 +723,17 @@ run_line() {
   [ "$status" -eq 0 ]
   grep -q '^goal other:' <<<"$output"
   [[ $output != *demo* ]]
+  mkdir -p "$(user_folder)/goals/stray"
+  st
+  local plain=$output
+  st --all
+  [ "$status" -eq 0 ]
+  [ "$output" = "$plain
+demo in $(basename "$a"): cd $a" ]
+  st --goal other
+  plain=$output
+  st --goal other --all
+  [ "$output" = "$plain" ]
   st --goal demo
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: goal \"demo\" is a goal of $a: run ShipIt there (cd $a)" ]
@@ -763,6 +774,14 @@ stray: no repository recorded; shipit store repo <path> --goal stray"
   XDG_DATA_HOME="$BATS_TEST_TMPDIR/empty" st
   [ "$status" -eq 0 ]
   [ "$output" = "no open goal in $BATS_TEST_TMPDIR/empty/shipit" ]
+  git init -q -b main "$BATS_TEST_TMPDIR/no-setup"
+  cd "$BATS_TEST_TMPDIR/no-setup"
+  st --all
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  st
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: no setup file at .config/shipit.toml (see docs/setup.md)" ]
 }
 
 @test "status: a goal whose repository moved shows as missing with the command that sets the new path, never as not started" {
