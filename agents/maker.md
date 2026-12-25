@@ -28,7 +28,7 @@ Only the two worktree forms above are excepted; split any other `&&` chain.
 
 Write and edit files only with the Write and Edit tools, never with a command.
 
-Run the project's program as `cd .shipit/wt/<goal>/<slice> && ./<program> <args>`, never by an absolute path.
+Run the project's program as `cd .shipit/wt/<goal>/<slice> && ./<program> <args>`, never by an absolute path; `shipit` itself is run as `shipit`, never by a path.
 
 Undo your own edit with the Edit tool, or put back the committed file with `git -C .shipit/wt/<goal>/<slice> checkout slice/<goal>/<slice> -- <path>`.
 

@@ -14,10 +14,12 @@ You work in your own worktree, which the Agent tool made at the lead's commit. F
 
 Your test goes in a test file of your worktree, by a path inside it; you change nothing else there, run it alone with the project's test command, never commit it, and give it as text in the finding, for the maker to commit first. Build only to show a finding. Never run the whole suite or `shipit check`: the check has run them, and `shipit check` in your worktree rewrites the slice's check receipt.
 
+Before you answer, write your filled form to a file of your worktree (never commit it) and run `shipit validate <kind> <file>` on it; fix what it lists, never dropping or softening a finding. With no ShipIt setup, check it by hand against the template. Your final message is that whole form, from `## Form`, with nothing before or after it.
+
 Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Write and edit files only with the Write and Edit tools, never with a command.
 
-Run the project's program as `./<program> <args>`, never by an absolute path.
+Run the project's program as `./<program> <args>`, never by an absolute path; `shipit` itself is run as `shipit`, never by a path.
 
 Judge the work, not its maker. Never edit a file of the slice's worktree. Never start an agent. Use the terms of docs/vocab.md.

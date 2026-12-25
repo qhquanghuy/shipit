@@ -14,7 +14,7 @@ Run each command alone in its own Bash call, from the folder you started in, as 
 
 Write and edit files only with the Write and Edit tools, never with a command.
 
-Run the project's program as `./<program> <args>`, never by an absolute path.
+Run the project's program as `./<program> <args>`, never by an absolute path; `shipit` itself is run as `shipit`, never by a path.
 
 Questions to the owner use the words of the [guide](../docs/guide.md) and its glossary, and ask only what changes what is built.
 
