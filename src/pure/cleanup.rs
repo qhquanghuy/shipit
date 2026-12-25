@@ -12,13 +12,6 @@ use crate::pure::review::ReceiptKind;
 use crate::pure::worktrees::{Listed, Removable, removable_line};
 
 // Receipts keyed by the work, which name no goal.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorkKind {
     Check,
@@ -26,13 +19,6 @@ pub(crate) enum WorkKind {
     RedRun,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Held {
     pub(crate) commits: BTreeSet<Oid>,
@@ -41,13 +27,6 @@ pub(crate) struct Held {
 
 // The output of `git log --format='%H %T'`; None when a line is not two hashes, and then nothing
 // is removed.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn parse_held(text: &str) -> Option<Held> {
     text.lines().try_fold(Held::default(), |mut held, line| {
         let (commit, tree) = line.split_once(' ')?;
@@ -58,13 +37,6 @@ pub(crate) fn parse_held(text: &str) -> Option<Held> {
 }
 
 // Check and coverage receipts are keyed by a tree, red runs by a commit.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn unheld(kind: WorkKind, keys: &[Oid], held: &Held) -> Vec<Oid> {
     let by = match kind {
         WorkKind::Check | WorkKind::Coverage => &held.trees,
@@ -78,13 +50,6 @@ pub(crate) fn unheld(kind: WorkKind, keys: &[Oid], held: &Held) -> Vec<Oid> {
 }
 
 // What stays after the completion, and the remote slice branches of the other open goals.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) struct Stays<'a> {
     pub(crate) local: &'a [String],
     pub(crate) worktrees: &'a [Listed],
@@ -96,13 +61,6 @@ pub(crate) struct Stays<'a> {
 
 // The revisions whose commits hold work receipts. A remote slice branch holds only for another open
 // goal: a slice in review whose local branch was deleted by hand.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn holders(stays: &Stays<'_>) -> Vec<String> {
     let branches = stays
         .local
@@ -124,13 +82,6 @@ pub(crate) fn holders(stays: &Stays<'_>) -> Vec<String> {
     branches.chain(heads).chain(remote).collect()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn named_receipts(entries: &[Logged]) -> BTreeSet<(String, String)> {
     entries
         .iter()
@@ -138,13 +89,6 @@ pub(crate) fn named_receipts(entries: &[Logged]) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 fn named_pairs(entry: &Entry) -> Vec<(String, String)> {
     let pair = |kind: &str, key: &str| (kind.to_owned(), key.to_owned());
     match entry {
@@ -169,13 +113,6 @@ fn named_pairs(entry: &Entry) -> Vec<(String, String)> {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) struct Found {
     pub(crate) kind: ReceiptKind,
     pub(crate) key: Oid,
@@ -184,13 +121,6 @@ pub(crate) struct Found {
 
 // A goal name is used once on the machine, so a subject that names it names no other goal; the
 // logbook finds old receipts with no subject. Another goal's logbook always wins.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn goal_receipts(
     goal: &GoalName,
     found: &[Found],
@@ -209,13 +139,6 @@ pub(crate) fn goal_receipts(
         .collect()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 fn names_goal(goal: &GoalName, doc: Option<&Value>) -> bool {
     let Some(subject) = doc.and_then(|doc| doc.get("subject")) else {
         return false;
@@ -232,13 +155,6 @@ fn names_goal(goal: &GoalName, doc: Option<&Value>) -> bool {
 }
 
 // What the completion removes, as the edge found it; the dry run prints it and --confirm does it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) struct Cleanup {
     pub(crate) worktrees: Vec<(Removable, bool, u64)>,
     pub(crate) branches: Vec<String>,
@@ -250,13 +166,6 @@ pub(crate) struct Cleanup {
     pub(crate) records: Vec<(PathBuf, Rewrite)>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) struct WorkCount {
     pub(crate) check: usize,
     pub(crate) coverage: usize,
@@ -264,13 +173,6 @@ pub(crate) struct WorkCount {
     pub(crate) dir: PathBuf,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 fn counted(count: usize, noun: &str) -> String {
     if count == 1 {
         format!("1 {noun}")
@@ -280,13 +182,6 @@ fn counted(count: usize, noun: &str) -> String {
 }
 
 // None when there is nothing to remove.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn work_text(count: &WorkCount) -> Option<String> {
     (count.check + count.coverage + count.red_runs > 0).then(|| {
         format!(
@@ -299,13 +194,6 @@ pub(crate) fn work_text(count: &WorkCount) -> Option<String> {
     })
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn kept_worktree_line(found: &Removable, size: u64) -> String {
     format!(
         "kept, it has changes: {}",
@@ -313,35 +201,14 @@ pub(crate) fn kept_worktree_line(found: &Removable, size: u64) -> String {
     )
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn held_branch_line(branch: &str) -> String {
     format!("kept branch {branch}: a worktree has it checked out")
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn kept_receipts_line(goal: &GoalName, why: &str) -> String {
     format!("kept the receipts of goal {goal}: {why}")
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the completion calls it in a later commit of this slice"
-    )
-)]
 pub(crate) fn kept_work_line(why: &str) -> String {
     format!("kept the check and coverage receipts and red runs: {why}")
 }

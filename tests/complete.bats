@@ -151,7 +151,9 @@ complete_goal() {
   [ ! -e "$GH_LOG" ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: metrics/demo.toml kept, 1 issues created (https://example.invalid/issues/1), goals/demo/ deleted" ]
+  [ "$output" = "removed receipt $(store)/receipts/review/$(k 1)/informed-review.json
+removed receipt $(store)/receipts/review/$(k 2)/second-opinion.json
+goal demo completed: metrics/demo.toml kept, 1 issues created (https://example.invalid/issues/1), goals/demo/ deleted" ]
   [ "$(wc -l <"$GH_LOG")" -eq 1 ]
 }
 
@@ -169,15 +171,17 @@ complete_goal() {
 @test "complete: confirmed, it keeps only its record, makes the issues and deletes the rest" {
   a_finished_goal
   git branch slice/demo/alpha main
-  local receipts before_files
-  receipts=$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)
+  local before_files
   before_files=$(find "$(user_folder)" -type f ! -name '*.lock' | sort)
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = $'deleted branch slice/demo/alpha\ngoal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted' ]
+  [ "$output" = "deleted branch slice/demo/alpha
+removed receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+removed receipt $(store)/receipts/review/$(k 2)/informed-review.json
+goal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted" ]
   [ ! -e "$(user_folder)/goals/demo" ]
   [ -f "$(user_folder)/goals/w2/roadmap.v1.md" ]
-  [ "$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)" = "$receipts" ]
+  [ -z "$(find "$(store)/receipts" -type f)" ]
   [ "$(cat "$(user_folder)/metrics/demo.toml")" = $'[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]\nrepo = "'"$(git rev-parse --show-toplevel)"'"' ]
   [ "$(cat "$GH_LOG")" = $'issue create demo/alpha: second-opinion F1: a problem\nissue create demo/beta: informed-review F1: a problem' ]
   diff <({ grep -v '/goals/demo/' <<<"$before_files"; printf '%s\n' "$(user_folder)/metrics/demo.toml"; } | sort) <(find "$(user_folder)" -type f ! -name '*.lock' | sort)
@@ -193,6 +197,8 @@ complete_goal() {
   [ -f "$(user_folder)/goals/demo/roadmap.v1.md" ]
   [ -f "$(user_folder)/goals/demo/logbook.jsonl" ]
   grep -q 'issues = \["https://example.invalid/issues/1"\]' "$(user_folder)/metrics/demo.toml"
+  [ -f "$(store)/receipts/review/$(k 1)/second-opinion.json" ]
+  [ -f "$(store)/receipts/review/$(k 2)/informed-review.json" ]
 }
 
 @test "complete: a rerun after a failure creates only the missing issues" {
@@ -201,7 +207,9 @@ complete_goal() {
   [ "$status" -eq 1 ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/3), goals/demo/ deleted" ]
+  [ "$output" = "removed receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+removed receipt $(store)/receipts/review/$(k 2)/informed-review.json
+goal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/3), goals/demo/ deleted" ]
   [ "$(wc -l <"$GH_LOG")" -eq 3 ]
   [ ! -e "$(user_folder)/goals/demo" ]
 }
@@ -264,7 +272,9 @@ repo = \"$(git rev-parse --show-toplevel)\"" ]
   keep_nothing
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ and metrics/demo.toml deleted" ]
+  [ "$output" = "removed receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+removed receipt $(store)/receipts/review/$(k 2)/informed-review.json
+goal demo completed: 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ and metrics/demo.toml deleted" ]
   [ ! -e "$(user_folder)/goals/demo" ]
   [ ! -e "$(user_folder)/metrics/demo.toml" ]
 }
@@ -780,7 +790,10 @@ a_maker_record() {
 @test "complete: the completion record is written to the user folder and the receipts of work stay in the repository" {
   a_finished_goal
   local receipts slice
-  receipts=$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)
+  a_receipt informed-review 7
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","result":"approve","findings":2,"author":"sonnet:high","by":"opus:high","rank":"full","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$(k 7)" >>"$(user_folder)/goals/w2/logbook.jsonl"
+  receipts=$(find "$(store)/receipts" -type f ! -path "*/$(k 1)/*" ! -path "*/$(k 2)/*" | sort | xargs md5sum | md5sum)
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   [ -f "$(user_folder)/metrics/demo.toml" ]
