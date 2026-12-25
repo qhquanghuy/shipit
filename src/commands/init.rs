@@ -42,7 +42,7 @@ use crate::pure::private_init::{
 use crate::pure::private_stop::{
     EXCLUDE_LABEL, FileUndo, NOT_IN_USE, STOPPED_THERE, Stop, StopPlan, Undo, exclude_part,
     exclude_undo, held_refusal, hook_file_undo, hook_part, not_main, running, settings_part,
-    settings_undo, stop_lines, stop_refusal, unreadable_record,
+    settings_undo, stop_lines, stop_refusal, unreadable_record, unreadable_stopped_record,
 };
 use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
@@ -686,8 +686,7 @@ fn run_restore(git: &Git, out: &mut dyn Write) -> Result<(), Failure> {
         setup_in_tree: path_exists(&git.top().join(SETUP_PATH)),
     })?;
     let record = read_record(&stopped.join("private-init.json"))
-        .ok()
-        .flatten();
+        .map_err(|why| Failure::no(unreadable_stopped_record(&why)))?;
     let listed: Vec<String> = record
         .as_ref()
         .and_then(|record| record.settings.as_ref())

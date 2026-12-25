@@ -32,6 +32,12 @@ pub(crate) fn unreadable_record(why: &str) -> String {
     )
 }
 
+pub(crate) fn unreadable_stopped_record(why: &str) -> String {
+    format!(
+        ".git/shipit-stopped/private-init.json cannot be read ({why}): nothing was moved; move that file away to bring the notes back without it"
+    )
+}
+
 const NO_LONGER: &str =
     "it no longer holds what init --private added: take ShipIt's lines out by hand";
 
