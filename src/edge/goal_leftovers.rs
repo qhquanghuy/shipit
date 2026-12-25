@@ -15,8 +15,8 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
-    coverage_record_dir, exists, goal_names, load_goal, makers_path, read_logbook, receipt_dir,
-    receipt_doc, receipt_path, sessions_path, started_dir, write_text_atomic,
+    coverage_record_dir, exists, listed_goal_names, load_goal, makers_path, read_logbook,
+    receipt_dir, receipt_doc, receipt_path, sessions_path, started_dir, write_text_atomic,
 };
 use crate::edge::red_memo::memo_dir;
 use crate::edge::slice_git::slice_branches;
@@ -325,18 +325,19 @@ fn draft_folders(git: &Git, goals: &Goals, of: &Belongs<'_>) -> Vec<String> {
         .iter()
         .map(|element| element_name(element).clone())
         .collect();
-    let others: Result<BTreeSet<SliceName>, ()> = goal_names(goals)
-        .iter()
-        .filter(|other| *other != of.goal)
-        .map(|other| load_goal(goals, other).map_err(|_why| ()))
-        .try_fold(BTreeSet::new(), |mut all, roadmap| {
-            all.extend(
-                roadmap?
-                    .elements
-                    .iter()
-                    .map(|element| element_name(element).clone()),
-            );
-            Ok(all)
+    let others: Result<BTreeSet<SliceName>, ()> = other_goals(goals, of.goal)
+        .map_err(|_why| ())
+        .and_then(|names| {
+            names.iter().try_fold(BTreeSet::new(), |mut all, other| {
+                let roadmap = load_goal(goals, other).map_err(|_why| ())?;
+                all.extend(
+                    roadmap
+                        .elements
+                        .iter()
+                        .map(|element| element_name(element).clone()),
+                );
+                Ok(all)
+            })
         });
     let names = match &others {
         Ok(others) => draft_names(of.goal, &slices, others),
@@ -347,6 +348,10 @@ fn draft_folders(git: &Git, goals: &Goals, of: &Belongs<'_>) -> Vec<String> {
         .flat_map(|name| ["td", "drive"].map(|kind| format!(".shipit/{kind}/{name}")))
         .filter(|shown| own_folder(&git.top().join(shown)))
         .collect()
+}
+
+fn other_goals(goals: &Goals, goal: &GoalName) -> Result<Vec<GoalName>, String> {
+    listed_goal_names(goals).map(|names| names.into_iter().filter(|other| other != goal).collect())
 }
 
 fn marks(repo: &Repo, goal: &GoalName) -> Option<PathBuf> {
@@ -416,7 +421,7 @@ fn goal_receipt_paths(
     of: &Belongs<'_>,
 ) -> Result<Vec<PathBuf>, String> {
     let mut others = BTreeSet::new();
-    for other in goal_names(goals).iter().filter(|other| *other != of.goal) {
+    for other in &other_goals(goals, of.goal)? {
         let entries = read_logbook(goals, other)
             .map_err(|_why| format!("the logbook of goal {other} cannot be read"))?;
         others.extend(named_receipts(&entries));
@@ -479,10 +484,7 @@ fn held(
         .filter(|one| !one.local)
         .map(|one| one.branch)
         .collect();
-    let others: Vec<GoalName> = goal_names(goals)
-        .into_iter()
-        .filter(|other| other != of.goal)
-        .collect();
+    let others = other_goals(goals, of.goal)?;
     let revisions = holders(&Stays {
         local: &local,
         worktrees: &worktrees,

@@ -141,6 +141,14 @@ pub(crate) fn goal_names(goals: &Goals) -> Vec<GoalName> {
     goal_folders(&goals.dir().join("goals"))
 }
 
+// For a decision that a missing goal would make unsafe: a folder that cannot be listed is never
+// read as one with no goal.
+pub(crate) fn listed_goal_names(goals: &Goals) -> Result<Vec<GoalName>, String> {
+    let dir = goals.dir().join("goals");
+    listed_goal_folders(&dir)
+        .map_err(|_why| format!("the goals folder {} cannot be listed", dir.display()))
+}
+
 // The goals that 0.3.0 kept in the repository; files and an empty folder stop nothing.
 pub(crate) fn old_goal_names(repo: &Repo) -> Vec<GoalName> {
     goal_folders(&old_goals_dir(repo))
@@ -151,16 +159,27 @@ pub(crate) fn old_goals_dir(repo: &Repo) -> PathBuf {
 }
 
 fn goal_folders(dir: &Path) -> Vec<GoalName> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
+    listed_goal_folders(dir).unwrap_or_default()
+}
+
+// A missing folder holds no goal.
+fn listed_goal_folders(dir: &Path) -> std::io::Result<Vec<GoalName>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => return Err(why),
     };
-    let mut names: Vec<GoalName> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| GoalName::parse(entry.file_name().to_str()?))
-        .collect();
+    let mut names: Vec<GoalName> = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && let Some(name) = entry.file_name().to_str().and_then(GoalName::parse)
+        {
+            names.push(name);
+        }
+    }
     names.sort();
-    names
+    Ok(names)
 }
 
 pub(crate) fn newest_roadmap(goals: &Goals, goal: &GoalName) -> Result<PathBuf, Failure> {
