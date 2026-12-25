@@ -94,7 +94,7 @@ Inside a repository a command means the goals whose `repos.toml` names it. `--go
 - `<goal> in <name>: missing, <path> is gone; if it moved: shipit store repo <new path> --goal <goal>`
 - `<goal>: no repository recorded; shipit store repo <path> --goal <goal>`
 
-A goal named by no folder goes on to `no goal named "<goal>" in the store`, as before. `shipit status` without `--goal` also prints the line of each goal whose repository is gone or not recorded, under the other lines; such a goal is never shown as not started.
+A goal named by no folder goes on to `no goal named "<goal>" in the store`, as before. `shipit status` without `--goal` also prints the line of each goal whose repository is gone or not recorded, under the other lines, and only that line speaks for such a goal: it is never shown as not started, its slice branches are no unknown goal and still count as started, and status does not say that the store has no goal.
 
 Outside any repository `shipit status` (and `shipit status --all`) lists every goal of the user folder by name, one line each, and exits 0: `<goal> in <name>: cd <path>` (a path that needs quoting is one quoted shell word), or one of the two lines above for a goal whose repository is gone or not recorded. With no goal it prints `no open goal in <user folder>`. `--goal`, `--json` and `--summary` there keep the error `not inside a git repository; go to the project folder first: ...`.
 

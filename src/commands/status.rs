@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
-use crate::edge::goal_place::{open_goal_lines, repo_goals};
+use crate::edge::goal_place::{RepoGoals, open_goal_lines, repo_goals};
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
@@ -553,12 +553,23 @@ fn worktree_lines(git: &Git, goals: &Goals, shown: &[&GoalView]) -> Vec<String> 
         .collect()
 }
 
+// The branches of a goal whose repository is gone or not recorded are left to that goal's own line:
+// they are neither unknown nor leftovers, and they still count as started.
 pub(crate) fn stray_branches(
     git: &Git,
-    (goals, repo): (&Goals, &Repo),
+    (found, repo): (&RepoGoals, &Repo),
     known: &[(GoalName, Roadmap)],
-) -> Result<(Vec<Unknown>, Leftovers), Failure> {
-    let listed = slice_branches(git)?;
+) -> Result<(Vec<Unknown>, Vec<GoalName>, Leftovers), Failure> {
+    let goals = found.goals();
+    let away_goals = found.away_names();
+    let goal_of = |branch: &str| parse_slice_branch(branch).map(|(goal, _)| goal);
+    let (away, listed): (Vec<_>, Vec<_>) = slice_branches(git)?
+        .into_iter()
+        .partition(|item| goal_of(&item.branch).is_some_and(|goal| away_goals.contains(&goal)));
+    let away = away
+        .iter()
+        .filter_map(|item| goal_of(&item.branch))
+        .collect();
     let names: Vec<(GoalName, Vec<SliceName>)> = known
         .iter()
         .map(|(goal, roadmap)| {
@@ -576,7 +587,8 @@ pub(crate) fn stray_branches(
         .collect();
     completed.sort();
     completed.dedup();
-    Ok(sort_branches(&listed, &names, &completed))
+    let (unknown, leftovers) = sort_branches(&listed, &names, &completed);
+    Ok((unknown, away, leftovers))
 }
 
 // Everything the pull-request summary is made from, read and not judged.
@@ -945,9 +957,9 @@ pub(crate) fn run(
         );
     }
     let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, leftovers) = stray_branches(&git, (goals, &repo), &loaded)?;
+    let (unknown, away, leftovers) = stray_branches(&git, (&found, &repo), &loaded)?;
     let all_views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
-    let started = started_count(&all_views, unknown.len());
+    let started = started_count(&all_views, unknown.len() + away.len());
     let cap = u64::from(&policy.agents.parallel.slices);
     // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
     let acts = lead_acts(
@@ -969,11 +981,6 @@ pub(crate) fn run(
         .filter(|item| args.goal.as_ref().is_none_or(|wanted| *wanted == item.goal))
         .map(Unknown::line)
         .chain(args.goal.is_none().then(|| leftovers.line()).flatten())
-        .chain(if args.goal.is_none() {
-            found.away_lines()
-        } else {
-            Vec::new()
-        })
         .collect();
     if args.json {
         let open = shown
@@ -1009,8 +1016,9 @@ pub(crate) fn run(
     // is made after they are placed.
     let worktrees = worktree_lines(&git, goals, &shown);
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
-    let lines = place_worktree_lines(render(&shown, &others, (started, cap)), worktrees, limit);
-    for line in lines {
+    let away_lines = found.away_lines(args.goal.as_ref());
+    let rendered = render(&shown, &others, &away_lines, (started, cap));
+    for line in place_worktree_lines(rendered, worktrees, limit) {
         writeln!(out, "{line}").ok();
     }
     Ok(())

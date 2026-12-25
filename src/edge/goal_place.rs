@@ -129,12 +129,22 @@ impl RepoGoals {
     }
 
     // The goals that no command here can take until `shipit store repo` sets their repository.
-    pub(crate) fn away_lines(&self) -> Vec<String> {
+    fn away(&self) -> impl Iterator<Item = &(GoalName, Whereabouts)> {
         self.found
             .iter()
             .filter(|(_, place)| matches!(place, Whereabouts::Missing(_) | Whereabouts::Unrecorded))
+    }
+
+    // Filtered as the unknown branches are, though `own` has refused a named goal that is away.
+    pub(crate) fn away_lines(&self, wanted: Option<&GoalName>) -> Vec<String> {
+        self.away()
+            .filter(|(goal, _)| wanted.is_none_or(|wanted| wanted == goal))
             .filter_map(|(goal, place)| goal_line(goal, place))
             .collect()
+    }
+
+    pub(crate) fn away_names(&self) -> Vec<GoalName> {
+        self.away().map(|(goal, _)| goal.clone()).collect()
     }
 
     // A name with no folder passes: the loader then says the store has no such goal.

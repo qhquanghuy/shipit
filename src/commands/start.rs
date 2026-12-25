@@ -197,7 +197,7 @@ pub(crate) fn run(
     };
 
     let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, _leftovers) = stray_branches(&git, (goals, &repo), &loaded)?;
+    let (unknown, away, _leftovers) = stray_branches(&git, (&found, &repo), &loaded)?;
     let views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let this = views
         .iter()
@@ -220,7 +220,7 @@ pub(crate) fn run(
         .iter()
         .filter(|view| view.started)
         .map(|view| view.goal.clone())
-        .chain(unknown.iter().map(|item| item.goal.clone()))
+        .chain(unknown.into_iter().map(|item| item.goal).chain(away))
         .collect();
     let cap = u64::from(&policy.agents.parallel.slices);
     let facts = StartFacts {
