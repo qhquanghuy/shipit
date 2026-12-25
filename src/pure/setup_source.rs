@@ -29,8 +29,12 @@ pub(crate) struct SetupFacts {
     not(test),
     expect(dead_code, reason = "load_chosen calls pick from the next commits")
 )]
-pub(crate) const fn pick(_facts: SetupFacts) -> SetupSource {
-    SetupSource::Committed
+pub(crate) const fn pick(facts: SetupFacts) -> SetupSource {
+    if facts.private && !facts.head && !facts.base && !facts.recheck {
+        SetupSource::Private
+    } else {
+        SetupSource::Committed
+    }
 }
 
 #[cfg(test)]
