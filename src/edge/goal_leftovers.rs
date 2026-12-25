@@ -25,9 +25,9 @@ use crate::edge::worktrees::{list as list_worktrees, size};
 use crate::pure::base::BranchName;
 use crate::pure::branch::slice_branch;
 use crate::pure::cleanup::{
-    Cleanup, Found, Held, Stays, WorkCount, WorkKind, goal_receipts, held_branch_line, holders,
-    kept_receipts_line, kept_work_line, kept_worktree_line, named_receipts, parse_held, unheld,
-    work_text,
+    Cleanup, Found, Held, KeptBranch, KeptWhy, Stays, WorkCount, WorkKind, agent_branches,
+    goal_receipts, holders, kept_branch_line, kept_receipts_line, kept_work_line,
+    kept_worktree_line, named_receipts, parse_held, unheld, work_text,
 };
 use crate::pure::complete::{Rewrite, branches_to_delete, draft_names, rewrite_line, trim_records};
 use crate::pure::goal::GoalName;
@@ -81,7 +81,8 @@ pub(crate) fn gather(
         .filter(|(_, clean, _)| *clean)
         .map(|(found, _, _)| found.path.clone())
         .collect();
-    let (branches, held_branches) = branch_plan(git, of, &gone).unwrap_or_default();
+    let (branches, kept_branches) =
+        branch_plan(git, (common, goals), of, base, &gone).unwrap_or_default();
     let work =
         work_files(git, (&repo, goals), of, base, (&branches, &gone)).map(|files| WorkCount {
             check: files.check.len(),
@@ -92,7 +93,7 @@ pub(crate) fn gather(
     Cleanup {
         worktrees,
         branches,
-        held_branches,
+        kept_branches,
         drafts: draft_folders(git, goals, of),
         marks: marks(&repo, of.goal),
         receipts: goal_receipt_paths(goals, &repo, of),
@@ -112,20 +113,19 @@ pub(crate) fn remove(
     out: &mut dyn Write,
 ) {
     let repo = Repo::of(common);
-    let found = gather(git, (common, goals), of, base);
-    for (worktree, _, _) in &found.worktrees {
+    for worktree in &removable_worktrees(git, goals, common, of) {
         remove_worktree(git, worktree, out);
     }
     if let Ok(main) = git.main_top() {
         fs::remove_dir(main.join(".shipit").join("wt").join(of.goal.to_string())).ok();
     }
-    branches(git, of, out);
-    for shown in &found.drafts {
+    branches(git, (common, goals), of, base, out);
+    for shown in &draft_folders(git, goals, of) {
         if own_folder(&git.top().join(shown)) && fs::remove_dir_all(git.top().join(shown)).is_ok() {
             writeln!(out, "removed drafts {shown}").ok();
         }
     }
-    if let Some(marks) = &found.marks {
+    if let Some(marks) = &marks(&repo, of.goal) {
         say_removal(
             &removal(fs::remove_dir_all(marks)),
             "removed start marks",
@@ -133,7 +133,7 @@ pub(crate) fn remove(
             out,
         );
     }
-    match &found.receipts {
+    match &goal_receipt_paths(goals, &repo, of) {
         Ok(paths) => remove_receipts(goals, &repo, paths, out),
         Err(why) => {
             writeln!(out, "{}", kept_receipts_line(of.goal, why)).ok();
@@ -219,6 +219,16 @@ fn remove_work(repo: &Repo, files: &WorkFiles, out: &mut dyn Write) {
 }
 
 // The agents of the goal: those its runs name and those its lines in the maker record name.
+fn goal_agents(goals: &Goals, common: &Path, of: &Belongs<'_>) -> Vec<String> {
+    let lines = read_text(&makers_path(goals)).unwrap_or_default();
+    let mut agents: Vec<String> = trim_records(&lines, "", of.goal, common)
+        .agents
+        .into_iter()
+        .collect();
+    agents.extend(of.run_agents.iter().cloned());
+    agents
+}
+
 fn removable_worktrees(
     git: &Git,
     goals: &Goals,
@@ -228,12 +238,7 @@ fn removable_worktrees(
     let (Ok(listed), Ok(main)) = (list_worktrees(git), git.main_top()) else {
         return Vec::new();
     };
-    let lines = read_text(&makers_path(goals)).unwrap_or_default();
-    let mut agents: Vec<String> = trim_records(&lines, "", of.goal, common)
-        .agents
-        .into_iter()
-        .collect();
-    agents.extend(of.run_agents.iter().cloned());
+    let agents = goal_agents(goals, common, of);
     let shipped: Vec<_> = of
         .shipped
         .iter()
@@ -262,14 +267,19 @@ fn remove_worktree(git: &Git, found: &Removable, out: &mut dyn Write) {
     writeln!(out, "{line}").ok();
 }
 
-// The branches to delete and the shipped ones a worktree that stays holds; None when git cannot
-// list them.
+// Nothing is planned when git cannot list the branches or the worktrees.
 fn branch_plan(
     git: &Git,
+    (common, goals): (&Path, &Goals),
     of: &Belongs<'_>,
+    base: &BranchName,
     gone: &[PathBuf],
-) -> Option<(Vec<String>, Vec<String>)> {
-    let (Ok(found), Ok(listed)) = (slice_branches(git), list_worktrees(git)) else {
+) -> Option<(Vec<String>, Vec<KeptBranch>)> {
+    let (Ok(found), Ok(listed), Ok(all_local)) = (
+        slice_branches(git),
+        list_worktrees(git),
+        local_branches(git),
+    ) else {
         return None;
     };
     let local: Vec<String> = found
@@ -282,17 +292,75 @@ fn branch_plan(
         .filter(|one| !gone.contains(&one.path))
         .filter_map(|one| one.branch)
         .collect();
-    let kept = of
+    let checked_out = |branch: String| KeptBranch {
+        branch,
+        why: KeptWhy::CheckedOut,
+    };
+    let mut kept: Vec<KeptBranch> = of
         .shipped
         .iter()
         .map(|slice| slice_branch(of.goal, slice))
         .filter(|branch| held.contains(branch) && local.contains(branch))
+        .map(checked_out)
         .collect();
-    Some((branches_to_delete(of.goal, of.shipped, &local, &held), kept))
+    let mut delete = branches_to_delete(of.goal, of.shipped, &local, &held);
+    let (held_agents, free): (Vec<String>, Vec<String>) =
+        agent_branches(&goal_agents(goals, common, of), &all_local)
+            .into_iter()
+            .partition(|branch| held.contains(branch));
+    kept.extend(held_agents.into_iter().map(checked_out));
+    let stay: Vec<String> = all_local
+        .into_iter()
+        .filter(|branch| !delete.contains(branch) && !free.contains(branch))
+        .collect();
+    let base = base_ref(git, base).ok().map(|found| found.full());
+    for branch in free {
+        match base
+            .as_deref()
+            .and_then(|base| own_commits(git, &branch, base, &stay))
+        {
+            Some(false) => delete.push(branch),
+            Some(true) => kept.push(KeptBranch {
+                branch,
+                why: KeptWhy::OwnCommits,
+            }),
+            None => kept.push(KeptBranch {
+                branch,
+                why: KeptWhy::Unknown,
+            }),
+        }
+    }
+    Some((delete, kept))
 }
 
-fn branches(git: &Git, of: &Belongs<'_>, out: &mut dyn Write) {
-    let Some((delete, kept)) = branch_plan(git, of, &[]) else {
+// A commit of its own is one that neither the base nor a branch that stays has.
+fn own_commits(git: &Git, branch: &str, base: &str, stay: &[String]) -> Option<bool> {
+    let mut input = format!("refs/heads/{branch}\n^{base}\n");
+    for other in stay {
+        input.push_str("^refs/heads/");
+        input.push_str(other);
+        input.push('\n');
+    }
+    git.output_fed(
+        &[
+            OsStr::new("rev-list"),
+            OsStr::new("--max-count=1"),
+            OsStr::new("--stdin"),
+        ],
+        Some(input.as_bytes()),
+    )
+    .ok()
+    .map(|bytes| !bytes.is_empty())
+}
+
+fn branches(
+    git: &Git,
+    (common, goals): (&Path, &Goals),
+    of: &Belongs<'_>,
+    base: &BranchName,
+    out: &mut dyn Write,
+) {
+    let Some((delete, kept)) = branch_plan(git, (common, goals), of, base, &[]) else {
         return;
     };
     for branch in delete {
@@ -306,8 +374,8 @@ fn branches(git: &Git, of: &Belongs<'_>, out: &mut dyn Write) {
         };
         writeln!(out, "{line}").ok();
     }
-    for branch in kept {
-        writeln!(out, "{}", held_branch_line(&branch)).ok();
+    for branch in &kept {
+        writeln!(out, "{}", kept_branch_line(branch)).ok();
     }
 }
 
@@ -414,7 +482,6 @@ fn found_receipts(goals: &Goals, repo: &Repo) -> Vec<Found> {
     found
 }
 
-// Err: why every receipt of the goal stays.
 fn goal_receipt_paths(
     goals: &Goals,
     repo: &Repo,

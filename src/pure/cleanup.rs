@@ -158,7 +158,7 @@ fn names_goal(goal: &GoalName, doc: Option<&Value>) -> bool {
 pub(crate) struct Cleanup {
     pub(crate) worktrees: Vec<(Removable, bool, u64)>,
     pub(crate) branches: Vec<String>,
-    pub(crate) held_branches: Vec<String>,
+    pub(crate) kept_branches: Vec<KeptBranch>,
     pub(crate) drafts: Vec<String>,
     pub(crate) marks: Option<PathBuf>,
     pub(crate) receipts: Result<Vec<PathBuf>, String>,
@@ -181,7 +181,6 @@ fn counted(count: usize, noun: &str) -> String {
     }
 }
 
-// None when there is nothing to remove.
 pub(crate) fn work_text(count: &WorkCount) -> Option<String> {
     (count.check + count.coverage + count.red_runs > 0).then(|| {
         format!(
@@ -201,8 +200,36 @@ pub(crate) fn kept_worktree_line(found: &Removable, size: u64) -> String {
     )
 }
 
-pub(crate) fn held_branch_line(branch: &str) -> String {
-    format!("kept branch {branch}: a worktree has it checked out")
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum KeptWhy {
+    CheckedOut,
+    OwnCommits,
+    // A failed git call keeps the branch.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeptBranch {
+    pub(crate) branch: String,
+    pub(crate) why: KeptWhy,
+}
+
+pub(crate) fn kept_branch_line(kept: &KeptBranch) -> String {
+    let branch = &kept.branch;
+    match kept.why {
+        KeptWhy::CheckedOut => format!("kept branch {branch}: a worktree has it checked out"),
+        KeptWhy::OwnCommits => {
+            format!("kept branch {branch}: it has commits of its own (git branch -D {branch})")
+        }
+        KeptWhy::Unknown => {
+            format!("kept branch {branch}: git cannot tell whether it has commits of its own")
+        }
+    }
+}
+
+// Claude Code names an agent's branch `worktree-agent-<id>`; only one that is there can go.
+pub(crate) fn agent_branches(_agents: &[String], _local: &[String]) -> Vec<String> {
+    Vec::new()
 }
 
 pub(crate) fn kept_receipts_line(goal: &GoalName, why: &str) -> String {
@@ -228,12 +255,7 @@ pub(crate) fn dry_run_lines(goal: &GoalName, cleanup: &Cleanup) -> Vec<String> {
             .iter()
             .map(|branch| format!("branch {branch}")),
     );
-    lines.extend(
-        cleanup
-            .held_branches
-            .iter()
-            .map(|branch| held_branch_line(branch)),
-    );
+    lines.extend(cleanup.kept_branches.iter().map(kept_branch_line));
     lines.extend(
         cleanup
             .drafts
@@ -491,6 +513,25 @@ mod tests {
         }
 
         #[test]
+        fn an_agent_branch_goes_only_when_it_is_there_and_once(
+            drawn in proptest::collection::vec(0..4_usize, 0..6),
+            local in proptest::collection::vec(any::<bool>(), 5),
+        ) {
+            let ids = ["aa", "bb", "cc", "dd"];
+            let names = ["worktree-agent-aa", "worktree-agent-bb", "worktree-agent-cc", "agent-dd", "main"];
+            let agents: Vec<String> = drawn.iter().filter_map(|n| ids.get(*n)).map(|id| (*id).to_owned()).collect();
+            let local = owned(&pick(&names, &local));
+            let mut want: Vec<String> = Vec::new();
+            for id in &agents {
+                let branch = format!("worktree-agent-{id}");
+                if local.contains(&branch) && !want.contains(&branch) {
+                    want.push(branch);
+                }
+            }
+            prop_assert_eq!(agent_branches(&agents, &local), want);
+        }
+
+        #[test]
         fn the_log_of_the_holders_reads_back_or_holds_nothing(
             pairs in proptest::collection::vec(("[0-9a-f]{40}", "[0-9a-f]{40}"), 0..5),
             bad in proptest::option::of((0..4_u8, 0..6_usize)),
@@ -518,7 +559,7 @@ mod tests {
         fn the_dry_run_has_one_line_per_removal_in_the_order_of_remove(
             worktrees in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..5000_u64), 0..3),
             branches in proptest::collection::vec("[a-z]{1,4}", 0..3),
-            held in proptest::collection::vec("[a-z]{1,4}", 0..3),
+            held in proptest::collection::vec(("[a-z]{1,4}", 0..3_u8), 0..3),
             drafts in proptest::collection::vec("[a-z]{1,4}", 0..3),
             marks in any::<bool>(),
             receipts in proptest::option::of(proptest::collection::vec("[a-z]{1,4}", 0..4)),
@@ -540,7 +581,17 @@ mod tests {
             let cleanup = Cleanup {
                 worktrees: removables.clone(),
                 branches: branches.iter().map(|name| format!("slice/demo/{name}")).collect(),
-                held_branches: held.iter().map(|name| format!("slice/demo/{name}")).collect(),
+                kept_branches: held
+                    .iter()
+                    .map(|(name, why)| KeptBranch {
+                        branch: format!("slice/demo/{name}"),
+                        why: match why {
+                            0 => KeptWhy::CheckedOut,
+                            1 => KeptWhy::OwnCommits,
+                            _ => KeptWhy::Unknown,
+                        },
+                    })
+                    .collect(),
                 drafts: drafts.iter().map(|name| format!(".shipit/td/{name}")).collect(),
                 marks: marks.then(|| PathBuf::from("/c/shipit/started/demo")),
                 receipts: receipts
@@ -568,7 +619,11 @@ mod tests {
                 });
             }
             want.extend(branches.iter().map(|name| format!("- branch slice/demo/{name}")));
-            want.extend(held.iter().map(|name| format!("- kept branch slice/demo/{name}: a worktree has it checked out")));
+            want.extend(held.iter().map(|(name, why)| match why {
+                0 => format!("- kept branch slice/demo/{name}: a worktree has it checked out"),
+                1 => format!("- kept branch slice/demo/{name}: it has commits of its own (git branch -D slice/demo/{name})"),
+                _ => format!("- kept branch slice/demo/{name}: git cannot tell whether it has commits of its own"),
+            }));
             want.extend(drafts.iter().map(|name| format!("- drafts .shipit/td/{name}")));
             if marks {
                 want.push("- start marks /c/shipit/started/demo".to_owned());

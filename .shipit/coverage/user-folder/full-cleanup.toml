@@ -15,4 +15,8 @@ tests = [
   "pure::cleanup::tests::the_logbook_names_each_kind_and_key_of_its_entries",
   "pure::cleanup::tests::the_log_of_the_holders_reads_back_or_holds_nothing",
   "pure::cleanup::tests::the_dry_run_has_one_line_per_removal_in_the_order_of_remove",
+  "complete: a goals folder that cannot be listed removes no receipt another open goal names or holds",
+  "complete: the work receipts of a local branch of another open goal stay, also when the base has its commits",
+  "complete: the branches of the goal's agents go when they hold no commit of their own, and the others are kept and named",
+  "pure::cleanup::tests::an_agent_branch_goes_only_when_it_is_there_and_once",
 ]
