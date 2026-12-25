@@ -448,7 +448,7 @@ mod tests {
                 set.iter().map(|(kind, key)| (kind_of(*kind).name().to_owned(), key.to_string())).collect()
             };
             let (own, others) = (pairs(&own), pairs(&others));
-            let found: Vec<(Found, bool)> = found
+            let found: Vec<(Found, u8)> = found
                 .iter()
                 .map(|(kind, key, subject)| {
                     let doc = match subject {
@@ -460,14 +460,19 @@ mod tests {
                         5 => Some(json!({"subject": "slice/demo/a"})),
                         _ => None,
                     };
-                    (Found { kind: kind_of(*kind), key: key.clone(), doc }, matches!(subject, 0 | 2))
+                    (Found { kind: kind_of(*kind), key: key.clone(), doc }, *subject)
                 })
                 .collect();
             let mut want: Vec<(ReceiptKind, Oid)> = Vec::new();
-            for (one, names) in &found {
+            for (one, subject) in &found {
                 let pair = (one.kind.name().to_owned(), one.key.to_string());
                 let item = (one.kind, one.key.clone());
-                if (*names || own.contains(&pair)) && !others.contains(&pair) && !want.contains(&item) {
+                let goals = match subject {
+                    0 | 2 => true,
+                    1 => false,
+                    _ => own.contains(&pair),
+                };
+                if goals && !others.contains(&pair) && !want.contains(&item) {
                     want.push(item);
                 }
             }
