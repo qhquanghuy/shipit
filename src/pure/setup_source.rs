@@ -1,18 +1,13 @@
+use serde::Serialize;
+
 // Which setup a project uses: decided here once, so every reader makes the same choice.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "load_chosen calls pick from the next commits")
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum SetupSource {
     Committed,
     Private,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "load_chosen calls pick from the next commits")
-)]
 #[derive(Debug, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -25,10 +20,6 @@ pub(crate) struct SetupFacts {
     pub(crate) recheck: bool,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "load_chosen calls pick from the next commits")
-)]
 pub(crate) const fn pick(facts: SetupFacts) -> SetupSource {
     if facts.private && !facts.head && !facts.base && !facts.recheck {
         SetupSource::Private
