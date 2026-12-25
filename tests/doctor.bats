@@ -2,6 +2,7 @@
 
 bats_require_minimum_version 1.5.0
 load helpers
+load private-helpers
 
 # tools_dir: a folder holding only git, sh and sleep, to stand for PATH.
 tools_dir() {
@@ -48,6 +49,20 @@ doctor_with() {
   run "$SHIPIT_BIN" doctor
   [ "$status" -eq 0 ]
   grep -qxF 'setup: .config/shipit.toml ok' <<<"$output"
+}
+
+@test "doctor: a private setup is named in the setup line" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  private_setup "$(cat "$FIXTURE")"
+  run "$SHIPIT_BIN" doctor
+  [ "$status" -eq 0 ]
+  grep -qxF 'setup: .git/shipit/setup.toml ok (private)' <<<"$output"
+  private_setup 'version = 1'
+  run "$SHIPIT_BIN" doctor
+  [ "$status" -eq 0 ]
+  grep -q '^setup: .git/shipit/setup.toml invalid: ' <<<"$output"
 }
 
 @test "in a repository with an invalid setup, doctor reports the first problem and exits 0" {

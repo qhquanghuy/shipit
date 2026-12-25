@@ -3,6 +3,7 @@
 bats_require_minimum_version 1.5.0
 load helpers
 load claude-helpers
+load private-helpers
 
 @test "--version prints the name and a semantic version" {
   run_shipit --version
@@ -74,6 +75,21 @@ load claude-helpers
     else
       [[ $stderr != *"no setup file"* ]]
     fi
+  done
+}
+
+@test "with only a private setup, no command stops for want of a setup file" {
+  local repo file name
+  repo=$(private_repo)
+  cd "$repo"
+  private_setup "$(fixture_with 'gate.check=[]')"
+  for file in "$SHIPIT_SRC"/src/commands/*.rs; do
+    name=$(basename "$file" .rs)
+    name=${name//_/-}
+    # recheck reads only a committed setup, so it stops here; recheck.bats holds that.
+    [[ $name == recheck ]] && continue
+    run --separate-stderr "$SHIPIT_BIN" "$name"
+    [[ $stderr != *"no setup file"* ]] || { echo "$name: $stderr"; return 1; }
   done
 }
 

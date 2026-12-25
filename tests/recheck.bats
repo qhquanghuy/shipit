@@ -3,6 +3,7 @@
 bats_require_minimum_version 1.5.0
 load helpers
 load slice-helpers
+load private-helpers
 
 PLAIN_WARNING="::warning title=ShipIt::not a slice/* branch: size cap and setup comparison were not applied"
 
@@ -291,4 +292,29 @@ last_line() {
   [ "$status" -eq 0 ]
   [[ "$output$stderr" != *"notice: this Claude Code session"* ]]
   [[ "$output$stderr" != *"no user folder"* ]]
+}
+
+@test "recheck never reads a private setup, nor do the check commands it runs" {
+  local repo branch named
+  repo=$(private_repo)
+  cd "$repo"
+  private_setup "$(fixture_with "gate.check=[\"touch $BATS_TEST_TMPDIR/ran\"]")"
+  for branch in slice/g/s try; do
+    git checkout -q -b "$branch" main
+    echo "$branch" >f
+    git add f
+    git commit -q -m "$branch"
+  done
+  for branch in slice/g/s try; do
+    git checkout -q "$branch"
+    for named in slice/g/s try; do
+      run --separate-stderr "$SHIPIT_BIN" recheck --base main --branch "$named"
+      [ "$status" -eq 2 ]
+      [[ $stderr == *"shipit: no setup file at .config/shipit.toml (see docs/setup.md)"* ]]
+      [ ! -e "$BATS_TEST_TMPDIR/ran" ]
+    done
+  done
+  SHIPIT_RECHECK=1 run --separate-stderr "$SHIPIT_BIN" setup
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: no setup file at .config/shipit.toml (see docs/setup.md)" ]
 }
