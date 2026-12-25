@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+pub(crate) const PRIVATE_LABEL: &str = ".git/shipit/setup.toml";
+
 // Which setup a project uses: decided here once, so every reader makes the same choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
