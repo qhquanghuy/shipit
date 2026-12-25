@@ -25,8 +25,8 @@ use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
-pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --ci-job [--base <branch>]";
-pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>.";
+pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --private [--base <branch>] [--test <command>] | shipit init --ci-job [--base <branch>]";
+pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
     "a file exists that init never overwrites",
@@ -44,11 +44,13 @@ struct Init {
     ci_job: bool,
     recheck: bool,
     test: Option<TestCommand>,
+    private: bool,
 }
 
 fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
     let mut base: Option<BranchName> = None;
     let (mut no_hook, mut hook_only, mut ci_job, mut no_recheck) = (false, false, false, false);
+    let mut private = false;
     let mut test: Option<TestCommand> = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -77,12 +79,19 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             ci_job = true;
         } else if arg == "--no-recheck" {
             no_recheck = true;
+        } else if arg == "--private" {
+            private = true;
         } else {
             return Err(Failure::usage(format!(
                 "unknown argument '{}'; {USAGE}",
                 arg.to_string_lossy()
             )));
         }
+    }
+    if private && (no_hook || hook_only || ci_job || no_recheck) {
+        return Err(Failure::usage(format!(
+            "--private takes only --base and --test; {USAGE}"
+        )));
     }
     if no_hook && hook_only {
         return Err(Failure::usage(format!(
@@ -117,6 +126,7 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
         ci_job,
         recheck: !no_recheck,
         test,
+        private,
     })
 }
 
@@ -370,6 +380,14 @@ fn apply_hooks(
     Ok(())
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a stub until the commit that writes the private setup"
+)]
+fn run_private(_git: &Git, _init: &Init, _out: &mut dyn Write) -> Result<(), Failure> {
+    Ok(())
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -377,6 +395,9 @@ pub(crate) fn run(
 ) -> Result<(), Failure> {
     let init = parse_args(args)?;
     let git = Git::find()?;
+    if init.private {
+        return run_private(&git, &init, out);
+    }
     if init.ci_job {
         return write_ci_job(&git, init.base, out);
     }
@@ -456,7 +477,8 @@ mod tests {
                 mode: HookMode::NoHook,
                 ci_job: false,
                 recheck: true,
-                test: TestCommand::parse("cargo nextest run")
+                test: TestCommand::parse("cargo nextest run"),
+                private: false,
             })
         );
         assert_eq!(
@@ -466,7 +488,8 @@ mod tests {
                 mode: HookMode::Full,
                 ci_job: false,
                 recheck: true,
-                test: None
+                test: None,
+                private: false,
             })
         );
         assert_eq!(
@@ -476,7 +499,8 @@ mod tests {
                 mode: HookMode::Full,
                 ci_job: false,
                 recheck: false,
-                test: None
+                test: None,
+                private: false,
             })
         );
         assert_eq!(
@@ -486,7 +510,8 @@ mod tests {
                 mode: HookMode::NoHook,
                 ci_job: false,
                 recheck: false,
-                test: None
+                test: None,
+                private: false,
             })
         );
         assert_eq!(
@@ -496,7 +521,8 @@ mod tests {
                 mode: HookMode::HookOnly,
                 ci_job: false,
                 recheck: true,
-                test: None
+                test: None,
+                private: false,
             })
         );
         assert_eq!(
@@ -506,7 +532,8 @@ mod tests {
                 mode: HookMode::Full,
                 ci_job: true,
                 recheck: true,
-                test: None
+                test: None,
+                private: false,
             })
         );
     }
@@ -548,6 +575,10 @@ mod tests {
             (
                 vec!["--ci-job", "--no-recheck"],
                 "--no-recheck cannot be given with --hook-only or --ci-job",
+            ),
+            (
+                vec!["--private", "--hook-only"],
+                "--private takes only --base and --test",
             ),
             (
                 vec!["--hook-only", "--ci-job", "--no-recheck"],
