@@ -1,4 +1,39 @@
-use crate::pure::hooks::{HookStep, Manager};
+use serde_json::{Map, Value, json};
+
+use crate::pure::hooks::{HookStep, Manager, changes_a_project_file};
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "run_private calls it from the commit that writes the private setup"
+    )
+)]
+const TRACKED: &str = "it is tracked, and a private setup changes no tracked file";
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "run_private calls it from the commit that writes the private setup"
+    )
+)]
+const SHOWN: &str = "a private setup writes no file that git status shows";
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "run_private calls it from the commit that writes the private setup"
+    )
+)]
+const LEADS_OUTSIDE: &str = "its folder .claude leads outside this project";
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "run_private calls it from the commit that writes the private setup"
+    )
+)]
+const NOT_A_LIST: &str = "it is not a JSON object with a permissions.allow list";
 
 // Where the private setup's permission rules would go: `.claude/settings.local.json`.
 #[cfg_attr(
@@ -17,9 +52,12 @@ pub(crate) enum SettingsState {
 }
 
 // `added` is what the record lists, so that stopping takes away only these rules.
-#[expect(
-    dead_code,
-    reason = "the stub of settings_step builds no Write or Merge yet"
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "run_private calls it from the commit that writes the private setup"
+    )
 )]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SettingsStep {
@@ -35,13 +73,51 @@ pub(crate) enum SettingsStep {
         reason = "run_private calls it from the commit that writes the private setup"
     )
 )]
-pub(crate) fn settings_step(_state: &SettingsState, _rules: &[String]) -> SettingsStep {
-    SettingsStep::Print {
-        reason: String::new(),
-        rules: Vec::new(),
+pub(crate) fn settings_step(state: &SettingsState, rules: &[String]) -> SettingsStep {
+    let print = |reason: &str| SettingsStep::Print {
+        reason: reason.to_owned(),
+        rules: rules.to_vec(),
+    };
+    match state {
+        SettingsState::Missing => SettingsStep::Write {
+            text: format!("{:#}\n", json!({ "permissions": { "allow": rules } })),
+            added: rules.to_vec(),
+        },
+        SettingsState::Untracked(text) => merged(text, rules).unwrap_or_else(|| print(NOT_A_LIST)),
+        SettingsState::Tracked => print(TRACKED),
+        SettingsState::LeadsOutside => print(LEADS_OUTSIDE),
     }
 }
 
+// The file is the person's own and untracked, so its keys may come back sorted; every key and
+// value is kept.
+fn merged(text: &str, rules: &[String]) -> Option<SettingsStep> {
+    let mut object: Map<String, Value> = serde_json::from_str(text).ok()?;
+    let allow = object
+        .entry("permissions")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()?
+        .entry("allow")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()?;
+    let added: Vec<String> = rules
+        .iter()
+        .filter(|rule| {
+            !allow
+                .iter()
+                .any(|have| have.as_str() == Some(rule.as_str()))
+        })
+        .cloned()
+        .collect();
+    allow.extend(added.iter().cloned().map(Value::String));
+    Some(SettingsStep::Merge {
+        text: format!("{:#}\n", Value::Object(object)),
+        added,
+    })
+}
+
+// A step that would change a tracked or shown file is printed instead. The one write kept is to
+// an untracked lefthook-local file, which an exclude line hides in place of a .gitignore line.
 #[cfg_attr(
     not(test),
     expect(
@@ -52,9 +128,51 @@ pub(crate) fn settings_step(_state: &SettingsState, _rules: &[String]) -> Settin
 pub(crate) fn private_hook(
     manager: Manager,
     step: HookStep,
-    _local_tracked: bool,
+    local_tracked: bool,
 ) -> (Manager, HookStep, Option<String>) {
-    (manager, step, None)
+    if !changes_a_project_file(&manager, &step) {
+        return (manager, step, None);
+    }
+    let (path, text) = match &step {
+        HookStep::Write { path, text } => (path.clone(), text.clone()),
+        HookStep::Append { path, line } => (path.clone(), line.clone()),
+        HookStep::Print { .. } | HookStep::Nothing(_) => return (manager, step, None),
+    };
+    let (local, tracked) = match &manager {
+        Manager::Lefthook { local, .. } => (
+            local.as_ref().map(|(name, _hook)| name.clone()),
+            local_tracked,
+        ),
+        Manager::HooksPath { tracked, .. } => (None, *tracked),
+        Manager::PreCommit | Manager::Plain { .. } => (None, false),
+    };
+    if let Some(name) = local.filter(|name| *name == path && !tracked) {
+        return (excluded(manager), step, Some(name));
+    }
+    let reason = if tracked { TRACKED } else { SHOWN };
+    let print = HookStep::Print {
+        path,
+        reason: reason.to_owned(),
+        text,
+    };
+    (manager, print, None)
+}
+
+fn excluded(manager: Manager) -> Manager {
+    match manager {
+        Manager::Lefthook {
+            main,
+            local,
+            other_local,
+            ignored: _,
+        } => Manager::Lefthook {
+            main,
+            local,
+            other_local,
+            ignored: true,
+        },
+        Manager::HooksPath { .. } | Manager::PreCommit | Manager::Plain { .. } => manager,
+    }
 }
 
 #[cfg_attr(
@@ -64,8 +182,16 @@ pub(crate) fn private_hook(
         reason = "run_private calls it from the commit that writes the private setup"
     )
 )]
-pub(crate) fn exclude_lines(_existing: &str, _needed: &[String]) -> Vec<String> {
-    Vec::new()
+pub(crate) fn exclude_lines(existing: &str, needed: &[String]) -> Vec<String> {
+    let have: Vec<&str> = existing.lines().map(str::trim).collect();
+    let mut lines: Vec<String> = Vec::new();
+    for line in needed {
+        let line = line.trim();
+        if !have.contains(&line) && !lines.iter().any(|added| added == line) {
+            lines.push(line.to_owned());
+        }
+    }
+    lines
 }
 
 #[cfg(test)]
