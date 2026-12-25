@@ -30,6 +30,7 @@ use crate::pure::private_init::{
     PrivateFacts, SETTINGS_LOCAL, SettingsState, SettingsStep, exclude_lines, needed_excludes,
     private_exists, private_hook, private_plan, private_record, settings_step,
 };
+use crate::pure::private_stop::Stop;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
@@ -54,6 +55,21 @@ const PRIVATE_CI: &str = "this project's setup is private, and a private setup i
 const PARENT_LINE: &str = "a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):";
 const EXCLUDE_LABEL: &str = ".git/info/exclude";
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "parse_args builds every value from the next commit"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Private {
+    Init,
+    Restore,
+    Fresh,
+    Remove(Stop),
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Init {
     base: Option<BranchName>,
@@ -61,7 +77,7 @@ struct Init {
     ci_job: bool,
     recheck: bool,
     test: Option<TestCommand>,
-    private: bool,
+    private: Option<Private>,
 }
 
 fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
@@ -143,7 +159,7 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
         ci_job,
         recheck: !no_recheck,
         test,
-        private,
+        private: private.then_some(Private::Init),
     })
 }
 
@@ -525,6 +541,10 @@ fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failur
     Ok(())
 }
 
+fn run_stop(_git: &Git, _stop: Stop, _out: &mut dyn Write) -> Result<(), Failure> {
+    Ok(())
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -532,8 +552,12 @@ pub(crate) fn run(
 ) -> Result<(), Failure> {
     let init = parse_args(args)?;
     let git = Git::find()?;
-    if init.private {
-        return run_private(&git, &init, out);
+    match init.private {
+        Some(Private::Init | Private::Restore | Private::Fresh) => {
+            return run_private(&git, &init, out);
+        }
+        Some(Private::Remove(stop)) => return run_stop(&git, stop, out),
+        None => {}
     }
     match chosen(&git)? {
         SetupSource::Committed => {}
@@ -620,7 +644,7 @@ mod tests {
                 ci_job: false,
                 recheck: true,
                 test: TestCommand::parse("cargo nextest run"),
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -631,7 +655,7 @@ mod tests {
                 ci_job: false,
                 recheck: true,
                 test: None,
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -642,7 +666,7 @@ mod tests {
                 ci_job: false,
                 recheck: false,
                 test: None,
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -653,7 +677,7 @@ mod tests {
                 ci_job: false,
                 recheck: false,
                 test: None,
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -664,7 +688,7 @@ mod tests {
                 ci_job: false,
                 recheck: true,
                 test: None,
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -675,7 +699,7 @@ mod tests {
                 ci_job: true,
                 recheck: true,
                 test: None,
-                private: false,
+                private: None,
             })
         );
     }
@@ -725,6 +749,61 @@ mod tests {
             (
                 vec!["--hook-only", "--ci-job", "--no-recheck"],
                 "--ci-job cannot be given with --no-hook or --hook-only",
+            ),
+        ] {
+            assert_eq!(
+                parse_args(&os(&words)),
+                Err(Failure::usage(format!("{message}; {USAGE}"))),
+                "{words:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn stop_and_restore_flags() {
+        for (words, private) in [
+            (vec!["--private", "--remove"], Private::Remove(Stop::Show)),
+            (
+                vec!["--private", "--remove", "--confirm"],
+                Private::Remove(Stop::Confirm),
+            ),
+            (
+                vec!["--private", "--remove", "--delete"],
+                Private::Remove(Stop::Delete),
+            ),
+            (vec!["--private", "--restore"], Private::Restore),
+            (
+                vec!["--private", "--fresh", "--base", "main"],
+                Private::Fresh,
+            ),
+        ] {
+            assert_eq!(
+                parse_args(&os(&words)).map(|init| init.private),
+                Ok(Some(private)),
+                "{words:?}"
+            );
+        }
+        for (words, message) in [
+            (
+                vec!["--remove"],
+                "--remove, --restore and --fresh need --private",
+            ),
+            (vec!["--confirm"], "--confirm and --delete need --remove"),
+            (
+                vec!["--private", "--remove", "--confirm", "--delete"],
+                "--confirm and --delete cannot be given together",
+            ),
+            (
+                vec!["--private", "--remove", "--test", "x"],
+                "--remove takes only --confirm or --delete",
+            ),
+            (
+                vec!["--private", "--restore", "--base", "main"],
+                "--restore takes no other flag",
+            ),
+            (
+                vec!["--private", "--restore", "--fresh"],
+                "--restore and --fresh cannot be given together",
             ),
         ] {
             assert_eq!(

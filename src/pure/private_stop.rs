@@ -15,6 +15,20 @@ pub(crate) const EXCLUDE_LABEL: &str = ".git/info/exclude";
 const NO_LONGER: &str =
     "it no longer holds what init --private added: take ShipIt's lines out by hand";
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "parse_args builds every value from the next commit"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stop {
+    Show,
+    Confirm,
+    Delete,
+}
+
 // What happens to one file; `Kept` carries the reason that is printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
