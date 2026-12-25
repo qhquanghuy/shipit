@@ -450,8 +450,8 @@ mod tests {
         appended, existing_line, needed_line, rules, settings, settings_text,
     };
     use crate::pure::private_init::{
-        LEADS_OUTSIDE, LINKED, NOT_A_LIST, SettingsStep, TRACKED, exclude_lines, private_hook,
-        private_record, settings_step,
+        LEADS_OUTSIDE, LINKED, NOT_A_LIST, PrivateRecord, SettingsStep, TRACKED, exclude_lines,
+        private_hook, private_record, settings_step,
     };
 
     fn json_of(text: &str) -> Value {
@@ -731,6 +731,23 @@ mod tests {
                 prop_assert!(refusal.as_deref().is_some_and(|text| text.contains(&named)));
             }
         }
+    }
+
+    // The record of private-read names the appended text `line`.
+    #[test]
+    fn a_record_that_names_the_appended_text_line_undoes_it() {
+        let record: PrivateRecord = serde_json::from_value(json!({
+            "version": 1,
+            "settings": null,
+            "hooks": [{"file": "h", "created": false, "line": "added line"}],
+            "excludes": [],
+        }))
+        .expect("a record");
+        let added = record.hooks.first().expect("one entry");
+        assert_eq!(
+            hook_undo(Some("mine\nadded line\n"), added),
+            Undo::Write("mine\n".to_owned())
+        );
     }
 
     fn file_undo(path: &str, undo: Undo) -> FileUndo {
