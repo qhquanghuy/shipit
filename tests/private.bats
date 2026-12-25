@@ -467,3 +467,60 @@ nothing changed: run it again with --delete to delete them" ]
   [ -L .shipit/td ]
   [ "$(cksum "$outside" "$linked" lefthook-local.yml "$drafts/f")" = "$before" ]
 }
+
+@test "init --private after a stop writes nothing and names --restore and --fresh; --restore brings the notes back and --fresh deletes them" {
+  local repo common notes added before stopped
+  repo=$(private_repo)
+  cd "$repo"
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  init_refused "nothing to bring back: .git/shipit-stopped is missing" --restore
+  printf 'test:\n\ttrue\n' >Makefile
+  git add Makefile
+  git commit -q -m "a Makefile"
+  "$SHIPIT_BIN" init --private --base main --test "make test" >/dev/null
+  git checkout -q -b try
+  echo one >f1
+  git add f1
+  git commit -q -n -m "add f1"
+  "$SHIPIT_BIN" check >/dev/null
+  git checkout -q main
+  [ -n "$(find "$common/shipit/receipts/check" -type f)" ]
+  notes=$(cd "$common/shipit" && find . -type f ! -name private-init.json -exec cksum {} + | sort)
+  added=$(cksum .git/hooks/pre-push .git/hooks/pre-commit .git/info/exclude .claude/settings.local.json)
+  grep -qF '"Bash(make test *)"' .claude/settings.local.json
+  "$SHIPIT_BIN" init --private --remove --confirm >/dev/null
+
+  before=$(private_state)
+  stopped=$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)
+  init_refused "ShipIt was stopped here and its notes are in .git/shipit-stopped: shipit init --private --restore brings them back, shipit init --private --fresh deletes them; init --private writes nothing"
+  [ "$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$stopped" ]
+
+  run --separate-stderr "$SHIPIT_BIN" init --private --restore
+  [ "$status" -eq 0 ]
+  [ ! -e "$common/shipit-stopped" ]
+  [ "$(cd "$common/shipit" && find . -type f ! -name private-init.json -exec cksum {} + | sort)" = "$notes" ]
+  [ "$(cksum .git/hooks/pre-push .git/hooks/pre-commit .git/info/exclude .claude/settings.local.json)" = "$added" ]
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" setup
+  [[ $output == *'"source":"private"'* ]]
+
+  "$SHIPIT_BIN" init --private --remove --confirm >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" init --private --fresh --base main
+  [ "$status" -eq 0 ]
+  [ ! -e "$common/shipit-stopped" ]
+  [ "$(cd "$common/shipit" && find . -type f | sort)" = "./private-init.json
+./setup.toml" ]
+
+  "$SHIPIT_BIN" init --private --remove --confirm >/dev/null
+  mkdir "$common/shipit"
+  echo mine >"$common/shipit/f"
+  before=$(find "$common/shipit" "$common/shipit-stopped" -type f -exec cksum {} + | sort)
+  init_refused ".git/shipit is already there, and --restore never overwrites it: move it away first" --restore
+  [ "$(find "$common/shipit" "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
+  rm -r "$common/shipit"
+  rm "$common/shipit-stopped/setup.toml"
+  before=$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)
+  init_refused ".git/shipit-stopped holds no setup.toml: use shipit init --private --fresh" --restore
+  [ ! -e "$common/shipit" ]
+  [ "$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
+}
