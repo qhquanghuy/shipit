@@ -42,6 +42,12 @@ pub(crate) fn parse_list(bytes: &[u8]) -> Vec<Listed> {
         } else if let Some(last) = listed.last_mut() {
             if let Some(branch) = field.strip_prefix(b"branch refs/heads/") {
                 last.branch = Some(String::from_utf8_lossy(branch).into_owned());
+            } else if let Some(hash) = field.strip_prefix(b"HEAD ") {
+                // A branch with no commit yet lists the all-zero hash, which no commit has.
+                last.head = std::str::from_utf8(hash)
+                    .ok()
+                    .filter(|hash| !hash.bytes().all(|byte| byte == b'0'))
+                    .and_then(Oid::parse);
             } else if field == b"prunable" || field.starts_with(b"prunable ") {
                 last.prunable = true;
             } else if field == b"locked" || field.starts_with(b"locked ") {

@@ -3,12 +3,13 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::pure::branch::parse_slice_branch;
 use crate::pure::complete::Rewrite;
 use crate::pure::goal::GoalName;
-use crate::pure::logbook::Logged;
+use crate::pure::logbook::{Decision, Entry, FixedNote, Logged};
 use crate::pure::receipt::Oid;
 use crate::pure::review::ReceiptKind;
-use crate::pure::worktrees::{Listed, Removable};
+use crate::pure::worktrees::{Listed, Removable, removable_line};
 
 // Receipts keyed by the work, which name no goal.
 #[cfg_attr(
@@ -47,8 +48,13 @@ pub(crate) struct Held {
         reason = "the completion calls it in a later commit of this slice"
     )
 )]
-pub(crate) fn parse_held(_text: &str) -> Option<Held> {
-    None
+pub(crate) fn parse_held(text: &str) -> Option<Held> {
+    text.lines().try_fold(Held::default(), |mut held, line| {
+        let (commit, tree) = line.split_once(' ')?;
+        held.commits.insert(Oid::parse(commit)?);
+        held.trees.insert(Oid::parse(tree)?);
+        Some(held)
+    })
 }
 
 // Check and coverage receipts are keyed by a tree, red runs by a commit.
@@ -59,12 +65,26 @@ pub(crate) fn parse_held(_text: &str) -> Option<Held> {
         reason = "the completion calls it in a later commit of this slice"
     )
 )]
-pub(crate) fn unheld(_kind: WorkKind, _keys: &[Oid], _held: &Held) -> Vec<Oid> {
-    Vec::new()
+pub(crate) fn unheld(kind: WorkKind, keys: &[Oid], held: &Held) -> Vec<Oid> {
+    let by = match kind {
+        WorkKind::Check | WorkKind::Coverage => &held.trees,
+        WorkKind::RedRun => &held.commits,
+    };
+    let mut seen = BTreeSet::new();
+    keys.iter()
+        .filter(|key| !by.contains(*key) && seen.insert(*key))
+        .cloned()
+        .collect()
 }
 
 // What stays after the completion, and the remote slice branches of the other open goals.
-#[expect(dead_code, reason = "the stub reads no field until its code comes")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
 pub(crate) struct Stays<'a> {
     pub(crate) local: &'a [String],
     pub(crate) worktrees: &'a [Listed],
@@ -83,8 +103,25 @@ pub(crate) struct Stays<'a> {
         reason = "the completion calls it in a later commit of this slice"
     )
 )]
-pub(crate) fn holders(_stays: &Stays<'_>) -> Vec<String> {
-    Vec::new()
+pub(crate) fn holders(stays: &Stays<'_>) -> Vec<String> {
+    let branches = stays
+        .local
+        .iter()
+        .filter(|branch| !stays.removed_branches.contains(branch))
+        .map(|branch| format!("refs/heads/{branch}"));
+    let heads = stays
+        .worktrees
+        .iter()
+        .filter(|listed| !stays.removed_worktrees.contains(&listed.path))
+        .filter_map(|listed| listed.head.as_ref().map(ToString::to_string));
+    let remote = stays
+        .remote_slices
+        .iter()
+        .filter(|branch| {
+            parse_slice_branch(branch).is_some_and(|(goal, _slice)| stays.others.contains(&goal))
+        })
+        .map(|branch| format!("refs/remotes/origin/{branch}"));
+    branches.chain(heads).chain(remote).collect()
 }
 
 #[cfg_attr(
@@ -94,11 +131,51 @@ pub(crate) fn holders(_stays: &Stays<'_>) -> Vec<String> {
         reason = "the completion calls it in a later commit of this slice"
     )
 )]
-pub(crate) fn named_receipts(_entries: &[Logged]) -> BTreeSet<(String, String)> {
-    BTreeSet::new()
+pub(crate) fn named_receipts(entries: &[Logged]) -> BTreeSet<(String, String)> {
+    entries
+        .iter()
+        .flat_map(|logged| named_pairs(&logged.entry))
+        .collect()
 }
 
-#[expect(dead_code, reason = "the stub reads no field until its code comes")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
+fn named_pairs(entry: &Entry) -> Vec<(String, String)> {
+    let pair = |kind: &str, key: &str| (kind.to_owned(), key.to_owned());
+    match entry {
+        Entry::Receipt { kind, key, .. }
+        | Entry::KnownIssue { kind, key, .. }
+        | Entry::Answer { kind, key, .. }
+        | Entry::Decision(
+            Decision::Agree { kind, key, .. }
+            | Decision::Dispute { kind, key, .. }
+            | Decision::NoWait { kind, key, .. }
+            | Decision::Fixed(FixedNote { kind, key, .. }),
+        ) => vec![pair(kind, key)],
+        Entry::Decision(Decision::Same(note)) => vec![
+            pair(&note.kind, &note.key),
+            pair(&note.as_kind, &note.as_key),
+        ],
+        Entry::Note { .. }
+        | Entry::ShippedMerge { .. }
+        | Entry::ShippedProof { .. }
+        | Entry::Started { .. }
+        | Entry::Raise { .. } => Vec::new(),
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
 pub(crate) struct Found {
     pub(crate) kind: ReceiptKind,
     pub(crate) key: Oid,
@@ -115,16 +192,53 @@ pub(crate) struct Found {
     )
 )]
 pub(crate) fn goal_receipts(
-    _goal: &GoalName,
-    _found: &[Found],
-    _own: &BTreeSet<(String, String)>,
-    _others: &BTreeSet<(String, String)>,
+    goal: &GoalName,
+    found: &[Found],
+    own: &BTreeSet<(String, String)>,
+    others: &BTreeSet<(String, String)>,
 ) -> Vec<(ReceiptKind, Oid)> {
-    Vec::new()
+    let mut seen = BTreeSet::new();
+    found
+        .iter()
+        .filter(|one| {
+            let pair = (one.kind.name().to_owned(), one.key.to_string());
+            (names_goal(goal, one.doc.as_ref()) || own.contains(&pair)) && !others.contains(&pair)
+        })
+        .filter(|one| seen.insert((one.kind.name(), one.key.clone())))
+        .map(|one| (one.kind, one.key.clone()))
+        .collect()
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
+fn names_goal(goal: &GoalName, doc: Option<&Value>) -> bool {
+    let Some(subject) = doc.and_then(|doc| doc.get("subject")) else {
+        return false;
+    };
+    let text = |name: &str| subject.get(name).and_then(Value::as_str);
+    let by_branch = text("branch")
+        .and_then(parse_slice_branch)
+        .is_some_and(|(named, _slice)| named == *goal);
+    let folder = format!("goals/{goal}/");
+    let by_file = text("file")
+        .and_then(|file| file.strip_prefix(&folder))
+        .is_some_and(|rest| !rest.is_empty());
+    by_branch || by_file
 }
 
 // What the completion removes, as the edge found it; the dry run prints it and --confirm does it.
-#[expect(dead_code, reason = "the stub reads no field until its code comes")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
 pub(crate) struct Cleanup {
     pub(crate) worktrees: Vec<(Removable, bool, u64)>,
     pub(crate) branches: Vec<String>,
@@ -136,7 +250,13 @@ pub(crate) struct Cleanup {
     pub(crate) records: Vec<(PathBuf, Rewrite)>,
 }
 
-#[expect(dead_code, reason = "the stub reads no field until its code comes")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
 pub(crate) struct WorkCount {
     pub(crate) check: usize,
     pub(crate) coverage: usize,
@@ -151,8 +271,156 @@ pub(crate) struct WorkCount {
         reason = "the completion calls it in a later commit of this slice"
     )
 )]
-pub(crate) fn dry_run_lines(_goal: &GoalName, _cleanup: &Cleanup) -> Vec<String> {
-    Vec::new()
+fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
+// None when there is nothing to remove.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
+pub(crate) fn work_text(count: &WorkCount) -> Option<String> {
+    (count.check + count.coverage + count.red_runs > 0).then(|| {
+        format!(
+            "{}, {} and {} that no local branch or worktree holds, in {}",
+            counted(count.check, "check receipt"),
+            counted(count.coverage, "coverage receipt"),
+            counted(count.red_runs, "red run"),
+            count.dir.display()
+        )
+    })
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
+pub(crate) fn kept_worktree_line(found: &Removable, size: u64) -> String {
+    format!(
+        "kept, it has changes: {}",
+        removable_line(found, None, size)
+    )
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
+pub(crate) fn held_branch_line(branch: &str) -> String {
+    format!("kept branch {branch}: a worktree has it checked out")
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
+pub(crate) fn kept_receipts_line(goal: &GoalName, why: &str) -> String {
+    format!("kept the receipts of goal {goal}: {why}")
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
+pub(crate) fn kept_work_line(why: &str) -> String {
+    format!("kept the check and coverage receipts and red runs: {why}")
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the completion calls it in a later commit of this slice"
+    )
+)]
+pub(crate) fn dry_run_lines(goal: &GoalName, cleanup: &Cleanup) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for (found, clean, size) in &cleanup.worktrees {
+        lines.push(if *clean {
+            format!("worktree {}", found.path.display())
+        } else {
+            kept_worktree_line(found, *size)
+        });
+    }
+    lines.extend(
+        cleanup
+            .branches
+            .iter()
+            .map(|branch| format!("branch {branch}")),
+    );
+    lines.extend(
+        cleanup
+            .held_branches
+            .iter()
+            .map(|branch| held_branch_line(branch)),
+    );
+    lines.extend(
+        cleanup
+            .drafts
+            .iter()
+            .map(|drafts| format!("drafts {drafts}")),
+    );
+    lines.extend(
+        cleanup
+            .marks
+            .iter()
+            .map(|marks| format!("start marks {}", marks.display())),
+    );
+    match &cleanup.receipts {
+        Ok(paths) => {
+            let mut sorted: Vec<&PathBuf> = paths.iter().collect();
+            sorted.sort();
+            lines.extend(
+                sorted
+                    .iter()
+                    .map(|path| format!("receipt {}", path.display())),
+            );
+        }
+        Err(why) => lines.push(kept_receipts_line(goal, why)),
+    }
+    match &cleanup.work {
+        Ok(count) => lines.extend(work_text(count)),
+        Err(why) => lines.push(kept_work_line(why)),
+    }
+    for (path, rewrite) in cleanup
+        .records
+        .iter()
+        .filter(|(_, rewrite)| rewrite.removed > 0)
+    {
+        let file = path.display();
+        lines.push(if rewrite.kept.trim().is_empty() {
+            format!("{file}: no line of another goal is in it")
+        } else {
+            format!(
+                "{} of goal {goal} from {file}",
+                counted(rewrite.removed, "line")
+            )
+        });
+    }
+    if lines.is_empty() {
+        lines.push("nothing else".to_owned());
+    }
+    lines.into_iter().map(|line| format!("- {line}")).collect()
 }
 
 #[cfg(test)]
