@@ -493,24 +493,36 @@ fn held(
         remote_slices: &remote_slices,
         others: &others,
     });
-    let base = base_ref(git, base).map_err(|why| why.message)?;
-    if revisions.is_empty() {
-        return Ok(Held::default());
+    let base = base_ref(git, base).map_err(|why| why.message)?.full();
+    // Each tip holds, the base's too, so a branch that stays keeps its receipts after a merge.
+    // Behind the tips the base subtracts: a squash commit with a slice's tree holds nothing.
+    let mut tips: Vec<String> = revisions.clone();
+    tips.push(base.clone());
+    let mut held = logged(git, true, &tips)?;
+    if !revisions.is_empty() {
+        let mut behind = revisions;
+        behind.push(format!("^{base}"));
+        let more = logged(git, false, &behind)?;
+        held.commits.extend(more.commits);
+        held.trees.extend(more.trees);
     }
+    Ok(held)
+}
+
+fn logged(git: &Git, tips_only: bool, revisions: &[String]) -> Result<Held, String> {
     let mut input = revisions.join("\n");
-    input.push_str("\n^");
-    input.push_str(&base.full());
     input.push('\n');
+    let mut args = vec![
+        OsStr::new("log"),
+        OsStr::new("--no-show-signature"),
+        OsStr::new("--format=%H %T"),
+        OsStr::new("--stdin"),
+    ];
+    if tips_only {
+        args.push(OsStr::new("--no-walk"));
+    }
     let bytes = git
-        .output_fed(
-            &[
-                OsStr::new("log"),
-                OsStr::new("--no-show-signature"),
-                OsStr::new("--format=%H %T"),
-                OsStr::new("--stdin"),
-            ],
-            Some(input.as_bytes()),
-        )
+        .output_fed(&args, Some(input.as_bytes()))
         .map_err(|_why| "git log failed".to_owned())?;
     parse_held(&String::from_utf8_lossy(&bytes))
         .ok_or_else(|| "git log printed a line that is not a commit and a tree".to_owned())

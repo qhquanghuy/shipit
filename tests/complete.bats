@@ -913,12 +913,12 @@ no_work_receipts() {
   printf '{}\n' >"$(store)/receipts/check/$(k 9).json"
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  grep -qFx "removed 3 check receipts, 2 coverage receipts and 2 red runs that no local branch or worktree holds, in $(store)" <<<"$output"
+  grep -qFx "removed 2 check receipts, 1 coverage receipt and 1 red run that no local branch or worktree holds, in $(store)" <<<"$output"
   has_work_receipts "$kept_branch"
   has_work_receipts "$detached"
   has_work_receipts "$pushed"
   no_work_receipts "$shipped"
-  no_work_receipts "$m"
+  has_work_receipts "$m"
   [ ! -e "$(store)/receipts/check/$(k 9).json" ]
 }
 
