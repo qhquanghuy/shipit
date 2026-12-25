@@ -570,6 +570,25 @@ starts() {
   admitted
 }
 
+@test "agent gate: a reader of a slice starts below the highest maker run of the slice" {
+  local below
+  git checkout -q main
+  write_setup "$(ranges_with 'gate.check=[]')"
+  slice_wt x
+  maker m1 x
+  admitted
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg cwd "$REPO" \
+    '{hook_event_name: "PostToolUse", cwd: $cwd, tool_name: "Agent", tool_use_id: "m1", tool_input: {subagent_type: "shipit:maker", prompt: "shipit-branch: slice/v1/x"}, tool_response: {agentId: "a1"}}')")"
+  up a1
+  down a1
+  below='ShipIt: start shipit:reader on a model of the setup'"'"'s reader list that ranks below the maker of this slice, sonnet (agents.roles.reader.models: haiku), or on the default (haiku:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text "owner model: reader <model>:<effort>".'
+  start_as r1 "$REPO" shipit:reader $'shipit-branch: slice/v1/x\nRead it.' '{"model":"sonnet","effort":"medium"}'
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "$below" ]
+  start_as r2 "$REPO" shipit:reader $'shipit-branch: slice/v1/x\nRead it.' '{"model":"haiku","effort":"high"}'
+  admitted
+}
+
 # worktree_hook <session> <name> [folder]: a WorktreeCreate event run from the folder (default: the
 # repo); the hook gives no JSON, so the status, the path in $output and $stderr are read as they come.
 worktree_hook() {
