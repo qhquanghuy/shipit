@@ -1,0 +1,48 @@
+# The done-when items of goal user-folder, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.
+# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).
+# The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit
+goal = "user-folder"
+
+[DW1]
+text = "The goal, roadmap, build plans, review texts, plan-review receipts, logbook, run records, completion records, and the session and agent records are written to and read from the user folder. Check, coverage, work-review and test-drive receipts, coverage maps, drafts and worktrees stay in the repository."
+tests = ["agent gate: the agent record is kept in the user folder, each line with its repository", "agent count: the session record is kept in the user folder, each line with its repository", "receipt: the models come from this repository's lines of the user folder's agent record", "pure::user_folder::tests::a_repository_reads_back_exactly_its_own_lines", "pure::complete::tests::completion_never_touches_a_line_of_another_repository", "store: the goal, its roadmap, build plans, reviews, plan-review receipts and logbook are written to the user folder and read from there", "agent count: a role agent's run is recorded in its goal's folder in the user folder", "complete: the completion record is written to the user folder and the receipts of work stay in the repository", "a pass writes a receipt that matches the commit and tree", "coverage: every named test ran: writes the record and passes"]
+
+[DW2]
+text = "The code has one type for the user folder and one for a repository; using one in place of the other does not compile."
+tests = ["edge::places::tests::one_type_in_place_of_the_other_does_not_compile"]
+
+[DW3]
+text = "A goal name can be used once on this machine, open or completed. A second use is refused and the message names the repository that has it, also when two sessions store the same name at the same moment. Goals completed before 0.3.1 still count for their repository."
+tests = ["store: a goal name that one repository uses is refused in another, naming it, also once completed", "edge::goal_place::tests::two_sessions_that_store_one_goal_name_at_once_leave_one_owner"]
+
+[DW4]
+text = "Each goal records its repository. Inside a repository, commands mean the goals of that repository. In any other folder `shipit status` lists all open goals, each with its repository and the `cd` command to get there. `shipit status --all` lists all open goals from any folder, also inside a repository."
+tests = ["pure::goal_repo::tests::a_repos_file_reads_back_the_repository_it_was_written_with", "store: a goal name that one repository uses is refused in another, naming it, also once completed", "status: in a repository only its own goals count, and a goal of another repository is refused, naming it", "status: outside a repository every open goal is listed with its repository and the cd command"]
+
+[DW5]
+text = "`shipit check` in a slice's worktree finds its goal in the user folder. When this repository started the slice and the goal cannot be read, the check fails. On a branch this repository did not start (a teammate's), it uses the committed coverage map and says so. Without `HOME` it fails. `shipit recheck` never reads the user folder."
+tests = ["check: in a slice's worktree the goal is read from the user folder and compared, and a missing start mark is written", "check: a slice this repository started fails when its goal cannot be read", "check: on a slice branch this repository did not start, only the committed map is checked, with a notice", "check: without HOME the check fails", "recheck: it reads no user folder, neither for the goal nor for the notice of the commands it runs", "pure::session::tests::a_session_is_checked_only_inside_claude_code_with_an_id_and_for_no_hook_command"]
+
+[DW6]
+text = "When a repository was moved, `shipit status` shows it as missing, never as \"not started\", and prints the command that sets the new path. That command refuses a repository without the branches of the started slices."
+tests = ["status: a goal whose repository moved shows as missing with the command that sets the new path, never as not started", "store repo: a repository without the branches of the started slices is refused, and the moved one is set", "pure::goal_repo::tests::only_slices_started_and_not_shipped_need_their_branch"]
+
+[DW7]
+text = "A goal still in `.git/shipit/goals` stops every goal command there with one message that names docs/upgrade.md, and the steps written there move the goal so that work goes on."
+tests = ["a goal still in .git/shipit/goals stops every goal command there with one message, and the steps of docs/upgrade.md move it so that work goes on"]
+
+[DW8]
+text = "`shipit complete` works from the user folder and cleans up fully. Of the goal only two things stay: the small completion record (it keeps the name taken and holds the issue links) and the joined coverage file in the repository. Its folder, worktrees, branches, drafts, start marks, and review and test-drive receipts are removed; a worktree with uncommitted changes is kept and named, as today. Check and coverage receipts and remembered red runs, which name no goal, are removed in that repository unless they belong to a local branch or worktree that is still there. Receipts of another open goal are never removed. The dry run lists all of it, and the deletion comes after the GitHub issues are made."
+tests = ["complete: --confirm removes the clean worktrees, shipped branches, drafts and record lines of the goal, and no other", "complete: confirmed, it keeps only its record, makes the issues and deletes the rest", "complete: --confirm folds the goal's maps into one file and stages it with the maps removed", "complete: a failing gh deletes nothing and names the issues created", "complete: --confirm removes the goal's start marks and its review, test-drive and plan-review receipts, and keeps those another open goal names", "complete: check and coverage receipts and red runs go unless a local branch or worktree that stays holds them", "complete: the dry run lists every removal that --confirm then makes", "pure::cleanup::tests::a_work_receipt_goes_iff_no_holder_has_its_tree_or_commit", "pure::cleanup::tests::what_stays_and_the_slices_of_other_open_goals_hold_work_receipts", "pure::cleanup::tests::a_receipt_is_the_goals_when_its_subject_or_logbook_names_it_and_no_other_goal_does", "complete: a logbook or a holder that cannot be read keeps the receipts it decides, in the dry run and in --confirm", "pure::cleanup::tests::the_logbook_names_each_kind_and_key_of_its_entries", "pure::cleanup::tests::the_log_of_the_holders_reads_back_or_holds_nothing", "pure::cleanup::tests::the_dry_run_has_one_line_per_removal_in_the_order_of_remove", "complete: a goals folder that cannot be listed removes no receipt another open goal names or holds", "complete: the work receipts of a local branch of another open goal stay, also when the base has its commits", "complete: the branches of the goal's agents go when they hold no commit of their own, and the others are kept and named", "pure::cleanup::tests::an_agent_branch_goes_only_when_it_is_there_and_once"]
+
+[DW9]
+text = "A session start in a ShipIt project makes the user folder. When Claude's sandbox refuses a write there, the message gives the settings line to add, and the docs show it."
+tests = ["agent count: a session start in a ShipIt project makes the user folder, and one elsewhere does not", "agent count: a user folder that cannot be made names the settings line for Claude's sandbox", "pure::user_folder::tests::the_sandbox_hint_is_json_that_allows_writes_to_the_folder", "complete: a record in the user folder that cannot be written names the settings line for Claude's sandbox"]
+
+[DW10]
+text = "No test touches the real user folder, and one test fails when a bats file runs without its own folder."
+tests = ["every bats file runs with its own user folder", "pure::user_folder::tests::the_user_folder_is_xdg_data_home_when_absolute_else_under_home"]
+
+[DW11]
+text = "For a goal in one repository the commands and their flags are the same as in 0.3.0. The docs describe the new place, and `shipit --version` prints 0.3.1."
+tests = ["the version docs/upgrade.md says --version prints is the binary's", "everything the reference docs name exists in the code"]

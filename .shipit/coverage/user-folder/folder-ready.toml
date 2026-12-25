@@ -1,7 +1,0 @@
-[DW9]
-text = "A session start in a ShipIt project makes the user folder. When Claude's sandbox refuses a write there, the message gives the settings line to add, and the docs show it."
-tests = ["agent count: a session start in a ShipIt project makes the user folder, and one elsewhere does not", "agent count: a user folder that cannot be made names the settings line for Claude's sandbox", "pure::user_folder::tests::the_sandbox_hint_is_json_that_allows_writes_to_the_folder", "complete: a record in the user folder that cannot be written names the settings line for Claude's sandbox"]
-
-[DW10]
-text = "No test touches the real user folder, and one test fails when a bats file runs without its own folder."
-tests = ["every bats file runs with its own user folder", "pure::user_folder::tests::the_user_folder_is_xdg_data_home_when_absolute_else_under_home"]
