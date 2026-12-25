@@ -7,7 +7,9 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::machine::probe;
-use crate::edge::projectfiles::{config_names, inside_project, is_executable, path_exists};
+use crate::edge::projectfiles::{
+    config_names, inside_project, is_executable, is_link, path_exists,
+};
 use crate::edge::records::write_text_atomic;
 use crate::edge::setup_file::{chosen, committed_label, private_file, private_record_file};
 use crate::edge::store::write_json_atomic;
@@ -406,6 +408,10 @@ fn settings_state(git: &Git, tracked: bool) -> SettingsState {
         SettingsState::Tracked
     } else if path_exists(&claude) && !inside_project(&claude, &[git.top()]) {
         SettingsState::LeadsOutside
+    } else if is_link(&claude) || is_link(&path) {
+        // Git does not look through a link: the file behind it may be tracked, or shown under
+        // another name, and a rename over the file's own link would drop the link.
+        SettingsState::Linked
     } else if path_exists(&path) {
         // Text that cannot be read is no JSON object, so it is printed, never replaced.
         SettingsState::Untracked(read_text(&path).unwrap_or_default())

@@ -11,6 +11,7 @@ pub(crate) const SETTINGS_LOCAL: &str = ".claude/settings.local.json";
 const TRACKED: &str = "it is tracked, and a private setup changes no tracked file";
 const SHOWN: &str = "a private setup writes no file that git status shows";
 const LEADS_OUTSIDE: &str = "its folder .claude leads outside this project";
+const LINKED: &str = "it or its folder .claude is a link";
 const NOT_A_LIST: &str = "it is not a JSON object with a permissions.allow list";
 // Git keeps these out of `git status`: drafts and slice worktrees, reviewers' worktrees.
 const ALWAYS_EXCLUDED: [&str; 2] = [".shipit/", ".claude/worktrees/"];
@@ -124,6 +125,7 @@ pub(crate) enum SettingsState {
     Untracked(String),
     Tracked,
     LeadsOutside,
+    Linked,
 }
 
 // `added` is what the record lists, so that stopping takes away only these rules.
@@ -147,6 +149,7 @@ pub(crate) fn settings_step(state: &SettingsState, rules: &[String]) -> Settings
         SettingsState::Untracked(text) => merged(text, rules).unwrap_or_else(|| print(NOT_A_LIST)),
         SettingsState::Tracked => print(TRACKED),
         SettingsState::LeadsOutside => print(LEADS_OUTSIDE),
+        SettingsState::Linked => print(LINKED),
     }
 }
 
