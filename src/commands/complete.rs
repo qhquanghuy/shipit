@@ -1,6 +1,5 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::Path;
 
 use crate::commands::coverage::committed_maps;
 use crate::commands::setup::load_setup_table;
@@ -17,6 +16,7 @@ use crate::edge::records::{
     remove_goal, remove_kept, write_completion, write_text_atomic,
 };
 use crate::pure::base::BranchName;
+use crate::pure::cleanup::{dry_run_lines, named_receipts};
 use crate::pure::complete::{
     Ending, PullRequest, coverage_body, coverage_title, done_text, dry_run_text, maps_refusal,
     metrics_toml, not_complete_text, owner_decisions, plan, recorded_issues,
@@ -27,7 +27,7 @@ use crate::pure::flags::unknown_argument;
 use crate::pure::goal::{GoalName, goal_aim};
 use crate::pure::goal_pick::element_name;
 use crate::pure::logbook::{Logged, is_shipped_by};
-use crate::pure::roadmap::Roadmap;
+use crate::pure::roadmap::{Roadmap, SliceName};
 use crate::pure::run_record::RunLine;
 use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::store_path::OwnerFile;
@@ -176,27 +176,28 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
         })
 }
 
-// The goal is already deleted: what cannot be removed is told, and nothing here stops the completion.
-fn remove_leftovers(
-    git: &Git,
-    (common, goals): (&Path, &Goals),
-    goal: &GoalName,
-    (roadmap, entries, runs): (&Roadmap, &[Logged], &[RunLine]),
-    out: &mut dyn Write,
-) {
-    let shipped: Vec<_> = roadmap
+fn shipped_slices(roadmap: &Roadmap, entries: &[Logged]) -> Vec<SliceName> {
+    roadmap
         .elements
         .iter()
         .map(|element| element_name(element).clone())
         .filter(|name| is_shipped_by(entries, name))
-        .collect();
-    let belongs = Belongs {
+        .collect()
+}
+
+// From what run read at its start: --confirm deletes the logbook before the leftovers go.
+fn belongs<'a>(
+    goal: &'a GoalName,
+    (roadmap, shipped): (&'a Roadmap, &'a [SliceName]),
+    (entries, runs): (&[Logged], &[RunLine]),
+) -> Belongs<'a> {
+    Belongs {
         goal,
         roadmap,
-        shipped: &shipped,
+        shipped,
         run_agents: runs.iter().map(|run| run.agent.clone()).collect(),
-    };
-    goal_leftovers::remove(git, common, goals, &belongs, out);
+        own: named_receipts(entries),
+    }
 }
 
 fn open_coverage_pr(
@@ -240,6 +241,8 @@ pub(crate) fn run(
         )));
     }
     let remaining: Vec<_> = planned.issues.iter().skip(urls.len()).collect();
+    let shipped = shipped_slices(&roadmap, &entries);
+    let of = belongs(&goal, (&roadmap, &shipped), (&entries, &runs));
 
     let keep = head.metrics.keep;
     if !confirm {
@@ -264,6 +267,10 @@ pub(crate) fn run(
             )
         )
         .ok();
+        let cleanup = goal_leftovers::gather(&git, (&common, goals), &of, &head.gate.base);
+        for line in dry_run_lines(&goal, &cleanup) {
+            writeln!(out, "{line}").ok();
+        }
         return Ok(());
     }
 
@@ -304,8 +311,8 @@ pub(crate) fn run(
         mark_used(goals, &goal, here)?;
         remove_kept(goals, &goal)?;
     }
-    let book = (&roadmap, entries.as_slice(), runs.as_slice());
-    remove_leftovers(&git, (&common, goals), &goal, book, out);
+    // The goal is already deleted: what cannot be removed is told, and nothing stops the completion.
+    goal_leftovers::remove(&git, (&common, goals), &of, &head.gate.base, out);
     let pull_request = folded
         .as_ref()
         .map(|_| open_coverage_pr(&git, &goal, &head.gate.base, maps_folded, &urls));

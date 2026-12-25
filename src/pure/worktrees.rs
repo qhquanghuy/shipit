@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::pure::agent_ledger::safe_id;
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
+use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,7 @@ pub(crate) struct Listed {
     pub(crate) branch: Option<String>,
     pub(crate) prunable: bool,
     pub(crate) locked: bool,
+    pub(crate) head: Option<Oid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,10 +37,17 @@ pub(crate) fn parse_list(bytes: &[u8]) -> Vec<Listed> {
                 branch: None,
                 prunable: false,
                 locked: false,
+                head: None,
             });
         } else if let Some(last) = listed.last_mut() {
             if let Some(branch) = field.strip_prefix(b"branch refs/heads/") {
                 last.branch = Some(String::from_utf8_lossy(branch).into_owned());
+            } else if let Some(hash) = field.strip_prefix(b"HEAD ") {
+                // A branch with no commit yet lists the all-zero hash, which no commit has.
+                last.head = std::str::from_utf8(hash)
+                    .ok()
+                    .filter(|hash| !hash.bytes().all(|byte| byte == b'0'))
+                    .and_then(Oid::parse);
             } else if field == b"prunable" || field.starts_with(b"prunable ") {
                 last.prunable = true;
             } else if field == b"locked" || field.starts_with(b"locked ") {
@@ -265,8 +274,6 @@ mod tests {
 
     use super::*;
 
-    const HEAD: &str = "HEAD 0000000000000000000000000000000000000000";
-
     #[derive(Debug, Clone)]
     enum Shape {
         OnBranch(String),
@@ -275,6 +282,8 @@ mod tests {
         Prunable(String),
         Locked(String),
         LockedWithoutReason(String),
+        // A branch with no commit yet.
+        Unborn(String),
     }
 
     fn shape() -> impl Strategy<Value = Shape> {
@@ -286,38 +295,54 @@ mod tests {
             branch.prop_map(Shape::Prunable),
             branch.prop_map(Shape::Locked),
             branch.prop_map(Shape::LockedWithoutReason),
+            branch.prop_map(Shape::Unborn),
         ]
     }
 
     // One entry as `git worktree list --porcelain -z` writes it, and what it must read back as.
-    fn porcelain(path: &str, shape: &Shape) -> (String, Listed) {
+    fn porcelain(path: &str, shape: &Shape, hash: &str) -> (String, Listed) {
+        let head_field = format!("HEAD {hash}");
+        let head = &head_field;
         let (fields, branch, prunable) = match shape {
             Shape::OnBranch(name) => (
-                format!("{HEAD}\0branch refs/heads/{name}"),
+                format!("{head}\0branch refs/heads/{name}"),
                 Some(name.clone()),
                 false,
             ),
-            Shape::Detached => (format!("{HEAD}\0detached"), None, false),
+            Shape::Detached => (format!("{head}\0detached"), None, false),
             Shape::Bare => ("bare".to_owned(), None, false),
             Shape::Prunable(name) => (
                 format!(
-                    "{HEAD}\0branch refs/heads/{name}\0prunable gitdir file points to a missing location"
+                    "{head}\0branch refs/heads/{name}\0prunable gitdir file points to a missing location"
                 ),
                 Some(name.clone()),
                 true,
             ),
             Shape::Locked(name) => (
-                format!("{HEAD}\0branch refs/heads/{name}\0locked in use"),
+                format!("{head}\0branch refs/heads/{name}\0locked in use"),
                 Some(name.clone()),
                 false,
             ),
             Shape::LockedWithoutReason(name) => (
-                format!("{HEAD}\0branch refs/heads/{name}\0locked"),
+                format!("{head}\0branch refs/heads/{name}\0locked"),
+                Some(name.clone()),
+                false,
+            ),
+            Shape::Unborn(name) => (
+                format!("HEAD {}\0branch refs/heads/{name}", "0".repeat(40)),
                 Some(name.clone()),
                 false,
             ),
         };
         let locked = matches!(shape, Shape::Locked(_) | Shape::LockedWithoutReason(_));
+        let head = match shape {
+            Shape::Bare | Shape::Unborn(_) => None,
+            Shape::OnBranch(_)
+            | Shape::Detached
+            | Shape::Prunable(_)
+            | Shape::Locked(_)
+            | Shape::LockedWithoutReason(_) => Oid::parse(hash),
+        };
         (
             format!("worktree {path}\0{fields}\0\0"),
             Listed {
@@ -325,6 +350,7 @@ mod tests {
                 branch,
                 prunable,
                 locked,
+                head,
             },
         )
     }
@@ -342,6 +368,7 @@ mod tests {
                     branch,
                     prunable: false,
                     locked: false,
+                    head: None,
                 })
                 .collect()
         })
@@ -355,11 +382,11 @@ mod tests {
 
         #[test]
         fn a_listed_worktree_reads_back_its_path_and_branch(
-            entries in proptest::collection::vec(("/[a-z \n]{1,8}", shape()), 0..5),
+            entries in proptest::collection::vec(("/[a-z \n]{1,8}", shape(), "[1-9a-f][0-9a-f]{39}"), 0..5),
         ) {
             let written: Vec<(String, Listed)> = entries
                 .iter()
-                .map(|(path, shape)| porcelain(path, shape))
+                .map(|(path, shape, hash)| porcelain(path, shape, hash))
                 .collect();
             let bytes: String = written.iter().map(|(text, _)| text.as_str()).collect();
             let wanted: Vec<Listed> = written.into_iter().map(|(_, listed)| listed).collect();
@@ -461,6 +488,7 @@ mod tests {
                 branch: on.map(str::to_owned),
                 prunable,
                 locked: false,
+                head: None,
             };
             prop_assert_eq!(
                 maker_place(&with(Some(entry(slice, Some(branch), false))), branch, slice),
@@ -539,6 +567,7 @@ mod tests {
             branch: Some(branch),
             prunable,
             locked,
+            head: None,
         };
         match folder {
             Folder::Agent(id, prunable, locked) => {

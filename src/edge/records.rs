@@ -60,11 +60,12 @@ pub(crate) fn logbook_path(goals: &Goals, goal: &GoalName) -> PathBuf {
     goal_dir(goals, goal).join("logbook.jsonl")
 }
 
+pub(crate) fn coverage_record_dir(repo: &Repo) -> PathBuf {
+    repo.dir().join("receipts").join("coverage")
+}
+
 pub(crate) fn coverage_record_path(repo: &Repo, tree: &Oid) -> PathBuf {
-    repo.dir()
-        .join("receipts")
-        .join("coverage")
-        .join(format!("{tree}.json"))
+    coverage_record_dir(repo).join(format!("{tree}.json"))
 }
 
 // The files of the completed goals: the goal each is named for, and its text when it can be read.
@@ -113,21 +114,23 @@ pub(crate) fn build_plan_path(goals: &Goals, goal: &GoalName, slice: &SliceName)
         .join("build-plan.md")
 }
 
-// Reviews of work are keyed by the patch id and kept apart by kind; the others by their own key.
 // A plan review is kept with its goal, the receipts of work with the repository.
-pub(crate) fn receipt_path(goals: &Goals, repo: &Repo, kind: ReceiptKind, key: &Oid) -> PathBuf {
-    let own = |home: &Path| {
-        home.join("receipts")
-            .join(kind.name())
-            .join(format!("{key}.json"))
-    };
+pub(crate) fn receipt_dir(goals: &Goals, repo: &Repo, kind: ReceiptKind) -> PathBuf {
     match kind {
-        ReceiptKind::PlanReview => own(goals.dir()),
-        ReceiptKind::TestDrive => own(repo.dir()),
-        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion => repo
-            .dir()
-            .join("receipts")
-            .join("review")
+        ReceiptKind::PlanReview => goals.dir().join("receipts").join(kind.name()),
+        ReceiptKind::TestDrive => repo.dir().join("receipts").join(kind.name()),
+        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion => {
+            repo.dir().join("receipts").join("review")
+        }
+    }
+}
+
+// Reviews of work are keyed by the patch id and kept apart by kind; the others by their own key.
+pub(crate) fn receipt_path(goals: &Goals, repo: &Repo, kind: ReceiptKind, key: &Oid) -> PathBuf {
+    let dir = receipt_dir(goals, repo, kind);
+    match kind {
+        ReceiptKind::PlanReview | ReceiptKind::TestDrive => dir.join(format!("{key}.json")),
+        ReceiptKind::InformedReview | ReceiptKind::SecondOpinion => dir
             .join(key.to_string())
             .join(format!("{}.json", kind.name())),
     }
@@ -136,6 +139,14 @@ pub(crate) fn receipt_path(goals: &Goals, repo: &Repo, kind: ReceiptKind, key: &
 // The folders of `goals/` that are goal names; a missing store has none.
 pub(crate) fn goal_names(goals: &Goals) -> Vec<GoalName> {
     goal_folders(&goals.dir().join("goals"))
+}
+
+// For a decision that a missing goal would make unsafe: a folder that cannot be listed is never
+// read as one with no goal.
+pub(crate) fn listed_goal_names(goals: &Goals) -> Result<Vec<GoalName>, String> {
+    let dir = goals.dir().join("goals");
+    listed_goal_folders(&dir)
+        .map_err(|_why| format!("the goals folder {} cannot be listed", dir.display()))
 }
 
 // The goals that 0.3.0 kept in the repository; files and an empty folder stop nothing.
@@ -148,16 +159,27 @@ pub(crate) fn old_goals_dir(repo: &Repo) -> PathBuf {
 }
 
 fn goal_folders(dir: &Path) -> Vec<GoalName> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
+    listed_goal_folders(dir).unwrap_or_default()
+}
+
+// A missing folder holds no goal.
+fn listed_goal_folders(dir: &Path) -> std::io::Result<Vec<GoalName>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => return Err(why),
     };
-    let mut names: Vec<GoalName> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| GoalName::parse(entry.file_name().to_str()?))
-        .collect();
+    let mut names: Vec<GoalName> = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && let Some(name) = entry.file_name().to_str().and_then(GoalName::parse)
+        {
+            names.push(name);
+        }
+    }
     names.sort();
-    names
+    Ok(names)
 }
 
 pub(crate) fn newest_roadmap(goals: &Goals, goal: &GoalName) -> Result<PathBuf, Failure> {
@@ -616,10 +638,11 @@ pub(crate) fn old_used_path(repo: &Repo, goal: &GoalName) -> PathBuf {
 // Empty: `shipit start` began this slice in this repository, which then fails a check whose goal
 // cannot be read. Start writes it before the branch, so no started branch is without one.
 pub(crate) fn started_mark(repo: &Repo, goal: &GoalName, slice: &SliceName) -> PathBuf {
-    repo.dir()
-        .join("started")
-        .join(goal.to_string())
-        .join(slice.to_string())
+    started_dir(repo, goal).join(slice.to_string())
+}
+
+pub(crate) fn started_dir(repo: &Repo, goal: &GoalName) -> PathBuf {
+    repo.dir().join("started").join(goal.to_string())
 }
 
 pub(crate) fn mark_started(repo: &Repo, goal: &GoalName, slice: &SliceName) -> Result<(), Failure> {

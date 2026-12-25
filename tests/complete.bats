@@ -122,7 +122,9 @@ complete_goal() {
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo is complete. Keeps: metrics/demo.toml. GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Owner: confirm, then run it again with --confirm." ]
+  [ "$output" = "goal demo is complete. Keeps: metrics/demo.toml. GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/. After the issues it also removes what the lines below name. Owner: confirm, then run it again with --confirm.
+- receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+- receipt $(store)/receipts/review/$(k 2)/informed-review.json" ]
   [ "$(fingerprint)" = "$before" ]
   [ ! -e "$GH_LOG" ]
 }
@@ -151,7 +153,9 @@ complete_goal() {
   [ ! -e "$GH_LOG" ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: metrics/demo.toml kept, 1 issues created (https://example.invalid/issues/1), goals/demo/ deleted" ]
+  [ "$output" = "removed receipt $(store)/receipts/review/$(k 1)/informed-review.json
+removed receipt $(store)/receipts/review/$(k 2)/second-opinion.json
+goal demo completed: metrics/demo.toml kept, 1 issues created (https://example.invalid/issues/1), goals/demo/ deleted" ]
   [ "$(wc -l <"$GH_LOG")" -eq 1 ]
 }
 
@@ -169,15 +173,17 @@ complete_goal() {
 @test "complete: confirmed, it keeps only its record, makes the issues and deletes the rest" {
   a_finished_goal
   git branch slice/demo/alpha main
-  local receipts before_files
-  receipts=$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)
+  local before_files
   before_files=$(find "$(user_folder)" -type f ! -name '*.lock' | sort)
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = $'deleted branch slice/demo/alpha\ngoal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted' ]
+  [ "$output" = "deleted branch slice/demo/alpha
+removed receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+removed receipt $(store)/receipts/review/$(k 2)/informed-review.json
+goal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ deleted" ]
   [ ! -e "$(user_folder)/goals/demo" ]
   [ -f "$(user_folder)/goals/w2/roadmap.v1.md" ]
-  [ "$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)" = "$receipts" ]
+  [ -z "$(find "$(store)/receipts" -type f)" ]
   [ "$(cat "$(user_folder)/metrics/demo.toml")" = $'[complete]\nissues = ["https://example.invalid/issues/1", "https://example.invalid/issues/2"]\nrepo = "'"$(git rev-parse --show-toplevel)"'"' ]
   [ "$(cat "$GH_LOG")" = $'issue create demo/alpha: second-opinion F1: a problem\nissue create demo/beta: informed-review F1: a problem' ]
   diff <({ grep -v '/goals/demo/' <<<"$before_files"; printf '%s\n' "$(user_folder)/metrics/demo.toml"; } | sort) <(find "$(user_folder)" -type f ! -name '*.lock' | sort)
@@ -193,6 +199,8 @@ complete_goal() {
   [ -f "$(user_folder)/goals/demo/roadmap.v1.md" ]
   [ -f "$(user_folder)/goals/demo/logbook.jsonl" ]
   grep -q 'issues = \["https://example.invalid/issues/1"\]' "$(user_folder)/metrics/demo.toml"
+  [ -f "$(store)/receipts/review/$(k 1)/second-opinion.json" ]
+  [ -f "$(store)/receipts/review/$(k 2)/informed-review.json" ]
 }
 
 @test "complete: a rerun after a failure creates only the missing issues" {
@@ -201,7 +209,9 @@ complete_goal() {
   [ "$status" -eq 1 ]
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/3), goals/demo/ deleted" ]
+  [ "$output" = "removed receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+removed receipt $(store)/receipts/review/$(k 2)/informed-review.json
+goal demo completed: metrics/demo.toml kept, 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/3), goals/demo/ deleted" ]
   [ "$(wc -l <"$GH_LOG")" -eq 3 ]
   [ ! -e "$(user_folder)/goals/demo" ]
 }
@@ -255,7 +265,9 @@ repo = \"$(git rev-parse --show-toplevel)\"" ]
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo is complete. Keeps: nothing ([metrics] keep = false). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/ and metrics/demo.toml. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Owner decisions (1): alpha second-opinion F2: owner: keep the name. Owner: check that each owner decision is in docs/decisions.md, then confirm, then run it again with --confirm." ]
+  [ "$output" = "goal demo is complete. Keeps: nothing ([metrics] keep = false). GitHub issues to create (2): demo/alpha: second-opinion F1: a problem; demo/beta: informed-review F1: a problem. Deletes: goals/demo/ and metrics/demo.toml. After the issues it also removes what the lines below name. Owner decisions (1): alpha second-opinion F2: owner: keep the name. Owner: check that each owner decision is in docs/decisions.md, then confirm, then run it again with --confirm.
+- receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+- receipt $(store)/receipts/review/$(k 2)/informed-review.json" ]
   [ "$(fingerprint)" = "$before" ]
 }
 
@@ -264,7 +276,9 @@ repo = \"$(git rev-parse --show-toplevel)\"" ]
   keep_nothing
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo completed: 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ and metrics/demo.toml deleted" ]
+  [ "$output" = "removed receipt $(store)/receipts/review/$(k 1)/second-opinion.json
+removed receipt $(store)/receipts/review/$(k 2)/informed-review.json
+goal demo completed: 2 issues created (https://example.invalid/issues/1, https://example.invalid/issues/2), goals/demo/ and metrics/demo.toml deleted" ]
   [ ! -e "$(user_folder)/goals/demo" ]
   [ ! -e "$(user_folder)/metrics/demo.toml" ]
 }
@@ -468,7 +482,7 @@ GOAL
   before=$(fingerprint)
   complete_goal demo
   [ "$status" -eq 0 ]
-  [[ $output == *"Deletes: goals/demo/. Also removes what belongs to the goal: its clean worktrees, the local branches of its shipped slices, its drafts folders and its lines in the maker and session records. Folds: 2 coverage maps into .shipit/coverage/demo.toml. Owner: confirm"* ]]
+  [[ $output == *"Deletes: goals/demo/. After the issues it also removes what the lines below name. Folds: 2 coverage maps into .shipit/coverage/demo.toml. Owner: confirm"* ]]
   [ "$(fingerprint)" = "$before" ]
   [ -z "$(git status --porcelain)" ]
   GH_FAIL_AT=2 complete_goal demo --confirm
@@ -780,7 +794,10 @@ a_maker_record() {
 @test "complete: the completion record is written to the user folder and the receipts of work stay in the repository" {
   a_finished_goal
   local receipts slice
-  receipts=$(find "$(store)/receipts" -type f | sort | xargs md5sum | md5sum)
+  a_receipt informed-review 7
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","result":"approve","findings":2,"author":"sonnet:high","by":"opus:high","rank":"full","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$(k 7)" >>"$(user_folder)/goals/w2/logbook.jsonl"
+  receipts=$(find "$(store)/receipts" -type f ! -path "*/$(k 1)/*" ! -path "*/$(k 2)/*" | sort | xargs md5sum | md5sum)
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   [ -f "$(user_folder)/metrics/demo.toml" ]
@@ -796,4 +813,258 @@ a_maker_record() {
   [ "$status" -eq 0 ]
   [ -f "$(user_folder)/used/other" ]
   [ ! -e "$(store)/used" ]
+}
+
+# k <n>: the key <n> as 40 digits.
+k() {
+  printf '%040d' "$1"
+}
+
+# subject_receipt <file> <kind> <n> <subject>: a receipt with no findings, the key k <n> and this
+# subject (JSON).
+subject_receipt() {
+  mkdir -p "$(dirname "$1")"
+  printf '{"kind":"%s","version":1,"key":"%s","subject":%s,"findings":[]}\n' "$2" "$(k "$3")" "$4" >"$1"
+}
+
+# work_receipts <commit>: a check and a coverage receipt by the commit's tree, and a red run by the
+# commit.
+work_receipts() {
+  local tree
+  tree=$(git rev-parse "$1^{tree}")
+  mkdir -p "$(store)/receipts/check" "$(store)/receipts/coverage" "$(store)/red-green"
+  printf '{}\n' >"$(store)/receipts/check/$tree.json"
+  printf '{}\n' >"$(store)/receipts/coverage/$tree.json"
+  printf '[]\n' >"$(store)/red-green/$1.json"
+}
+
+# has_work_receipts <commit>: all three of work_receipts are there.
+has_work_receipts() {
+  local tree
+  tree=$(git rev-parse "$1^{tree}")
+  [ -f "$(store)/receipts/check/$tree.json" ] && [ -f "$(store)/receipts/coverage/$tree.json" ] && [ -f "$(store)/red-green/$1.json" ]
+}
+
+# no_work_receipts <commit>: none of work_receipts is there.
+no_work_receipts() {
+  local tree
+  tree=$(git rev-parse "$1^{tree}")
+  [ ! -e "$(store)/receipts/check/$tree.json" ] && [ ! -e "$(store)/receipts/coverage/$tree.json" ] && [ ! -e "$(store)/red-green/$1.json" ]
+}
+
+@test "complete: --confirm removes the goal's start marks and its review, test-drive and plan-review receipts, and keeps those another open goal names" {
+  a_finished_goal
+  local gone kept path
+  mkdir -p "$(store)/started/demo" "$(store)/started/w2"
+  touch "$(store)/started/demo/alpha" "$(store)/started/w2/alpha"
+  subject_receipt "$(store)/receipts/review/$(k 3)/second-opinion.json" second-opinion 3 '{"branch":"slice/demo/alpha"}'
+  subject_receipt "$(store)/receipts/test-drive/$(k 4).json" test-drive 4 '{"branch":"slice/demo/beta"}'
+  subject_receipt "$(user_folder)/receipts/plan-review/$(k 5).json" plan-review 5 '{"file":"goals/demo/roadmap.v1.md"}'
+  subject_receipt "$(user_folder)/receipts/plan-review/$(k 6).json" plan-review 6 '{"file":"goals/w2/roadmap.v1.md"}'
+  subject_receipt "$(store)/receipts/review/$(k 7)/informed-review.json" informed-review 7 '{"branch":"slice/demo/gamma"}'
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","result":"approve","findings":0,"author":"sonnet:high","by":"opus:high","rank":"full","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$(k 7)" >>"$(user_folder)/goals/w2/logbook.jsonl"
+  printf '{}\n' >"$(store)/receipts/test-drive/.tmp.1.0"
+  gone=("$(store)/receipts/review/$(k 1)/second-opinion.json" "$(store)/receipts/review/$(k 2)/informed-review.json"
+    "$(store)/receipts/review/$(k 3)/second-opinion.json" "$(store)/receipts/test-drive/$(k 4).json"
+    "$(user_folder)/receipts/plan-review/$(k 5).json")
+  kept=("$(store)/started/w2/alpha" "$(user_folder)/receipts/plan-review/$(k 6).json"
+    "$(store)/receipts/review/$(k 7)/informed-review.json" "$(store)/receipts/test-drive/.tmp.1.0")
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qFx "removed start marks $(store)/started/demo" <<<"$output"
+  [ ! -e "$(store)/started/demo" ]
+  for path in "${gone[@]}"; do
+    grep -qFx "removed receipt $path" <<<"$output"
+    [ ! -e "$path" ]
+  done
+  [ ! -e "$(store)/receipts/review/$(k 1)" ]
+  [ ! -e "$(store)/receipts/review/$(k 3)" ]
+  for path in "${kept[@]}"; do
+    [ -f "$path" ]
+  done
+}
+
+@test "complete: check and coverage receipts and red runs go unless a local branch or worktree that stays holds them" {
+  a_finished_goal
+  local m kept_branch detached pushed shipped
+  plain_commit m.txt
+  m=$(git rev-parse HEAD)
+  a_remote
+  git switch -q -c plain/keep main
+  plain_commit k.txt
+  kept_branch=$(git rev-parse HEAD)
+  git switch -q -c slice/demo/alpha main
+  plain_commit s.txt
+  shipped=$(git rev-parse HEAD)
+  git switch -q -c v-only main
+  plain_commit v.txt
+  pushed=$(git rev-parse HEAD)
+  git push -q origin v-only:slice/w2/alpha
+  git switch -q main
+  git branch -q -D v-only
+  git branch slice/w2/beta main
+  git worktree add -q --detach .claude/worktrees/review-x main
+  (cd .claude/worktrees/review-x && plain_commit d.txt)
+  detached=$(git -C .claude/worktrees/review-x rev-parse HEAD)
+  for commit in "$kept_branch" "$detached" "$pushed" "$shipped" "$m"; do
+    work_receipts "$commit"
+  done
+  printf '{}\n' >"$(store)/receipts/check/$(k 9).json"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qFx "removed 2 check receipts, 1 coverage receipt and 1 red run that no local branch or worktree holds, in $(store)" <<<"$output"
+  has_work_receipts "$kept_branch"
+  has_work_receipts "$detached"
+  has_work_receipts "$pushed"
+  no_work_receipts "$shipped"
+  has_work_receipts "$m"
+  [ ! -e "$(store)/receipts/check/$(k 9).json" ]
+}
+
+@test "complete: the work receipts of a local branch of another open goal stay, also when the base has its commits" {
+  a_finished_goal
+  local merged
+  git switch -q -c slice/w2/alpha main
+  plain_commit w.txt
+  merged=$(git rev-parse HEAD)
+  git switch -q main
+  git merge -q --ff-only slice/w2/alpha
+  plain_commit m.txt
+  work_receipts "$merged"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ -n "$(git branch --list slice/w2/alpha)" ]
+  has_work_receipts "$merged"
+}
+
+@test "complete: a logbook or a holder that cannot be read keeps the receipts it decides, in the dry run and in --confirm" {
+  a_finished_goal
+  local path
+  subject_receipt "$(store)/receipts/review/$(k 3)/second-opinion.json" second-opinion 3 '{"branch":"slice/demo/alpha"}'
+  mkdir -p "$(store)/receipts/check"
+  printf '{}\n' >"$(store)/receipts/check/$(k 9).json"
+  printf 'not an entry\n{"slice":"alpha","event":"note","text":"a note","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    >>"$(user_folder)/goals/w2/logbook.jsonl"
+  git worktree add -q --detach .claude/worktrees/review-y main
+  printf '%040d\n' 9 >"$(git rev-parse --path-format=absolute --git-common-dir)/worktrees/review-y/HEAD"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  grep -qFx -- "- kept the receipts of goal demo: the logbook of goal w2 cannot be read" <<<"$output"
+  grep -qFx -- "- kept the check and coverage receipts and red runs: git log failed" <<<"$output"
+  [[ $output != *"- receipt "* && $output != *"that no local branch or worktree holds"* ]]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qFx "kept the receipts of goal demo: the logbook of goal w2 cannot be read" <<<"$output"
+  grep -qFx "kept the check and coverage receipts and red runs: git log failed" <<<"$output"
+  [[ $output != *"removed receipt"* && $output != *"that no local branch or worktree holds"* ]]
+  for path in "$(store)/receipts/review/$(k 1)/second-opinion.json" "$(store)/receipts/review/$(k 2)/informed-review.json" \
+    "$(store)/receipts/review/$(k 3)/second-opinion.json" "$(store)/receipts/check/$(k 9).json"; do
+    [ -f "$path" ]
+  done
+}
+
+@test "complete: a goals folder that cannot be listed removes no receipt another open goal names or holds" {
+  a_finished_goal
+  local pushed path
+  a_remote
+  git switch -q -c v-only main
+  plain_commit v.txt
+  pushed=$(git rev-parse HEAD)
+  git push -q origin v-only:slice/w2/alpha
+  git switch -q main
+  git branch -q -D v-only
+  work_receipts "$pushed"
+  subject_receipt "$(store)/receipts/review/$(k 7)/informed-review.json" informed-review 7 '{"branch":"slice/demo/gamma"}'
+  printf '{"slice":"alpha","event":"receipt","kind":"informed-review","key":"%s","result":"approve","findings":0,"author":"sonnet:high","by":"opus:high","rank":"full","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$(k 7)" >>"$(user_folder)/goals/w2/logbook.jsonl"
+  chmod a-r "$(user_folder)/goals"
+  complete_goal demo
+  chmod u+r "$(user_folder)/goals"
+  [ "$status" -eq 0 ]
+  [[ $output != *"- receipt "*"/$(k 7)/informed-review.json"* ]]
+  [[ $output != *"that no local branch or worktree holds"* ]]
+  grep -qFx -- "- kept the receipts of goal demo: the goals folder $(user_folder)/goals cannot be listed" <<<"$output"
+  grep -qFx -- "- kept the check and coverage receipts and red runs: the goals folder $(user_folder)/goals cannot be listed" <<<"$output"
+  chmod a-r "$(user_folder)/goals"
+  complete_goal demo --confirm
+  chmod u+r "$(user_folder)/goals"
+  [ "$status" -eq 0 ]
+  grep -qFx "kept the receipts of goal demo: the goals folder $(user_folder)/goals cannot be listed" <<<"$output"
+  grep -qFx "kept the check and coverage receipts and red runs: the goals folder $(user_folder)/goals cannot be listed" <<<"$output"
+  for path in "$(store)/receipts/review/$(k 1)/second-opinion.json" "$(store)/receipts/review/$(k 7)/informed-review.json"; do
+    [ -f "$path" ]
+  done
+  has_work_receipts "$pushed"
+}
+
+@test "complete: the branches of the goal's agents go when they hold no commit of their own, and the others are kept and named" {
+  a_finished_goal
+  local mode
+  a_maker_record s1 c1 demo aa11
+  a_maker_record s2 c2 demo bb22
+  a_maker_record s3 c3 demo cc33
+  a_maker_record s4 c4 demo dd44
+  a_maker_record s5 c5 w2 ee55
+  a_maker_record s6 c6 demo ff66
+  git worktree add -q -b worktree-agent-aa11 .claude/worktrees/agent-aa11 main
+  git branch worktree-agent-bb22 main
+  git switch -q -c worktree-agent-cc33 main
+  plain_commit c.txt
+  git branch worktree-agent-ff66
+  git switch -q main
+  git worktree add -q -b worktree-agent-dd44 .claude/worktrees/agent-dd44 main
+  printf 'x\n' >.claude/worktrees/agent-dd44/new-file
+  git branch worktree-agent-ee55 main
+  for mode in dry confirm; do
+    if [ "$mode" = dry ]; then
+      complete_goal demo
+      output=$(sed -n 's/^- branch /deleted branch /; s/^- kept branch /kept branch /; /branch worktree-agent-/p' <<<"$output")
+    else
+      complete_goal demo --confirm
+    fi
+    [ "$status" -eq 0 ]
+    grep -qFx "deleted branch worktree-agent-aa11" <<<"$output"
+    grep -qFx "deleted branch worktree-agent-bb22" <<<"$output"
+    grep -qFx "kept branch worktree-agent-cc33: it has commits of its own (git branch -D worktree-agent-cc33)" <<<"$output"
+    grep -qFx "kept branch worktree-agent-ff66: it has commits of its own (git branch -D worktree-agent-ff66)" <<<"$output"
+    grep -qFx "kept branch worktree-agent-dd44: a worktree has it checked out" <<<"$output"
+    [[ $output != *"worktree-agent-ee55"* ]]
+  done
+  [ -z "$(git branch --list worktree-agent-aa11 worktree-agent-bb22)" ]
+  [ "$(git branch --list --format='%(refname:short)' worktree-agent-cc33 worktree-agent-dd44 worktree-agent-ee55 worktree-agent-ff66)" = $'worktree-agent-cc33\nworktree-agent-dd44\nworktree-agent-ee55\nworktree-agent-ff66' ]
+}
+
+@test "complete: the dry run lists every removal that --confirm then makes" {
+  a_finished_goal
+  local before common git_files worktrees dry
+  a_maker_record s1 c1 demo aa11
+  a_maker_record s2 c2 w2 bb22
+  git branch slice/demo/alpha main
+  git branch slice/demo/beta main
+  mkdir -p .shipit/wt/demo
+  git worktree add -q .shipit/wt/demo/alpha slice/demo/alpha
+  git worktree add -q .shipit/wt/demo/beta slice/demo/beta
+  printf 'x\n' >.shipit/wt/demo/beta/new-file
+  # A plain git status would refresh this entry in the worktree's index.
+  touch -d 2020-01-01 .shipit/wt/demo/alpha/.config/shipit.toml
+  mkdir -p .shipit/td/demo "$(store)/started/demo" "$(store)/receipts/check"
+  touch "$(store)/started/demo/alpha"
+  subject_receipt "$(store)/receipts/review/$(k 3)/second-opinion.json" second-opinion 3 '{"branch":"slice/demo/alpha"}'
+  printf '{}\n' >"$(store)/receipts/check/$(k 9).json"
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  before=$(fingerprint)
+  git_files=$(find "$common" -type f -exec md5sum {} + | sort)
+  worktrees=$(git worktree list)
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [ "$(fingerprint)" = "$before" ]
+  [ "$(find "$common" -type f -exec md5sum {} + | sort)" = "$git_files" ]
+  [ "$(git worktree list)" = "$worktrees" ]
+  dry=$(grep '^- ' <<<"$output" | sed -e 's/^- worktree /removed worktree /' -e 's/^- branch /deleted branch /' \
+    -e 's/^- kept/kept/' -e 's/^- \(drafts\|start marks\|receipt\|[0-9]\)/removed \1/' \
+    -e 's/^- \(.*\): no line of another goal is in it$/removed \1: no line of another goal was in it/')
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  diff <(printf '%s\n' "$dry") <(sed '$d' <<<"$output")
 }

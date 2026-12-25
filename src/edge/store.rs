@@ -18,11 +18,12 @@ use crate::pure::goal::GoalName;
 use crate::pure::receipt::{Oid, json_values};
 use crate::pure::store_path::OwnerFile;
 
+pub(crate) fn check_receipt_dir(repo: &Repo) -> PathBuf {
+    repo.dir().join("receipts").join("check")
+}
+
 pub(crate) fn check_receipt_path(repo: &Repo, tree: &Oid) -> PathBuf {
-    repo.dir()
-        .join("receipts")
-        .join("check")
-        .join(format!("{tree}.json"))
+    check_receipt_dir(repo).join(format!("{tree}.json"))
 }
 
 // The values of a JSON file, or None when it is missing, a folder, unreadable or not JSON.

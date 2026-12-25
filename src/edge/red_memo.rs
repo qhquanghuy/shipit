@@ -7,8 +7,12 @@ use crate::pure::failure::Failure;
 use crate::pure::receipt::Oid;
 use crate::pure::red_memo::Passed;
 
+pub(crate) fn memo_dir(repo: &Repo) -> PathBuf {
+    repo.dir().join("red-green")
+}
+
 fn memo_path(repo: &Repo, commit: &Oid) -> PathBuf {
-    repo.dir().join("red-green").join(format!("{commit}.json"))
+    memo_dir(repo).join(format!("{commit}.json"))
 }
 
 // A missing or broken file remembers nothing: the run is made again.

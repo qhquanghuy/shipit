@@ -1,0 +1,22 @@
+[DW8]
+text = "`shipit complete` works from the user folder and cleans up fully. Of the goal only two things stay: the small completion record (it keeps the name taken and holds the issue links) and the joined coverage file in the repository. Its folder, worktrees, branches, drafts, start marks, and review and test-drive receipts are removed; a worktree with uncommitted changes is kept and named, as today. Check and coverage receipts and remembered red runs, which name no goal, are removed in that repository unless they belong to a local branch or worktree that is still there. Receipts of another open goal are never removed. The dry run lists all of it, and the deletion comes after the GitHub issues are made."
+tests = [
+  "complete: --confirm removes the clean worktrees, shipped branches, drafts and record lines of the goal, and no other",
+  "complete: confirmed, it keeps only its record, makes the issues and deletes the rest",
+  "complete: --confirm folds the goal's maps into one file and stages it with the maps removed",
+  "complete: a failing gh deletes nothing and names the issues created",
+  "complete: --confirm removes the goal's start marks and its review, test-drive and plan-review receipts, and keeps those another open goal names",
+  "complete: check and coverage receipts and red runs go unless a local branch or worktree that stays holds them",
+  "complete: the dry run lists every removal that --confirm then makes",
+  "pure::cleanup::tests::a_work_receipt_goes_iff_no_holder_has_its_tree_or_commit",
+  "pure::cleanup::tests::what_stays_and_the_slices_of_other_open_goals_hold_work_receipts",
+  "pure::cleanup::tests::a_receipt_is_the_goals_when_its_subject_or_logbook_names_it_and_no_other_goal_does",
+  "complete: a logbook or a holder that cannot be read keeps the receipts it decides, in the dry run and in --confirm",
+  "pure::cleanup::tests::the_logbook_names_each_kind_and_key_of_its_entries",
+  "pure::cleanup::tests::the_log_of_the_holders_reads_back_or_holds_nothing",
+  "pure::cleanup::tests::the_dry_run_has_one_line_per_removal_in_the_order_of_remove",
+  "complete: a goals folder that cannot be listed removes no receipt another open goal names or holds",
+  "complete: the work receipts of a local branch of another open goal stay, also when the base has its commits",
+  "complete: the branches of the goal's agents go when they hold no commit of their own, and the others are kept and named",
+  "pure::cleanup::tests::an_agent_branch_goes_only_when_it_is_there_and_once",
+]
