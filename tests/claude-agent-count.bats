@@ -529,3 +529,15 @@ agent_return() {
   jq -e '.agent == "a1" and .goal == "demo"' "$(user_folder)/goals/demo/runs.jsonl"
   [ ! -e "$(store)/goals/demo/runs.jsonl" ]
 }
+
+@test "agent count: a run in one repository is never recorded in a goal of another repository" {
+  local other
+  add_goal demo
+  other=$(make_repo)
+  other=$(cd "$other" && pwd -P)
+  printf '[[repo]]\nname = "%s"\npath = "%s"\n' "$(basename "$other")" "$other" >"$(user_folder)/goals/demo/repos.toml"
+  admit s1 c1 maker demo alpha a1
+  event SubagentStop '{"session_id":"s1","agent_id":"a1"}'
+  [ -z "$stderr" ]
+  [ ! -e "$(runs_file)" ]
+}

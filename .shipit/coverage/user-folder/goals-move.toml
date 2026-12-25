@@ -27,6 +27,8 @@ tests = [
   "store: a goal name that one repository uses is refused in another, naming it, also once completed",
   "status: in a repository only its own goals count, and a goal of another repository is refused, naming it",
   "status: outside a repository every open goal is listed with its repository and the cd command",
+  "agent gate: the owner's note of a goal of one repository admits no start in another repository",
+  "agent count: a run in one repository is never recorded in a goal of another repository",
 ]
 
 [DW5]
