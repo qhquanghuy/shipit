@@ -606,11 +606,16 @@ fn private_steps(git: &Git, rules: &[String]) -> Result<PrivateSteps, Failure> {
     })
 }
 
-fn write_record(git: &Git, steps: &PrivateSteps) -> Result<(), Failure> {
+// `kept`: entries of an earlier record, named before what this run adds.
+fn write_record(git: &Git, steps: &PrivateSteps, kept: Vec<HookAdded>) -> Result<(), Failure> {
     let hooks = merge_steps(steps.push.1.clone(), steps.commit.1.clone());
+    let record = private_record(&steps.settings, &hooks, &steps.excludes);
     write_json_atomic(
         &private_record_file(git)?,
-        &private_record(&steps.settings, &hooks, &steps.excludes),
+        &PrivateRecord {
+            hooks: kept.into_iter().chain(record.hooks).collect(),
+            ..record
+        },
     )
 }
 
@@ -653,7 +658,7 @@ fn run_private(git: &Git, init: &Init, fresh: bool, out: &mut dyn Write) -> Resu
     if stopped {
         delete_stopped(git, out)?;
     }
-    write_record(git, &steps)?;
+    write_record(git, &steps, Vec::new())?;
 
     write_new(&setup_path, &text, false, &private_exists())?;
     writeln!(out, "wrote {PRIVATE_LABEL} (private, base {base})").ok();
@@ -680,12 +685,15 @@ fn run_restore(git: &Git, out: &mut dyn Write) -> Result<(), Failure> {
         private_exists: false,
         setup_in_tree: path_exists(&git.top().join(SETUP_PATH)),
     })?;
-    let listed: Vec<String> = read_record(&stopped.join("private-init.json"))
+    let record = read_record(&stopped.join("private-init.json"))
         .ok()
-        .flatten()
-        .and_then(|record| record.settings)
-        .map(|settings| settings.rules)
+        .flatten();
+    let listed: Vec<String> = record
+        .as_ref()
+        .and_then(|record| record.settings.as_ref())
+        .map(|settings| settings.rules.clone())
         .unwrap_or_default();
+    let kept = kept_hooks(git, record)?;
     let rules = if listed.is_empty() {
         permission_rules(&base, test_command(None, &config_names(git.top())))
     } else {
@@ -698,7 +706,7 @@ fn run_restore(git: &Git, out: &mut dyn Write) -> Result<(), Failure> {
         "brought back .git/shipit-stopped as .git/shipit (private, base {base})"
     )
     .ok();
-    write_record(git, &steps)?;
+    write_record(git, &steps, kept)?;
     apply_private_steps(git, steps, &rules, out)
 }
 
@@ -723,6 +731,32 @@ fn hook_files(record: Option<&PrivateRecord>) -> Vec<(&str, Vec<&HookAdded>)> {
     files
 }
 
+fn hook_file_undo_at(git: &Git, roots: &[&Path], file: &str, entries: &[&HookAdded]) -> Undo {
+    match recorded_file(roots, &git.top().join(file), tracked(git, file)) {
+        Ok(text) => hook_file_undo(text.as_deref(), entries),
+        Err(reason) => Undo::Kept(reason.to_owned()),
+    }
+}
+
+// The entries of each hook file a stop would keep, so that the next stop names it again.
+fn kept_hooks(git: &Git, record: Option<PrivateRecord>) -> Result<Vec<HookAdded>, Failure> {
+    let common = git.common_dir()?;
+    let roots = [git.top(), common.as_path()];
+    let kept_files: Vec<String> = hook_files(record.as_ref())
+        .into_iter()
+        .filter(|(file, entries)| {
+            matches!(hook_file_undo_at(git, &roots, file, entries), Undo::Kept(_))
+        })
+        .map(|(file, _)| file.to_owned())
+        .collect();
+    Ok(record
+        .map(|record| record.hooks)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|added| kept_files.contains(&added.file))
+        .collect())
+}
+
 // Every fact of a stop, read before the first change.
 fn stop_plan(
     git: &Git,
@@ -743,16 +777,9 @@ fn stop_plan(
     };
     let hooks = hook_files(record)
         .into_iter()
-        .map(|(file, entries)| {
-            let path = top.join(file);
-            let undo = match recorded_file(&roots, &path, tracked(git, file)) {
-                Ok(text) => hook_file_undo(text.as_deref(), &entries),
-                Err(reason) => Undo::Kept(reason.to_owned()),
-            };
-            FileUndo {
-                path: path.display().to_string(),
-                undo,
-            }
+        .map(|(file, entries)| FileUndo {
+            path: top.join(file).display().to_string(),
+            undo: hook_file_undo_at(git, &roots, file, &entries),
         })
         .collect();
     let excludes: Vec<String> = record
