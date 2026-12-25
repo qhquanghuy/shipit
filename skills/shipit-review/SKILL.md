@@ -57,7 +57,7 @@ Fix rounds: from round 2 every reviewer of the level is a short review of the fi
 
 A reviewer starts at the lead's commit and takes the change itself, so its prompt names it: the slice branch (case 1), the pull request number (cases 2 and 3), `plain/<name>` (case 4), else the branch under review.
 ## Ranks
-Every agent start passes the model and effort of its role. The reader uses `agents.roles.reader`, the informed reviewer (and the reviewer of case 4) `agents.roles.informed_review`, the second opinion `agents.roles.second_opinion`: the default, or the `risky` choice when the slice is risky; the agent gate refuses a reader that does not rank below the slice's maker. Outside a ShipIt project the starting setup (`../../data/packs/model/`) gives each default. A reviewer never ranks below its author by model in `agents.order`; the same model is allowed.
+Every agent start passes the model and effort of its role. The reader uses `agents.roles.reader`, the informed reviewer (and the reviewer of case 4) `agents.roles.informed_review`, the second opinion `agents.roles.second_opinion`: the default, or the `risky` choice when the slice is risky; for the reader the lead takes the default when the risky choice would not rank below the slice's maker. Outside a ShipIt project the starting setup (`../../data/packs/model/`) gives each default. A reviewer never ranks below its author by model in `agents.order`; the same model is allowed.
 ## Reading path
 A diff link's `<anchor>` is the first word of the line that `shipit diff-anchor <path>` prints, run alone for each path (If missing: `<path>:<line>`). Off GitHub use `<path>:<line>`.
 ## Store files

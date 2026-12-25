@@ -1186,6 +1186,32 @@ mod tests {
         }
     }
 
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_default_the_cut_removed_is_left_out_of_the_refusal(
+            models in proptest::sample::subsequence(LADDER.to_vec(), 1..=LADDER.len()),
+            default in proptest::sample::select(LADDER.to_vec()),
+            maker in proptest::sample::select(LADDER.to_vec()),
+        ) {
+            let list = RoleList {
+                models: models.iter().map(|name| (*name).to_owned()).collect(),
+                default: choice(&format!("{default}:low")),
+                risky: None,
+                below: None,
+            };
+            let cut = below_maker(list, &ladder(), maker);
+            prop_assume!(cut.below.is_some());
+            let refusal = role_refusal("shipit:reader", GateRole::Reader, &cut, None);
+            let named = refusal.contains(&format!("or on the default ({})", cut.default));
+            prop_assert_eq!(named, cut.models.iter().any(|name| name == default), "{}", refusal);
+        }
+    }
+
     #[test]
     fn a_reader_cut_below_its_maker_is_denied_with_the_maker_and_the_models() {
         let ranges = ranges_with(&[]);
