@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::pure::failure::Failure;
@@ -8,11 +8,11 @@ use crate::pure::setup_source::PRIVATE_LABEL;
 
 pub(crate) const SETTINGS_LOCAL: &str = ".claude/settings.local.json";
 
-const TRACKED: &str = "it is tracked, and a private setup changes no tracked file";
+pub(crate) const TRACKED: &str = "it is tracked, and a private setup changes no tracked file";
 const SHOWN: &str = "a private setup writes no file that git status shows";
-const LEADS_OUTSIDE: &str = "its folder .claude leads outside this project";
-const LINKED: &str = "it or its folder .claude is a link";
-const NOT_A_LIST: &str = "it is not a JSON object with a permissions.allow list";
+pub(crate) const LEADS_OUTSIDE: &str = "its folder .claude leads outside this project";
+pub(crate) const LINKED: &str = "it or its folder .claude is a link";
+pub(crate) const NOT_A_LIST: &str = "it is not a JSON object with a permissions.allow list";
 // Git keeps these out of `git status`: drafts and slice worktrees, reviewers' worktrees.
 const ALWAYS_EXCLUDED: [&str; 2] = [".shipit/", ".claude/worktrees/"];
 
@@ -47,26 +47,26 @@ pub(crate) fn private_plan(facts: &PrivateFacts) -> Result<(), Failure> {
 }
 
 // Written before anything else, so a run that stops halfway still names what it added.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct PrivateRecord {
-    version: u32,
-    settings: Option<SettingsAdded>,
-    hooks: Vec<HookAdded>,
-    excludes: Vec<String>,
+    pub(crate) version: u32,
+    pub(crate) settings: Option<SettingsAdded>,
+    pub(crate) hooks: Vec<HookAdded>,
+    pub(crate) excludes: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
-struct SettingsAdded {
-    file: String,
-    created: bool,
-    rules: Vec<String>,
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct SettingsAdded {
+    pub(crate) file: String,
+    pub(crate) created: bool,
+    pub(crate) rules: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
-struct HookAdded {
-    file: String,
-    created: bool,
-    line: Option<String>,
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct HookAdded {
+    pub(crate) file: String,
+    pub(crate) created: bool,
+    pub(crate) text: Option<String>,
 }
 
 pub(crate) fn private_record(
@@ -94,12 +94,12 @@ pub(crate) fn private_record(
                 HookStep::Write { path, .. } => Some(HookAdded {
                     file: path.clone(),
                     created: true,
-                    line: None,
+                    text: None,
                 }),
                 HookStep::Append { path, line } => Some(HookAdded {
                     file: path.clone(),
                     created: false,
-                    line: Some(line.clone()),
+                    text: Some(line.clone()),
                 }),
                 HookStep::Print { .. } | HookStep::Nothing(_) => None,
             })
@@ -245,7 +245,7 @@ pub(crate) fn exclude_lines(existing: &str, needed: &[String]) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use proptest::prelude::*;
     use serde_json::{Map, Value, json};
 
@@ -255,14 +255,14 @@ mod tests {
 
     const NEEDED: [&str; 3] = [".shipit/", ".claude/worktrees/", "lefthook-local.yml"];
 
-    fn needed_line() -> impl Strategy<Value = String> {
+    pub(crate) fn needed_line() -> impl Strategy<Value = String> {
         prop_oneof![
             (0..NEEDED.len()).prop_map(|at| NEEDED[at].to_owned()),
             "[a-z./]{1,8}",
         ]
     }
 
-    fn existing_line() -> impl Strategy<Value = String> {
+    pub(crate) fn existing_line() -> impl Strategy<Value = String> {
         prop_oneof![
             needed_line(),
             needed_line().prop_map(|line| format!("  {line} ")),
@@ -270,7 +270,7 @@ mod tests {
         ]
     }
 
-    fn appended(text: &str, lines: &[String]) -> String {
+    pub(crate) fn appended(text: &str, lines: &[String]) -> String {
         let mut after = text.to_owned();
         for line in lines {
             if !after.is_empty() && !after.ends_with('\n') {
@@ -313,7 +313,7 @@ mod tests {
         "Read(~/x/**)",
     ];
 
-    fn rules() -> Vec<String> {
+    pub(crate) fn rules() -> Vec<String> {
         RULES.iter().map(|rule| (*rule).to_owned()).collect()
     }
 
@@ -334,14 +334,14 @@ mod tests {
     }
 
     // Other keys, the other keys of a permissions table, and its allow list.
-    type Parts = (
+    pub(crate) type Parts = (
         Map<String, Value>,
         Option<Map<String, Value>>,
         Option<Vec<Value>>,
     );
 
     // A settings object: other keys, and a permissions table with or without an allow list.
-    fn settings() -> impl Strategy<Value = Parts> {
+    pub(crate) fn settings() -> impl Strategy<Value = Parts> {
         let others = proptest::collection::btree_map("[a-z]{1,4}", scalar(), 0..4);
         let permission_others = proptest::option::of(proptest::collection::btree_map(
             "[a-z]{1,4}".prop_filter("not allow", |key| key != "allow"),
@@ -360,6 +360,19 @@ mod tests {
         })
     }
 
+    // The settings file of the parts, as a person may have written it.
+    pub(crate) fn settings_text((others, permission_others, allow): &Parts) -> String {
+        let mut object = others.clone();
+        if permission_others.is_some() || allow.is_some() {
+            let mut permissions = permission_others.clone().unwrap_or_default();
+            if let Some(allow) = allow {
+                permissions.insert("allow".to_owned(), Value::Array(allow.clone()));
+            }
+            object.insert("permissions".to_owned(), Value::Object(permissions));
+        }
+        Value::Object(object).to_string()
+    }
+
     proptest! {
         #[test]
         fn merged_rules_keep_the_file_and_record_only_the_rules_added(
@@ -368,15 +381,7 @@ mod tests {
             not_a_list in scalar(),
         ) {
             let rules = rules();
-            let mut object = others.clone();
-            if permission_others.is_some() || allow.is_some() {
-                let mut permissions = permission_others.clone().unwrap_or_default();
-                if let Some(allow) = &allow {
-                    permissions.insert("allow".to_owned(), Value::Array(allow.clone()));
-                }
-                object.insert("permissions".to_owned(), Value::Object(permissions));
-            }
-            let text = Value::Object(object).to_string();
+            let text = settings_text(&(others.clone(), permission_others.clone(), allow.clone()));
             let old = allow.clone().unwrap_or_default();
             let missing: Vec<String> = rules
                 .iter()
