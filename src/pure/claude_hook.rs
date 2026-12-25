@@ -504,7 +504,14 @@ pub(crate) fn role_refusal(
         ),
         // A default that the cut left out is no way to start.
         Some(maker) => (
-            format!(" that ranks below the maker of this slice, {maker}"),
+            format!(
+                " that {} the maker of this slice, {maker}",
+                if list.models.iter().all(|model| model == maker) {
+                    "does not rank above"
+                } else {
+                    "ranks below"
+                }
+            ),
             list.models.join(", "),
             if list
                 .models
