@@ -3,10 +3,10 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use crate::commands::check::base_argument;
-use crate::commands::setup::load_setup_table;
 use crate::edge::base::{base_ref, settle_base};
 use crate::edge::git::Git;
 use crate::edge::run::run_check;
+use crate::edge::setup_file::load_committed;
 use crate::edge::write::append_text;
 use crate::pure::base::BranchName;
 use crate::pure::failure::Failure;
@@ -131,7 +131,7 @@ fn plain(
 ) -> Result<(), Failure> {
     // The pull request's setup judges nothing here, but a command that needs a setup stops
     // when there is none or it is broken: deleting the file is not a way to skip the checks.
-    let (_head_setup, head_table) = load_setup_table(git, OsStr::new(HEAD))?;
+    let head_table = load_committed(git, OsStr::new(HEAD))?.table;
     let (_base, base_ref, tip) = settle_base(git, base.clone(), true, err)?;
     let (table, label) = match tip {
         Some(flow) => (flow.table().clone(), setup_label(&base_ref.to_string())),
@@ -181,7 +181,7 @@ pub(crate) fn run(
             // NEEDS_SETUP says a missing setup file stops this command, so it outranks a
             // complaint about the arguments (tests/dispatch.bats holds every command to it).
             if let Ok(git) = Git::find() {
-                load_setup_table(&git, OsStr::new(HEAD))?;
+                load_committed(&git, OsStr::new(HEAD))?;
             }
             return Err(usage);
         }

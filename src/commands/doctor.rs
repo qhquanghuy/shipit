@@ -1,16 +1,17 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
-use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
 use crate::edge::home::home;
 use crate::edge::machine::{probe, signals};
+use crate::edge::setup_file::{chosen, has_setup, load_chosen};
 use crate::edge::write::writability;
 use crate::pure::failure::Failure;
 use crate::pure::machine::{
     Doctor, SetupHealth, TOOLS, Writability, first_problem, headless, report,
 };
-use crate::pure::setup::{HEAD, SETUP_PATH};
+use crate::pure::setup::HEAD;
+use crate::pure::setup_source::SetupSource;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -24,12 +25,15 @@ fn setup_health() -> SetupHealth {
     let Ok(git) = Git::find() else {
         return SetupHealth::NotARepository;
     };
-    if !git.file_exists(OsStr::new(HEAD), SETUP_PATH) {
+    if !has_setup(&git, OsStr::new(HEAD)) {
         return SetupHealth::Missing;
     }
-    match load_setup_table(&git, OsStr::new(HEAD)) {
-        Ok(_loaded) => SetupHealth::Ok,
-        Err(failure) => SetupHealth::Invalid(first_problem(&failure.message)),
+    match load_chosen(&git, OsStr::new(HEAD)) {
+        Ok(loaded) => SetupHealth::Ok(loaded.source),
+        Err(failure) => SetupHealth::Invalid(
+            chosen(&git).unwrap_or(SetupSource::Committed),
+            first_problem(&failure.message),
+        ),
     }
 }
 

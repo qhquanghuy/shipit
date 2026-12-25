@@ -24,6 +24,7 @@ pub(crate) struct Loaded {
     pub(crate) setup: Setup,
     pub(crate) table: Table,
     pub(crate) source: SetupSource,
+    pub(crate) label: String,
 }
 
 // The table is returned with the setup so that a caller needing both reads the file once.
@@ -40,6 +41,26 @@ pub(crate) fn load_chosen(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
             let bytes = bytes.ok_or_else(|| no_setup(PRIVATE_LABEL))?;
             loaded(PRIVATE_LABEL, &bytes, SetupSource::Private)
         }
+    }
+}
+
+// Known before any load, so a reader can name the source of a setup that fails to load.
+pub(crate) fn chosen(git: &Git) -> Result<SetupSource, Failure> {
+    Ok(choose(git)?.0)
+}
+
+pub(crate) fn has_setup(git: &Git, rev: &OsStr) -> bool {
+    git.file_exists(rev, SETUP_PATH)
+        || chosen(git).is_ok_and(|source| source == SetupSource::Private)
+}
+
+// The text of the setup a reader at this revision uses, and where it came from.
+pub(crate) fn setup_bytes(git: &Git, rev: &OsStr) -> Option<(Vec<u8>, SetupSource)> {
+    match choose(git).ok()? {
+        (SetupSource::Committed, _) => git
+            .show_file(rev, SETUP_PATH)
+            .map(|bytes| (bytes, SetupSource::Committed)),
+        (SetupSource::Private, bytes) => bytes.map(|bytes| (bytes, SetupSource::Private)),
     }
 }
 
@@ -108,5 +129,6 @@ fn loaded(label: &str, bytes: &[u8], source: SetupSource) -> Result<Loaded, Fail
         setup,
         table,
         source,
+        label: label.to_owned(),
     })
 }

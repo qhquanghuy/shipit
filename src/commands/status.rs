@@ -16,6 +16,7 @@ use crate::edge::records::{
     goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
     stored_goals,
 };
+use crate::edge::setup_file::has_setup;
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
     map_paths_at, merge_base, slice_branches, tip_of,
@@ -41,7 +42,7 @@ use crate::pure::review::{
 use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::read_runs;
-use crate::pure::setup::{HEAD, SETUP_PATH, Setup, toml_table};
+use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::state::{
     Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
     View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
@@ -919,7 +920,7 @@ fn every_goal(args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), 
 
 // A setup that is there but broken stops even --all.
 fn no_setup(git: &Git, args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
-    if args.all && git.show_file(OsStr::new(HEAD), SETUP_PATH).is_none() {
+    if args.all && !has_setup(git, OsStr::new(HEAD)) {
         return every_goal(args, failure, out);
     }
     Err(failure)

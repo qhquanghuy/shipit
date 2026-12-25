@@ -5,7 +5,6 @@ use std::io::Write;
 use toml::Table;
 
 use crate::commands::coverage::committed_maps;
-use crate::commands::setup::load_setup_table;
 use crate::edge::base::{read_flow, settle_base};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
@@ -14,6 +13,7 @@ use crate::edge::places::Repo;
 use crate::edge::red_green::{run_at, slice_commits, word_count};
 use crate::edge::red_memo::{recall, remember};
 use crate::edge::run::run_check;
+use crate::edge::setup_file::{load_chosen, load_committed};
 use crate::edge::store::{check_receipt_path, write_json_atomic};
 use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_notice};
 use crate::pure::baseline::{
@@ -28,7 +28,7 @@ use crate::pure::red_green::{
 };
 use crate::pure::red_memo::{Passed, keys, split};
 use crate::pure::rules::invalid;
-use crate::pure::setup::{CheckCommand, HEAD, Setup, setup_label};
+use crate::pure::setup::{CheckCommand, HEAD, Setup};
 use crate::pure::size::size_verdict;
 use crate::pure::tests_ran::{MapPlace, is_coverage_line, map_path};
 use crate::pure::text::{comma_list, plain};
@@ -452,9 +452,14 @@ fn checked(
 ) -> Result<(), Failure> {
     let override_base = parse_args(args)?;
     let git = Git::find()?;
-    let (setup, table) = load_setup_table(&git, OsStr::new(HEAD))?;
-    let slice = parse_baseline(&table)
-        .map_err(|problems| Failure::usage(invalid(&setup_label(HEAD), &problems)))?;
+    // Only recheck skips the red runs, and CI never sees a private setup.
+    let loaded = match red {
+        RedRuns::Run => load_chosen(&git, OsStr::new(HEAD))?,
+        RedRuns::Skip => load_committed(&git, OsStr::new(HEAD))?,
+    };
+    let slice = parse_baseline(&loaded.table)
+        .map_err(|problems| Failure::usage(invalid(&loaded.label, &problems)))?;
+    let setup = loaded.setup;
 
     if git.sparse_checkout() {
         return Err(Failure::usage(

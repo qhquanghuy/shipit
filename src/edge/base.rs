@@ -2,11 +2,13 @@ use std::ffi::OsStr;
 use std::io::Write;
 
 use crate::edge::git::Git;
+use crate::edge::setup_file::{has_setup, setup_bytes};
 use crate::pure::base::{BaseRef, BranchName, choose_base_ref};
 use crate::pure::baseline::{Flow, parse_baseline};
 use crate::pure::failure::Failure;
 use crate::pure::rules::invalid;
-use crate::pure::setup::{SETUP_PATH, setup_label, toml_table};
+use crate::pure::setup::{setup_label, toml_table};
+use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 
 pub(crate) fn base_ref(git: &Git, base: &BranchName) -> Result<BaseRef, Failure> {
     let origin = git
@@ -30,12 +32,15 @@ const MAX_HOPS: usize = 5;
 
 // None when the file is missing.
 pub(crate) fn read_flow(git: &Git, rev: &OsStr, label: &str) -> Result<Option<Flow>, Failure> {
-    if !git.file_exists(rev, SETUP_PATH) {
+    if !has_setup(git, rev) {
         return Ok(None);
     }
-    let bytes = git
-        .show_file(rev, SETUP_PATH)
+    let (bytes, source) = setup_bytes(git, rev)
         .ok_or_else(|| Failure::usage(format!("no setup file at {label} (see docs/setup.md)")))?;
+    let label = match source {
+        SetupSource::Committed => label,
+        SetupSource::Private => PRIVATE_LABEL,
+    };
     let table =
         toml_table(&bytes).map_err(|_why| Failure::usage(format!("{label} is not valid TOML")))?;
     parse_baseline(&table)

@@ -1,3 +1,5 @@
+use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
+
 pub(crate) const TOOLS: [&str; 15] = [
     "git",
     "bash",
@@ -55,9 +57,9 @@ pub(crate) enum Writability {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SetupHealth {
-    Ok,
+    Ok(SetupSource),
     Missing,
-    Invalid(String),
+    Invalid(SetupSource, String),
     NotARepository,
 }
 
@@ -142,9 +144,15 @@ pub(crate) fn report(doctor: &Doctor) -> Vec<String> {
             .map(|(tool, state)| tool_line(tool, state)),
     );
     lines.push(match &doctor.setup {
-        SetupHealth::Ok => "setup: .config/shipit.toml ok".to_owned(),
+        SetupHealth::Ok(SetupSource::Committed) => "setup: .config/shipit.toml ok".to_owned(),
+        SetupHealth::Ok(SetupSource::Private) => format!("setup: {PRIVATE_LABEL} ok (private)"),
         SetupHealth::Missing => "setup: .config/shipit.toml missing".to_owned(),
-        SetupHealth::Invalid(problem) => format!("setup: .config/shipit.toml invalid: {problem}"),
+        SetupHealth::Invalid(SetupSource::Committed, problem) => {
+            format!("setup: .config/shipit.toml invalid: {problem}")
+        }
+        SetupHealth::Invalid(SetupSource::Private, problem) => {
+            format!("setup: {PRIVATE_LABEL} invalid: {problem}")
+        }
         SetupHealth::NotARepository => "setup: not in a git repository".to_owned(),
     });
     lines.push(INSTALLS.to_owned());
@@ -202,7 +210,7 @@ mod tests {
                 headless: false,
                 agent_config: Writability::Writable,
                 tools: TOOLS.iter().map(|tool| (*tool).to_owned()).zip(states).collect(),
-                setup: SetupHealth::Ok,
+                setup: SetupHealth::Ok(SetupSource::Committed),
             };
             let lines = report(&doctor);
             for tool in TOOLS {
