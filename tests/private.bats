@@ -4,6 +4,7 @@ bats_require_minimum_version 1.5.0
 load helpers
 load claude-helpers
 load private-helpers
+load slice-helpers
 
 ZEROS=0000000000000000000000000000000000000000
 
@@ -37,6 +38,20 @@ init_refused() {
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: $message" ]
   [ "$(private_state)" = "$before" ]
+}
+
+# started_line <goal> <slice>: a started line in the goal's logbook, as shipit start writes it.
+started_line() {
+  local book
+  book="$(user_folder)/goals/$1/logbook.jsonl"
+  mkdir -p "$(dirname "$book")"
+  printf '{"slice":"%s","event":"started","branch":"slice/%s/%s","author_rule":true,"time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$2" "$1" "$2" >>"$book"
+}
+
+# user_state: the files of the user folder, as text to compare.
+user_state() {
+  find "$(user_folder)" -type f -exec cksum {} + 2>/dev/null | sort
 }
 
 @test "setup readers: outside the one place, no command or edge file reads the setup file by its path" {
@@ -229,4 +244,226 @@ init_refused() {
   [[ $output == *"run lefthook install"* ]]
   [[ $output != *".gitignore"* ]]
   status_is_clean
+}
+
+@test "init --private --remove lists what stopping takes away, the goals that stay and the names that goals completed here free, and changes nothing" {
+  local repo top before worktrees files
+  repo=$(private_repo)
+  cd "$repo"
+  mkdir .claude
+  printf '{"model":"x"}\n' >.claude/settings.local.json
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  mkdir -p .shipit/td/x
+  git worktree add -q --detach .claude/worktrees/r
+  echo change >.claude/worktrees/r/new
+  own_goal g
+  mkdir -p .git/shipit/metrics
+  printf 'x\n' >.git/shipit/metrics/old.toml
+  before=$(private_state)
+  worktrees=$(git worktree list --porcelain)
+  files=$(find .shipit .claude | sort)
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove
+  [ "$status" -eq 0 ]
+  [[ $output == "stopping ShipIt here takes away:"$'\n'* ]]
+  [[ $output == *$'\n'"  rules that init --private added to .claude/settings.local.json: "[1-9]* ]]
+  [[ $output == *$'\n'"  $top/.git/hooks/pre-push (made by init --private)"$'\n'* ]]
+  [[ $output == *$'\n'"  lines of .git/info/exclude: .shipit/, .claude/worktrees/, .claude/settings.local.json"$'\n'* ]]
+  [[ $output == *$'\n'"  drafts .shipit/td"$'\n'* ]]
+  [[ $output == *$'\n'"  work folder $top/.claude/worktrees/r (changes not committed are lost)"$'\n'* ]]
+  [[ $output == *$'\n'"goals of this repository stay in $(user_folder): g"$'\n'* ]]
+  [[ $output == *$'\n'"goals completed here before 0.3.1, whose names can be used again after this: old"$'\n'* ]]
+  [[ $output == *$'\n'"nothing changed: run it again with --confirm, or with --delete to delete the notes too" ]]
+  [ "$(private_state)" = "$before" ]
+  [ "$(git worktree list --porcelain)" = "$worktrees" ]
+  [ "$(find .shipit .claude | sort)" = "$files" ]
+}
+
+@test "init --private --remove --confirm takes away the rules, hook lines, exclude lines, drafts and work folders, keeps the notes in .git/shipit-stopped, and leaves code and branches" {
+  local repo mine status_before head tracked user
+  repo=$(private_repo)
+  cd "$repo"
+  printf '#!/bin/sh\necho mine\n' >.git/hooks/pre-push
+  chmod +x .git/hooks/pre-push
+  mkdir .claude
+  # The form init writes: two spaces, sorted keys, a final newline.
+  printf '{\n  "model": "x",\n  "permissions": {\n    "allow": [\n      "Bash(ls)"\n    ]\n  }\n}\n' >.claude/settings.local.json
+  printf 'mine/\n' >>.git/info/exclude
+  mine=$(cksum .git/hooks/pre-push .claude/settings.local.json .git/info/exclude)
+  status_before=$(git status --porcelain --untracked-files=all)
+  "$SHIPIT_BIN" init --private >/dev/null
+  mkdir -p .shipit/td/x
+  echo draft >.shipit/td/x/f
+  git worktree add -q .shipit/wt/g/s -b slice/g/s
+  echo change >.shipit/wt/g/s/new
+  git worktree add -q --detach .claude/worktrees/r
+  git worktree lock .claude/worktrees/r
+  mkdir -p .claude/worktrees/plain
+  echo plain >.claude/worktrees/plain/f
+  head=$(git rev-parse HEAD)
+  tracked=$(git ls-files -s)
+  user=$(user_state)
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --confirm
+  [ "$status" -eq 0 ]
+  [ "$(cksum .git/hooks/pre-push .claude/settings.local.json .git/info/exclude)" = "$mine" ]
+  [ ! -e .git/hooks/pre-commit ]
+  [ ! -e .shipit ]
+  [ ! -e .claude/worktrees ]
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]
+  git rev-parse --verify --quiet refs/heads/slice/g/s >/dev/null
+  [ "$(git rev-parse HEAD)" = "$head" ]
+  [ "$(git ls-files -s)" = "$tracked" ]
+  [ ! -e .git/shipit ]
+  [ -f .git/shipit-stopped/setup.toml ]
+  [ -f .git/shipit-stopped/private-init.json ]
+  [ "$(git status --porcelain --untracked-files=all)" = "$status_before" ]
+  [ "$(user_state)" = "$user" ]
+}
+
+@test "init --private --remove --delete leaves nothing of ShipIt in the project or its git folder, also after an earlier --confirm" {
+  local repo user
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  git checkout -q -b try
+  echo one >f1
+  git add f1
+  git commit -q -n -m "add f1"
+  "$SHIPIT_BIN" check >/dev/null
+  git checkout -q main
+  mkdir .git/shipit-stopped
+  echo old >.git/shipit-stopped/setup.toml
+  mkdir -p .shipit/td/x
+  user=$(user_state)
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --delete
+  [ "$status" -eq 0 ]
+  [ -z "$(find .git -name 'shipit*')" ]
+  [ ! -e .shipit ]
+  [ ! -e .claude ]
+  [ -z "$(git status --porcelain --untracked-files=all)" ]
+  [ "$(user_state)" = "$user" ]
+  "$SHIPIT_BIN" init --private >/dev/null
+  "$SHIPIT_BIN" init --private --remove --confirm >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove
+  [ "$status" -eq 0 ]
+  [ "$output" = "stopping ShipIt here takes away:
+  earlier stopped notes .git/shipit-stopped: deleted with --delete
+nothing changed: run it again with --delete to delete them" ]
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --delete
+  [ "$status" -eq 0 ]
+  [ "$output" = "deleted .git/shipit-stopped" ]
+  [ -z "$(find .git -name 'shipit*')" ]
+}
+
+@test "init --private --remove: --confirm and --delete refuse, naming the slice, while a slice is started and not shipped, and change nothing" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  own_goal g
+  started_line g s
+  started_line g t
+  started_line g u
+  git worktree add -q .shipit/wt/g/s -b slice/g/s
+  git update-ref refs/remotes/origin/slice/g/t HEAD
+  local message="a private slice is started and not shipped (g/s, g/t): ship it first, or delete its branch (local and on origin) if it was given up; nothing was removed"
+  init_refused "$message" --remove --confirm
+  [ -d .shipit/wt/g/s ]
+  init_refused "$message" --remove --delete
+  [ -d .shipit/wt/g/s ]
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove
+  [ "$status" -eq 0 ]
+  [[ $output == *$'\n'"--confirm and --delete are refused while a slice is started and not shipped: g/s, g/t" ]]
+}
+
+@test "init --private --remove refuses with no private setup in use, over earlier stopped notes, with a record it cannot read and outside the main working copy, and changes nothing" {
+  local repo common before red top
+  local none="no private setup is in use here: init --private --remove changes nothing"
+  repo=$(make_repo)
+  cd "$repo"
+  write_setup "$(fixture_with 'gate.check=[]')"
+  git checkout -q -b try
+  echo one >f1
+  git add f1
+  git commit -q -m "add f1"
+  "$SHIPIT_BIN" check >/dev/null
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  [ -n "$(find "$common/shipit" -type f)" ]
+  init_refused "$none" --remove --confirm
+  init_refused "$none" --remove --delete
+  mkdir "$common/shipit-stopped" "$common/shipit-red"
+  echo old >"$common/shipit-stopped/f"
+  echo red >"$common/shipit-red/f"
+  init_refused "$none" --remove --confirm
+  before=$(private_state)
+  red=$(cksum "$common/shipit-red/f")
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --delete
+  [ "$status" -eq 0 ]
+  [ "$output" = "deleted .git/shipit-stopped" ]
+  [ ! -e "$common/shipit-stopped" ]
+  [ "$(private_state)" = "$before" ]
+  [ "$(cksum "$common/shipit-red/f")" = "$red" ]
+
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  mkdir .git/shipit-stopped
+  init_refused ".git/shipit-stopped already holds the notes of an earlier stop, and --confirm never overwrites it: move that folder away, or delete both with --delete" --remove --confirm
+
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  printf '{\n' >.git/shipit/private-init.json
+  before=$(private_state)
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --confirm
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: .git/shipit/private-init.json cannot be read ("?*"): nothing was removed; move that file away to stop without it, and take its rules, hook lines and exclude lines out by hand" ]]
+  [ "$(private_state)" = "$before" ]
+
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  own_goal g
+  started_line g s
+  git worktree add -q .shipit/wt/g/s -b slice/g/s
+  cd .shipit/wt/g/s
+  init_refused "init --private --remove runs only in the main working copy $top" --remove --confirm
+}
+
+@test "init --private --remove keeps a recorded file that is outside the project, a link or tracked, and a folder that is a link, and says why" {
+  local repo top common outside linked drafts before flag
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  outside="$BATS_TEST_TMPDIR/outside-hook"
+  linked="$BATS_TEST_TMPDIR/linked-hook"
+  drafts="$BATS_TEST_TMPDIR/drafts"
+  printf 'x\nLINE\n' >"$outside"
+  printf 'y\nLINE\n' >"$linked"
+  rm .git/hooks/pre-commit
+  ln -s "$linked" .git/hooks/pre-commit
+  printf 'z\nLINE\n' >lefthook-local.yml
+  git add -f lefthook-local.yml
+  git commit -q -n -m "a tracked lefthook-local.yml"
+  printf '{"version":1,"settings":null,"hooks":[{"file":"%s","created":false,"text":"LINE"},{"file":"%s","created":false,"text":"LINE"},{"file":"lefthook-local.yml","created":false,"text":"LINE"}],"excludes":[]}\n' \
+    "$outside" "$top/.git/hooks/pre-commit" >"$common/shipit/private-init.json"
+  mkdir "$drafts"
+  echo draft >"$drafts/f"
+  mkdir .shipit
+  ln -s "$drafts" .shipit/td
+  before=$(cksum "$outside" "$linked" lefthook-local.yml "$drafts/f")
+  for flag in "" --confirm; do
+    run --separate-stderr "$SHIPIT_BIN" init --private --remove ${flag:+"$flag"}
+    [ "$status" -eq 0 ]
+    [[ $output == *$'\n'"kept $outside: it is outside this project and its git folder"$'\n'* ]]
+    [[ $output == *$'\n'"kept $top/.git/hooks/pre-commit: it is a link"$'\n'* ]]
+    [[ $output == *$'\n'"kept $top/lefthook-local.yml: it is tracked, and a private setup changes no tracked file"$'\n'* ]]
+    [[ $output == *$'\n'"kept $top/.shipit/td: it is a link"$'\n'* ]]
+  done
+  [ -L .git/hooks/pre-commit ]
+  [ -L .shipit/td ]
+  [ "$(cksum "$outside" "$linked" lefthook-local.yml "$drafts/f")" = "$before" ]
 }
