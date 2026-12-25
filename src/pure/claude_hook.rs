@@ -419,8 +419,29 @@ pub(crate) fn role_list(roles: &Roles, role: GateRole) -> RoleList {
 // A reader stays below the highest maker run of its slice: of its list only the models that rank
 // below that maker may start it, or the maker's own model when none does. A maker with no place
 // in the order leaves the list as it is.
-pub(crate) fn below_maker(list: RoleList, _order: &Order, _maker: &str) -> RoleList {
-    list
+pub(crate) fn below_maker(list: RoleList, order: &Order, maker: &str) -> RoleList {
+    let Some(ceiling) = order.place(maker) else {
+        return list;
+    };
+    let below = |model: &str| order.place(model).is_some_and(|place| place < ceiling);
+    let some_below = list.models.iter().any(|model| below(model));
+    let allowed = |model: &str| {
+        if some_below {
+            below(model)
+        } else {
+            model == maker
+        }
+    };
+    RoleList {
+        models: list
+            .models
+            .into_iter()
+            .filter(|model| allowed(model))
+            .collect(),
+        risky: list.risky.filter(|risky| allowed(risky.model.as_str())),
+        default: list.default,
+        below: Some(maker.to_owned()),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,13 +492,34 @@ pub(crate) fn role_refusal(
         .as_ref()
         .map(|risky| format!("; risky: {risky}"))
         .unwrap_or_default();
-    let lead = match &list.below {
-        None | Some(_) => format!("a model of the setup's {key} list"),
+    let default = &list.default;
+    let (lead, models, default) = match &list.below {
+        None => (
+            String::new(),
+            list.models.join(", "),
+            format!(", or on the default ({default})"),
+        ),
+        // A default that the cut left out is no way to start.
+        Some(maker) => (
+            format!(" that ranks below the maker of this slice, {maker}"),
+            if list.models.is_empty() {
+                "none".to_owned()
+            } else {
+                list.models.join(", ")
+            },
+            if list
+                .models
+                .iter()
+                .any(|model| model == default.model.as_str())
+            {
+                format!(", or on the default ({default})")
+            } else {
+                String::new()
+            },
+        ),
     };
     format!(
-        "ShipIt: start {agent_type} on {lead} (agents.roles.{key}.models: {}{risky}), or on the default ({}), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: {key} <model>:<effort>\".{}",
-        list.models.join(", "),
-        list.default,
+        "ShipIt: start {agent_type} on a model of the setup's {key} list{lead} (agents.roles.{key}.models: {models}{risky}){default}, or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: {key} <model>:<effort>\".{}",
         if blind_review_unnamed(agent_type, label_role) {
             BLIND_HINT
         } else {

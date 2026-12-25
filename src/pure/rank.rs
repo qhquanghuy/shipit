@@ -4,6 +4,7 @@ use std::fmt;
 use serde::Serialize;
 
 use crate::pure::agent_ledger::{Admitted, goal_runs, seconds};
+use crate::pure::claude_hook::GateRole;
 use crate::pure::failure::Failure;
 use crate::pure::model_order::Model;
 use crate::pure::setup::{Effort, Role, Setup};
@@ -206,13 +207,13 @@ pub(crate) fn pick_run(
 }
 
 // The model of the highest ranked maker run of a slice: the ceiling of its reader.
-pub(crate) fn highest_maker(
-    _policy: &Setup,
-    _log: &str,
-    _goal: &str,
-    _slice: &str,
-) -> Option<String> {
-    None
+pub(crate) fn highest_maker(policy: &Setup, log: &str, goal: &str, slice: &str) -> Option<String> {
+    let of = AuthorRole {
+        goal,
+        slice,
+        role: GateRole::Maker.key(),
+    };
+    pick_run(policy, &role_runs(log, &of), Pick::Highest).map(|run| run.model)
 }
 
 // Effort never counts for rank, so the typed effort can change nothing the rule judges.
