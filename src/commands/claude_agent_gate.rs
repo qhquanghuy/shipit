@@ -24,13 +24,14 @@ use crate::pure::base::BranchName;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::claude_hook::{
     Answer, GateRole, HookInput, MAKER, MAKER_ISOLATED, Place, REVIEWER_ISOLATION, Target, Verdict,
-    agent_call, blind_review_unnamed, call_kind, gate_role, group_of, isolated, label_context,
-    label_of, label_role, lead_running, maker_running, outside_refusal, owner_note_left, place_of,
-    review_target, reviewer_not_isolated, role_list, role_refusal, safe_field, start_verdict,
+    agent_call, below_maker, blind_review_unnamed, call_kind, gate_role, group_of, isolated,
+    label_context, label_of, label_role, lead_running, maker_running, outside_refusal,
+    owner_note_left, place_of, review_target, reviewer_not_isolated, role_list, role_refusal,
+    safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
-use crate::pure::rank::effort_name;
+use crate::pure::rank::{effort_name, highest_maker};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, HEAD, SETUP_PATH, Setup};
 use crate::pure::user_folder::repo_record;
@@ -210,6 +211,16 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
         .ok()
         .flatten();
     let place = place_of(line, git.current_branch().as_deref(), description);
+    let list = match (role, place.as_ref()) {
+        (GateRole::Reader, Some(place)) => {
+            let record = record_text(git).map_err(|why| deny(cannot_start(why)))?;
+            match highest_maker(&policy, &record, &place.goal, &place.slice) {
+                Some(maker) => below_maker(list, &policy.agents.order, &maker),
+                None => list,
+            }
+        }
+        _ => list,
+    };
     // The rule of one slice lead for each slice reads the place.
     if role == GateRole::SliceLead && place.is_none() {
         return Err(deny(name_the_slice(agent_type)));

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::pure::agent_ledger::{Admitted, Group, branch_line, safe_id};
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
-use crate::pure::model_order::{Choice, Model};
+use crate::pure::model_order::{Choice, Model, Order};
 use crate::pure::rank::effort_name;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, Role, Roles};
@@ -387,6 +387,8 @@ pub(crate) struct RoleList {
     pub(crate) models: Vec<String>,
     pub(crate) default: Choice,
     pub(crate) risky: Option<Choice>,
+    // The model of the maker that the list was cut below.
+    pub(crate) below: Option<String>,
 }
 
 pub(crate) fn role_list(roles: &Roles, role: GateRole) -> RoleList {
@@ -397,6 +399,7 @@ pub(crate) fn role_list(roles: &Roles, role: GateRole) -> RoleList {
             .collect(),
         default: default.clone(),
         risky: risky.cloned(),
+        below: None,
     };
     let plain = |role: &Role| listed(&role.models, &role.default, role.risky.as_ref());
     match role {
@@ -411,6 +414,13 @@ pub(crate) fn role_list(roles: &Roles, role: GateRole) -> RoleList {
         GateRole::Scout => listed(&roles.scout.models, &roles.scout.default, None),
         GateRole::ModelScout => plain(&roles.model_scout),
     }
+}
+
+// A reader stays below the highest maker run of its slice: of its list only the models that rank
+// below that maker may start it, or the maker's own model when none does. A maker with no place
+// in the order leaves the list as it is.
+pub(crate) fn below_maker(list: RoleList, _order: &Order, _maker: &str) -> RoleList {
+    list
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -461,8 +471,11 @@ pub(crate) fn role_refusal(
         .as_ref()
         .map(|risky| format!("; risky: {risky}"))
         .unwrap_or_default();
+    let lead = match &list.below {
+        None | Some(_) => format!("a model of the setup's {key} list"),
+    };
     format!(
-        "ShipIt: start {agent_type} on a model of the setup's {key} list (agents.roles.{key}.models: {}{risky}), or on the default ({}), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: {key} <model>:<effort>\".{}",
+        "ShipIt: start {agent_type} on {lead} (agents.roles.{key}.models: {}{risky}), or on the default ({}), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: {key} <model>:<effort>\".{}",
         list.models.join(", "),
         list.default,
         if blind_review_unnamed(agent_type, label_role) {
@@ -622,6 +635,7 @@ mod tests {
                 models: models.into_iter().map(str::to_owned).collect(),
                 default: choice("sonnet:low"),
                 risky: risky.map(|model| choice(&format!("{model}:high"))),
+                below: None,
             })
     }
 
@@ -1030,6 +1044,79 @@ mod tests {
         );
         assert!(blind.contains("the setup's second_opinion list"));
         assert!(!blind.contains("blind review"));
+    }
+
+    const LADDER: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
+
+    fn ladder() -> Order {
+        Order::new(
+            LADDER
+                .iter()
+                .map(|name| Model::parse(name).expect("a model"))
+                .collect(),
+        )
+        .expect("an order")
+    }
+
+    fn rung(model: &str) -> Option<usize> {
+        LADDER.iter().position(|name| *name == model)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_reader_list_is_cut_to_the_models_below_the_maker_or_to_the_maker_itself(
+            models in proptest::sample::subsequence(LADDER.to_vec(), 1..=LADDER.len()),
+            risky in proptest::option::of(0..LADDER.len()),
+            maker in prop_oneof![proptest::sample::select(LADDER.to_vec()), Just("gpt")],
+            model in proptest::option::of(prop_oneof![
+                proptest::sample::select(LADDER.to_vec()), Just("gpt"),
+            ]),
+        ) {
+            let risky = risky.map(|at| choice(&format!("{}:high", models[at.min(models.len() - 1)])));
+            let list = RoleList {
+                models: models.iter().map(|name| (*name).to_owned()).collect(),
+                default: choice(&format!("{}:low", models[0])),
+                risky,
+                below: None,
+            };
+            let cut = below_maker(list.clone(), &ladder(), maker);
+            let Some(ceiling) = rung(maker) else {
+                prop_assert_eq!(cut, list);
+                return Ok(());
+            };
+            let some_below = models.iter().any(|name| rung(name) < Some(ceiling));
+            let allowed = |name: &str| {
+                if some_below { rung(name) < Some(ceiling) } else { name == maker }
+            };
+            let kept: Vec<String> = list.models.iter().filter(|name| allowed(name)).cloned().collect();
+            prop_assert_eq!(&cut.models, &kept);
+            prop_assert_eq!(
+                cut.risky.as_ref(),
+                list.risky.as_ref().filter(|risky| allowed(risky.model.as_str()))
+            );
+            prop_assert_eq!(&cut.default, &list.default);
+            prop_assert_eq!(cut.below.as_deref(), Some(maker));
+            let verdict = start_verdict(&cut, model);
+            if let Some(model) = model.filter(|model| rung(model) >= Some(ceiling) && some_below) {
+                prop_assert_eq!(verdict, Verdict::Off, "{}", model);
+            }
+        }
+    }
+
+    #[test]
+    fn a_reader_cut_below_its_maker_is_denied_with_the_maker_and_the_models() {
+        let ranges = ranges_with(&[]);
+        let reader = role_list(&ranges.agents.roles, GateRole::Reader);
+        let cut = below_maker(reader, &ladder(), "sonnet");
+        assert_eq!(
+            role_refusal("shipit:reader", GateRole::Reader, &cut, None),
+            "ShipIt: start shipit:reader on a model of the setup's reader list that ranks below the maker of this slice, sonnet (agents.roles.reader.models: haiku), or on the default (haiku:high), or ask the owner once; when the owner names a model for this one run, log it first: shipit log <slice> note --text \"owner model: reader <model>:<effort>\"."
+        );
     }
 
     #[test]

@@ -205,6 +205,16 @@ pub(crate) fn pick_run(
     chosen.map(|(agent, line)| recorded_of(agent, line))
 }
 
+// The model of the highest ranked maker run of a slice: the ceiling of its reader.
+pub(crate) fn highest_maker(
+    _policy: &Setup,
+    _log: &str,
+    _goal: &str,
+    _slice: &str,
+) -> Option<String> {
+    None
+}
+
 // Effort never counts for rank, so the typed effort can change nothing the rule judges.
 pub(crate) fn recorded_worker(recorded: &Recorded, typed: Option<&Worker>) -> Option<Worker> {
     Some(Worker {
@@ -475,6 +485,37 @@ mod tests {
                 .map(|(agent, _)| agent)
                 .collect();
             prop_assert_eq!(found, expected);
+        }
+
+        #[test]
+        fn the_highest_maker_is_the_top_model_of_the_slices_maker_runs(
+            specs in proptest::collection::vec(
+                (0..GOALS.len(), 0..SLICES.len(), 0..ROLES.len(), 0..MODELS.len(), any::<bool>()),
+                0..8,
+            ),
+        ) {
+            let mut records = Vec::new();
+            let mut top: Option<usize> = None;
+            for (at, (goal, slice, role, model, run)) in specs.iter().enumerate() {
+                let call = format!("c{at}");
+                records.push(MakerRecord::Admitted(line(
+                    &call,
+                    (ROLES[*role], GOALS[*goal], SLICES[*slice]),
+                    (MODELS[*model], None),
+                )));
+                if *run {
+                    records.push(MakerRecord::Run {
+                        session: "s1".to_owned(),
+                        call,
+                        agent: format!("a{at}"),
+                    });
+                    if (*goal, *slice, *role) == (0, 0, 0) {
+                        top = top.max(Some(*model));
+                    }
+                }
+            }
+            let found = highest_maker(&ranges_with(&[]), &log_of(&records), "demo", "beta");
+            prop_assert_eq!(found, top.map(|model| MODELS[model].to_owned()));
         }
 
         #[test]
