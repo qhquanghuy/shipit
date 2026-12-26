@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::pure::baseline::is_adoption_file;
-use crate::pure::coverage_map::CoverageMap;
+use crate::pure::coverage_map::{CoverageMap, MapItem};
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, collapse, parse_done_when};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::roadmap::SliceName;
@@ -75,10 +75,7 @@ impl MapPlace {
     pub(crate) const fn way_out(&self) -> &'static str {
         match self {
             Self::Slice(..) | Self::Folded(_) => "in a plain pull request",
-            Self::Private(..) => "with shipit store put coverage-map",
-            // A private fold holds only items with tests: only an item the goal no longer has
-            // reaches it.
-            Self::PrivateFolded(_) => "by hand",
+            Self::Private(..) | Self::PrivateFolded(_) => "with shipit store put coverage-map",
         }
     }
 }
@@ -173,6 +170,26 @@ impl Covered {
 
 pub(crate) type Maps = [(MapPlace, CoverageMap)];
 
+fn not_found(place: &MapPlace, (id, item): (DoneWhen, &MapItem), named: &str) -> String {
+    let text = item
+        .text
+        .as_deref()
+        .map(|line| format!(" \"{line}\""))
+        .unwrap_or_default();
+    format!(
+        "{}{text}: test not found: {named} ({})",
+        QualifiedDoneWhen::of(place.goal(), id),
+        place.path()
+    )
+}
+
+fn ambiguous(named: &str, all: Vec<String>) -> String {
+    format!(
+        "{named}: matches several tests ({}): give the path",
+        comma_list(all)
+    )
+}
+
 pub(crate) fn verdict(maps: &Maps, passed: &BTreeSet<String>) -> Result<Vec<Covered>, Vec<String>> {
     let mut problems = Vec::new();
     let mut covered = Vec::new();
@@ -190,22 +207,11 @@ pub(crate) fn verdict(maps: &Maps, passed: &BTreeSet<String>) -> Result<Vec<Cove
             for named in names {
                 match find(named, passed) {
                     Found::Ran => {}
-                    Found::Missing => {
-                        let text = item
-                            .text
-                            .as_deref()
-                            .map(|line| format!(" \"{line}\""))
-                            .unwrap_or_default();
-                        problems.push(format!(
-                            "{}{text}: test not found: {named} ({}); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item",
-                            QualifiedDoneWhen::of(place.goal(), *id),
-                            place.path()
-                        ));
-                    }
-                    Found::Ambiguous(all) => problems.push(format!(
-                        "{named}: matches several tests ({}): give the path",
-                        comma_list(all)
+                    Found::Missing => problems.push(format!(
+                        "{}; if it was renamed, write its new name there; if it was removed, name there the test that now proves this item",
+                        not_found(place, (*id, item), named)
                     )),
+                    Found::Ambiguous(all) => problems.push(ambiguous(named, all)),
                 }
             }
             items.push((*id, names.len()));
@@ -261,12 +267,43 @@ pub(crate) enum Seen {
         reason = "coverage, store and status call it in step 2 or 3"
     )
 )]
+// Only a listed test is guarded, and `seen` is asked only for one that did not run: a test newer
+// than the merge base is not this slice's to keep.
 pub(crate) fn guard(
-    _maps: &Maps,
-    _passed: &BTreeSet<String>,
-    _seen: impl Fn(&str) -> Seen,
+    maps: &Maps,
+    passed: &BTreeSet<String>,
+    seen: impl Fn(&str) -> Seen,
 ) -> Guarded {
-    Guarded::default()
+    let mut guarded = Guarded::default();
+    for (place, map) in maps {
+        for (id, item) in &map.items {
+            for named in &item.tests {
+                match find(named, passed) {
+                    Found::Ran => {}
+                    Found::Ambiguous(all) => guarded.problems.push(ambiguous(named, all)),
+                    Found::Missing => match seen(named) {
+                        Seen::MergeBase => guarded.problems.push(format!(
+                            "{}; the base still has it, so this change removed or renamed it: restore it, or ask the owner for its new name or to delete the line, and put the map with shipit store put coverage-map",
+                            not_found(place, (*id, item), named)
+                        )),
+                        Seen::Newer => {}
+                        Seen::Nowhere => {
+                            guarded.warnings.push(format!(
+                                "{}, and neither the base nor a slice beside has it, so it was removed or renamed since it was listed, or its name in the map is wrong: ask the owner for its new name or to delete the line (shipit store put coverage-map), or to skip this warning (shipit store put coverage-map --skip), which comes again at each check",
+                                not_found(place, (*id, item), named)
+                            ));
+                            guarded.kept.push(KeptTest {
+                                map: place.label(),
+                                item: QualifiedDoneWhen::of(place.goal(), *id).to_string(),
+                                test: named.clone(),
+                            });
+                        }
+                    },
+                }
+            }
+        }
+    }
+    guarded
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -457,8 +494,8 @@ impl<'a> CoverageRecord<'a> {
             reason = "coverage, store and status call it in step 2 or 3"
         )
     )]
-    pub(crate) fn with_kept(self, _kept: Vec<KeptTest>) -> Self {
-        self
+    pub(crate) fn with_kept(self, kept: Vec<KeptTest>) -> Self {
+        Self { kept, ..self }
     }
 }
 
@@ -471,8 +508,27 @@ impl<'a> CoverageRecord<'a> {
         reason = "coverage, store and status call it in step 2 or 3"
     )
 )]
-pub(crate) fn kept_lines(_doc: &Value, _skipped: &BTreeSet<(String, String)>) -> Vec<String> {
-    Vec::new()
+pub(crate) fn kept_lines(doc: &Value, skipped: &BTreeSet<(String, String)>) -> Vec<String> {
+    doc.get("kept")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| serde_json::from_value::<KeptTest>(entry.clone()).ok())
+                .map(|kept| {
+                    let answered = if skipped.contains(&(kept.map.clone(), kept.test.clone())) {
+                        ", skipped by the owner"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "guarded test not found, and gone from the base too: {} ({}, coverage map {}){answered}",
+                        kept.test, kept.item, kept.map
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

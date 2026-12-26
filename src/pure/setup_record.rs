@@ -59,15 +59,28 @@ struct LineIn {
     time: String,
 }
 
+pub(crate) fn name_texts(slices: &[(GoalName, SliceName)]) -> Vec<String> {
+    slices
+        .iter()
+        .map(|(goal, slice)| format!("{goal}/{slice}"))
+        .collect()
+}
+
+pub(crate) fn slice_names(names: &[String]) -> Option<Vec<(GoalName, SliceName)>> {
+    names
+        .iter()
+        .map(|name| {
+            let (goal, slice) = name.split_once('/')?;
+            Some((GoalName::parse(goal)?, SliceName::parse(slice)?))
+        })
+        .collect()
+}
+
 pub(crate) fn change_line(change: &RecordedChange, tool: &str) -> Result<String, String> {
     let line = LineOut {
         by: change.by.word(),
         fields: &change.fields,
-        during: change
-            .during
-            .iter()
-            .map(|(goal, slice)| format!("{goal}/{slice}"))
-            .collect(),
+        during: name_texts(&change.during),
         hash: &change.hash,
         time: &change.time,
         tool,
@@ -79,36 +92,35 @@ pub(crate) fn change_line(change: &RecordedChange, tool: &str) -> Result<String,
 
 fn parsed(line: &str) -> Option<RecordedChange> {
     let line: LineIn = serde_json::from_str(line).ok()?;
-    let during = line
-        .during
-        .iter()
-        .map(|name| {
-            let (goal, slice) = name.split_once('/')?;
-            Some((GoalName::parse(goal)?, SliceName::parse(slice)?))
-        })
-        .collect::<Option<Vec<_>>>()?;
     Some(RecordedChange {
         by: ChangedBy::parse(&line.by)?,
         fields: line.fields,
-        during,
+        during: slice_names(&line.during)?,
         hash: Oid::parse(&line.hash)?,
         time: line.time,
     })
 }
 
-// A last line with no newline that is no change was cut short, as in the logbook: the next
+// A last line with no newline that is no `what` was cut short, as in the logbook: the next
 // append drops it.
-pub(crate) fn read_changes(text: &str) -> Result<Vec<RecordedChange>, String> {
-    let mut changes = Vec::new();
+pub(crate) fn read_lines<T>(
+    text: &str,
+    what: &str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<Vec<T>, String> {
+    let mut found = Vec::new();
     for (at, line) in text.split_inclusive('\n').enumerate() {
         let Some(whole) = line.strip_suffix('\n') else {
-            changes.extend(parsed(line));
+            found.extend(parse(line));
             break;
         };
-        changes
-            .push(parsed(whole).ok_or_else(|| format!("line {} is not a setup change", at + 1))?);
+        found.push(parse(whole).ok_or_else(|| format!("line {} is not {what}", at + 1))?);
     }
-    Ok(changes)
+    Ok(found)
+}
+
+pub(crate) fn read_changes(text: &str) -> Result<Vec<RecordedChange>, String> {
+    read_lines(text, "a setup change", parsed)
 }
 
 // The private file has no history: bytes the newest line does not name were not written by

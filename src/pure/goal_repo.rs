@@ -128,11 +128,24 @@ pub(crate) fn used_refusal(goal: &GoalName, by: &Path) -> String {
     )
 )]
 pub(crate) fn guarded_slices(
-    _goals: &[(GoalName, Vec<Logged>)],
-    _own: (&GoalName, &SliceName),
-    _holds: impl Fn(&str) -> bool,
+    goals: &[(GoalName, Vec<Logged>)],
+    (own_goal, own_slice): (&GoalName, &SliceName),
+    holds: impl Fn(&str) -> bool,
 ) -> Vec<(GoalName, SliceName)> {
-    Vec::new()
+    let mut sorted: Vec<&(GoalName, Vec<Logged>)> = goals.iter().collect();
+    sorted.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut found: Vec<(GoalName, SliceName)> = Vec::new();
+    for (goal, entries) in sorted {
+        for logged in entries {
+            let held = matches!(&logged.entry, Entry::ShippedMerge { commit, .. } if holds(commit));
+            let own = goal == own_goal && logged.slice == *own_slice;
+            let pair = (goal.clone(), logged.slice.clone());
+            if held && !own && !found.contains(&pair) {
+                found.push(pair);
+            }
+        }
+    }
+    found
 }
 
 // The slices whose branch a repository must hold to be the goal's: a shipped slice's branch is

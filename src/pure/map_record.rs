@@ -1,9 +1,12 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::pure::coverage_map::CoverageMap;
-use crate::pure::goal::{GoalName, QualifiedDoneWhen};
+use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::roadmap::SliceName;
+use crate::pure::setup_record::{fields_text, name_texts, read_lines, slice_names};
 
 #[cfg_attr(
     not(test),
@@ -24,6 +27,12 @@ impl ChangeKind {
             Self::Skipped => "skipped",
         }
     }
+
+    fn parse(word: &str) -> Option<Self> {
+        [Self::Removed, Self::Added, Self::Skipped]
+            .into_iter()
+            .find(|kind| kind.word() == word)
+    }
 }
 
 // Written as `<goal>:DW<n> removed|added|skipped "<test>"` and parsed once, so no reader cuts the
@@ -36,12 +45,17 @@ pub(crate) struct TestChange {
 }
 
 impl TestChange {
-    #[expect(
-        dead_code,
-        reason = "read_map_changes calls it in step 1's green commit"
-    )]
-    pub(crate) fn parse(_text: &str) -> Option<Self> {
-        None
+    // The test is everything between the first and the last quote, so a name with spaces or quotes
+    // reads back whole.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let (id, rest) = text.split_once(' ')?;
+        let (word, quoted) = rest.split_once(' ')?;
+        let name = quoted.strip_prefix('"')?.strip_suffix('"')?;
+        Some(Self {
+            item: QualifiedDoneWhen::parse(id)?,
+            kind: ChangeKind::parse(word)?,
+            test: name.to_owned(),
+        })
     }
 }
 
@@ -60,48 +74,128 @@ pub(crate) struct MapChange {
     pub(crate) time: String,
 }
 
+#[derive(Serialize)]
+struct LineOut<'a> {
+    map: &'a str,
+    changes: Vec<String>,
+    during: Vec<String>,
+    time: &'a str,
+    tool: &'a str,
+}
+
+#[derive(Deserialize)]
+struct LineIn {
+    map: String,
+    changes: Vec<String>,
+    during: Vec<String>,
+    time: String,
+}
+
+fn tests_of(map: &CoverageMap, id: DoneWhen) -> &[String] {
+    map.items
+        .get(&id)
+        .map(|item| item.tests.as_slice())
+        .unwrap_or_default()
+}
+
+// A new name is a removed and an added test; a deleted line a removed one.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "store and status call it in step 3")
 )]
 pub(crate) fn map_changes(
-    _goal: &GoalName,
-    _before: &CoverageMap,
-    _after: &CoverageMap,
+    goal: &GoalName,
+    before: &CoverageMap,
+    after: &CoverageMap,
 ) -> Vec<TestChange> {
-    Vec::new()
+    let ids: BTreeSet<DoneWhen> = before
+        .items
+        .keys()
+        .chain(after.items.keys())
+        .copied()
+        .collect();
+    let mut changes = Vec::new();
+    for id in ids {
+        let (old, new) = (tests_of(before, id), tests_of(after, id));
+        let change = |kind, test: &String| TestChange {
+            item: QualifiedDoneWhen::of(goal, id),
+            kind,
+            test: test.clone(),
+        };
+        changes.extend(
+            old.iter()
+                .filter(|test| !new.contains(test))
+                .map(|test| change(ChangeKind::Removed, test)),
+        );
+        changes.extend(
+            new.iter()
+                .filter(|test| !old.contains(test))
+                .map(|test| change(ChangeKind::Added, test)),
+        );
+    }
+    changes
 }
 
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "store and status call it in step 3")
 )]
-pub(crate) fn skip_changes(_goal: &GoalName, _map: &CoverageMap, _test: &str) -> Vec<TestChange> {
-    Vec::new()
+pub(crate) fn skip_changes(goal: &GoalName, map: &CoverageMap, test: &str) -> Vec<TestChange> {
+    map.items
+        .iter()
+        .filter(|(_, item)| item.tests.iter().any(|listed| listed == test))
+        .map(|(id, _)| TestChange {
+            item: QualifiedDoneWhen::of(goal, *id),
+            kind: ChangeKind::Skipped,
+            test: test.to_owned(),
+        })
+        .collect()
 }
 
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "store and status call it in step 3")
 )]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a stub until step 1's green commit"
-)]
-pub(crate) fn map_change_line(_change: &MapChange, _tool: &str) -> Result<String, String> {
-    Ok(String::new())
+pub(crate) fn map_change_line(change: &MapChange, tool: &str) -> Result<String, String> {
+    let line = LineOut {
+        map: &change.map,
+        changes: change.changes.iter().map(ToString::to_string).collect(),
+        during: name_texts(&change.during),
+        time: &change.time,
+        tool,
+    };
+    let mut text = serde_json::to_string(&line).map_err(|why| why.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
+
+fn parsed(line: &str) -> Option<MapChange> {
+    let line: LineIn = serde_json::from_str(line).ok()?;
+    Some(MapChange {
+        map: line.map,
+        changes: line
+            .changes
+            .iter()
+            .map(|text| TestChange::parse(text))
+            .collect::<Option<Vec<_>>>()?,
+        during: slice_names(&line.during)?,
+        time: line.time,
+    })
 }
 
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "store and status call it in step 3")
 )]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a stub until step 1's green commit"
-)]
-pub(crate) fn read_map_changes(_text: &str) -> Result<Vec<MapChange>, String> {
-    Ok(Vec::new())
+pub(crate) fn read_map_changes(text: &str) -> Result<Vec<MapChange>, String> {
+    read_lines(text, "a coverage map change", parsed)
+}
+
+fn made_during(change: &MapChange, (goal, slice): (&GoalName, &SliceName)) -> bool {
+    change
+        .during
+        .iter()
+        .any(|(named_goal, named_slice)| named_goal == goal && named_slice == slice)
 }
 
 // The lines go into the pull request: none names a private path.
@@ -110,11 +204,28 @@ pub(crate) fn read_map_changes(_text: &str) -> Result<Vec<MapChange>, String> {
     expect(dead_code, reason = "store and status call it in step 3")
 )]
 pub(crate) fn slice_map_lines(
-    _record: Option<&Result<Vec<MapChange>, String>>,
-    _slice: (&GoalName, &SliceName),
-    _running: bool,
+    record: Option<&Result<Vec<MapChange>, String>>,
+    slice: (&GoalName, &SliceName),
+    running: bool,
 ) -> Vec<String> {
-    Vec::new()
+    match record {
+        Some(Err(why)) if running => {
+            vec![format!("guarded coverage map changes not readable: {why}")]
+        }
+        None | Some(Err(_)) => Vec::new(),
+        Some(Ok(changes)) => changes
+            .iter()
+            .filter(|change| made_during(change, slice))
+            .map(|change| {
+                let texts: Vec<String> = change.changes.iter().map(ToString::to_string).collect();
+                format!(
+                    "guarded coverage map {}, the owner's choice during the slice: {}",
+                    change.map,
+                    fields_text(&texts)
+                )
+            })
+            .collect(),
+    }
 }
 
 #[cfg_attr(
@@ -122,11 +233,21 @@ pub(crate) fn slice_map_lines(
     expect(dead_code, reason = "store and status call it in step 3")
 )]
 pub(crate) fn tests_during(
-    _record: &[MapChange],
-    _slice: (&GoalName, &SliceName),
-    _kind: ChangeKind,
+    record: &[MapChange],
+    slice: (&GoalName, &SliceName),
+    kind: ChangeKind,
 ) -> BTreeSet<(String, String)> {
-    BTreeSet::new()
+    record
+        .iter()
+        .filter(|change| made_during(change, slice))
+        .flat_map(|change| {
+            change
+                .changes
+                .iter()
+                .filter(move |test| test.kind == kind)
+                .map(|test| (change.map.clone(), test.test.clone()))
+        })
+        .collect()
 }
 
 #[cfg(test)]
