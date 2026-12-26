@@ -11,31 +11,35 @@ use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
 use crate::edge::goal_place::{claim, repo_goals, set_repo, user_goals};
 use crate::edge::places::Repo;
+use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::private_stop::goal_logs;
 use crate::edge::records::{
     Put, Written, append_logbook, copy_text, exists, goal_names, load_goal, newest_roadmap,
     put_text, read_logbook, read_store_text, store_file,
 };
 use crate::edge::setup_file::{
-    append_change, committed_label, keep_unwritten, private_hash, private_in_use, read_record,
-    replace_private, unreadable_record,
+    append_change, chosen, committed_label, keep_unwritten, private_hash, private_in_use,
+    read_record, replace_private, unreadable_record,
 };
 use crate::edge::slice_git::{branch_tip, file_hash, load_policy};
 use crate::edge::store::versions;
 use crate::pure::baseline::setup_changes;
 use crate::pure::branch::slice_branch;
+use crate::pure::coverage_map::parse_map_file;
 use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, goal_items};
 use crate::pure::goal_pick::element_named;
 use crate::pure::goal_repo::unshipped_started;
-use crate::pure::logbook::{StoredVersion, stored_line};
+use crate::pure::logbook::{Entry, StoredVersion, stored_line};
+use crate::pure::messages::{NOT_TOML, NOT_UTF8, say};
 use crate::pure::private_stop::running;
 use crate::pure::review::tool;
-use crate::pure::roadmap::Element;
+use crate::pure::roadmap::{Element, SliceName};
+use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, Setup, read_setup, toml_table};
 use crate::pure::setup_record::{ChangedBy, RecordedChange, fields_text};
-use crate::pure::setup_source::PRIVATE_LABEL;
+use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 use crate::pure::state::State;
 use crate::pure::store_path::{OwnerFile, Place, PutKind, Shown, put_kind, roadmap_goal, shown};
 use crate::pure::text::comma_list;
@@ -43,10 +47,10 @@ use crate::pure::text::comma_list;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit store put setup <draft> | shipit store put goal|roadmap <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy] | shipit store repo <path> --goal <name>";
-pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store repo sets the repository of a goal, from any folder, once it holds the branches of the goal's started slices. shipit store put setup checks a draft and writes it as the private setup, and records the change, which shipit setup --changes lists.";
+pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store repo sets the repository of a goal, from any folder, once it holds the branches of the goal's started slices. shipit store put setup checks a draft and writes it as the private setup, and records the change, which shipit setup --changes lists. With a private setup, shipit store show coverage-map and shipit store put coverage-map read and write the slice's done-when map in the git folder.";
 pub(crate) const EXITS: [&str; 4] = [
     "stored, shown or copied",
-    "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, the file to show is not in the store, or the setup in use is not private",
+    "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, the file to show is not in the store, a slice that has not started, or the setup in use is not private",
     "usage, setup, goal, roadmap or slice error, a link on the way into the store, a write that failed, or a record of setup changes that cannot be read",
     "",
 ];
@@ -104,6 +108,12 @@ pub(crate) fn run(
     ) {
         (Some("put"), Some("setup")) => {
             put_setup(&Git::find()?, args.get(2..).unwrap_or_default(), out)
+        }
+        (Some("put"), Some("coverage-map")) => {
+            put_map(&Git::find()?, args.get(2..).unwrap_or_default(), out)
+        }
+        (Some("show"), Some("coverage-map")) => {
+            show_map(&Git::find()?, args.get(2..).unwrap_or_default(), out)
         }
         (Some("repo"), _) => run_repo(args, out),
         (Some("show"), _) => run_show(&Git::find()?, args, out),
@@ -194,6 +204,96 @@ fn put_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fa
     .ok();
     if let Some(copy) = kept.copy() {
         writeln!(out, "kept the text ShipIt did not write at {copy}").ok();
+    }
+    Ok(())
+}
+
+// The goal and slice of a coverage map, and whether to copy; a committed setup is refused: its
+// maps are committed files.
+fn map_target(
+    git: &Git,
+    flags: &[OsString],
+    with_copy: bool,
+) -> Result<(GoalName, SliceName, bool), Failure> {
+    let given = parse_flags(flags, with_copy)?;
+    let (Some(slice), None) = (&given.slice, &given.round) else {
+        return Err(Failure::usage(format!(
+            "coverage-map needs --goal and --slice, and takes no --round; {USAGE}"
+        )));
+    };
+    let goal = given.goal;
+    let slice = SliceName::parse(slice).ok_or_else(|| {
+        Failure::usage(format!(
+            r#"no slice named "{slice}" in the roadmap of goal "{goal}""#
+        ))
+    })?;
+    match chosen(git)? {
+        SetupSource::Private => Ok((goal, slice, given.copy)),
+        SetupSource::Committed => Err(Failure::no(format!(
+            "the setup is committed: the coverage map of {goal}/{slice} is .shipit/coverage/{goal}/{slice}.toml in the slice's commits"
+        ))),
+    }
+}
+
+// A shipped slice's map is still put until the goal is completed: that names the tests a fold
+// asks for. Every refusal is decided before the write.
+fn put_map(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
+    let [draft, flags @ ..] = args else {
+        return Err(Failure::usage(USAGE));
+    };
+    let (goal, slice, _copy) = map_target(git, flags, false)?;
+    let found = repo_goals(git)?;
+    found.own(&goal)?;
+    let goals = found.goals();
+    let roadmap = load_goal(goals, &goal)?;
+    let started = matches!(element_named(&roadmap, &slice), Some(Element::Slice(_)))
+        && read_logbook(goals, &goal)?
+            .iter()
+            .any(|logged| logged.slice == slice && matches!(logged.entry, Entry::Started { .. }));
+    if !started {
+        return Err(Failure::no(format!(
+            "{goal}/{slice} is not a started slice: store put coverage-map writes nothing"
+        )));
+    }
+    let label = draft.to_string_lossy();
+    let text = read_text(Path::new(draft))?;
+    let table = toml_table(text.as_bytes())
+        .map_err(|why| Failure::no(say(NOT_TOML, &[("file", &label), ("why", &why)])))?;
+    parse_map_file(&table).map_err(|problems| Failure::no(invalid(&label, &problems)))?;
+    if read_map_bytes(git, &goal, &slice)?.as_deref() == Some(text.as_bytes()) {
+        writeln!(
+            out,
+            "the coverage map of {goal}/{slice} already holds this map: nothing written"
+        )
+        .ok();
+        return Ok(());
+    }
+    write_map(git, &goal, &slice, &text)?;
+    writeln!(out, "wrote the coverage map of {goal}/{slice} (private)").ok();
+    Ok(())
+}
+
+fn show_map(git: &Git, flags: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
+    let (goal, slice, copy) = map_target(git, flags, true)?;
+    repo_goals(git)?.own(&goal)?;
+    let label = map_label(&goal, &slice);
+    let bytes = read_map_bytes(git, &goal, &slice)?
+        .ok_or_else(|| Failure::no(format!("no coverage map of {goal}/{slice} at {label}")))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_why| Failure::usage(say(NOT_UTF8, &[("path", &label)])))?;
+    if copy {
+        let at: Vec<String> = [
+            ".shipit".to_owned(),
+            "td".to_owned(),
+            slice.to_string(),
+            "store".to_owned(),
+            "coverage-map.toml".to_owned(),
+        ]
+        .into();
+        let path = copy_text(git.top(), &at, &text)?;
+        writeln!(out, "copied {}", path.display()).ok();
+    } else {
+        write!(out, "{text}").ok();
     }
     Ok(())
 }

@@ -142,7 +142,7 @@ It prints `stored <path>` or `replaced <path>`, with the absolute path, on stdou
 
 The refusals, each after `shipit: `:
 
-- `shipit store put takes setup, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
+- `shipit store put takes setup, coverage-map, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
 - `<kind> takes no --slice or --round` (`goal` and `roadmap`)
 - `<kind> needs --slice <name>`
 - `--round is only for informed-review, second-opinion and review`
@@ -203,7 +203,7 @@ Exit 0 shown or copied, 1 the file is not in the store, 2 usage, goal or roadmap
 
 The refusals, each after `shipit: `:
 
-- `shipit store show takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
+- `shipit store show takes coverage-map, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
 - `<kind> takes no --slice or --round` (`goal` and `roadmap`)
 - `<kind> needs --slice <name>`, `--round is only for informed-review, second-opinion and review`, `<kind> needs --round <n>`, `--slice <text>: <rule>`, `--round <text>: a number from 1 up, with no sign and no leading zero`, as for Store put
 - `<path> is not in the store`
