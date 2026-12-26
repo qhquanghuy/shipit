@@ -1658,6 +1658,26 @@ guarded_project() {
   [ -z "$(git diff --cached --name-only)" ]
 }
 
+@test "init run again after a failed staging stages the coverage files the first run wrote" {
+  local common
+  guarded_project
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir .config
+  sed 's/^\([[:space:]]*recheck[[:space:]]*=[[:space:]]*\)false/\1true/' "$common/shipit/setup.toml" >.config/shipit.toml
+  printf '.shipit/coverage/\n' >.gitignore
+  git add .config/shipit.toml .gitignore
+  git commit -q -n -m "a teammate's setup and an ignore rule"
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"cannot stage the coverage files: git add failed"* ]]
+  git rm -q .gitignore
+  git commit -q -n -m "the rule taken out"
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [[ $output == *"staged 2 coverage files in this working copy; run each of these alone:"* ]]
+  [ "$(git diff --cached --name-only)" = "$(printf '%s\n' .shipit/coverage/demo/alpha.toml .shipit/coverage/old.toml)" ]
+}
+
 @test "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file" {
   local map
   private_suite
