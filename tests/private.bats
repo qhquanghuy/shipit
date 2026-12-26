@@ -891,6 +891,34 @@ kept the text ShipIt did not write at .git/shipit/setup-by-hand-$broken.toml" ]
   refused "no private setup is in use here: store put setup changes only .git/shipit/setup.toml, and a committed setup changes in a setup-only pull request" store put setup "$BATS_TEST_TMPDIR/draft.toml"
 }
 
+@test "store show setup prints the private setup and copies it to the drafts, and refuses a committed setup" {
+  local repo common top
+  repo=$(private_repo)
+  cd "$repo"
+  top=$PWD
+  "$SHIPIT_BIN" init --private >/dev/null
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  "$SHIPIT_BIN" store show setup | cmp - "$common/shipit/setup.toml"
+  run --separate-stderr "$SHIPIT_BIN" store show setup --copy
+  [ "$status" -eq 0 ]
+  [ "$output" = "copied $top/.shipit/td/setup/store/setup.toml" ]
+  cmp "$common/shipit/setup.toml" .shipit/td/setup/store/setup.toml
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" store put setup .shipit/td/setup/store/setup.toml
+  [ "$status" -eq 0 ]
+  [ "$output" = ".git/shipit/setup.toml already holds this setup: nothing written" ]
+  run --separate-stderr "$SHIPIT_BIN" store show setup --goal x
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: setup takes no --goal, --slice or --round; usage: "* ]]
+  git checkout -q -b team
+  mkdir .config
+  cp "$FIXTURE" .config/shipit.toml
+  git add .config/shipit.toml
+  git commit -q -n -m "a committed setup"
+  refused "no private setup is in use here: store show setup reads only .git/shipit/setup.toml, and a committed setup is .config/shipit.toml" \
+    store show setup
+}
+
 @test "setup --changes lists init --private, each put and a change by hand, and refuses a committed setup" {
   local repo draft today
   repo=$(private_repo)
