@@ -1,0 +1,7 @@
+[DW8]
+text = "`shipit init` turns a private setup into the committed one; it is refused while a private slice is running. When a teammate commits a setup first, theirs counts, and `shipit status` says how each running slice's map becomes a committed file."
+tests = []
+
+[DW11]
+text = "The docs say how to try ShipIt privately, move to the team setup, stop, and set personal settings."
+tests = []
