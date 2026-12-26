@@ -11,7 +11,7 @@ use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
 use crate::edge::goal_place::{claim, repo_goals, set_repo, user_goals};
 use crate::edge::places::Repo;
-use crate::edge::private_map::{map_label, read_map_bytes, write_map};
+use crate::edge::private_map::{map_label, read_map_bytes, running_now, write_map};
 use crate::edge::private_stop::goal_logs;
 use crate::edge::records::{
     Put, Written, append_logbook, copy_text, exists, goal_names, load_goal, newest_roadmap,
@@ -21,7 +21,7 @@ use crate::edge::setup_file::{
     append_change, chosen, committed_label, keep_unwritten, private_hash, private_in_use,
     read_record, replace_private, unreadable_record,
 };
-use crate::edge::slice_git::{branch_tip, file_hash, load_policy};
+use crate::edge::slice_git::{file_hash, load_policy};
 use crate::edge::store::versions;
 use crate::pure::baseline::setup_changes;
 use crate::pure::branch::slice_branch;
@@ -33,7 +33,6 @@ use crate::pure::goal_pick::element_named;
 use crate::pure::goal_repo::unshipped_started;
 use crate::pure::logbook::{Entry, StoredVersion, stored_line};
 use crate::pure::messages::{NOT_TOML, NOT_UTF8, say};
-use crate::pure::private_stop::running;
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::rules::invalid;
@@ -164,9 +163,7 @@ fn put_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fa
     }
     // A file that is not TOML (a bad edit by hand) is repaired by the put, so every field counts.
     let fields = setup_changes(&toml_table(&file).unwrap_or_default(), &table);
-    let during = running(&goal_logs(git)?.logs, |goal, slice| {
-        branch_tip(git, &slice_branch(goal, slice)).is_some()
-    });
+    let during = running_now(git, &goal_logs(git)?.logs);
     let changes = read_record(git)?.map_err(|why| unreadable_record(&why))?;
     let (before, after) = (
         private_hash(git, &file)?,

@@ -10,11 +10,15 @@ use std::path::PathBuf;
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
 use crate::edge::records::write_text_atomic;
-use crate::edge::slice_git::bytes_hash;
+use crate::edge::slice_git::{branch_tip, bytes_hash};
+use crate::pure::branch::slice_branch;
 use crate::pure::coverage_map::{CoverageMap, parse_folded, parse_map_file};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::guarded_slices;
+use crate::pure::logbook::Logged;
 use crate::pure::messages::{NOT_TOML, say};
+use crate::pure::private_stop::running;
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
@@ -96,17 +100,10 @@ pub(crate) fn map_hash(git: &Git, goal: &GoalName, slice: &SliceName) -> Option<
     bytes_hash(git, &bytes).ok()
 }
 
-// The goal's private fold first, as an earlier completion left it, then the map of each slice that
-// has one. A link anywhere is refused before anything changes.
-pub(crate) fn goal_maps(
-    git: &Git,
-    goal: &GoalName,
-    slices: &[SliceName],
-) -> Result<Vec<(MapPlace, CoverageMap)>, Failure> {
-    let mut maps = Vec::new();
+// None: no fold. A link at the folder or the file is refused.
+pub(crate) fn read_fold(git: &Git, goal: &GoalName) -> Result<Option<CoverageMap>, Failure> {
     let dir = coverage_dir(git)?;
-    let place = MapPlace::PrivateFolded(goal.clone());
-    let label = place.path();
+    let label = MapPlace::PrivateFolded(goal.clone()).path();
     if is_link(&dir) {
         return Err(through_link(COVERAGE));
     }
@@ -120,10 +117,93 @@ pub(crate) fn goal_maps(
                 .map_err(|why| Failure::usage(say(NOT_TOML, &[("file", &label), ("why", &why)])))?;
             let folded = parse_folded(&table)
                 .map_err(|problems| Failure::usage(invalid(&label, &problems)))?;
-            maps.push((place, folded.map));
+            Ok(Some(folded.map))
         }
-        Err(why) if why.kind() == ErrorKind::NotFound => {}
-        Err(_why) => return Err(Failure::usage(format!("cannot read {label}"))),
+        Err(why) if why.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_why) => Err(Failure::usage(format!("cannot read {label}"))),
+    }
+}
+
+// The goals whose fold is a regular `<goal>.toml` directly in the folder, in name order: anything
+// else there is not ShipIt's and is not read.
+pub(crate) fn private_folds(git: &Git) -> Result<Vec<GoalName>, Failure> {
+    let dir = coverage_dir(git)?;
+    if is_link(&dir) {
+        return Err(through_link(COVERAGE));
+    }
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_why) => return Err(Failure::usage(format!("cannot read {COVERAGE}"))),
+    };
+    let mut goals = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_why| Failure::usage(format!("cannot read {COVERAGE}")))?;
+        let name = entry.file_name();
+        let Some(goal) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".toml"))
+            .and_then(GoalName::parse)
+        else {
+            continue;
+        };
+        let path = entry.path();
+        if is_link(&path) {
+            return Err(through_link(&MapPlace::PrivateFolded(goal).path()));
+        }
+        if path.is_file() {
+            goals.push(goal);
+        }
+    }
+    goals.sort();
+    Ok(goals)
+}
+
+// Every private fold, then the map of each slice that shipped a merge the merge base holds: never
+// the own slice, never one beside. A commit this clone does not have is not held.
+pub(crate) fn guarded_maps(
+    git: &Git,
+    logs: &[(GoalName, Vec<Logged>)],
+    merge_base: &Oid,
+    own: (&GoalName, &SliceName),
+) -> Result<Vec<(MapPlace, CoverageMap)>, Failure> {
+    let mut maps = Vec::new();
+    for goal in private_folds(git)? {
+        if let Some(map) = read_fold(git, &goal)? {
+            maps.push((MapPlace::PrivateFolded(goal), map));
+        }
+    }
+    let holds = |commit: &str| {
+        Oid::parse(commit).is_some_and(|commit| git.is_ancestor(&commit, merge_base))
+    };
+    for (goal, slice) in guarded_slices(logs, own, holds) {
+        if let Some(map) = read_map(git, &goal, &slice)? {
+            maps.push((MapPlace::Private(goal, slice), map));
+        }
+    }
+    Ok(maps)
+}
+
+// The slices started and not shipped whose branch is here.
+pub(crate) fn running_now(
+    git: &Git,
+    logs: &[(GoalName, Vec<Logged>)],
+) -> Vec<(GoalName, SliceName)> {
+    running(logs, |goal, slice| {
+        branch_tip(git, &slice_branch(goal, slice)).is_some()
+    })
+}
+
+// The goal's private fold first, as an earlier completion left it, then the map of each slice that
+// has one. A link anywhere is refused before anything changes.
+pub(crate) fn goal_maps(
+    git: &Git,
+    goal: &GoalName,
+    slices: &[SliceName],
+) -> Result<Vec<(MapPlace, CoverageMap)>, Failure> {
+    let mut maps = Vec::new();
+    if let Some(map) = read_fold(git, goal)? {
+        maps.push((MapPlace::PrivateFolded(goal.clone()), map));
     }
     for slice in slices {
         if let Some(map) = read_map(git, goal, slice)? {

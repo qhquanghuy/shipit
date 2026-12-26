@@ -120,13 +120,6 @@ pub(crate) fn used_refusal(goal: &GoalName, by: &Path) -> String {
 
 // Only a merge ships code, so the commit of a shipped merge is the one fact read: a proof step has
 // no map, and a slice started and not shipped runs beside, so neither is guarded.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "coverage, store and status call it in step 2 or 3"
-    )
-)]
 pub(crate) fn guarded_slices(
     goals: &[(GoalName, Vec<Logged>)],
     (own_goal, own_slice): (&GoalName, &SliceName),

@@ -246,13 +246,6 @@ pub(crate) struct Guarded {
 }
 
 // Where a guarded test that did not run is still found.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "coverage, store and status call it in step 2 or 3"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Seen {
     MergeBase,
@@ -260,13 +253,6 @@ pub(crate) enum Seen {
     Nowhere,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "coverage, store and status call it in step 2 or 3"
-    )
-)]
 // Only a listed test is guarded, and `seen` is asked only for one that did not run: a test newer
 // than the merge base is not this slice's to keep.
 pub(crate) fn guard(
@@ -487,13 +473,6 @@ impl<'a> CoverageRecord<'a> {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "coverage, store and status call it in step 2 or 3"
-        )
-    )]
     pub(crate) fn with_kept(self, kept: Vec<KeptTest>) -> Self {
         Self { kept, ..self }
     }
