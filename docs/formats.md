@@ -253,6 +253,8 @@ Without a user folder (`HOME` is not set) the check fails with `no user folder: 
 
 `shipit start` commits the skeleton as the first commit of the new branch: one commit on the base's tip that adds only `.shipit/coverage/<goal>/<slice>.toml`, an item for each id of the slice's `meets`, its `text` the item's line from the newest goal version in the store (no `text` when the store has no goal version, that version has no such item, or the item has no words) and `tests = []`. It writes no file in a working copy and moves no HEAD. A goal version that cannot be read stops the start (exit 2) before anything is made. So does an entry of the base in the map's way (`.shipit` as a file, or a folder at the map's path): it is never replaced. The commit needs `user.name` and `user.email`; without them the start stops (exit 2) and says so. `shipit status` counts a branch whose change is only that skeleton as not made yet. A map already on the base at that path is replaced in the commit (or kept, when the base has the same skeleton), and status still reads `build plan ready` right after the start; the change does not add the map, so once the slice has work the check names it missing. When `shipit check` judges whether a change is setup-only, it leaves the slice's own map out, so a setup-only slice started with `shipit start` still passes.
 
+With a private setup the map is `.git/shipit/coverage/<goal>/<slice>.toml` in the git folder, never committed: `shipit start` makes no commit and writes the skeleton there (docs/setup.md, A private slice).
+
 `shipit status --summary` lists each item the slice meets on its own line, with how it is confirmed and, after ` — `, its line from the newest goal version in the store (none when there is no goal version or it cannot be read).
 
 | Message | When |
@@ -299,6 +301,8 @@ The key `goal` is `<name>: <aim>`: the aim is the first paragraph under `## The 
 |---|---|
 | `DW<n> of <path> has no line in goal v<N>: ask the owner to restore the item, or take it out of <path> in a plain pull request` | the newest goal version has no such item, or its line has no words; `<path>` is the first map that names it |
 | `DW<n> names no test in <path>[, <path>…]: name its tests there, or take it out, in a plain pull request` | the maps that name the item name no test for it |
+
+A private fold, `.git/shipit/coverage/<goal>.toml`, has the same form; its second comment line is `# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, name here the test that now proves the item.`, and its gaps end as docs/setup.md (A private slice) says.
 ## Test lines
 
 `shipit coverage` reads the output of the test command, stdout and stderr together (nextest prints its `PASS` lines on stderr), line by line and keeps the name of each test that passed. Before a line is read, a Nix log prefix is read away: one word with no space in it, then `> ` (`demo-tests> `), once; a word with a space in it is no prefix, and the line is read whole. Then the spaces around the line are read away. A line counts in one of these forms:
