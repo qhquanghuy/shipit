@@ -14,7 +14,8 @@ pub(crate) const LEADS_OUTSIDE: &str = "its folder .claude leads outside this pr
 pub(crate) const LINKED: &str = "it or its folder .claude is a link";
 pub(crate) const NOT_A_LIST: &str = "it is not a JSON object with a permissions.allow list";
 // Git keeps these out of `git status`: drafts and slice worktrees, reviewers' worktrees.
-const ALWAYS_EXCLUDED: [&str; 2] = [".shipit/", ".claude/worktrees/"];
+const ALWAYS_EXCLUDED: [&str; 2] = [".shipit/", AGENT_WORKTREES];
+pub(crate) const AGENT_WORKTREES: &str = ".claude/worktrees/";
 
 #[derive(Debug)]
 pub(crate) struct PrivateFacts {

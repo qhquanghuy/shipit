@@ -15,6 +15,7 @@ use crate::pure::text::comma_list;
 pub(crate) const EXCLUDE_LABEL: &str = ".git/info/exclude";
 pub(crate) const OUTSIDE: &str = "it is outside this project and its git folder";
 pub(crate) const LINKED_FILE: &str = "it is a link";
+pub(crate) const NOT_OWNED: &str = "it holds what ShipIt does not own";
 pub(crate) const NOT_IN_USE: &str =
     "no private setup is in use here: init --private --remove changes nothing";
 pub(crate) const STOPPED_THERE: &str = ".git/shipit-stopped already holds the notes of an earlier stop, and --confirm never overwrites it: move that folder away, or delete both with --delete";
@@ -230,7 +231,7 @@ pub(crate) enum FolderKind {
     Drafts,
     Drive,
     Work,
-    // A worktree in .claude/worktrees: an agent of any session may be working in it.
+    // The worktree of an agent ShipIt's records name: the agent may still be working in it.
     Agent,
 }
 
@@ -805,12 +806,12 @@ mod tests {
                 folder(FolderKind::Drafts, "/p/.shipit/td", true, None),
                 folder(FolderKind::Drive, "/p/.shipit/drive", true, None),
                 folder(FolderKind::Work, "/p/.shipit/wt/g/s", true, None),
-                folder(FolderKind::Work, "/p/.claude/worktrees/r", false, None),
+                folder(FolderKind::Work, "/p/.shipit/wt/g/t", false, None),
                 folder(
                     FolderKind::Work,
                     "/p/.claude/worktrees",
                     true,
-                    Some("it is a link"),
+                    Some(NOT_OWNED),
                 ),
             ],
             notes: true,
@@ -833,14 +834,14 @@ mod tests {
             "  drafts .shipit/td",
             "  the test drive folder .shipit/drive",
             "  work folder /p/.shipit/wt/g/s",
-            "  work folder /p/.claude/worktrees/r (changes not committed are lost)",
+            "  work folder /p/.shipit/wt/g/t (changes not committed are lost)",
             "  notes .git/shipit: kept in .git/shipit-stopped with --confirm, deleted with --delete",
             "  earlier stopped notes .git/shipit-stopped: deleted with --delete",
             "kept /p/lefthook-local.yml: it is tracked, and a private setup changes no tracked file",
             "kept /elsewhere/pre-push: it is outside this project and its git folder",
             "kept /p/.git/hooks/linked: it is a link",
             "kept /p/.husky/pre-push: it no longer holds what init --private added: take ShipIt's lines out by hand",
-            "kept /p/.claude/worktrees: it is a link",
+            "kept /p/.claude/worktrees: it holds what ShipIt does not own",
             "goals of this repository stay in /home/u/.local/share/shipit: g, h",
             "goals completed here before 0.3.1, whose names can be used again after this: old",
         ];

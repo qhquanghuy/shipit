@@ -35,9 +35,9 @@ use crate::pure::init::{
     test_rule, tools_line,
 };
 use crate::pure::private_init::{
-    HookAdded, PrivateFacts, PrivateRecord, SETTINGS_LOCAL, SettingsState, SettingsStep,
-    exclude_lines, needed_excludes, private_exists, private_hook, private_plan, private_record,
-    settings_step,
+    AGENT_WORKTREES, HookAdded, PrivateFacts, PrivateRecord, SETTINGS_LOCAL, SettingsState,
+    SettingsStep, exclude_lines, needed_excludes, private_exists, private_hook, private_plan,
+    private_record, settings_step,
 };
 use crate::pure::private_stop::{
     EXCLUDE_LABEL, FileUndo, NOT_IN_USE, STOPPED_THERE, Stop, StopPlan, Undo, exclude_part,
@@ -781,9 +781,14 @@ fn stop_plan(
             undo: hook_file_undo_at(git, &roots, file, &entries),
         })
         .collect();
+    let (folders, agents_stay) = work_folders(git, &goals.agents)?;
+    // While Claude Code's folder holds anything after the stop, git status must not show it.
     let excludes: Vec<String> = record
         .map(|record| record.excludes.clone())
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|line| !agents_stay || line.trim() != AGENT_WORKTREES)
+        .collect();
     let exclude_file = exclude_path(git)?;
     let exclude = FileUndo {
         path: exclude_file.display().to_string(),
@@ -804,7 +809,7 @@ fn stop_plan(
         exclude,
         excludes,
         record: record.is_some(),
-        folders: work_folders(git)?,
+        folders,
         notes: true,
         stopped,
         user_folder: goals.user_folder,

@@ -221,13 +221,18 @@ fn remove_work(repo: &Repo, files: &WorkFiles, out: &mut dyn Write) {
 }
 
 // The agents of the goal: those its runs name and those its lines in the maker record name.
-fn goal_agents(goals: &Goals, common: &Path, of: &Belongs<'_>) -> Vec<String> {
+pub(crate) fn goal_agents(
+    goals: &Goals,
+    common: &Path,
+    goal: &GoalName,
+    run_agents: &[String],
+) -> Vec<String> {
     let lines = read_text(&makers_path(goals)).unwrap_or_default();
-    let mut agents: Vec<String> = trim_records(&lines, "", of.goal, common)
+    let mut agents: Vec<String> = trim_records(&lines, "", goal, common)
         .agents
         .into_iter()
         .collect();
-    agents.extend(of.run_agents.iter().cloned());
+    agents.extend(run_agents.iter().cloned());
     agents
 }
 
@@ -240,7 +245,7 @@ fn removable_worktrees(
     let (Ok(listed), Ok(main)) = (list_worktrees(git), git.main_top()) else {
         return Vec::new();
     };
-    let agents = goal_agents(goals, common, of);
+    let agents = goal_agents(goals, common, of.goal, &of.run_agents);
     let shipped: Vec<_> = of
         .shipped
         .iter()
@@ -306,10 +311,12 @@ fn branch_plan(
         .map(checked_out)
         .collect();
     let mut delete = branches_to_delete(of.goal, of.shipped, &local, &held);
-    let (held_agents, free): (Vec<String>, Vec<String>) =
-        agent_branches(&goal_agents(goals, common, of), &all_local)
-            .into_iter()
-            .partition(|branch| held.contains(branch));
+    let (held_agents, free): (Vec<String>, Vec<String>) = agent_branches(
+        &goal_agents(goals, common, of.goal, &of.run_agents),
+        &all_local,
+    )
+    .into_iter()
+    .partition(|branch| held.contains(branch));
     kept.extend(held_agents.into_iter().map(checked_out));
     let stay: Vec<String> = all_local
         .into_iter()

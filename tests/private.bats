@@ -255,9 +255,10 @@ user_state() {
   "$SHIPIT_BIN" init --private >/dev/null
   top=$(git rev-parse --show-toplevel)
   mkdir -p .shipit/td/x
-  git worktree add -q --detach .claude/worktrees/r
-  echo change >.claude/worktrees/r/new
   own_goal g
+  a_maker_record s1 c1 g r1
+  git worktree add -q --detach .claude/worktrees/agent-r1
+  echo change >.claude/worktrees/agent-r1/new
   mkdir -p .git/shipit/metrics
   printf 'x\n' >.git/shipit/metrics/old.toml
   before=$(private_state)
@@ -270,10 +271,10 @@ user_state() {
   [[ $output == *$'\n'"  $top/.git/hooks/pre-push (made by init --private)"$'\n'* ]]
   [[ $output == *$'\n'"  lines of .git/info/exclude: .shipit/, .claude/worktrees/, .claude/settings.local.json"$'\n'* ]]
   [[ $output == *$'\n'"  drafts .shipit/td"$'\n'* ]]
-  [[ $output == *$'\n'"  work folder $top/.claude/worktrees/r (uncommitted)"$'\n'* ]]
+  [[ $output == *$'\n'"  work folder $top/.claude/worktrees/agent-r1 (uncommitted)"$'\n'* ]]
   [[ $output == *$'\n'"goals of this repository stay in $(user_folder): g"$'\n'* ]]
   [[ $output == *$'\n'"goals completed here before 0.3.1, whose names can be used again after this: old"$'\n'* ]]
-  [[ $output == *$'\n'"--confirm and --delete are refused while a worktree in .claude/worktrees has uncommitted work or a lock: $top/.claude/worktrees/r" ]]
+  [[ $output == *$'\n'"--confirm and --delete are refused while a worktree in .claude/worktrees has uncommitted work or a lock: $top/.claude/worktrees/agent-r1" ]]
   [ "$(private_state)" = "$before" ]
   [ "$(git worktree list --porcelain)" = "$worktrees" ]
   [ "$(find .shipit .claude | sort)" = "$files" ]
@@ -297,9 +298,9 @@ user_state() {
   git worktree add -q .shipit/wt/g/s -b slice/g/s
   echo change >.shipit/wt/g/s/new
   git worktree lock .shipit/wt/g/s
-  git worktree add -q --detach .claude/worktrees/r
-  mkdir -p .claude/worktrees/plain
-  echo plain >.claude/worktrees/plain/f
+  own_goal g
+  a_maker_record s1 c1 g r1
+  git worktree add -q --detach .claude/worktrees/agent-r1
   head=$(git rev-parse HEAD)
   tracked=$(git ls-files -s)
   user=$(user_state)
@@ -411,6 +412,10 @@ nothing changed: run it again with --delete to delete them" ]
   cd "$repo"
   "$SHIPIT_BIN" init --private >/dev/null
   top=$(git rev-parse --show-toplevel)
+  own_goal g
+  a_maker_record s1 c1 g 1
+  a_maker_record s2 c2 g 2
+  a_maker_record s3 c3 g 3
   git worktree add -q .claude/worktrees/agent-1 -b plain/fix
   echo 'fn work_in_progress() {}' >.claude/worktrees/agent-1/new.rs
   git worktree add -q --detach .claude/worktrees/agent-2
@@ -440,11 +445,13 @@ nothing changed: run it again with --delete to delete them" ]
   repo=$(private_repo)
   cd "$repo"
   "$SHIPIT_BIN" init --private >/dev/null
-  git worktree add -q --detach .claude/worktrees/a
-  echo work >.claude/worktrees/a/new.rs
+  own_goal g
+  a_maker_record s1 c1 g a
+  git worktree add -q --detach .claude/worktrees/agent-a
+  echo work >.claude/worktrees/agent-a/new.rs
   git config status.showUntrackedFiles no
   run --separate-stderr "$SHIPIT_BIN" init --private --remove --confirm
-  [ -f .claude/worktrees/a/new.rs ]
+  [ -f .claude/worktrees/agent-a/new.rs ]
   [ "$status" -eq 1 ]
 }
 

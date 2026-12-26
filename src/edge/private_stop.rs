@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
-use crate::edge::goal_leftovers::{clean, own_folder};
+use crate::edge::goal_leftovers::{clean, goal_agents, own_folder};
 use crate::edge::goal_place::repo_goals;
 use crate::edge::places::Repo;
 use crate::edge::projectfiles::{inside_project, is_link, path_exists};
-use crate::edge::records::{old_completed_names, read_logbook, write_text_atomic};
+use crate::edge::records::{old_completed_names, read_logbook, runs_path, write_text_atomic};
 use crate::edge::worktrees::list;
 use crate::pure::base::BranchName;
 use crate::pure::baseline::parse_baseline;
@@ -23,10 +23,12 @@ use crate::pure::goal::GoalName;
 use crate::pure::logbook::Logged;
 use crate::pure::private_init::{PrivateRecord, TRACKED};
 use crate::pure::private_stop::{
-    FolderKind, LINKED_FILE, OUTSIDE, Stop, Undo, WorkFolder, folder_part, kept_line,
+    FolderKind, LINKED_FILE, NOT_OWNED, OUTSIDE, Stop, Undo, WorkFolder, folder_part, kept_line,
 };
 use crate::pure::rules::invalid;
+use crate::pure::run_record::read_runs;
 use crate::pure::setup::toml_table;
+use crate::pure::worktrees::removable;
 
 const STOPPED: &str = ".git/shipit-stopped";
 
@@ -53,11 +55,13 @@ pub(crate) fn read_record(path: &Path) -> Result<Option<PrivateRecord>, String> 
 }
 
 // The goals of this repository by name, and the logbooks of those and of the goals whose
-// repository is gone or not recorded, whose slice branches still count as started.
+// repository is gone or not recorded, whose slice branches still count as started. The agents are
+// those the records of this repository's goals name: ShipIt's own.
 pub(crate) struct GoalLogs {
     pub(crate) user_folder: String,
     pub(crate) here: Vec<GoalName>,
     pub(crate) logs: Vec<(GoalName, Vec<Logged>)>,
+    pub(crate) agents: Vec<String>,
 }
 
 pub(crate) fn goal_logs(git: &Git) -> Result<GoalLogs, Failure> {
@@ -69,10 +73,21 @@ pub(crate) fn goal_logs(git: &Git) -> Result<GoalLogs, Failure> {
         .chain(&away)
         .map(|goal| Ok((goal.clone(), read_logbook(found.goals(), goal)?)))
         .collect::<Result<Vec<_>, Failure>>()?;
+    let common = git.common_dir()?;
+    let agents = here
+        .iter()
+        .flat_map(|goal| {
+            let runs = read_text(&runs_path(found.goals(), goal)).unwrap_or_default();
+            let run_agents: Vec<String> =
+                read_runs(&runs).into_iter().map(|run| run.agent).collect();
+            goal_agents(found.goals(), &common, goal, &run_agents)
+        })
+        .collect();
     Ok(GoalLogs {
         user_folder: found.goals().dir().display().to_string(),
         here,
         logs,
+        agents,
     })
 }
 
@@ -80,39 +95,48 @@ pub(crate) fn old_names(git: &Git) -> Result<Vec<GoalName>, Failure> {
     Ok(old_completed_names(&Repo::of(&git.common_dir()?)))
 }
 
-// The worktrees under the folders ShipIt and Claude Code make them in, then those folders. A
-// folder that is a link, or under one, is neither followed nor removed.
-pub(crate) fn work_folders(git: &Git) -> Result<Vec<WorkFolder>, Failure> {
+// The worktrees in ShipIt's folder and those of ShipIt's own agents, then ShipIt's folders, then
+// Claude Code's worktrees folder, kept while it holds anything else; true when it does. A folder
+// that is a link, or under one, is neither followed nor removed.
+pub(crate) fn work_folders(
+    git: &Git,
+    agents: &[String],
+) -> Result<(Vec<WorkFolder>, bool), Failure> {
     let top = git.main_top()?;
     let shipit = top.join(".shipit");
-    let claude = top.join(".claude");
-    let worktrees = claude.join("worktrees");
+    let worktrees = top.join(".claude").join("worktrees");
     let shown = |path: &Path| path.display().to_string();
-    let mut folders: Vec<WorkFolder> = list(git)?
+    let listed = list(git)?;
+    let own_agents = removable(&listed, &top, agents, &[])
         .into_iter()
-        .filter(|listed| listed.path.starts_with(&shipit) || listed.path.starts_with(&worktrees))
+        .map(|found| WorkFolder {
+            kind: FolderKind::Agent,
+            path: shown(&found.path),
+            clean: clean(git, &found.path),
+            locked: found.locked,
+            kept: None,
+        });
+    let mut folders: Vec<WorkFolder> = listed
+        .iter()
+        .filter(|listed| listed.path.starts_with(&shipit))
         .map(|listed| WorkFolder {
-            kind: if listed.path.starts_with(&worktrees) {
-                FolderKind::Agent
-            } else {
-                FolderKind::Work
-            },
+            kind: FolderKind::Work,
             path: shown(&listed.path),
             // A worktree whose folder is gone holds no work.
             clean: listed.prunable || clean(git, &listed.path),
             locked: listed.locked,
             kept: None,
         })
+        .chain(own_agents)
         .collect();
-    for (kind, parent, name) in [
-        (FolderKind::Drafts, &shipit, "td"),
-        (FolderKind::Drive, &shipit, "drive"),
-        (FolderKind::Work, &shipit, "wt"),
-        (FolderKind::Work, &claude, "worktrees"),
+    for (kind, name) in [
+        (FolderKind::Drafts, "td"),
+        (FolderKind::Drive, "drive"),
+        (FolderKind::Work, "wt"),
     ] {
-        let path = parent.join(name);
-        let kept = if is_link(parent) {
-            Some((shown(parent), LINKED_FILE))
+        let path = shipit.join(name);
+        let kept = if is_link(&shipit) {
+            Some((shown(&shipit), LINKED_FILE))
         } else if is_link(&path) {
             Some((shown(&path), LINKED_FILE))
         } else {
@@ -141,7 +165,31 @@ pub(crate) fn work_folders(git: &Git) -> Result<Vec<WorkFolder>, Failure> {
             folders.push(found);
         }
     }
-    Ok(folders)
+    let stays = stays_in(&worktrees, &folders);
+    if stays {
+        folders.push(WorkFolder {
+            kind: FolderKind::Work,
+            path: shown(&worktrees),
+            clean: true,
+            locked: false,
+            kept: Some(NOT_OWNED.to_owned()),
+        });
+    }
+    Ok((folders, stays))
+}
+
+// Anything but the worktrees that go; a link or a file is never looked into.
+fn stays_in(folder: &Path, going: &[WorkFolder]) -> bool {
+    if !own_folder(folder) {
+        return path_exists(folder);
+    }
+    fs::read_dir(folder).map_or(true, |entries| {
+        entries.flatten().any(|entry| {
+            going
+                .iter()
+                .all(|gone| Path::new(&gone.path) != entry.path())
+        })
+    })
 }
 
 // A link is removed itself, never what it leads to.
@@ -183,6 +231,10 @@ pub(crate) fn remove_work_folders(git: &Git, folders: &[WorkFolder], out: &mut d
     }
     if let Ok(top) = git.main_top() {
         remove_empty(&top.join(".shipit"));
+        let claude = top.join(".claude");
+        if !is_link(&claude) {
+            remove_empty(&claude.join("worktrees"));
+        }
     }
     git.output(&[OsStr::new("worktree"), OsStr::new("prune")])
         .ok();
