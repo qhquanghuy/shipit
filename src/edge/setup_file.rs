@@ -90,9 +90,9 @@ pub(crate) fn setup_now(git: &Git) -> Result<SetupNow, Failure> {
     let used = setup_used(git)?;
     let record = match used {
         SetupUsed::Committed => None,
-        SetupUsed::Private { .. } => {
-            Some(read_record(git).unwrap_or_else(|_why| Err(format!("cannot read {RECORD_LABEL}"))))
-        }
+        SetupUsed::Private { .. } => Some(
+            read_record(git).unwrap_or_else(|_why| Err("the record cannot be read".to_owned())),
+        ),
     };
     Ok(SetupNow { used, record })
 }
@@ -202,7 +202,9 @@ pub(crate) fn read_record(git: &Git) -> Result<Result<Vec<RecordedChange>, Strin
 }
 
 pub(crate) fn unreadable_record(why: &str) -> Failure {
-    Failure::usage(format!("{RECORD_LABEL} {why}; fix that line by hand"))
+    Failure::usage(format!(
+        ".git/shipit/setup-changes.jsonl {why}; fix that line by hand"
+    ))
 }
 
 pub(crate) fn append_change(git: &Git, change: &RecordedChange) -> Result<(), Failure> {
