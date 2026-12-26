@@ -13,7 +13,7 @@ use crate::edge::places::Repo;
 use crate::edge::red_green::{run_at, slice_commits, word_count};
 use crate::edge::red_memo::{recall, remember};
 use crate::edge::run::run_check;
-use crate::edge::setup_file::{load_chosen, load_committed};
+use crate::edge::setup_file::{load_committed, load_used};
 use crate::edge::store::{check_receipt_path, write_json_atomic};
 use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_notice};
 use crate::pure::baseline::{
@@ -396,7 +396,7 @@ fn red_green(
 
 fn write_receipt(
     git: &Git,
-    setup: &Setup,
+    (setup, used): (&Setup, SetupUsed),
     (tree, commit): (Oid, Oid),
     (base_ref, base_commit, trusted): (&BaseRef, Oid, bool),
     (files, setup_fields): (u64, Option<Vec<String>>),
@@ -419,7 +419,7 @@ fn write_receipt(
             given: trusted,
         },
         (files, setup.gate.max_files),
-        (commands, SetupUsed::Committed),
+        (commands, used),
         setup_fields,
         time,
     );
@@ -453,9 +453,12 @@ fn checked(
     let override_base = parse_args(args)?;
     let git = Git::find()?;
     // Only recheck skips the red runs, and CI never sees a private setup.
-    let loaded = match red {
-        RedRuns::Run => load_chosen(&git, OsStr::new(HEAD))?,
-        RedRuns::Skip => load_committed(&git, OsStr::new(HEAD))?,
+    let (loaded, used) = match red {
+        RedRuns::Run => load_used(&git, OsStr::new(HEAD))?,
+        RedRuns::Skip => (
+            load_committed(&git, OsStr::new(HEAD))?,
+            SetupUsed::Committed,
+        ),
     };
     let slice = parse_baseline(&loaded.table)
         .map_err(|problems| Failure::usage(invalid(&loaded.label, &problems)))?;
@@ -527,7 +530,7 @@ fn checked(
             refuse_changed_work(&git, "red-green", &commit, &tree)?;
             write_receipt(
                 &git,
-                &setup,
+                (&setup, used),
                 (tree, commit),
                 (&base_ref, base_commit, trusted),
                 (files, setup_fields),

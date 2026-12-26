@@ -4,6 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::pure::setup::Cap;
+use crate::pure::setup_source::SetupSource;
 
 // The documents of a receipt file: more or fewer than one make it invalid, so all are read.
 pub(crate) fn json_values(bytes: &[u8]) -> Option<Vec<Value>> {
@@ -61,13 +62,7 @@ pub(crate) struct BaseUsed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SetupUsed {
     Committed,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "load_used builds it in the next commit")
-    )]
-    Private {
-        setup: Oid,
-    },
+    Private { setup: Oid },
 }
 
 // Why a receipt of this content no longer counts.
@@ -91,6 +86,28 @@ pub(crate) enum Counted {
     Valid(Valid),
 }
 
+#[derive(Debug, Serialize)]
+struct SetupKeys {
+    setup_source: SetupSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setup_hash: Option<Oid>,
+}
+
+impl From<SetupUsed> for SetupKeys {
+    fn from(used: SetupUsed) -> Self {
+        match used {
+            SetupUsed::Committed => Self {
+                setup_source: SetupSource::Committed,
+                setup_hash: None,
+            },
+            SetupUsed::Private { setup } => Self {
+                setup_source: SetupSource::Private,
+                setup_hash: Some(setup),
+            },
+        }
+    }
+}
+
 // Field order is the file's order (docs/store.md).
 #[derive(Debug, Serialize)]
 pub(crate) struct CheckReceipt {
@@ -104,6 +121,8 @@ pub(crate) struct CheckReceipt {
     size: ReceiptSize,
     commands: Vec<String>,
     #[serde(flatten)]
+    setup: SetupKeys,
+    #[serde(flatten)]
     setup_change: Option<SetupChange>,
     time: String,
     tool: String,
@@ -114,7 +133,7 @@ impl CheckReceipt {
         (tree, commit): (Oid, Oid),
         base: BaseUsed,
         (files, cap): (u64, Cap),
-        (commands, _setup): (Vec<String>, SetupUsed),
+        (commands, setup): (Vec<String>, SetupUsed),
         setup_fields: Option<Vec<String>>,
         time: String,
     ) -> Self {
@@ -128,6 +147,7 @@ impl CheckReceipt {
             base_given: base.given,
             size: ReceiptSize { files, cap },
             commands,
+            setup: setup.into(),
             setup_change: setup_fields.map(|setup_fields| SetupChange {
                 setup_change: true,
                 setup_fields,
@@ -172,12 +192,38 @@ pub(crate) fn receipt_validity(docs: Option<&[Value]>, tree: &Oid) -> Option<Val
     not(test),
     expect(dead_code, reason = "the readers use it from step 2")
 )]
+// A receipt with no `setup_source` was written before it was recorded (0.3.1), when every setup
+// was committed. A switch of source also ends a receipt: its checks ran with another setup.
 pub(crate) fn receipt_state(
-    _docs: Option<&[Value]>,
-    _tree: &Oid,
-    _now: Option<&SetupUsed>,
+    docs: Option<&[Value]>,
+    tree: &Oid,
+    now: Option<&SetupUsed>,
 ) -> Counted {
-    Counted::Missing
+    let Some(valid) = receipt_validity(docs, tree) else {
+        return Counted::Missing;
+    };
+    let Some(recorded) = docs.and_then(<[_]>::first).and_then(recorded_setup) else {
+        return Counted::Missing;
+    };
+    match now {
+        Some(now) if *now != recorded => Counted::Stale(Stale::Setup),
+        Some(_) | None => Counted::Valid(valid),
+    }
+}
+
+fn recorded_setup(doc: &Value) -> Option<SetupUsed> {
+    let Some(source) = doc.get("setup_source") else {
+        return Some(SetupUsed::Committed);
+    };
+    match source.as_str()? {
+        "committed" => Some(SetupUsed::Committed),
+        "private" => doc
+            .get("setup_hash")
+            .and_then(Value::as_str)
+            .and_then(Oid::parse)
+            .map(|setup| SetupUsed::Private { setup }),
+        _ => None,
+    }
 }
 
 pub(crate) fn valid_line(short: &str, valid: &Valid) -> String {

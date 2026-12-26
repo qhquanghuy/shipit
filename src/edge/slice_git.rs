@@ -35,6 +35,12 @@ pub(crate) fn file_hash(git: &Git, path: &Path) -> Result<Oid, Failure> {
     .ok_or_else(|| Failure::usage(say(NO_FILE, &[("path", &path.display())])))
 }
 
+// Fed on stdin, which git hashes as the bytes are, as `file_hash` does.
+pub(crate) fn bytes_hash(git: &Git, bytes: &[u8]) -> Result<Oid, Failure> {
+    written(git, &["hash-object", "--stdin"], bytes)
+        .ok_or_else(|| Failure::usage("cannot hash the bytes given to git hash-object"))
+}
+
 // The ranks and limits are the base branch's word: a branch never judges itself with its own.
 // A base with no setup file is the adoption, and the branch's own setup is the policy.
 pub(crate) fn load_policy(

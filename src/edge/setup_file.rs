@@ -13,9 +13,11 @@ use crate::edge::check_env::under_recheck;
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
 use crate::edge::projectfiles::path_exists;
+use crate::edge::slice_git::bytes_hash;
 use crate::pure::base::BranchName;
 use crate::pure::baseline::parse_baseline;
 use crate::pure::failure::Failure;
+use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::setup::{HEAD, SETUP_PATH, Setup, read_setup, setup_label, toml_table};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupFacts, SetupSource, pick};
 
@@ -35,13 +37,35 @@ pub(crate) fn load_setup_table(git: &Git, rev: &OsStr) -> Result<(Setup, Table),
 
 // A private setup is used for every revision.
 pub(crate) fn load_chosen(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
+    Ok(load_picked(git, rev)?.0)
+}
+
+// The hash is of the very bytes that were parsed, so a check never records another file's.
+pub(crate) fn load_used(git: &Git, rev: &OsStr) -> Result<(Loaded, SetupUsed), Failure> {
+    let (loaded, private) = load_picked(git, rev)?;
+    let used = match private {
+        None => SetupUsed::Committed,
+        Some(bytes) => SetupUsed::Private {
+            setup: private_hash(git, &bytes)?,
+        },
+    };
+    Ok((loaded, used))
+}
+
+// The private file's bytes come back only when the private setup was loaded.
+fn load_picked(git: &Git, rev: &OsStr) -> Result<(Loaded, Option<Vec<u8>>), Failure> {
     match choose(git)? {
-        (SetupSource::Committed, _) => load_committed(git, rev),
+        (SetupSource::Committed, _) => Ok((load_committed(git, rev)?, None)),
         (SetupSource::Private, bytes) => {
             let bytes = bytes.ok_or_else(|| no_setup(PRIVATE_LABEL))?;
-            loaded(PRIVATE_LABEL, &bytes, SetupSource::Private)
+            let loaded = loaded(PRIVATE_LABEL, &bytes, SetupSource::Private)?;
+            Ok((loaded, Some(bytes)))
         }
     }
+}
+
+fn private_hash(git: &Git, bytes: &[u8]) -> Result<Oid, Failure> {
+    bytes_hash(git, bytes).map_err(|_why| Failure::usage(format!("cannot hash {PRIVATE_LABEL}")))
 }
 
 // Known before any load, so a reader can name the source of a setup that fails to load.
