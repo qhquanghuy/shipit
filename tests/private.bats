@@ -482,6 +482,31 @@ nothing changed: run it again with --delete to delete them" ]
   [ "$status" -eq 1 ]
 }
 
+@test "deinit --confirm refuses for work inside a submodule of a worktree it would remove also when git is told to ignore the submodule" {
+  local repo sub="$BATS_TEST_TMPDIR/sub"
+  repo=$(private_repo)
+  cd "$repo"
+  git init -q -b main "$sub"
+  git -C "$sub" config user.name t
+  git -C "$sub" config user.email t@example.invalid
+  git -C "$sub" config commit.gpgsign false
+  printf 's\n' >"$sub/s"
+  git -C "$sub" add s
+  git -C "$sub" commit -q -m s
+  git -c protocol.file.allow=always submodule add -q "$sub" vendor
+  git commit -q -m "add a submodule"
+  "$SHIPIT_BIN" init --private >/dev/null
+  own_goal g
+  a_maker_record s1 c1 g a
+  git worktree add -q --detach .claude/worktrees/agent-a
+  git -C .claude/worktrees/agent-a -c protocol.file.allow=always submodule update -q --init
+  echo work >.claude/worktrees/agent-a/vendor/new.rs
+  git config diff.ignoreSubmodules all
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ -f .claude/worktrees/agent-a/vendor/new.rs ]
+  [ "$status" -eq 1 ]
+}
+
 @test "deinit refuses with no private setup in use, over earlier stopped notes, with a record it cannot read and outside the main working copy, and changes nothing" {
   local repo common before red top
   local none="no private setup is in use here: deinit changes nothing"
