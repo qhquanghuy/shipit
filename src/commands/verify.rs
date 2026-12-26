@@ -3,9 +3,10 @@ use std::io::Write;
 
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
+use crate::edge::setup_file::setup_used;
 use crate::edge::store::{check_receipt_path, read_json};
 use crate::pure::failure::Failure;
-use crate::pure::receipt::{receipt_validity, valid_line};
+use crate::pure::receipt::{Counted, receipt_state, valid_line};
 use crate::pure::setup::HEAD;
 use crate::pure::work::{UNCOMMITTED, hidden_paths, hidden_refusal};
 
@@ -57,10 +58,12 @@ pub(crate) fn verify_at(git: &Git, commit: Option<&OsStr>) -> Result<String, Fai
     let tree = git.tree_of(target)?;
     let path = check_receipt_path(&Repo::of(&git.common_dir()?), &tree);
     let docs = read_json(&path);
-    let Some(valid) = receipt_validity(docs.as_deref(), &tree) else {
-        return Err(Failure::no("no receipt for this content: run shipit check"));
-    };
-    Ok(valid_line(&git.short(&tree)?, &valid))
+    let now = setup_used(git)?;
+    match receipt_state(docs.as_deref(), &tree, Some(&now)) {
+        Counted::Missing => Err(Failure::no("no receipt for this content: run shipit check")),
+        Counted::Stale(stale) => Err(Failure::no(format!("{}: run shipit check", stale.reason()))),
+        Counted::Valid(valid) => Ok(valid_line(&git.short(&tree)?, &valid)),
+    }
 }
 
 pub(crate) fn run(

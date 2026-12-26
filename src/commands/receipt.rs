@@ -14,6 +14,7 @@ use crate::edge::records::{
     WriteNew, append_logbook, build_plan_path, hinted, load_goal, newest_roadmap, receipt_path,
     store_relative, write_new,
 };
+use crate::edge::setup_file::setup_used;
 use crate::edge::slice_git::{branch_tip, file_hash, load_policy, tip_of};
 use crate::edge::store::read_json;
 use crate::pure::agent_ledger::{admitted_of, safe_id};
@@ -265,11 +266,12 @@ fn work_target(
         }
         None => branch_head,
     };
-    let tip = tip_of(git, repo, commit)?;
-    let checked = tip.checked.ok_or_else(|| {
-        Failure::no(format!(
+    let tip = tip_of(git, (repo, Some(&setup_used(git)?)), commit)?;
+    let checked = tip.checked.ok_or_else(|| match tip.stale {
+        Some(stale) => Failure::no(format!("{}: run shipit check on {branch}", stale.reason())),
+        None => Failure::no(format!(
             "no check receipt for this content: run shipit check on {branch}"
-        ))
+        )),
     })?;
     let key = match request.kind {
         ReceiptKind::TestDrive => tip.tree.clone(),

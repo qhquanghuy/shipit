@@ -11,6 +11,7 @@ use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     append_logbook, load_goal, metrics_path, read_logbook_noting, receipt_findings, receipt_path,
 };
+use crate::edge::setup_file::setup_used;
 use crate::edge::slice_git::{
     Merged, current_key, load_policy, merge_base, merged_tree, on_first_parent_line, parents,
     patch_id,
@@ -331,7 +332,8 @@ fn read_seen(
     (goal, slice): (&GoalName, &SliceName),
     kind: ReceiptKind,
 ) -> Result<Option<Seen>, Failure> {
-    let Some(key) = current_key(git, (goals, repo), (goal, slice), kind)? else {
+    let now = setup_used(git)?;
+    let Some(key) = current_key(git, (goals, repo, &now), (goal, slice), kind)? else {
         return Ok(None);
     };
     let docs = read_json(&receipt_path(goals, repo, kind, &key));

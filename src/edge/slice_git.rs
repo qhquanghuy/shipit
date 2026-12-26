@@ -13,7 +13,7 @@ use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::messages::{NO_FILE, say};
-use crate::pure::receipt::{Oid, receipt_validity};
+use crate::pure::receipt::{Counted, Oid, SetupUsed, Stale, receipt_state};
 use crate::pure::review::{ReceiptKind, check_base};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Setup, read_setup, setup_label};
@@ -465,13 +465,14 @@ pub(crate) struct Tip {
     pub(crate) commit: Oid,
     pub(crate) tree: Oid,
     pub(crate) checked: Option<Checked>,
+    pub(crate) stale: Option<Stale>,
 }
 
 // The key a receipt of this kind would have for the slice's current version; None when the
 // version has none yet (no plan file, no branch, no checked change).
 pub(crate) fn current_key(
     git: &Git,
-    (goals, repo): (&Goals, &Repo),
+    (goals, repo, now): (&Goals, &Repo, &SetupUsed),
     (goal, slice): (&GoalName, &SliceName),
     kind: ReceiptKind,
 ) -> Result<Option<Oid>, Failure> {
@@ -481,7 +482,7 @@ pub(crate) fn current_key(
             let Some(commit) = branch_tip(git, &slice_branch(goal, slice)) else {
                 return Ok(None);
             };
-            let tip = tip_of(git, repo, commit)?;
+            let tip = tip_of(git, (repo, Some(now)), commit)?;
             Ok(match kind {
                 ReceiptKind::TestDrive => Some(tip.tree),
                 ReceiptKind::PlanReview
@@ -492,15 +493,23 @@ pub(crate) fn current_key(
     }
 }
 
-// A review is keyed by the change `check` judged, so a version with no valid check receipt has
-// no key.
-pub(crate) fn tip_of(git: &Git, repo: &Repo, commit: Oid) -> Result<Tip, Failure> {
+// A review is keyed by the change `check` judged, so a version with no counting check receipt
+// has no key. `now` is None where the setup is not judged.
+pub(crate) fn tip_of(
+    git: &Git,
+    (repo, now): (&Repo, Option<&SetupUsed>),
+    commit: Oid,
+) -> Result<Tip, Failure> {
     let tree = git.tree_of(OsStr::new(commit.as_str()))?;
     let docs = read_json(&check_receipt_path(repo, &tree));
-    let base = receipt_validity(docs.as_deref(), &tree)
-        .and(docs.as_deref())
-        .and_then(<[_]>::first)
-        .and_then(check_base);
+    let (base, stale) = match receipt_state(docs.as_deref(), &tree, now) {
+        Counted::Valid(_) => (
+            docs.as_deref().and_then(<[_]>::first).and_then(check_base),
+            None,
+        ),
+        Counted::Stale(stale) => (None, Some(stale)),
+        Counted::Missing => (None, None),
+    };
     let checked = match base {
         None => None,
         Some(base) => {
@@ -517,5 +526,6 @@ pub(crate) fn tip_of(git: &Git, repo: &Repo, commit: Oid) -> Result<Tip, Failure
         commit,
         tree,
         checked,
+        stale,
     })
 }

@@ -68,6 +68,20 @@ fn private_hash(git: &Git, bytes: &[u8]) -> Result<Oid, Failure> {
     bytes_hash(git, bytes).map_err(|_why| Failure::usage(format!("cannot hash {PRIVATE_LABEL}")))
 }
 
+// For the readers: a private file is hashed, never loaded as a setup, and a committed project
+// pays no hash.
+pub(crate) fn setup_used(git: &Git) -> Result<SetupUsed, Failure> {
+    match choose(git)? {
+        (SetupSource::Committed, _) => Ok(SetupUsed::Committed),
+        (SetupSource::Private, bytes) => {
+            let bytes = bytes.ok_or_else(|| no_setup(PRIVATE_LABEL))?;
+            Ok(SetupUsed::Private {
+                setup: private_hash(git, &bytes)?,
+            })
+        }
+    }
+}
+
 // Known before any load, so a reader can name the source of a setup that fails to load.
 pub(crate) fn chosen(git: &Git) -> Result<SetupSource, Failure> {
     Ok(choose(git)?.0)

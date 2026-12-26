@@ -67,10 +67,6 @@ pub(crate) enum SetupUsed {
 
 // Why a receipt of this content no longer counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the readers use it from step 2")
-)]
 pub(crate) enum Stale {
     Setup,
 }
@@ -84,10 +80,6 @@ impl Stale {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the readers use it from step 2")
-)]
 pub(crate) enum Counted {
     Missing,
     Stale(Stale),
@@ -177,7 +169,7 @@ pub(crate) struct Valid {
 // Valid only for exactly one value: an object with kind "check", version 1 and key equal to the
 // tree. A receipt without `base_given`, or with one that is not a boolean, is an old receipt:
 // the base was not given.
-pub(crate) fn receipt_validity(docs: Option<&[Value]>, tree: &Oid) -> Option<Valid> {
+fn receipt_validity(docs: Option<&[Value]>, tree: &Oid) -> Option<Valid> {
     let Some([doc]) = docs else {
         return None;
     };
@@ -196,10 +188,6 @@ pub(crate) fn receipt_validity(docs: Option<&[Value]>, tree: &Oid) -> Option<Val
     })
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the readers use it from step 2")
-)]
 // A receipt with no `setup_source` was written before it was recorded (0.3.1), when every setup
 // was committed. A switch of source also ends a receipt: its checks ran with another setup.
 pub(crate) fn receipt_state(
