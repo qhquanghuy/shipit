@@ -43,7 +43,7 @@ pub(crate) fn place(kind: &str, slice: Option<&str>, round: Option<&str>) -> Res
     let plan_kind = matches!(kind, "build-plan" | "plan-review");
     if !plan_kind && review_kind.is_none() {
         return Err(format!(
-            "shipit store put takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not {kind}"
+            "shipit store put takes setup, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not {kind}"
         ));
     }
     let slice = slice.ok_or_else(|| format!("{kind} needs --slice <name>"))?;
@@ -359,7 +359,7 @@ mod tests {
             let expected = match kind {
                 _ if owned && (with_slice || with_round) => Err(format!("{kind} takes no --slice or --round")),
                 _ if owned => Ok(()),
-                _ if !known => Err(format!("shipit store put takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not {kind}")),
+                _ if !known => Err(format!("shipit store put takes setup, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not {kind}")),
                 _ if !with_slice => Err(format!("{kind} needs --slice <name>")),
                 _ if !is_review && with_round => Err(ROUND_ONLY_FOR_REVIEWS.to_owned()),
                 _ if is_review && !with_round => Err(format!("{kind} needs --round <n>")),

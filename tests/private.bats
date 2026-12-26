@@ -702,6 +702,7 @@ nothing changed: run it again with --delete to delete them" ]
   [ "$status" -eq 0 ]
   [ ! -e "$common/shipit-stopped" ]
   [ "$(cd "$common/shipit" && find . -type f | sort)" = "./private-init.json
+./setup-changes.jsonl
 ./setup.toml" ]
 
   "$SHIPIT_BIN" deinit --confirm >/dev/null

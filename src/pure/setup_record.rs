@@ -4,13 +4,8 @@ use crate::pure::goal::GoalName;
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put setup, init and setup --changes use it from commit 4"
-    )
-)]
+pub(crate) const RECORD_LABEL: &str = ".git/shipit/setup-changes.jsonl";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChangedBy {
     Init,
@@ -36,13 +31,6 @@ impl ChangedBy {
 }
 
 // One change of the private setup. `during` are the slices running when it was made.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put setup, init and setup --changes use it from commit 4"
-    )
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecordedChange {
     pub(crate) by: ChangedBy,
@@ -71,13 +59,6 @@ struct LineIn {
     time: String,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put setup, init and setup --changes use it from commit 4"
-    )
-)]
 pub(crate) fn change_line(change: &RecordedChange, tool: &str) -> Result<String, String> {
     let line = LineOut {
         by: change.by.word(),
@@ -117,13 +98,6 @@ fn parsed(line: &str) -> Option<RecordedChange> {
 
 // A last line with no newline that is no change was cut short, as in the logbook: the next
 // append drops it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put setup, init and setup --changes use it from commit 4"
-    )
-)]
 pub(crate) fn read_changes(text: &str) -> Result<Vec<RecordedChange>, String> {
     let mut changes = Vec::new();
     for (at, line) in text.split_inclusive('\n').enumerate() {
@@ -137,13 +111,6 @@ pub(crate) fn read_changes(text: &str) -> Result<Vec<RecordedChange>, String> {
     Ok(changes)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put setup, init and setup --changes use it from commit 4"
-    )
-)]
 pub(crate) fn fields_text(fields: &[String]) -> String {
     if fields.is_empty() {
         "its text only".to_owned()
@@ -156,13 +123,6 @@ fn date(time: &str) -> &str {
     time.split_once('T').map_or(time, |(day, _)| day)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put setup, init and setup --changes use it from commit 4"
-    )
-)]
 pub(crate) fn listed(changes: &[RecordedChange], now: &Oid) -> Vec<String> {
     let mut lines: Vec<String> = changes
         .iter()
