@@ -376,6 +376,35 @@ nothing changed: run it again with --delete to delete them" ]
   [[ $output == *$'\n'"--confirm and --delete are refused while a slice is started and not shipped: g/s, g/t" ]]
 }
 
+@test "init --private --remove --confirm removes only ShipIt's own agent worktrees: an unrecorded worktree, clean or dirty, a folder and a file in .claude/worktrees stay, and git status stays clean" {
+  local repo top
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  own_goal g
+  a_maker_record s1 c1 g aa11
+  git worktree add -q .claude/worktrees/agent-aa11 -b worktree-agent-aa11
+  git worktree add -q .claude/worktrees/clean -b worktree-clean
+  git worktree add -q --detach .claude/worktrees/agent-bb22
+  echo work >.claude/worktrees/agent-bb22/new.rs
+  mkdir -p .claude/worktrees/plain
+  echo plain >.claude/worktrees/plain/f
+  echo note >.claude/worktrees/note
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --confirm
+  [ "$status" -eq 0 ]
+  grep -qxF "removed work folder $top/.claude/worktrees/agent-aa11" <<<"$output"
+  grep -qxF "kept $top/.claude/worktrees: it holds what ShipIt does not own" <<<"$output"
+  [ ! -e .claude/worktrees/agent-aa11 ]
+  git rev-parse --verify --quiet refs/heads/worktree-agent-aa11 >/dev/null
+  [ -d .claude/worktrees/clean ]
+  [ -f .claude/worktrees/agent-bb22/new.rs ]
+  [ -f .claude/worktrees/plain/f ]
+  [ -f .claude/worktrees/note ]
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 3 ]
+  [ -z "$(git status --porcelain --untracked-files=all)" ]
+}
+
 @test "init --private --remove: --confirm and --delete refuse while a worktree in .claude/worktrees has uncommitted work or a lock, naming each, and change nothing; once clean, --confirm removes it" {
   local repo top message
   repo=$(private_repo)

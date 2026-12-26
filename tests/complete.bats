@@ -708,18 +708,6 @@ FOLDED
   [ -z "$(git status --porcelain)" ]
 }
 
-# a_maker_record <session> <call> <goal> <agent>: the lines of one launch in the maker record.
-a_maker_record() {
-  local repo
-  repo=$(git rev-parse --path-format=absolute --git-common-dir)
-  mkdir -p "$(user_folder)"
-  jq -cn --arg repo "$repo" --arg s "$1" --arg c "$2" --arg g "$3" --arg a "$4" '
-    {repo: $repo, event: "admitted", session: $s, call: $c, role: "maker", model: "sonnet", label: "x", goal: $g, owner_model: false, time: "2026-11-21T10:00:00Z"},
-    {repo: $repo, event: "start", session: $s, call: $c, branch: ("slice/" + $g + "/alpha")},
-    {repo: $repo, event: "run", session: $s, call: $c, agent: $a}' >>"$(user_folder)/shipit-makers.jsonl"
-  jq -cn --arg repo "$repo" --arg s "$1" '{repo: $repo, session: $s, transcript: "/nowhere", branch: null, time: "2026-11-21T10:00:00Z"}' >>"$(user_folder)/sessions.jsonl"
-}
-
 @test "complete: --confirm removes the clean worktrees, shipped branches, drafts and record lines of the goal, and no other" {
   a_finished_goal
   a_maker_record s1 c1 demo aa11

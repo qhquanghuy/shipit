@@ -17,6 +17,18 @@ own_goal() {
   printf '[[repo]]\nname = "%s"\npath = "%s"\n' "$(basename "$top")" "$top" >"$dir/repos.toml"
 }
 
+# a_maker_record <session> <call> <goal> <agent>: the lines of one launch in the maker record.
+a_maker_record() {
+  local repo
+  repo=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir -p "$(user_folder)"
+  jq -cn --arg repo "$repo" --arg s "$1" --arg c "$2" --arg g "$3" --arg a "$4" '
+    {repo: $repo, event: "admitted", session: $s, call: $c, role: "maker", model: "sonnet", label: "x", goal: $g, owner_model: false, time: "2026-11-21T10:00:00Z"},
+    {repo: $repo, event: "start", session: $s, call: $c, branch: ("slice/" + $g + "/alpha")},
+    {repo: $repo, event: "run", session: $s, call: $c, agent: $a}' >>"$(user_folder)/shipit-makers.jsonl"
+  jq -cn --arg repo "$repo" --arg s "$1" '{repo: $repo, session: $s, transcript: "/nowhere", branch: null, time: "2026-11-21T10:00:00Z"}' >>"$(user_folder)/sessions.jsonl"
+}
+
 # add_goal <name>: the goal <name> in the store, with the roadmap of tests/fixtures/roadmap.md
 # (slices alpha, beta, gamma and the proof step "proof") as its first version.
 add_goal() {
