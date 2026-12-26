@@ -161,7 +161,8 @@ pub(crate) struct Cleanup {
     pub(crate) worktrees: Vec<(Removable, bool, u64, Vec<PathBuf>)>,
     pub(crate) branches: Vec<String>,
     pub(crate) kept_branches: Vec<KeptBranch>,
-    pub(crate) drafts: Vec<String>,
+    // The listed worktrees inside a drafts folder keep it: ShipIt did not make them.
+    pub(crate) drafts: Vec<(String, Vec<PathBuf>)>,
     pub(crate) marks: Option<PathBuf>,
     pub(crate) receipts: Result<Vec<PathBuf>, String>,
     pub(crate) work: Result<WorkCount, String>,
@@ -196,13 +197,17 @@ pub(crate) fn work_text(count: &WorkCount) -> Option<String> {
 }
 
 // No command: removing it would delete the worktrees it holds too.
-pub(crate) fn held_line(path: &Path, held: &[PathBuf]) -> String {
+fn holds_line(kept: &str, held: &[PathBuf]) -> String {
     let held: Vec<String> = held.iter().map(|one| one.display().to_string()).collect();
-    format!(
-        "kept worktree {}: it holds the worktree {}",
-        path.display(),
-        held.join(", ")
-    )
+    format!("kept {kept}: it holds the worktree {}", held.join(", "))
+}
+
+pub(crate) fn held_line(path: &Path, held: &[PathBuf]) -> String {
+    holds_line(&format!("worktree {}", path.display()), held)
+}
+
+pub(crate) fn held_drafts_line(shown: &str, held: &[PathBuf]) -> String {
+    holds_line(&format!("drafts {shown}"), held)
 }
 
 pub(crate) fn kept_worktree_line(found: &Removable, size: u64) -> String {
@@ -275,12 +280,13 @@ pub(crate) fn dry_run_lines(goal: &GoalName, cleanup: &Cleanup) -> Vec<String> {
             .map(|branch| format!("branch {branch}")),
     );
     lines.extend(cleanup.kept_branches.iter().map(kept_branch_line));
-    lines.extend(
-        cleanup
-            .drafts
-            .iter()
-            .map(|drafts| format!("drafts {drafts}")),
-    );
+    lines.extend(cleanup.drafts.iter().map(|(drafts, held)| {
+        if held.is_empty() {
+            format!("drafts {drafts}")
+        } else {
+            held_drafts_line(drafts, held)
+        }
+    }));
     lines.extend(
         cleanup
             .marks
@@ -584,7 +590,7 @@ mod tests {
             worktrees in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..5000_u64, 0..3_usize), 0..3),
             branches in proptest::collection::vec("[a-z]{1,4}", 0..3),
             held in proptest::collection::vec(("[a-z]{1,4}", 0..3_u8), 0..3),
-            drafts in proptest::collection::vec("[a-z]{1,4}", 0..3),
+            drafts in proptest::collection::vec(("[a-z]{1,4}", 0..3_usize), 0..3),
             marks in any::<bool>(),
             receipts in proptest::option::of(proptest::collection::vec("[a-z]{1,4}", 0..4)),
             work in proptest::option::of((0..3_usize, 0..3_usize, 0..3_usize)),
@@ -618,7 +624,13 @@ mod tests {
                         },
                     })
                     .collect(),
-                drafts: drafts.iter().map(|name| format!(".shipit/td/{name}")).collect(),
+                drafts: drafts
+                    .iter()
+                    .map(|(name, holds)| {
+                        let held = (0..*holds).map(|i| PathBuf::from(format!("/r/.shipit/td/{name}/h{i}"))).collect();
+                        (format!(".shipit/td/{name}"), held)
+                    })
+                    .collect(),
                 marks: marks.then(|| PathBuf::from("/c/shipit/started/demo")),
                 receipts: receipts
                     .clone()
@@ -653,7 +665,14 @@ mod tests {
                 1 => format!("- kept branch slice/demo/{name}: it has commits of its own (git branch -D slice/demo/{name})"),
                 _ => format!("- kept branch slice/demo/{name}: git cannot tell whether it has commits of its own"),
             }));
-            want.extend(drafts.iter().map(|name| format!("- drafts .shipit/td/{name}")));
+            want.extend(drafts.iter().map(|(name, holds)| {
+                let held: Vec<String> = (0..*holds).map(|i| format!("/r/.shipit/td/{name}/h{i}")).collect();
+                if held.is_empty() {
+                    format!("- drafts .shipit/td/{name}")
+                } else {
+                    format!("- kept drafts .shipit/td/{name}: it holds the worktree {}", held.join(", "))
+                }
+            }));
             if marks {
                 want.push("- start marks /c/shipit/started/demo".to_owned());
             }

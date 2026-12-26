@@ -343,6 +343,7 @@ The dry run's paragraph holds `After the issues it also removes what the lines b
 | `- kept branch worktree-agent-<id>: it has commits of its own (git branch -D worktree-agent-<id>)` | the same without `- ` |
 | `- kept branch worktree-agent-<id>: git cannot tell whether it has commits of its own` | the same without `- ` |
 | `- drafts .shipit/<td or drive>/<name>` | `removed drafts .shipit/<td or drive>/<name>` |
+| `- kept drafts .shipit/<td or drive>/<name>: it holds the worktree <paths>` (a listed worktree inside it, which ShipIt did not make) | the same without `- ` |
 | `- start marks <git common dir>/shipit/started/<goal>` | `removed start marks <path>` |
 | `- receipt <path>` (sorted by path) | `removed receipt <path>` |
 | `- <a> check receipts, <b> coverage receipts and <c> red runs that no local branch or worktree holds, in <git common dir>/shipit` (only when one is not 0; `1 check receipt`, `1 coverage receipt`, `1 red run` for one) | `removed <the same text>` |

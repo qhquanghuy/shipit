@@ -26,8 +26,8 @@ use crate::pure::base::BranchName;
 use crate::pure::branch::slice_branch;
 use crate::pure::cleanup::{
     Cleanup, Found, Held, KeptBranch, KeptWhy, Stays, WorkCount, WorkKind, agent_branches,
-    goal_receipts, held_line, holders, kept_branch_line, kept_receipts_line, kept_work_line,
-    kept_worktree_line, named_receipts, parse_held, unheld, work_text,
+    goal_receipts, held_drafts_line, held_line, holders, kept_branch_line, kept_receipts_line,
+    kept_work_line, kept_worktree_line, named_receipts, parse_held, unheld, work_text,
 };
 use crate::pure::complete::{Rewrite, branches_to_delete, draft_names, rewrite_line, trim_records};
 use crate::pure::goal::GoalName;
@@ -134,8 +134,12 @@ pub(crate) fn remove(
         fs::remove_dir(main.join(".shipit").join("wt").join(of.goal.to_string())).ok();
     }
     branches(git, (common, goals), of, base, out);
-    for shown in &draft_folders(git, goals, of) {
-        if own_folder(&git.top().join(shown)) && fs::remove_dir_all(git.top().join(shown)).is_ok() {
+    for (shown, held) in &draft_folders(git, goals, of) {
+        if !held.is_empty() {
+            writeln!(out, "{}", held_drafts_line(shown, held)).ok();
+        } else if own_folder(&git.top().join(shown))
+            && fs::remove_dir_all(git.top().join(shown)).is_ok()
+        {
             writeln!(out, "removed drafts {shown}").ok();
         }
     }
@@ -411,8 +415,11 @@ pub(crate) fn own_folder(path: &Path) -> bool {
 }
 
 // A goal whose roadmap cannot be read leaves its slice names in doubt, so only the goal's own
-// folder goes then.
-fn draft_folders(git: &Git, goals: &Goals, of: &Belongs<'_>) -> Vec<String> {
+// folder goes then. Each with the worktrees it holds; none goes when git cannot list them.
+fn draft_folders(git: &Git, goals: &Goals, of: &Belongs<'_>) -> Vec<(String, Vec<PathBuf>)> {
+    let Ok(listed) = list_worktrees(git) else {
+        return Vec::new();
+    };
     let slices: Vec<SliceName> = of
         .roadmap
         .elements
@@ -441,6 +448,10 @@ fn draft_folders(git: &Git, goals: &Goals, of: &Belongs<'_>) -> Vec<String> {
         .iter()
         .flat_map(|name| ["td", "drive"].map(|kind| format!(".shipit/{kind}/{name}")))
         .filter(|shown| own_folder(&git.top().join(shown)))
+        .map(|shown| {
+            let held = held_worktrees(&listed, &git.top().join(&shown), |_| false);
+            (shown, held)
+        })
         .collect()
 }
 
