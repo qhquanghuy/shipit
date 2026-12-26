@@ -1167,3 +1167,40 @@ put_alpha_map() {
   run "$SHIPIT_BIN" verify
   [ "$status" -eq 1 ]
 }
+
+@test "a check receipt stops counting once the slice's private map changes, and a new check asks for new reviews" {
+  local before
+  private_suite
+  "$SHIPIT_BIN" start alpha >/dev/null
+  cd .shipit/wt/demo/alpha
+  printf 'a\n' >a.txt
+  git add a.txt
+  git commit -q -m "a"
+  put_alpha_map 'DW1 = ["one"]'
+  check_here
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  st
+  [[ $output == *"demo/alpha: ready to ship"* ]]
+  put_alpha_map 'DW1 = ["one", "receipt: first"]'
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the private setup changed after this check: run shipit check" ]
+  before=$(private_state && user_state)
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"the private setup changed after this check: run shipit check on slice/demo/alpha" ]]
+  [ "$(private_state && user_state)" = "$before" ]
+  st
+  [[ $output == *"demo/alpha: made. Next: the private setup changed after this check: run shipit check on slice/demo/alpha."* ]]
+  check_here
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 0 ]
+  st
+  [[ $output == *"demo/alpha: checked"* ]]
+  [[ $output != *"demo/alpha: ready to ship"* ]]
+  put_alpha_map 'DW1 = ["one"]'
+  check_here
+  st
+  [[ $output == *"demo/alpha: ready to ship"* ]]
+}
