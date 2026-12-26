@@ -22,7 +22,7 @@ use crate::pure::baseline::{
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::goal::QualifiedDoneWhen;
-use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid};
+use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid, SetupUsed};
 use crate::pure::red_green::{
     CommitKind, Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
 };
@@ -419,7 +419,7 @@ fn write_receipt(
             given: trusted,
         },
         (files, setup.gate.max_files),
-        commands,
+        (commands, SetupUsed::Committed),
         setup_fields,
         time,
     );

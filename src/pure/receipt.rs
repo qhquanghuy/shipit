@@ -56,6 +56,41 @@ pub(crate) struct BaseUsed {
     pub(crate) given: bool,
 }
 
+// The setup a check ran with. A committed one is in the tree the receipt is keyed by; a private
+// one is not, so the hash of its bytes is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SetupUsed {
+    Committed,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "load_used builds it in the next commit")
+    )]
+    Private {
+        setup: Oid,
+    },
+}
+
+// Why a receipt of this content no longer counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the readers use it from step 2")
+)]
+pub(crate) enum Stale {
+    Setup,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the readers use it from step 2")
+)]
+pub(crate) enum Counted {
+    Missing,
+    Stale(Stale),
+    Valid(Valid),
+}
+
 // Field order is the file's order (docs/store.md).
 #[derive(Debug, Serialize)]
 pub(crate) struct CheckReceipt {
@@ -79,7 +114,7 @@ impl CheckReceipt {
         (tree, commit): (Oid, Oid),
         base: BaseUsed,
         (files, cap): (u64, Cap),
-        commands: Vec<String>,
+        (commands, _setup): (Vec<String>, SetupUsed),
         setup_fields: Option<Vec<String>>,
         time: String,
     ) -> Self {
@@ -131,6 +166,18 @@ pub(crate) fn receipt_validity(docs: Option<&[Value]>, tree: &Oid) -> Option<Val
             None
         },
     })
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the readers use it from step 2")
+)]
+pub(crate) fn receipt_state(
+    _docs: Option<&[Value]>,
+    _tree: &Oid,
+    _now: Option<&SetupUsed>,
+) -> Counted {
+    Counted::Missing
 }
 
 pub(crate) fn valid_line(short: &str, valid: &Valid) -> String {
@@ -225,6 +272,71 @@ mod tests {
         }
     }
 
+    // The setup keys of a receipt, and what they read as: None for a garbled one.
+    fn recorded_setup() -> impl Strategy<Value = (String, Option<SetupUsed>)> {
+        let hash = || proptest::sample::select(vec!['1', '2']);
+        prop_oneof![
+            Just((String::new(), Some(SetupUsed::Committed))),
+            Just((
+                ",\"setup_source\":\"committed\"".to_owned(),
+                Some(SetupUsed::Committed)
+            )),
+            hash().prop_map(|c| (
+                format!(
+                    ",\"setup_source\":\"private\",\"setup_hash\":\"{}\"",
+                    oid(c)
+                ),
+                Some(SetupUsed::Private { setup: oid(c) })
+            )),
+            Just((",\"setup_source\":\"private\"".to_owned(), None)),
+            "[0-9a-z]{0,39}".prop_map(|bad| (
+                format!(",\"setup_source\":\"private\",\"setup_hash\":\"{bad}\""),
+                None
+            )),
+            "[a-z]{0,10}"
+                .prop_filter("an unknown word", |word| word != "committed"
+                    && word != "private")
+                .prop_map(|word| (format!(",\"setup_source\":\"{word}\""), None)),
+            Just((",\"setup_source\":null".to_owned(), None)),
+        ]
+    }
+
+    fn setup_now() -> impl Strategy<Value = Option<SetupUsed>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(SetupUsed::Committed)),
+            proptest::sample::select(vec!['1', '2'])
+                .prop_map(|c| Some(SetupUsed::Private { setup: oid(c) })),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_receipt_counts_only_with_the_setup_it_was_checked_with(
+            (keys, recorded) in recorded_setup(),
+            now in setup_now(),
+        ) {
+            let key = "a".repeat(40);
+            let text = format!("{{\"kind\":\"check\",\"version\":1,\"key\":\"{key}\"{keys}}}");
+            let expected = match recorded {
+                None => Counted::Missing,
+                Some(recorded) => match &now {
+                    Some(now) if *now != recorded => Counted::Stale(Stale::Setup),
+                    Some(_) | None => Counted::Valid(plain()),
+                },
+            };
+            prop_assert_eq!(
+                receipt_state(Some(&parsed(&text)), &oid('a'), now.as_ref()),
+                expected
+            );
+        }
+    }
+
     fn base(given: bool) -> BaseUsed {
         BaseUsed {
             name: "refs/heads/main".to_owned(),
@@ -245,11 +357,20 @@ mod tests {
     }
 
     fn receipt_given(tree: Oid, setup_fields: Option<Vec<String>>, given: bool) -> CheckReceipt {
+        receipt_with(tree, setup_fields, given, SetupUsed::Committed)
+    }
+
+    fn receipt_with(
+        tree: Oid,
+        setup_fields: Option<Vec<String>>,
+        given: bool,
+        setup: SetupUsed,
+    ) -> CheckReceipt {
         CheckReceipt::new(
             (tree, oid('b')),
             base(given),
             (3, cap(60)),
-            vec!["true".to_owned()],
+            (vec!["true".to_owned()], setup),
             setup_fields,
             "2026-11-21T10:00:00Z".to_owned(),
         )
@@ -311,8 +432,22 @@ mod tests {
                 "{{\"kind\":\"check\",\"version\":1,\"key\":\"{a}\",\"commit\":\"{b}\",\
                  \"base_ref\":\"refs/heads/main\",\"base_commit\":\"{c}\",\"base_given\":false,\
                  \"size\":{{\"files\":3,\"cap\":60}},\"commands\":[\"true\"],\
+                 \"setup_source\":\"committed\",\
                  \"time\":\"2026-11-21T10:00:00Z\",\"tool\":\"shipit {tool}\"}}"
             ))
+        );
+        let private = receipt_with(
+            oid('a'),
+            None,
+            false,
+            SetupUsed::Private { setup: oid('a') },
+        );
+        let text = serde_json::to_string(&private).expect("serializes");
+        assert!(
+            text.contains(&format!(
+                "\"commands\":[\"true\"],\"setup_source\":\"private\",\"setup_hash\":\"{a}\",\"time\":"
+            )),
+            "{text}"
         );
     }
 
@@ -321,7 +456,7 @@ mod tests {
         let marked = receipt(oid('a'), Some(vec!["cap".to_owned(), "check".to_owned()]));
         let text = serde_json::to_string(&marked).expect("serializes");
         assert!(
-            text.contains("\"commands\":[\"true\"],\"setup_change\":true,\"setup_fields\":[\"cap\",\"check\"],\"time\""),
+            text.contains("\"commands\":[\"true\"],\"setup_source\":\"committed\",\"setup_change\":true,\"setup_fields\":[\"cap\",\"check\"],\"time\""),
             "{text}"
         );
         assert_eq!(
