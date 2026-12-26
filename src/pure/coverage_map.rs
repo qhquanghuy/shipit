@@ -310,31 +310,37 @@ pub(crate) fn fold(
     })
 }
 
-pub(crate) fn folded_toml(goal: &GoalName, folded: &Folded) -> String {
-    folded_with(
-        goal,
-        folded,
-        "# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).",
+const COMMITTED_FOLD_LINE: &str = "# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).";
+
+// No CI runs a private fold: its second line says where it is kept instead.
+fn private_fold_line(goal: &GoalName) -> String {
+    format!(
+        "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, ask the owner for the test that now proves the item, and put this map with shipit store put coverage-map <draft> --goal {goal}."
     )
 }
 
-// No CI runs a private fold: its second line says where it is kept instead.
+pub(crate) fn folded_toml(goal: &GoalName, folded: &Folded) -> String {
+    folded_with(goal, folded, COMMITTED_FOLD_LINE)
+}
+
 pub(crate) fn private_folded_toml(goal: &GoalName, folded: &Folded) -> String {
-    folded_with(
-        goal,
-        folded,
-        &format!(
-            "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, ask the owner for the test that now proves the item, and put this map with shipit store put coverage-map <draft> --goal {goal}."
-        ),
-    )
+    folded_with(goal, folded, &private_fold_line(goal))
 }
 
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the take-over calls it in a later commit")
 )]
-pub(crate) fn committed_fold(_goal: &GoalName, text: &str) -> String {
-    text.to_owned()
+pub(crate) fn committed_fold(goal: &GoalName, text: &str) -> String {
+    let Some((first, rest)) = text.split_once('\n') else {
+        return text.to_owned();
+    };
+    match rest.split_once('\n') {
+        Some((second, tail)) if second == private_fold_line(goal) => {
+            format!("{first}\n{COMMITTED_FOLD_LINE}\n{tail}")
+        }
+        Some(_) | None => text.to_owned(),
+    }
 }
 
 // The header is built from the goal's name only: the free text of the goal's line could hold a line break.

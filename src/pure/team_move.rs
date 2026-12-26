@@ -1,15 +1,99 @@
-use crate::pure::goal::GoalName;
-use crate::pure::roadmap::SliceName;
+use toml::Value;
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the move calls it in a later commit"))]
-#[expect(clippy::unnecessary_wraps, reason = "a stub until the next commit")]
-pub(crate) fn team_setup(private: &str, _recheck: bool) -> Result<String, String> {
-    Ok(private.to_owned())
+use crate::pure::branch::slice_branch;
+use crate::pure::goal::GoalName;
+use crate::pure::init::RECHECK_ON;
+use crate::pure::roadmap::SliceName;
+use crate::pure::setup::toml_table;
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the move calls it in a later commit")
+)]
+const RECHECK_REFUSED: &str = "cannot take gate.recheck = false out of .git/shipit/setup.toml: write it as the line recheck = false in its [gate] table with shipit store put setup; init writes nothing";
+
+// The name of the table a header line opens; an array of tables reads as a name that starts with `[`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the move calls it in a later commit")
+)]
+fn header(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix('[')?;
+    rest.split_once(']').map(|(name, _)| name.trim())
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the move calls it in a later commit")
+)]
+fn is_recheck(line: &str) -> bool {
+    line.trim_start()
+        .split_once('=')
+        .is_some_and(|(key, _)| key.trim() == "recheck")
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the move calls it in a later commit")
+)]
+fn line_end(line: &str) -> &'static str {
+    if line.ends_with("\r\n") {
+        "\r\n"
+    } else if line.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    }
+}
+
+// Only the one `recheck` line of the `[gate]` table is replaced, and the result must read as the
+// private table with `gate.recheck` true: any other form is refused, never guessed.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the move calls it in a later commit")
+)]
+pub(crate) fn team_setup(private: &str, recheck: bool) -> Result<String, String> {
+    if !recheck {
+        return Ok(private.to_owned());
+    }
+    let refused = || RECHECK_REFUSED.to_owned();
+    let lines: Vec<&str> = private.split_inclusive('\n').collect();
+    let mut table = None;
+    let mut found = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(name) = header(line) {
+            table = Some(name);
+        } else if table == Some("gate") && is_recheck(line) {
+            found.push(index);
+        }
+    }
+    let [at] = found.as_slice() else {
+        return Err(refused());
+    };
+    let mut text = String::with_capacity(private.len());
+    for (index, line) in lines.iter().enumerate() {
+        if index == *at {
+            text.push_str(RECHECK_ON);
+            text.push_str(line_end(line));
+        } else {
+            text.push_str(line);
+        }
+    }
+    let mut want = toml_table(private.as_bytes()).map_err(|_why| refused())?;
+    let Some(Value::Table(gate)) = want.get_mut("gate") else {
+        return Err(refused());
+    };
+    gate.insert("recheck".to_owned(), Value::Boolean(true));
+    let got = toml_table(text.as_bytes()).map_err(|_why| refused())?;
+    (got == want).then_some(text).ok_or_else(refused)
 }
 
 // `Waiting`: the tree lacks a base file that a pull request still carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the take-over reads it in a later commit"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the take-over reads it in a later commit")
+)]
 pub(crate) enum Target {
     Missing,
     Same,
@@ -18,7 +102,10 @@ pub(crate) enum Target {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the take-over reads it in a later commit"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the take-over reads it in a later commit")
+)]
 pub(crate) enum CarryTo {
     Base,
     Worktree(GoalName, SliceName),
@@ -26,7 +113,10 @@ pub(crate) enum CarryTo {
 
 // `label` is the path from the top of the main working copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the take-over reads it in a later commit"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the take-over reads it in a later commit")
+)]
 pub(crate) struct Carry {
     pub(crate) label: String,
     pub(crate) to: CarryTo,
@@ -35,23 +125,76 @@ pub(crate) struct Carry {
 
 // `no_worktree`: running slices whose map has no worktree to go to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the take-over reads it in a later commit"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the take-over reads it in a later commit")
+)]
 pub(crate) struct TakeOver {
     pub(crate) exclude: bool,
     pub(crate) carries: Vec<Carry>,
     pub(crate) no_worktree: Vec<(GoalName, SliceName)>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the take-over calls them in a later commit"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the take-over calls it in a later commit")
+)]
+fn carry_line(carry: &Carry) -> Option<String> {
+    let label = &carry.label;
+    match (carry.target, &carry.to) {
+        (Target::Missing, CarryTo::Base) => {
+            Some(format!("wrote {label} from the private coverage map"))
+        }
+        (Target::Missing, CarryTo::Worktree(goal, slice)) => Some(format!(
+            "wrote {label}: commit it on {}",
+            slice_branch(goal, slice)
+        )),
+        (Target::Differs, CarryTo::Base | CarryTo::Worktree(..)) => Some(format!(
+            "kept {label}: it differs from the private coverage map, and init never overwrites it"
+        )),
+        (Target::Same | Target::Waiting, CarryTo::Base | CarryTo::Worktree(..)) => None,
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the take-over calls it in a later commit")
+)]
+fn no_worktree_line(goal: &GoalName, slice: &SliceName) -> String {
+    format!(
+        "no worktree of {goal}/{slice} at .shipit/wt/{goal}/{slice}: its map stays in the git folder; add the worktree with git worktree add .shipit/wt/{goal}/{slice} {}, then shipit init, or delete its branch (local and on origin) if it was given up",
+        slice_branch(goal, slice)
+    )
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the take-over calls it in a later commit")
+)]
 impl TakeOver {
-    #[expect(clippy::unused_self, reason = "a stub until the next commit")]
-    pub(crate) const fn pending(&self) -> bool {
-        false
+    // A target that differs is kept, and asks nothing more of init.
+    pub(crate) fn pending(&self) -> bool {
+        self.exclude
+            || !self.no_worktree.is_empty()
+            || self
+                .carries
+                .iter()
+                .any(|carry| carry.target == Target::Missing)
     }
 
-    #[expect(clippy::unused_self, reason = "a stub until the next commit")]
-    pub(crate) const fn lines(&self) -> Vec<String> {
-        Vec::new()
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let mut carries: Vec<&Carry> = self.carries.iter().collect();
+        carries.sort_by_key(|carry| (carry.to != CarryTo::Base, carry.label.as_str()));
+        let mut left = self.no_worktree.clone();
+        left.sort();
+        carries
+            .into_iter()
+            .filter_map(carry_line)
+            .chain(
+                left.iter()
+                    .map(|(goal, slice)| no_worktree_line(goal, slice)),
+            )
+            .collect()
     }
 }
 
@@ -62,8 +205,8 @@ mod tests {
     use toml::Value;
 
     use super::*;
-    use crate::pure::setup::toml_table;
     use crate::pure::init::{PACK_KEY, embedded, starting_setup};
+    use crate::pure::setup::toml_table;
     use crate::pure::testing::name;
 
     const REFUSED: &str = "cannot take gate.recheck = false out of .git/shipit/setup.toml: write it as the line recheck = false in its [gate] table with shipit store put setup; init writes nothing";
@@ -109,7 +252,10 @@ mod tests {
                 format!(".shipit/wt/{goal}/{slice}/.shipit/coverage/{goal}/{slice}.toml"),
                 CarryTo::Worktree(goal, slice),
             ),
-            Some(slice) => (format!(".shipit/coverage/{goal}/{slice}.toml"), CarryTo::Base),
+            Some(slice) => (
+                format!(".shipit/coverage/{goal}/{slice}.toml"),
+                CarryTo::Base,
+            ),
         };
         Carry {
             label,
@@ -203,10 +349,16 @@ mod tests {
             no_worktree in proptest::collection::btree_set((0_u8..3, 0_u8..3), 0..3),
             exclude in any::<bool>(),
         ) {
+            // A fold has no worktree target, so two keys can give one label: the last one counts.
             let carries: Vec<Carry> = carries
                 .into_iter()
+                .map(|((goal_n, slice_n, worktree), target_n)| {
+                    let carry = carry(goal_n, slice_n, worktree, target_n);
+                    (carry.label.clone(), carry)
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_values()
                 .rev()
-                .map(|((goal_n, slice_n, worktree), target_n)| carry(goal_n, slice_n, worktree, target_n))
                 .collect();
             let no_worktree: Vec<(GoalName, SliceName)> = no_worktree
                 .into_iter()
