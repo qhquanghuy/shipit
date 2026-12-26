@@ -541,6 +541,22 @@ nothing changed: run it again with --delete to delete them" ]
   [ "$(git -C "$away" status --porcelain)" = "A  staged.rs" ]
 }
 
+@test "deinit --confirm never deletes a worktree that is not ShipIt's inside one it removes, also in an ignored folder" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  own_goal g
+  a_maker_record s1 c1 g r1
+  git worktree add -q -b worktree-agent-r1 .claude/worktrees/agent-r1
+  echo build/ >>.git/info/exclude
+  git worktree add -q -b mine .claude/worktrees/agent-r1/build/w
+  echo work >.claude/worktrees/agent-r1/build/w/new.rs
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ -f .claude/worktrees/agent-r1/build/w/new.rs ]
+  [ "$(git -C .claude/worktrees/agent-r1/build/w status --porcelain)" = "?? new.rs" ]
+}
+
 @test "deinit refuses with no private setup in use, over earlier stopped notes, with a record it cannot read and outside the main working copy, and changes nothing" {
   local repo common before red top
   local none="no private setup is in use here: deinit changes nothing"
