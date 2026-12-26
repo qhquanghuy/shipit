@@ -1,7 +1,21 @@
 [DW1]
 text = "In a git project with no committed setup, `shipit init --private` sets ShipIt up in the git folder, and `git status` shows nothing new, also after start, check, reviews and drafts."
-tests = []
+tests = [
+  "store put coverage-map writes the fold of a completed private goal, records each new name, deleted line or skip on a shipped slice's map or a fold, and status and the summary show them and the tests kept with a warning",
+]
 
 [DW7]
 text = "After a private goal its listed tests stay guarded: the check fails when this change removed one, warns when a teammate did, and the owner decides (new name, delete the line, or skip a warning)."
-tests = []
+tests = [
+  "pure::tests_ran::tests::a_guarded_test_that_did_not_run_fails_if_the_merge_base_has_it_asks_nothing_if_newer_and_warns_if_nowhere",
+  "pure::tests_ran::tests::the_tests_kept_with_a_warning_read_back_from_the_coverage_record_as_summary_lines",
+  "pure::goal_repo::tests::the_guarded_slices_are_the_shipped_ones_whose_merge_the_base_holds_and_never_the_own_one",
+  "pure::map_record::tests::a_map_change_names_each_test_removed_and_added_by_item",
+  "pure::map_record::tests::a_skip_names_each_item_that_lists_the_test",
+  "pure::map_record::tests::the_map_record_reads_back_what_was_written_and_stops_at_a_line_that_is_no_change",
+  "pure::map_record::tests::a_slice_shows_the_guarded_map_changes_made_while_it_ran",
+  "pure::map_record::tests::the_tests_removed_or_skipped_while_a_slice_ran_are_read_back_by_map",
+  "check with a private setup guards the tests of shipped slices and completed goals: it fails when this change removed one, warns when a teammate did, and asks nothing of what its merge base does not hold yet",
+  "store put coverage-map writes the fold of a completed private goal, records each new name, deleted line or skip on a shipped slice's map or a fold, and status and the summary show them and the tests kept with a warning",
+  "status: with a private setup, a change that edits a test of a shipped slice's private map, or removes one the owner then renames, asks for the full review",
+]

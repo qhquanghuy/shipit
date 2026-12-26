@@ -245,14 +245,6 @@ fn map_target(
     }
 }
 
-fn no_fold(map: &PrivateMap) -> String {
-    format!(
-        "no coverage map of {} at {} (for a slice's map give --slice)",
-        map.place().label(),
-        map.place().path()
-    )
-}
-
 #[derive(Debug)]
 enum MapInput<'a> {
     Draft(&'a OsString),
@@ -292,11 +284,11 @@ fn put_map(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fail
             }
             is_shipped_by(&entries, slice)
         }
-        PrivateMap::Fold(_) => {
+        PrivateMap::Fold(goal) => {
             if read_bytes(git, &map)?.is_none() {
+                let path = map.place().path();
                 return Err(Failure::no(format!(
-                    "{}: store put coverage-map writes nothing",
-                    no_fold(&map)
+                    "no coverage map of {goal} at {path} (for a slice's map give --slice): store put coverage-map writes nothing"
                 )));
             }
             true
@@ -421,7 +413,9 @@ fn show_map(git: &Git, flags: &[OsString], out: &mut dyn Write) -> Result<(), Fa
     let bytes = read_bytes(git, &map)?.ok_or_else(|| {
         Failure::no(match &map {
             PrivateMap::Slice(..) => format!("no coverage map of {} at {label}", place.label()),
-            PrivateMap::Fold(_) => no_fold(&map),
+            PrivateMap::Fold(goal) => {
+                format!("no coverage map of {goal} at {label} (for a slice's map give --slice)")
+            }
         })
     })?;
     let text = String::from_utf8(bytes)

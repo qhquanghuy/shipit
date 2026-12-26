@@ -14,7 +14,7 @@ Use this relative path, never an absolute one; never `cd` before git. The file t
 
 Your first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`. If it refuses or warns, report it and stop. Then, after `shipit pre-commit`, run `shipit pack` and follow its Code part and the add-ons it prints; the rest of the pack is for the lead. Read the build plan with `cd .shipit/wt/<goal>/<slice> && shipit store show build-plan --goal <goal> --slice <slice> --copy` and the Read tool. For a missing tool follow the `missing tool:` line of `shipit doctor`.
 
-With a private setup the done-when map is not committed: read it with `shipit store show coverage-map --goal <goal> --slice <slice> --copy` and put your draft with `shipit store put coverage-map <draft> --goal <goal> --slice <slice>`.
+With a private setup the done-when map is not committed: read it with `shipit store show coverage-map --goal <goal> --slice <slice> --copy` and put your draft with `shipit store put coverage-map <draft> --goal <goal> --slice <slice>`. A check that fails or warns on a test of another slice's or a completed goal's map is the owner's to settle: report it with the new name you would suggest; never put that map or record a skip yourself.
 
 Order of a step: tests first, then the code, then run what the step names and commit on the slice branch, never on another. Commit each new test failing, before its code, with the code under test a stub, so that the test compiles, runs and fails: a build error is not red, and `shipit check` refuses a named test that does not fail at the commit that added it.
 

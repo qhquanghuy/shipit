@@ -16,6 +16,14 @@ are in one folder inside its git common directory, so every working copy of the 
   private-init.json                             the record of what shipit init --private added
   setup-changes.jsonl                           append-only; one line per change of the private setup (docs/setup.md, Changing a private setup)
   setup-by-hand-<hash>.toml                     text of setup.toml that ShipIt did not write, kept by store put setup before it replaced it
+  coverage-changes.jsonl                        append-only; one line per put or skip on the private map of a shipped slice or on a private fold (docs/setup.md, A private slice)
+  coverage-by-hand-<hash>.toml                  text of a coverage map that ShipIt did not write, kept by store put coverage-map before it replaced it
+```
+
+A line of `coverage-changes.jsonl` names the map, each test change by item (`<goal>:DW<n> removed|added|skipped "<test>"`), the slices running then, and the time:
+
+```json
+{"map":"demo/alpha","changes":["demo:DW1 removed \"shipped one\"","demo:DW1 added \"shipped two\""],"during":["demo/beta"],"time":"2026-12-26T10:00:00Z","tool":"shipit 0.3.2"}
 ```
 
 `shipit deinit --confirm` moves this folder to `<git common dir>/shipit-stopped/`, named `.git/shipit-stopped` in messages; `shipit init --private --restore` moves it back, and `shipit deinit --delete` deletes both (docs/setup.md, Stopping).
@@ -126,12 +134,19 @@ Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command, and S
 
 `shipit store put setup <draft>` takes no flag and puts the private setup, which is about the repository: `<git common dir>/shipit/setup.toml`, replaced and recorded in `setup-changes.jsonl`; text in it that ShipIt did not write is kept first in `setup-by-hand-<hash>.toml`, never replacing an earlier copy. Its checks, refusals and output are in docs/setup.md, Changing a private setup; the rules below are for the other kinds.
 
-`shipit store put coverage-map <draft> --goal <goal> --slice <slice>` puts the done-when map of a slice with a private setup, `.git/shipit/coverage/<goal>/<slice>.toml` (docs/setup.md, A private slice): the draft is checked as a map and replaces the file whole, with no copy kept. It prints `wrote the coverage map of <goal>/<slice> (private)`, or, for the same bytes, `the coverage map of <goal>/<slice> already holds this map: nothing written` (exit 0). A shipped slice's map is put until the goal is completed. Refusals, exit 1, nothing written:
-- `shipit: the setup is committed: the coverage map of <goal>/<slice> is .shipit/coverage/<goal>/<slice>.toml in the slice's commits` (show too)
-- `shipit: <goal>/<slice> is not a started slice: store put coverage-map writes nothing`
-- `shipit: <draft> is not valid TOML: <why>`, or `<draft> is invalid:` and its problems
+`shipit store put coverage-map <draft> --goal <goal> --slice <slice>` puts the done-when map of a slice with a private setup, `.git/shipit/coverage/<goal>/<slice>.toml` (docs/setup.md, A private slice), and with `--goal` alone the private fold of a completed goal, `.git/shipit/coverage/<goal>.toml`, which must exist. The draft is checked as a map, or as a fold whose `goal` line is `<goal>` or starts with `<goal>: `, and replaces the file whole. An old file that does not parse is text ShipIt did not write: it is kept first in `coverage-by-hand-<hash>.toml`, never replacing an earlier copy, and the put then also prints `kept the text ShipIt did not write at .git/shipit/coverage-by-hand-<hash>.toml`; a put over a file that parses keeps no copy. It prints `wrote the coverage map of <label> (private)`, or, for the same bytes, `the coverage map of <label> already holds this map: nothing written` (exit 0), where `<label>` is `<goal>/<slice>` or `<goal>`. A shipped slice's map is put until the goal is completed. A put on the map of a shipped slice or on a fold appends one line to `coverage-changes.jsonl`, after the file is written; a put on a running slice's own map appends none.
 
-Exit 2: `shipit: coverage-map takes no --round; <usage>` (`--copy` with put is an unknown argument), and `shipit: <map> is a symbolic link: ShipIt reads no coverage map through a link`.
+`shipit store put coverage-map --skip <test> --goal <goal> [--slice <slice>]` writes no map: on a fold, or on the map of a shipped slice, that lists the test, it appends the line of the owner's skip, `<goal>:DW<n> skipped "<test>"` for each item that lists it, and prints `recorded the owner's skip of <test> in the coverage map of <label>`. A draft before `--skip` is an unknown argument.
+
+Refusals, exit 1, nothing written or recorded:
+- `shipit: the setup is committed: the coverage map of <goal>/<slice> is .shipit/coverage/<goal>/<slice>.toml in the slice's commits` (show too), or `shipit: the setup is committed: the coverage map of <goal> is .shipit/coverage/<goal>.toml on the base branch`
+- `shipit: <goal>/<slice> is not a started slice: store put coverage-map writes nothing`
+- `shipit: no coverage map of <goal> at <fold> (for a slice's map give --slice): store put coverage-map writes nothing`, where `<fold>` is `.git/shipit/coverage/<goal>.toml`
+- `shipit: <draft> is not valid TOML: <why>`, or `<draft> is invalid:` and its problems; for a fold also `.goal: must be <goal> or start with "<goal>: "`
+- `shipit: <goal>/<slice> has not shipped: its map is not guarded, so no warning names it: nothing recorded` (`--skip`)
+- `shipit: the coverage map of <label> lists no test <test>: nothing recorded` (`--skip`)
+
+Exit 2: `shipit: coverage-map takes no --round; <usage>` (`--copy` with put is an unknown argument), `--skip` with no test (a usage error, as for any flag with no value), `shipit: <map> is a symbolic link: ShipIt reads no coverage map through a link`, `shipit: cannot write in <folder>` for the kept copy, and `shipit: cannot append to <path>`.
 
 Rules:
 
@@ -184,6 +199,12 @@ With a private setup, a slice's status line after `Changed:` and the part "Priva
 - `private setup changed by hand, not recorded`: a `by hand` line names the slice, or the slice is running and the file was changed by hand since the newest line;
 - `private setup changes not readable: <why>`: the slice is running and the record cannot be read; status goes on.
 
+They also show what `coverage-changes.jsonl` records, and the tests the slice's check kept with a warning (docs/setup.md, A private slice, Guarded tests):
+
+- `guarded coverage map <label>, the owner's choice during the slice: <changes>`: one line per put or skip made while the slice was running, in record order, with its changes comma-joined (`demo:DW1 removed "shipped one", demo:DW1 added "shipped two"`), or `its text only` when the put changed no test;
+- `guarded coverage map changes not readable: <why>`: the slice is running and the record cannot be read, `<why>` being `line <n> is not a coverage map change`; status goes on;
+- `guarded test not found, and gone from the base too: <name> (<goal>:DW<n>, coverage map <label>)`: each test the coverage record of the slice's current version keeps, ending with `, skipped by the owner` when a skip of that test on that map was recorded while the slice ran.
+
 No line names a private path, since the summary goes into the pull request. A shipped slice keeps the first line, and the second only when a `by hand` line names it.
 
 The limits: a stored line typed into the logbook by hand cannot be told from one the tool wrote, and a slice started without `shipit start` has no start to compare with. A version copied by hand before the start is not recorded, so the span since start can begin at an older version and show that copy's changes as changes since start.
@@ -193,7 +214,7 @@ The limits: a stored line typed into the logbook by hand cannot be told from one
 `shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy]` prints a store file on stdout,
 byte for byte, from any working copy of the project, because Claude Code refuses to read a file under the git
 folder, and ShipIt reads it itself. The kinds are the five of Store put at the same places and with the same
-flags, `coverage-map` (with a private setup: the slice's map, `--goal` and `--slice`), and two more:
+flags, `coverage-map` (with a private setup: the slice's map, `--goal` and `--slice`, or a completed goal's private fold, `--goal` alone), and two more:
 
 | kind | flags | file |
 |---|---|---|
@@ -214,7 +235,7 @@ The refusals, each after `shipit: `:
 - `<kind> takes no --slice or --round` (`goal` and `roadmap`)
 - `<kind> needs --slice <name>`, `--round is only for informed-review, second-opinion and review`, `<kind> needs --round <n>`, `--slice <text>: <rule>`, `--round <text>: a number from 1 up, with no sign and no leading zero`, as for Store put
 - `<path> is not in the store`
-- `no coverage map of <goal>/<slice> at <map>` (`coverage-map`; its other refusals are those of Store put), and with `--copy` it writes `.shipit/td/<slice>/store/coverage-map.toml`
+- `no coverage map of <goal>/<slice> at <map>`, or for a fold `no coverage map of <goal> at <fold> (for a slice's map give --slice)` (`coverage-map`; its other refusals are those of Store put), and with `--copy` it writes `.shipit/td/<slice>/store/coverage-map.toml`, or `.shipit/td/<goal>/store/coverage-map.toml` for a fold
 - `<level> is a symbolic link; the store holds no links`
 - `<level> is a symbolic link; the drafts folder holds no links` (`--copy`, a link below the top of the working copy)
 - `no goal named "<goal>" in the store` (the goal has no roadmap folder), `no roadmap in <path>`, `no goal "<goal>" in the store` (`goal` finds no `goal.vN.md`); each exit 2
@@ -273,6 +294,8 @@ placed after the setup keys; `shipit verify` says so. Receipts without a setup c
 
 `maps` holds every map and folded file committed under `.shipit/coverage/`, keyed `<goal>/<slice>` or `<goal>`, read from
 git at the checked commit, with the tests of each done-when item; every one of them ran.
+
+With a private setup, `maps` holds the slice's own map, and the record also has `"kept": [{"map": "old", "item": "old:DW1", "test": "old two"}]` after `maps`: each guarded test the check warned on, keyed by the label of its map. It is left out when empty, so a committed project's record is as before.
 
 ## Run records
 

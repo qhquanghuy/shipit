@@ -179,7 +179,7 @@ pub(crate) fn parse(map: &PrivateMap, table: &Table) -> Parsed<CoverageMap> {
             } else {
                 Err(vec![Problem::new(
                     ".goal",
-                    format!("must be {name} or start with \"{name}: \""),
+                    format!(r#"must be {name} or start with "{name}: ""#),
                 )])
             }
         }
