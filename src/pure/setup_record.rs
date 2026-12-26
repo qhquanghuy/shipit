@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::pure::goal::GoalName;
-use crate::pure::receipt::Oid;
+use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::roadmap::SliceName;
 
 pub(crate) const RECORD_LABEL: &str = ".git/shipit/setup-changes.jsonl";
@@ -117,6 +117,27 @@ pub(crate) fn fields_text(fields: &[String]) -> String {
     } else {
         fields.join(", ")
     }
+}
+
+// The setup in use, and its record once read: None with a committed setup.
+#[expect(
+    dead_code,
+    reason = "slice_lines reads it in the next commit, status from commit 4"
+)]
+#[derive(Debug)]
+pub(crate) struct SetupNow {
+    pub(crate) used: SetupUsed,
+    pub(crate) record: Option<Result<Vec<RecordedChange>, String>>,
+}
+
+// The lines go into the pull request: none names a private path.
+#[cfg_attr(not(test), expect(dead_code, reason = "status uses it from commit 4"))]
+pub(crate) fn slice_lines(
+    _now: &SetupNow,
+    (_goal, _slice): (&GoalName, &SliceName),
+    _running: bool,
+) -> Vec<String> {
+    Vec::new()
 }
 
 fn date(time: &str) -> &str {
@@ -280,11 +301,94 @@ mod tests {
         format!(" (during {})", names.join(", "))
     }
 
+    fn known_slices() -> Vec<(GoalName, SliceName)> {
+        vec![
+            (goal("demo"), slice("beta")),
+            (goal("demo"), slice("alpha")),
+            (goal("other"), slice("beta")),
+        ]
+    }
+
+    // A change that names some of three slices, so a slice is often named.
+    fn a_named_change() -> impl Strategy<Value = RecordedChange> {
+        (
+            a_change(),
+            proptest::sample::subsequence(known_slices(), 0..=3),
+        )
+            .prop_map(|(change, during)| RecordedChange { during, ..change })
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn a_slice_shows_the_changes_made_while_it_ran_and_a_change_by_hand(
+            changes in proptest::collection::vec(a_named_change(), 0..6),
+            (goal_name, slice_name) in proptest::sample::select(known_slices()),
+            running: bool,
+            same: bool,
+            readable: bool,
+            committed: bool,
+        ) {
+            let file = match (same, changes.last()) {
+                (true, Some(newest)) => newest.hash.clone(),
+                (true | false, Some(_) | None) => oid('9'),
+            };
+            let now = SetupNow {
+                used: if committed { SetupUsed::Committed } else { SetupUsed::Private { setup: file.clone() } },
+                record: (!committed).then(|| {
+                    if readable { Ok(changes.clone()) } else { Err("line 3 is not a setup change".to_owned()) }
+                }),
+            };
+            let named = |change: &&RecordedChange| change.during.contains(&(goal_name.clone(), slice_name.clone()));
+            let made: Vec<&RecordedChange> = changes
+                .iter()
+                .filter(|change| matches!(change.by, ChangedBy::Init | ChangedBy::Put))
+                .filter(named)
+                .collect();
+            let mut fields: Vec<String> = Vec::new();
+            for field in made.iter().flat_map(|change| &change.fields) {
+                if !fields.contains(field) {
+                    fields.push(field.clone());
+                }
+            }
+            let mut expected = Vec::new();
+            if !made.is_empty() {
+                let listed = if fields.is_empty() { "its text only".to_owned() } else { fields.join(", ") };
+                expected.push(format!("private setup changed during the slice: {listed}"));
+            }
+            let hand = changes.iter().filter(|change| change.by == ChangedBy::Hand).any(|change| named(&change));
+            let unrecorded = running && changes.last().is_some_and(|newest| newest.hash != file);
+            if hand || unrecorded {
+                expected.push("private setup changed by hand, not recorded".to_owned());
+            }
+            if !readable {
+                expected = if running {
+                    vec!["private setup changes not readable: line 3 is not a setup change".to_owned()]
+                } else {
+                    Vec::new()
+                };
+            }
+            if committed {
+                expected = Vec::new();
+            }
+            prop_assert_eq!(slice_lines(&now, (&goal_name, &slice_name), running), expected);
+            let example = SetupNow {
+                used: SetupUsed::Private { setup: oid('3') },
+                record: Some(Ok(vec![
+                    change(ChangedBy::Put, &["gate.max_files"], &[("demo", "beta")], ('1', 20)),
+                    change(ChangedBy::Put, &["agents.roles"], &[("demo", "alpha")], ('2', 21)),
+                    change(ChangedBy::Put, &["gate.check", "gate.max_files"], &[("demo", "beta")], ('3', 22)),
+                ])),
+            };
+            prop_assert_eq!(
+                slice_lines(&example, (&goal("demo"), &slice("beta")), true),
+                vec!["private setup changed during the slice: gate.max_files, gate.check".to_owned()]
+            );
+        }
 
         #[test]
         fn the_record_reads_back_what_was_written(

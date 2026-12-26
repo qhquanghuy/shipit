@@ -84,6 +84,8 @@ pub(crate) struct SummaryInput {
     pub(crate) unfixed: Vec<Unfixed>,
     pub(crate) answers: Vec<Answered>,
     pub(crate) changes: Vec<String>,
+    #[cfg_attr(not(test), expect(dead_code, reason = "printed in the next commit"))]
+    pub(crate) setup: Vec<String>,
     pub(crate) review: Option<Risk>,
     pub(crate) rechecked: bool,
 }
@@ -483,6 +485,7 @@ mod tests {
             }],
             answers: Vec::new(),
             changes: Vec::new(),
+            setup: Vec::new(),
             review: None,
             rechecked: true,
         }
@@ -696,6 +699,26 @@ mod tests {
         assert_eq!(text.matches("| fake |").count(), 1);
         assert!(text.contains("\\u{1b}[31m"));
         assert!(text.contains("a line\\u{1b}[31m"));
+    }
+
+    #[test]
+    fn the_private_setup_lines_have_their_own_part() {
+        let mut shown = input(Vec::new());
+        shown.changes = vec!["goal v3: stored by hand, not recorded".to_owned()];
+        assert!(!summary_md(&shown).contains("Private setup"));
+        shown.setup = vec![
+            "private setup changed during the slice: gate.max_files".to_owned(),
+            "private setup changed by hand, not recorded".to_owned(),
+        ];
+        let text = summary_md(&shown);
+        assert!(
+            text.contains(
+                "Goal and roadmap versions:\n- goal v3: stored by hand, not recorded\n\n\
+                 Private setup:\n- private setup changed during the slice: gate.max_files\n\
+                 - private setup changed by hand, not recorded\n\n| Receipt |"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

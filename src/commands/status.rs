@@ -819,6 +819,7 @@ fn summary_for(
         unfixed: unfixed(fact),
         answers,
         changes: fact.changes.iter().chain(flags).cloned().collect(),
+        setup: Vec::new(),
         review: judged.review.clone(),
         rechecked,
     })
