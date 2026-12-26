@@ -84,7 +84,6 @@ pub(crate) struct SummaryInput {
     pub(crate) unfixed: Vec<Unfixed>,
     pub(crate) answers: Vec<Answered>,
     pub(crate) changes: Vec<String>,
-    #[cfg_attr(not(test), expect(dead_code, reason = "printed in the next commit"))]
     pub(crate) setup: Vec<String>,
     pub(crate) review: Option<Risk>,
     pub(crate) rechecked: bool,
@@ -314,6 +313,10 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
             input.changes.clone(),
             &mut out,
         );
+        out.push('\n');
+    }
+    if !input.setup.is_empty() {
+        section("Private setup:", input.setup.clone(), &mut out);
         out.push('\n');
     }
     out.push_str(

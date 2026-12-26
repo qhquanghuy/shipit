@@ -120,10 +120,7 @@ pub(crate) fn fields_text(fields: &[String]) -> String {
 }
 
 // The setup in use, and its record once read: None with a committed setup.
-#[expect(
-    dead_code,
-    reason = "slice_lines reads it in the next commit, status from commit 4"
-)]
+#[cfg_attr(not(test), expect(dead_code, reason = "status uses it from commit 4"))]
 #[derive(Debug)]
 pub(crate) struct SetupNow {
     pub(crate) used: SetupUsed,
@@ -133,11 +130,53 @@ pub(crate) struct SetupNow {
 // The lines go into the pull request: none names a private path.
 #[cfg_attr(not(test), expect(dead_code, reason = "status uses it from commit 4"))]
 pub(crate) fn slice_lines(
-    _now: &SetupNow,
-    (_goal, _slice): (&GoalName, &SliceName),
-    _running: bool,
+    now: &SetupNow,
+    (goal, slice): (&GoalName, &SliceName),
+    running: bool,
 ) -> Vec<String> {
-    Vec::new()
+    let (SetupUsed::Private { setup: file }, Some(record)) = (&now.used, &now.record) else {
+        return Vec::new();
+    };
+    let changes = match record {
+        Ok(changes) => changes,
+        Err(why) if running => return vec![format!("private setup changes not readable: {why}")],
+        Err(_) => return Vec::new(),
+    };
+    let names = |change: &RecordedChange| {
+        change
+            .during
+            .iter()
+            .any(|(named_goal, named_slice)| named_goal == goal && named_slice == slice)
+    };
+    let mut lines = Vec::new();
+    let made: Vec<&RecordedChange> = changes
+        .iter()
+        .filter(|change| match change.by {
+            ChangedBy::Init | ChangedBy::Put => names(change),
+            ChangedBy::Hand => false,
+        })
+        .collect();
+    if !made.is_empty() {
+        let mut fields: Vec<String> = Vec::new();
+        for field in made.iter().flat_map(|change| &change.fields) {
+            if !fields.contains(field) {
+                fields.push(field.clone());
+            }
+        }
+        lines.push(format!(
+            "private setup changed during the slice: {}",
+            fields_text(&fields)
+        ));
+    }
+    // What changed by hand is never known, so the line stays after a later put.
+    let by_hand = changes
+        .iter()
+        .any(|change| change.by == ChangedBy::Hand && names(change));
+    let unrecorded = running && changes.last().is_some_and(|newest| newest.hash != *file);
+    if by_hand || unrecorded {
+        lines.push("private setup changed by hand, not recorded".to_owned());
+    }
+    lines
 }
 
 fn date(time: &str) -> &str {
