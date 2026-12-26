@@ -1,0 +1,15 @@
+[DW1]
+text = "In a git project with no committed setup, `shipit init --private` sets ShipIt up in the git folder, and `git status` shows nothing new, also after start, check, reviews and drafts."
+tests = []
+
+[DW4]
+text = "`shipit setup` shows the setup in use and says when it is private; `shipit store put setup` checks and writes a private one; each change is recorded and shown by `shipit status` and the pull request summary."
+tests = []
+
+[DW5]
+text = "A check receipt no longer counts when the private setup or the slice's private coverage map changed after it; a changed map also asks for a new review."
+tests = []
+
+[DW6]
+text = "A whole slice runs with a private setup: start, coverage map, check, reviews, pull request, complete. No ShipIt file is in the pull request, the summary says \"checked locally, not rechecked\", and `complete` prints the known issues instead of opening them."
+tests = []
