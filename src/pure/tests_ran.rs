@@ -32,10 +32,6 @@ pub(crate) fn map_path(goal: &GoalName, slice: &SliceName) -> String {
 pub(crate) enum MapPlace {
     Slice(GoalName, SliceName),
     Folded(GoalName),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "check and coverage use it from commit 4")
-    )]
     Private(GoalName, SliceName),
 }
 

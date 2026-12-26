@@ -93,10 +93,6 @@ pub(crate) fn hidden_refusal(paths: &[String]) -> String {
 }
 
 // A private setup keeps ShipIt's files out of every commit, so a change holds none.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "check and coverage use it from commit 4")
-)]
 pub(crate) fn shipit_files(names: &[Vec<u8>]) -> Vec<String> {
     names
         .iter()
