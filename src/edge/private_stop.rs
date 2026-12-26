@@ -202,7 +202,8 @@ fn remove_path(path: &Path) -> std::io::Result<()> {
 }
 
 // Branches stay: a worktree goes with `git worktree remove`, forced twice; the refusal before
-// found each one clean and unlocked.
+// found each one clean and unlocked. Git forgets only these entries: `git worktree prune` would
+// also forget a worktree that is not ShipIt's while its folder is away.
 pub(crate) fn remove_work_folders(git: &Git, folders: &[WorkFolder], out: &mut dyn Write) {
     for folder in folders {
         if let Some(reason) = &folder.kept {
@@ -210,22 +211,21 @@ pub(crate) fn remove_work_folders(git: &Git, folders: &[WorkFolder], out: &mut d
             continue;
         }
         let path = Path::new(&folder.path);
-        match folder.kind {
-            FolderKind::Work => {
-                git.output(&[
-                    OsStr::new("worktree"),
-                    OsStr::new("remove"),
-                    OsStr::new("--force"),
-                    OsStr::new("--force"),
-                    path.as_os_str(),
-                ])
-                .ok();
-            }
-            FolderKind::Drafts | FolderKind::Drive => {}
+        let work = match folder.kind {
+            FolderKind::Work => true,
+            FolderKind::Drafts | FolderKind::Drive => false,
+        };
+        if work {
+            remove_worktree(git, path);
         }
-        if path_exists(path) && remove_path(path).is_err() {
+        let left = path_exists(path);
+        if left && remove_path(path).is_err() {
             writeln!(out, "{}", kept_line(&folder.path, "it cannot be removed")).ok();
         } else {
+            // With its folder gone, git takes a listed worktree out of its list.
+            if left && work {
+                remove_worktree(git, path);
+            }
             writeln!(out, "removed {}", folder_part(folder)).ok();
         }
     }
@@ -236,8 +236,17 @@ pub(crate) fn remove_work_folders(git: &Git, folders: &[WorkFolder], out: &mut d
             remove_empty(&claude.join("worktrees"));
         }
     }
-    git.output(&[OsStr::new("worktree"), OsStr::new("prune")])
-        .ok();
+}
+
+fn remove_worktree(git: &Git, path: &Path) {
+    git.output(&[
+        OsStr::new("worktree"),
+        OsStr::new("remove"),
+        OsStr::new("--force"),
+        OsStr::new("--force"),
+        path.as_os_str(),
+    ])
+    .ok();
 }
 
 // Only a real folder with nothing in it.
