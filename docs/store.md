@@ -241,6 +241,8 @@ The refusals, each after `shipit: `:
 - `no goal named "<goal>" in the store` (the goal has no roadmap folder), `no roadmap in <path>`, `no goal "<goal>" in the store` (`goal` finds no `goal.vN.md`); each exit 2
 - `--copy given twice; usage: …`, `--goal given twice; usage: …`, and the other usage errors of Store put (`unknown argument`, `<flag> needs a value`); exit 2
 
+`shipit store show setup [--copy]` prints the private setup `.git/shipit/setup.toml` byte for byte, or with `--copy` writes it to `.shipit/td/setup/store/setup.toml` with the rules of `--copy` above, as a draft for `shipit store put setup` (docs/setup.md, Changing a private setup). With a committed setup it exits 1: `no private setup is in use here: store show setup reads only .git/shipit/setup.toml, and a committed setup is .config/shipit.toml`. Another argument is a usage error (exit 2): `setup takes no --goal, --slice or --round; <usage>`.
+
 ## Store repo
 
 `shipit store repo <path> --goal <name>` sets the repository of a goal, for one that moved or has none recorded. It runs from any folder and reads no setup. It replaces `goals/<goal>/repos.toml` whole with the main working copy of the repository at `<path>` (also when `<path>` is a linked worktree) and its folder name, and prints `goal <goal>: repository <name> at <path>`.

@@ -49,8 +49,8 @@ use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit store put setup <draft> | shipit store put goal|roadmap|coverage-map <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store put coverage-map --skip <test> --goal <name> [--slice <name>] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy] | shipit store repo <path> --goal <name>";
-pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store repo sets the repository of a goal, from any folder, once it holds the branches of the goal's started slices. shipit store put setup checks a draft and writes it as the private setup, and records the change, which shipit setup --changes lists. With a private setup, shipit store show coverage-map and shipit store put coverage-map read and write the slice's done-when map in the git folder. With --goal alone they read and write the private fold of a completed goal, .git/shipit/coverage/<goal>.toml; a put on the map of a shipped slice or on a fold is recorded in .git/shipit/coverage-changes.jsonl, and so is the owner's skip of a warning on one of their tests (--skip), which writes no map.";
+pub(crate) const USAGE: &str = "usage: shipit store put setup <draft> | shipit store put goal|roadmap|coverage-map <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store put coverage-map --skip <test> --goal <name> [--slice <name>] | shipit store show setup [--copy] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy] | shipit store repo <path> --goal <name>";
+pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store repo sets the repository of a goal, from any folder, once it holds the branches of the goal's started slices. shipit store put setup checks a draft and writes it as the private setup, and records the change, which shipit setup --changes lists; shipit store show setup prints the private setup, or with --copy puts it in the drafts folder as a draft. With a private setup, shipit store show coverage-map and shipit store put coverage-map read and write the slice's done-when map in the git folder. With --goal alone they read and write the private fold of a completed goal, .git/shipit/coverage/<goal>.toml; a put on the map of a shipped slice or on a fold is recorded in .git/shipit/coverage-changes.jsonl, and so is the owner's skip of a warning on one of their tests (--skip), which writes no map.";
 pub(crate) const EXITS: [&str; 4] = [
     "stored, shown or copied",
     "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, the file to show is not in the store, a slice that has not started, no fold of the goal, a skip on a slice that has not shipped or of a test its map does not list, or the setup in use is not private",
@@ -114,6 +114,9 @@ pub(crate) fn run(
         }
         (Some("put"), Some("coverage-map")) => {
             put_map(&Git::find()?, args.get(2..).unwrap_or_default(), out)
+        }
+        (Some("show"), Some("setup")) => {
+            show_setup(&Git::find()?, args.get(2..).unwrap_or_default(), out)
         }
         (Some("show"), Some("coverage-map")) => {
             show_map(&Git::find()?, args.get(2..).unwrap_or_default(), out)
@@ -395,6 +398,35 @@ fn put_draft(
     writeln!(out, "wrote the coverage map of {label} (private)").ok();
     if let Some(copy) = kept {
         writeln!(out, "kept the text ShipIt did not write at {copy}").ok();
+    }
+    Ok(())
+}
+
+fn show_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
+    let copy = match args {
+        [] => false,
+        [flag] if flag == OsStr::new("--copy") => true,
+        [_, ..] => {
+            return Err(Failure::usage(format!(
+                "setup takes no --goal, --slice or --round; {USAGE}"
+            )));
+        }
+    };
+    let Some(bytes) = private_in_use(git)? else {
+        return Err(Failure::no(
+            "no private setup is in use here: store show setup reads only .git/shipit/setup.toml, and a committed setup is .config/shipit.toml",
+        ));
+    };
+    let text = String::from_utf8(bytes)
+        .map_err(|_why| Failure::usage(say(NOT_UTF8, &[("path", &PRIVATE_LABEL)])))?;
+    if copy {
+        let at: Vec<String> = [".shipit", "td", "setup", "store", "setup.toml"]
+            .map(str::to_owned)
+            .into();
+        let path = copy_text(git.top(), &at, &text)?;
+        writeln!(out, "copied {}", path.display()).ok();
+    } else {
+        write!(out, "{text}").ok();
     }
     Ok(())
 }
