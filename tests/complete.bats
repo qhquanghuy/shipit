@@ -1141,3 +1141,24 @@ FOLDED
   [ -z "$(git status --porcelain)" ]
   ! git rev-parse -q --verify refs/heads/plain/demo-coverage
 }
+
+@test "complete: with a private setup a failure after the goal is deleted still leaves the known issues told" {
+  make_slice_repo
+  fake_gh
+  local slice
+  for slice in alpha beta gamma proof; do
+    ship_entry "$slice"
+  done
+  a_receipt second-opinion 1
+  log_issue alpha second-opinion 1 F1
+  git rm -q .config/shipit.toml
+  git commit -q -n -m "no committed setup"
+  private_setup "$(fixture_with 'gate.check=[]')"$'\n\n[metrics]\nkeep = false'
+  # mark_used cannot write: a file where its folder goes.
+  printf 'x\n' >"$(user_folder)/used"
+  complete_goal demo --confirm
+  [ "$status" -eq 2 ]
+  [ ! -d "$(user_folder)/goals/demo" ]
+  # The goal is gone, so no rerun can print its known issues: they must have been told already.
+  [[ $output == *"known issue: demo/alpha: second-opinion F1: a problem"* ]]
+}
