@@ -25,10 +25,16 @@ pub(crate) fn map_path(goal: &GoalName, slice: &SliceName) -> String {
 }
 
 // Where a map sits: a slice's own file while the goal runs, or the goal's folded file after it.
+// A private one sits in the git folder and is never read from a tree, so `parse` never gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MapPlace {
     Slice(GoalName, SliceName),
     Folded(GoalName),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "check and coverage use it from commit 4")
+    )]
+    Private(GoalName, SliceName),
 }
 
 impl MapPlace {
@@ -44,12 +50,13 @@ impl MapPlace {
         match self {
             Self::Slice(goal, slice) => map_path(goal, slice),
             Self::Folded(goal) => format!("{MAP_DIR}{goal}.toml"),
+            Self::Private(..) => String::new(),
         }
     }
 
     pub(crate) fn goal(&self) -> &GoalName {
         match self {
-            Self::Slice(goal, _) | Self::Folded(goal) => goal,
+            Self::Slice(goal, _) | Self::Folded(goal) | Self::Private(goal, _) => goal,
         }
     }
 
@@ -57,7 +64,7 @@ impl MapPlace {
     pub(crate) fn label(&self) -> String {
         match self {
             Self::Slice(goal, slice) => format!("{goal}/{slice}"),
-            Self::Folded(goal) => goal.to_string(),
+            Self::Folded(goal) | Self::Private(goal, _) => goal.to_string(),
         }
     }
 }
@@ -632,6 +639,20 @@ mod tests {
             let folded = MapPlace::Folded(goal);
             prop_assert_eq!(MapPlace::parse(&folded.path()), Some(folded));
             prop_assert_eq!(MapPlace::parse(&format!(".shipit/coverage/{g}/{s}/x.toml")), None);
+        }
+
+        #[test]
+        fn a_private_map_is_named_by_its_place_in_the_git_folder_and_recorded_like_a_slice_map(
+            g in "[a-z][a-z0-9-]{0,6}",
+            s in "[a-z][a-z0-9-]{0,6}",
+        ) {
+            prop_assume!(s != "roadmap");
+            let (goal, slice) = (goal(&g), slice(&s));
+            let private = MapPlace::Private(goal.clone(), slice.clone());
+            prop_assert_eq!(private.path(), format!(".git/shipit/coverage/{g}/{s}.toml"));
+            prop_assert_eq!(private.label(), MapPlace::Slice(goal.clone(), slice).label());
+            prop_assert_eq!(private.goal(), &goal);
+            prop_assert_eq!(MapPlace::parse(&private.path()), None);
         }
     }
 

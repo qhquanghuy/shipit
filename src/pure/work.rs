@@ -92,6 +92,15 @@ pub(crate) fn hidden_refusal(paths: &[String]) -> String {
     )
 }
 
+// A private setup keeps ShipIt's files out of every commit, so a change holds none.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "check and coverage use it from commit 4")
+)]
+pub(crate) fn shipit_files(_names: &[Vec<u8>]) -> Vec<String> {
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -216,6 +225,26 @@ mod tests {
                 .map(|(_, name)| name.clone())
                 .collect();
             prop_assert_eq!(hidden_paths(&listing), expected);
+        }
+
+        #[test]
+        fn a_change_holds_a_shipit_file_exactly_when_a_path_is_under_dot_shipit(
+            names in proptest::collection::vec(
+                proptest::collection::vec(
+                    prop_oneof![Just(".shipit".to_owned()), Just(".shipitx".to_owned()), "[a-z]{1,3}"],
+                    1..4,
+                ),
+                0..6,
+            ),
+        ) {
+            let names: Vec<String> = names.iter().map(|segments| segments.join("/")).collect();
+            let expected: Vec<String> = names
+                .iter()
+                .filter(|name| name.starts_with(".shipit/"))
+                .cloned()
+                .collect();
+            let bytes: Vec<Vec<u8>> = names.iter().map(|name| name.clone().into_bytes()).collect();
+            prop_assert_eq!(shipit_files(&bytes), expected);
         }
     }
 }

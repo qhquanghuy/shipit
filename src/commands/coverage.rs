@@ -80,7 +80,7 @@ pub(crate) fn committed_maps(git: &Git) -> Result<Vec<(MapPlace, CoverageMap)>, 
             .map_err(|why| Failure::usage(say(NOT_TOML, &[("file", &path), ("why", &why)])))?;
         let map = match place {
             MapPlace::Folded(_) => parse_folded(&table).map(|folded| folded.map),
-            MapPlace::Slice(..) => parse_map_file(&table),
+            MapPlace::Slice(..) | MapPlace::Private(..) => parse_map_file(&table),
         }
         .map_err(|problems| Failure::usage(invalid(&path, &problems)))?;
         maps.push((place, map));
