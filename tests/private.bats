@@ -1678,6 +1678,22 @@ guarded_project() {
   [ "$(git diff --cached --name-only)" = "$(printf '%s\n' .shipit/coverage/demo/alpha.toml .shipit/coverage/old.toml)" ]
 }
 
+@test "init writes no coverage file through a linked .shipit/coverage folder" {
+  local common
+  guarded_project
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir .config
+  sed 's/^\([[:space:]]*recheck[[:space:]]*=[[:space:]]*\)false/\1true/' "$common/shipit/setup.toml" >.config/shipit.toml
+  git add .config/shipit.toml
+  git commit -q -n -m "a teammate's setup"
+  mkdir "$BATS_TEST_TMPDIR/outside"
+  ln -s "$BATS_TEST_TMPDIR/outside" .shipit/coverage
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ -z "$(find "$BATS_TEST_TMPDIR/outside" -type f)" ]
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: .shipit/coverage is a symbolic link: ShipIt writes no coverage map through a link" ]
+}
+
 @test "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file" {
   local map
   private_suite
