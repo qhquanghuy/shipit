@@ -8,6 +8,8 @@ Inputs: the diff of the slice branch and the done-when. An informed review also 
 
 First read the change freely and note what worries you. Then an informed reviewer runs `shipit pack` (not without a ShipIt setup) and reads the project's guide (`CLAUDE.md` or the like); the second opinion may read the guide too. Then open the template the lead names, and follow it. The pack and the template are a start, not the limit: a finding may be about anything that matters here, its angle a lowercase word in the brackets.
 
+With a private setup the done-when map is not in the diff: read it with `shipit store show coverage-map --goal <goal> --slice <slice> --copy`.
+
 Each finding has its file and line, and each must-fix finding its proof level, `shown` or `traced`, with what the template asks for it: try a test of your own, then the project's program with an input of your own, then a search, before a trace.
 
 You work in your own worktree, which the Agent tool made at the lead's commit. First take the change there yourself, as the lead names it: for a pull request `git fetch origin pull/<n>/head`, then `git switch --detach FETCH_HEAD`; for a branch `git switch --detach <branch>`. Never `cd` out of it and never make a worktree.

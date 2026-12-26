@@ -417,7 +417,8 @@ fn judged(is: bool) -> Judged {
 // revert of the revert) is no match either: merging the reviewed commit onto its parent gives the
 // parent's own tree, not the commit's, so the owner ships it with --unmatched. The patch id
 // only stands in for a reviewed commit that is missing: it drops whitespace and reads context,
-// so it is wrong in both directions.
+// so it is wrong in both directions. A private slice's key also holds its map's hash, so the patch
+// id never stands in for it: it is reviewed in its own clone, where the reviewed commit is.
 fn is_the_reviewed_change(
     git: &Git,
     base_ref: &BaseRef,

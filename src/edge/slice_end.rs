@@ -10,7 +10,7 @@ use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::merged::{Removal, fast_forward, worktree_removal};
 use crate::pure::roadmap::SliceName;
-use crate::pure::worktrees::slice_worktree;
+use crate::pure::worktrees::{held_worktrees, slice_worktree};
 
 pub(crate) fn pause(secs: u64) {
     std::thread::sleep(Duration::from_secs(secs));
@@ -75,8 +75,15 @@ pub(crate) fn remove_slice(git: &Git, goal: &GoalName, slice: &SliceName) -> Vec
         return lines;
     };
     let path = slice_worktree(&top, goal, slice);
-    let present = list(git).is_ok_and(|found| found.iter().any(|item| item.path == path));
-    let gone = match worktree_removal(present, git.top() == path, present && is_clean(&path)) {
+    let listed = list(git).unwrap_or_default();
+    let present = listed.iter().any(|item| item.path == path);
+    let held = held_worktrees(&listed, &path, |_| false);
+    let gone = match worktree_removal(
+        present,
+        git.top() == path,
+        present && is_clean(&path),
+        &held,
+    ) {
         Removal::Absent => true,
         Removal::Keep(why) => {
             lines.push(format!("kept the worktree {}: {why}", path.display()));

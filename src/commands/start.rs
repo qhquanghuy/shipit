@@ -7,14 +7,18 @@ use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::goal_place::repo_goals;
 use crate::edge::places::{Goals, Repo};
+use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::records::{
     append_logbook, exists, load_goals, mark_started, metrics_path, old_metrics_path,
     old_used_path, read_logbook, used_path,
 };
-use crate::edge::setup_file::load_chosen;
-use crate::edge::slice_git::{create_branch_with_file, load_policy, origin_branch_of};
+use crate::edge::setup_file::{Loaded, load_chosen};
+use crate::edge::slice_git::{
+    create_branch_at, create_branch_with_file, load_policy, origin_branch_of,
+};
 use crate::edge::worktrees::ensure_slice_worktree;
 use crate::edge::write;
+use crate::pure::base::BaseRef;
 use crate::pure::branch::slice_branch;
 use crate::pure::complete::{NameTraces, used_by};
 use crate::pure::coverage_map::{CoverageMap, MapItem, to_toml};
@@ -26,7 +30,7 @@ use crate::pure::logbook::{Entry, line};
 use crate::pure::overlap::{Owner, overlap_refusal};
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
-use crate::pure::setup::{HEAD, Setup};
+use crate::pure::setup::HEAD;
 use crate::pure::setup_source::SetupSource;
 use crate::pure::state::{StartFacts, State, View, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
@@ -38,10 +42,10 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is the base's tip with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
-    "refused: a private setup, a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, or a started slice owns overlapping paths",
+    "refused: a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, or a started slice owns overlapping paths",
     "usage, setup, goal or roadmap error, or a goal name that is already used",
     "",
 ];
@@ -161,14 +165,37 @@ fn tell_started(
     told.ok();
 }
 
-// Slice private-coverage lifts this refusal.
-fn committed_setup(git: &Git) -> Result<Setup, Failure> {
-    let loaded = load_chosen(git, OsStr::new(HEAD))?;
-    match loaded.source {
-        SetupSource::Committed => Ok(loaded.setup),
-        SetupSource::Private => Err(Failure::no(
-            "this project's setup is private, and shipit start cannot start a slice with a private setup yet",
-        )),
+// A committed setup's branch gets one commit with the map skeleton. A private one's map goes to
+// the git folder first: a rerun keeps a map with no branch, and refuses a branch that exists. A
+// map already there is somebody's: the skeleton would drop its tests.
+fn make_branch(
+    git: &Git,
+    source: SetupSource,
+    (goal, slice, branch): (&GoalName, &SliceName, &str),
+    (base_ref, skeleton): (&BaseRef, &CoverageMap),
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    match source {
+        SetupSource::Committed => create_branch_with_file(
+            git,
+            branch,
+            base_ref,
+            (&map_path(goal, slice), to_toml(skeleton).as_bytes()),
+            &format!("shipit start: done-when map skeleton of {goal}/{slice}"),
+        ),
+        SetupSource::Private => {
+            if read_map_bytes(git, goal, slice)?.is_some() {
+                writeln!(
+                    out,
+                    "kept the coverage map already at {}",
+                    map_label(goal, slice)
+                )
+                .ok();
+            } else {
+                write_map(git, goal, slice, &to_toml(skeleton))?;
+            }
+            create_branch_at(git, branch, base_ref)
+        }
     }
 }
 
@@ -178,9 +205,9 @@ pub(crate) fn run(
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let git = Git::find()?;
-    let head = committed_setup(&git)?;
+    let Loaded { setup, source, .. } = load_chosen(&git, OsStr::new(HEAD))?;
     let (typed, flag_goal) = parse_args(args)?;
-    let (policy, base_ref) = load_policy(&git, head, err)?;
+    let (policy, base_ref) = load_policy(&git, setup, err)?;
     let common = git.common_dir()?;
     let top = git.main_top()?;
     let repo = Repo::of(&common);
@@ -263,12 +290,12 @@ pub(crate) fn run(
 
     let branch = slice_branch(&goal, &slice);
     mark_started(&repo, &goal, &slice)?;
-    create_branch_with_file(
+    make_branch(
         &git,
-        &branch,
-        &base_ref,
-        (&map_path(&goal, &slice), to_toml(&skeleton).as_bytes()),
-        &format!("shipit start: done-when map skeleton of {goal}/{slice}"),
+        source,
+        (&goal, &slice, &branch),
+        (&base_ref, &skeleton),
+        out,
     )?;
     let entry = Entry::Started {
         branch: branch.clone(),

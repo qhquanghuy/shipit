@@ -12,6 +12,8 @@ use crate::pure::setup::SETUP_PATH;
 use crate::pure::text::comma_list;
 
 const MAP_DIR: &str = ".shipit/coverage/";
+// A label in messages, never a path in a tree.
+const PRIVATE_MAP_DIR: &str = ".git/shipit/coverage/";
 
 // A map at `.shipit/coverage/<goal>/<slice>.toml`; any other path is no map.
 pub(crate) fn parse_map_path(path: &str) -> Option<(GoalName, SliceName)> {
@@ -25,10 +27,13 @@ pub(crate) fn map_path(goal: &GoalName, slice: &SliceName) -> String {
 }
 
 // Where a map sits: a slice's own file while the goal runs, or the goal's folded file after it.
+// A private one sits in the git folder and is never read from a tree, so `parse` never gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MapPlace {
     Slice(GoalName, SliceName),
     Folded(GoalName),
+    Private(GoalName, SliceName),
+    PrivateFolded(GoalName),
 }
 
 impl MapPlace {
@@ -44,20 +49,36 @@ impl MapPlace {
         match self {
             Self::Slice(goal, slice) => map_path(goal, slice),
             Self::Folded(goal) => format!("{MAP_DIR}{goal}.toml"),
+            Self::Private(goal, slice) => format!("{PRIVATE_MAP_DIR}{goal}/{slice}.toml"),
+            Self::PrivateFolded(goal) => format!("{PRIVATE_MAP_DIR}{goal}.toml"),
         }
     }
 
     pub(crate) fn goal(&self) -> &GoalName {
         match self {
-            Self::Slice(goal, _) | Self::Folded(goal) => goal,
+            Self::Slice(goal, _)
+            | Self::Folded(goal)
+            | Self::Private(goal, _)
+            | Self::PrivateFolded(goal) => goal,
         }
     }
 
     // The key of the coverage record and the name in the `coverage …:` line.
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::Slice(goal, slice) => format!("{goal}/{slice}"),
-            Self::Folded(goal) => goal.to_string(),
+            Self::Slice(goal, slice) | Self::Private(goal, slice) => format!("{goal}/{slice}"),
+            Self::Folded(goal) | Self::PrivateFolded(goal) => goal.to_string(),
+        }
+    }
+
+    // How a gap of a fold is fixed in the map the place names.
+    pub(crate) const fn way_out(&self) -> &'static str {
+        match self {
+            Self::Slice(..) | Self::Folded(_) => "in a plain pull request",
+            Self::Private(..) => "with shipit store put coverage-map",
+            // A private fold holds only items with tests: only an item the goal no longer has
+            // reaches it.
+            Self::PrivateFolded(_) => "by hand",
         }
     }
 }
@@ -632,6 +653,31 @@ mod tests {
             let folded = MapPlace::Folded(goal);
             prop_assert_eq!(MapPlace::parse(&folded.path()), Some(folded));
             prop_assert_eq!(MapPlace::parse(&format!(".shipit/coverage/{g}/{s}/x.toml")), None);
+        }
+
+        #[test]
+        fn a_private_map_is_named_by_its_place_in_the_git_folder_and_recorded_like_a_slice_map(
+            g in "[a-z][a-z0-9-]{0,6}",
+            s in "[a-z][a-z0-9-]{0,6}",
+        ) {
+            prop_assume!(s != "roadmap");
+            let (goal, slice) = (goal(&g), slice(&s));
+            let private = MapPlace::Private(goal.clone(), slice.clone());
+            prop_assert_eq!(private.path(), format!(".git/shipit/coverage/{g}/{s}.toml"));
+            prop_assert_eq!(private.label(), MapPlace::Slice(goal.clone(), slice).label());
+            prop_assert_eq!(private.goal(), &goal);
+            prop_assert_eq!(MapPlace::parse(&private.path()), None);
+        }
+
+        #[test]
+        fn a_private_fold_is_named_by_its_place_in_the_git_folder(g in "[a-z][a-z0-9-]{0,6}") {
+            let goal = goal(&g);
+            let private = MapPlace::PrivateFolded(goal.clone());
+            let folded = MapPlace::Folded(goal);
+            prop_assert_eq!(private.path(), format!(".git/shipit/coverage/{g}.toml"));
+            prop_assert_eq!(private.label(), folded.label());
+            prop_assert_eq!(private.goal(), folded.goal());
+            prop_assert_eq!(MapPlace::parse(&private.path()), None);
         }
     }
 

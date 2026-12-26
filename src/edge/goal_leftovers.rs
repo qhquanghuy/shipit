@@ -26,8 +26,8 @@ use crate::pure::base::BranchName;
 use crate::pure::branch::slice_branch;
 use crate::pure::cleanup::{
     Cleanup, Found, Held, KeptBranch, KeptWhy, Stays, WorkCount, WorkKind, agent_branches,
-    goal_receipts, holders, kept_branch_line, kept_receipts_line, kept_work_line,
-    kept_worktree_line, named_receipts, parse_held, unheld, work_text,
+    goal_receipts, held_drafts_line, held_line, holders, kept_branch_line, kept_receipts_line,
+    kept_work_line, kept_worktree_line, named_receipts, parse_held, unheld, work_text,
 };
 use crate::pure::complete::{Rewrite, branches_to_delete, draft_names, rewrite_line, trim_records};
 use crate::pure::goal::GoalName;
@@ -36,7 +36,7 @@ use crate::pure::receipt::Oid;
 use crate::pure::review::ReceiptKind;
 use crate::pure::roadmap::{Roadmap, SliceName};
 use crate::pure::user_folder::sandbox_hint;
-use crate::pure::worktrees::{Removable, removable};
+use crate::pure::worktrees::{Removable, held_worktrees, removable};
 
 // The slices of the goal and the agents its runs name, from the store.
 pub(crate) struct Belongs<'a> {
@@ -72,18 +72,24 @@ pub(crate) fn gather(
     base: &BranchName,
 ) -> Cleanup {
     let repo = Repo::of(common);
-    let worktrees: Vec<(Removable, bool, u64)> = removable_worktrees(git, goals, common, of)
-        .into_iter()
-        .map(|found| {
-            let clean = clean(git, &found.path);
-            let size = if clean { 0 } else { size(&found.path) };
-            (found, clean, size)
-        })
-        .collect();
+    // A worktree that holds another is kept before its changes are looked at.
+    let worktrees: Vec<(Removable, bool, u64, Vec<PathBuf>)> =
+        removable_worktrees(git, goals, common, of)
+            .into_iter()
+            .map(|(found, held)| {
+                let clean = held.is_empty() && clean(git, &found.path);
+                let size = if clean || !held.is_empty() {
+                    0
+                } else {
+                    size(&found.path)
+                };
+                (found, clean, size, held)
+            })
+            .collect();
     let gone: Vec<PathBuf> = worktrees
         .iter()
-        .filter(|(_, clean, _)| *clean)
-        .map(|(found, _, _)| found.path.clone())
+        .filter(|(_, clean, _, _)| *clean)
+        .map(|(found, _, _, _)| found.path.clone())
         .collect();
     let (branches, kept_branches) =
         branch_plan(git, (common, goals), of, base, &gone).unwrap_or_default();
@@ -117,15 +123,23 @@ pub(crate) fn remove(
     out: &mut dyn Write,
 ) {
     let repo = Repo::of(common);
-    for worktree in &removable_worktrees(git, goals, common, of) {
-        remove_worktree(git, worktree, out);
+    for (worktree, held) in &removable_worktrees(git, goals, common, of) {
+        if held.is_empty() {
+            remove_worktree(git, worktree, out);
+        } else {
+            writeln!(out, "{}", held_line(&worktree.path, held)).ok();
+        }
     }
     if let Ok(main) = git.main_top() {
         fs::remove_dir(main.join(".shipit").join("wt").join(of.goal.to_string())).ok();
     }
     branches(git, (common, goals), of, base, out);
-    for shown in &draft_folders(git, goals, of) {
-        if own_folder(&git.top().join(shown)) && fs::remove_dir_all(git.top().join(shown)).is_ok() {
+    for (shown, held) in &draft_folders(git, goals, of) {
+        if !held.is_empty() {
+            writeln!(out, "{}", held_drafts_line(shown, held)).ok();
+        } else if own_folder(&git.top().join(shown))
+            && fs::remove_dir_all(git.top().join(shown)).is_ok()
+        {
             writeln!(out, "removed drafts {shown}").ok();
         }
     }
@@ -238,12 +252,13 @@ pub(crate) fn goal_agents(
     agents
 }
 
+// Each with the listed worktrees it holds, from one listing.
 fn removable_worktrees(
     git: &Git,
     goals: &Goals,
     common: &Path,
     of: &Belongs<'_>,
-) -> Vec<Removable> {
+) -> Vec<(Removable, Vec<PathBuf>)> {
     let (Ok(listed), Ok(main)) = (list_worktrees(git), git.main_top()) else {
         return Vec::new();
     };
@@ -256,6 +271,10 @@ fn removable_worktrees(
     removable(&listed, &main, &agents, &shipped)
         .into_iter()
         .filter(|found| found.path != git.top())
+        .map(|found| {
+            let held = held_worktrees(&listed, &found.path, |_| false);
+            (found, held)
+        })
         .collect()
 }
 
@@ -396,8 +415,11 @@ pub(crate) fn own_folder(path: &Path) -> bool {
 }
 
 // A goal whose roadmap cannot be read leaves its slice names in doubt, so only the goal's own
-// folder goes then.
-fn draft_folders(git: &Git, goals: &Goals, of: &Belongs<'_>) -> Vec<String> {
+// folder goes then. Each with the worktrees it holds; none goes when git cannot list them.
+fn draft_folders(git: &Git, goals: &Goals, of: &Belongs<'_>) -> Vec<(String, Vec<PathBuf>)> {
+    let Ok(listed) = list_worktrees(git) else {
+        return Vec::new();
+    };
     let slices: Vec<SliceName> = of
         .roadmap
         .elements
@@ -426,6 +448,10 @@ fn draft_folders(git: &Git, goals: &Goals, of: &Belongs<'_>) -> Vec<String> {
         .iter()
         .flat_map(|name| ["td", "drive"].map(|kind| format!(".shipit/{kind}/{name}")))
         .filter(|shown| own_folder(&git.top().join(shown)))
+        .map(|shown| {
+            let held = held_worktrees(&listed, &git.top().join(&shown), |_| false);
+            (shown, held)
+        })
         .collect()
 }
 

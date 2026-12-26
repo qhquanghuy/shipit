@@ -126,6 +126,13 @@ Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command, and S
 
 `shipit store put setup <draft>` takes no flag and puts the private setup, which is about the repository: `<git common dir>/shipit/setup.toml`, replaced and recorded in `setup-changes.jsonl`; text in it that ShipIt did not write is kept first in `setup-by-hand-<hash>.toml`, never replacing an earlier copy. Its checks, refusals and output are in docs/setup.md, Changing a private setup; the rules below are for the other kinds.
 
+`shipit store put coverage-map <draft> --goal <goal> --slice <slice>` puts the done-when map of a slice with a private setup, `.git/shipit/coverage/<goal>/<slice>.toml` (docs/setup.md, A private slice): the draft is checked as a map and replaces the file whole, with no copy kept. It prints `wrote the coverage map of <goal>/<slice> (private)`, or, for the same bytes, `the coverage map of <goal>/<slice> already holds this map: nothing written` (exit 0). A shipped slice's map is put until the goal is completed. Refusals, exit 1, nothing written:
+- `shipit: the setup is committed: the coverage map of <goal>/<slice> is .shipit/coverage/<goal>/<slice>.toml in the slice's commits` (show too)
+- `shipit: <goal>/<slice> is not a started slice: store put coverage-map writes nothing`
+- `shipit: <draft> is not valid TOML: <why>`, or `<draft> is invalid:` and its problems
+
+Exit 2: `shipit: coverage-map needs --goal and --slice, and takes no --round; <usage>` (`--copy` with put is an unknown argument), and `shipit: <map> is a symbolic link: ShipIt reads no coverage map through a link`.
+
 Rules:
 
 - The draft is checked as `shipit validate <kind> <draft>` checks it, and nothing is written when it is not valid.
@@ -142,7 +149,7 @@ It prints `stored <path>` or `replaced <path>`, with the absolute path, on stdou
 
 The refusals, each after `shipit: `:
 
-- `shipit store put takes setup, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
+- `shipit store put takes setup, coverage-map, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
 - `<kind> takes no --slice or --round` (`goal` and `roadmap`)
 - `<kind> needs --slice <name>`
 - `--round is only for informed-review, second-opinion and review`
@@ -186,7 +193,7 @@ The limits: a stored line typed into the logbook by hand cannot be told from one
 `shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy]` prints a store file on stdout,
 byte for byte, from any working copy of the project, because Claude Code refuses to read a file under the git
 folder, and ShipIt reads it itself. The kinds are the five of Store put at the same places and with the same
-flags, and two more:
+flags, `coverage-map` (with a private setup: the slice's map, `--goal` and `--slice`), and two more:
 
 | kind | flags | file |
 |---|---|---|
@@ -203,10 +210,11 @@ Exit 0 shown or copied, 1 the file is not in the store, 2 usage, goal or roadmap
 
 The refusals, each after `shipit: `:
 
-- `shipit store show takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
+- `shipit store show takes coverage-map, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
 - `<kind> takes no --slice or --round` (`goal` and `roadmap`)
 - `<kind> needs --slice <name>`, `--round is only for informed-review, second-opinion and review`, `<kind> needs --round <n>`, `--slice <text>: <rule>`, `--round <text>: a number from 1 up, with no sign and no leading zero`, as for Store put
 - `<path> is not in the store`
+- `no coverage map of <goal>/<slice> at <map>` (`coverage-map`; its other refusals are those of Store put), and with `--copy` it writes `.shipit/td/<slice>/store/coverage-map.toml`
 - `<level> is a symbolic link; the store holds no links`
 - `<level> is a symbolic link; the drafts folder holds no links` (`--copy`, a link below the top of the working copy)
 - `no goal named "<goal>" in the store` (the goal has no roadmap folder), `no roadmap in <path>`, `no goal "<goal>" in the store` (`goal` finds no `goal.vN.md`); each exit 2
@@ -250,7 +258,7 @@ without it reads as not given, and `shipit verify` names the ref of a given base
 `"setup_change": true` and `"setup_fields": ["gate.check", "deny.toml"]` (the changed field paths, in the setup's key order, then other keys by name, then the changed listed files by path, in git's order; a file path and a field name share the list),
 placed after the setup keys; `shipit verify` says so. Receipts without a setup change have neither key.
 
-`setup_source`, right after `commands`, is the setup the check ran with: `"committed"`, or `"private"` followed by `"setup_hash"`, the git hash of the private file's bytes. A receipt without `setup_source` (0.3.1) reads as committed; one with another word, or `"private"` without a hash, counts as no receipt. A receipt counts only while the setup in use is the one it records (docs/setup.md, Changing a private setup).
+`setup_source`, right after `commands`, is the setup the check ran with: `"committed"`, or `"private"` followed by `"setup_hash"`, the git hash of the private file's bytes. A receipt without `setup_source` (0.3.1) reads as committed; one with another word, or `"private"` without a hash, counts as no receipt. A receipt counts only while the setup in use is the one it records (docs/setup.md, Changing a private setup). A private check on a slice branch adds `"map_slice"`, `<goal>/<slice>`, and `"map_hash"`, the git hash of the slice's private map when it has one, after the setup keys; the receipt then counts only while that map is unchanged, and a review of it is keyed by the patch and the map's hash.
 
 ## Coverage record
 
@@ -316,6 +324,8 @@ A failed write keeps `cannot write in <dir>`. A GitHub failure after the fold is
 
 **The pull request.** After the goal's folder is deleted and the leftovers are removed (below), a fold that was staged goes on a new branch `plain/<goal>-coverage` and into a plain pull request, when `gh` is on the PATH and logged in (`gh auth status`) and the repository has a remote `origin`: `git switch -c plain/<goal>-coverage`, `git commit` of the staged change with the title `Coverage <goal>: the <n> slice maps folded into .shipit/coverage/<goal>.toml (shipit complete <goal>)`, `git push -u origin plain/<goal>-coverage`, `gh pr create --base <base> --head plain/<goal>-coverage`, then `git switch <base>`. The done line ends `<n> coverage maps folded into .shipit/coverage/<goal>.toml and committed on plain/<goal>-coverage: pull request <address>`. Without `gh` or the remote, or when a step fails, the completion stays done (exit 0) and the done line says how far the fold got (`staged in this working copy`, `staged on the new branch ...` or `committed on plain/<goal>-coverage`) and why, and then prints, one per line, the commands that are left. The owner merges the pull request. A lost fold loses no proof: the maps stay committed and CI still reads them. But the fold cannot be made again, since the goal's folder is deleted.
 
+**A private completion.** With a private setup the fold is `.git/shipit/coverage/<goal>.toml`, made from the slices' maps in the git folder and the goal's earlier private fold first, on any branch; the completion record gets no issue address, no issue is opened and no pull request is made: the known issues are printed instead (docs/setup.md, A private slice).
+
 **Leftovers.** After the goal's folder is deleted `shipit complete --confirm` removes what the store says belongs to the goal, and says each removal in one line: the worktrees of its shipped slices (`.shipit/wt/<goal>/<slice>`) and of the agents its records name (`.claude/worktrees/agent-<id>`), only when clean (one with changes is listed as `kept, it has changes:` with the command that removes it); the local branches `slice/<goal>/<slice>` of its shipped slices (`git branch -D`; one a kept worktree holds stays); the branches `worktree-agent-<id>` of those agents, also when their worktree is already gone, when they hold no commit of their own, that is every commit of theirs is on the base ref or on a local branch that stays; another agent branch being judged is no branch that stays, so two of them on the same commit of their own are both kept (`git branch -D`; one with commits of its own is kept and named, one a kept worktree holds stays, and one git cannot check is kept); the drafts folders `.shipit/td/<name>` and `.shipit/drive/<name>` for the goal and its slices, except a name another goal's roadmap also holds (when the goals folder cannot be listed or another goal's roadmap cannot be read, only the goal's own drafts folders go); and the goal's lines in `shipit-makers.jsonl` (the calls whose admitted line or `slice/<goal>/…` branch names the goal) and in `sessions.jsonl` (a session only when every goal it names is this one). Both files are in the user folder: only the lines of this repository go, read again under each file's lock. A file left with no line is removed. A line that is not a record, or is of another repository, is never touched. A file that cannot be locked, read or written stays and is said: `kept <file>: it cannot be written. <hint>`. When one of the two cannot be locked or read, both keep the goal's lines, and only the one that failed is named. Before those record lines, which go last, it removes the goal's start marks (`<git common dir>/shipit/started/<goal>/`), the goal's receipts, and the receipts of work that nothing still holds:
 
 - A review (`informed-review`, `second-opinion`), test-drive or plan-review receipt is the goal's when its `subject` names the goal (`subject.branch` is `slice/<goal>/<slice>`, or `subject.file` starts with `goals/<goal>/`), or, when its `subject` names no goal, when an entry of the goal's logbook names its kind and key (the logbook as the completion read it, before it deleted the goal's folder). A receipt whose `subject` names another goal, or whose kind and key an entry of another goal's logbook names, is never removed; when one of those logbooks, or the goals folder, cannot be read, every receipt of the goal stays.
@@ -333,6 +343,7 @@ The dry run's paragraph holds `After the issues it also removes what the lines b
 | `- kept branch worktree-agent-<id>: it has commits of its own (git branch -D worktree-agent-<id>)` | the same without `- ` |
 | `- kept branch worktree-agent-<id>: git cannot tell whether it has commits of its own` | the same without `- ` |
 | `- drafts .shipit/<td or drive>/<name>` | `removed drafts .shipit/<td or drive>/<name>` |
+| `- kept drafts .shipit/<td or drive>/<name>: it holds the worktree <paths>` (a worktree git lists inside it) | the same without `- ` |
 | `- start marks <git common dir>/shipit/started/<goal>` | `removed start marks <path>` |
 | `- receipt <path>` (sorted by path) | `removed receipt <path>` |
 | `- <a> check receipts, <b> coverage receipts and <c> red runs that no local branch or worktree holds, in <git common dir>/shipit` (only when one is not 0; `1 check receipt`, `1 coverage receipt`, `1 red run` for one) | `removed <the same text>` |

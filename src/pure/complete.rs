@@ -381,6 +381,9 @@ pub(crate) struct Ending<'a> {
 }
 
 const LEFTOVERS: &str = "After the issues it also removes what the lines below name.";
+// The issues are printed after the removals: only the lines that start with a dash are removals.
+const PRIVATE_LEFTOVERS: &str =
+    "After printing the issues it also removes what the lines below that start with a dash name.";
 
 fn maps_noun(count: usize) -> String {
     if count == 1 {
@@ -400,9 +403,44 @@ pub(crate) fn maps_refusal(goal: &GoalName, gaps: &[String]) -> String {
 pub(crate) fn dry_run_text(
     goal: &GoalName,
     titles: &[&str],
-    (joined, fixed): (u64, u64),
+    counts: (u64, u64),
     maps_folded: usize,
     ending: &Ending<'_>,
+) -> String {
+    dry_run_with(
+        goal,
+        (titles, counts, maps_folded),
+        ending,
+        ("GitHub issues to create", LEFTOVERS, ".shipit/coverage"),
+    )
+}
+
+pub(crate) fn private_dry_run_text(
+    goal: &GoalName,
+    titles: &[&str],
+    counts: (u64, u64),
+    maps_folded: usize,
+    ending: &Ending<'_>,
+) -> String {
+    dry_run_with(
+        goal,
+        (titles, counts, maps_folded),
+        ending,
+        (
+            "Known issues to print",
+            PRIVATE_LEFTOVERS,
+            ".git/shipit/coverage",
+        ),
+    )
+}
+
+// The words that differ between a committed and a private setup: what happens to the issues, the
+// leftovers sentence, and the folder of the fold.
+fn dry_run_with(
+    goal: &GoalName,
+    (titles, (joined, fixed), maps_folded): (&[&str], (u64, u64), usize),
+    ending: &Ending<'_>,
+    (issues_label, leftovers, fold_dir): (&str, &str, &str),
 ) -> String {
     let issue_count = if joined + fixed == 0 {
         titles.len().to_string()
@@ -426,7 +464,7 @@ pub(crate) fn dry_run_text(
         String::new()
     } else {
         format!(
-            " Folds: {} into .shipit/coverage/{goal}.toml.",
+            " Folds: {} into {fold_dir}/{goal}.toml.",
             maps_noun(maps_folded)
         )
     };
@@ -445,7 +483,7 @@ pub(crate) fn dry_run_text(
         ),
     };
     format!(
-        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({issue_count}): {issues}. Deletes: {deletes} {LEFTOVERS}{folds}{decisions} {owner}"
+        "goal {goal} is complete. Keeps: {keeps} {issues_label} ({issue_count}): {issues}. Deletes: {deletes} {leftovers}{folds}{decisions} {owner}"
     )
 }
 
@@ -507,15 +545,8 @@ pub(crate) fn done_text(
     pull_request: Option<&PullRequest>,
 ) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
-    let line = if keep {
-        format!("goal {goal} completed: metrics/{goal}.toml kept, {made}, goals/{goal}/ deleted")
-    } else {
-        format!("goal {goal} completed: {made}, goals/{goal}/ and metrics/{goal}.toml deleted")
-    };
-    let folded = format!(
-        "{} folded into .shipit/coverage/{goal}.toml",
-        maps_noun(maps_folded)
-    );
+    let line = done_line(goal, &made, keep);
+    let folded = folded_into(goal, maps_folded, ".shipit/coverage");
     match pull_request {
         None => line,
         Some(PullRequest::Opened(url)) => format!(
@@ -533,6 +564,48 @@ pub(crate) fn done_text(
             )
         }
     }
+}
+
+pub(crate) fn private_done_text(
+    goal: &GoalName,
+    printed: usize,
+    keep: bool,
+    maps_folded: usize,
+) -> String {
+    let line = done_line(goal, &format!("{printed} known issues printed above"), keep);
+    if maps_folded == 0 {
+        line
+    } else {
+        let folded = folded_into(goal, maps_folded, ".git/shipit/coverage");
+        format!("{line}; {folded}")
+    }
+}
+
+// The part that says what was made differs between a committed and a private setup.
+fn done_line(goal: &GoalName, made: &str, keep: bool) -> String {
+    if keep {
+        format!("goal {goal} completed: metrics/{goal}.toml kept, {made}, goals/{goal}/ deleted")
+    } else {
+        format!("goal {goal} completed: {made}, goals/{goal}/ and metrics/{goal}.toml deleted")
+    }
+}
+
+fn folded_into(goal: &GoalName, maps_folded: usize, fold_dir: &str) -> String {
+    format!(
+        "{} folded into {fold_dir}/{goal}.toml",
+        maps_noun(maps_folded)
+    )
+}
+
+// A private setup prints the known issues instead of opening them: each whole, its body indented.
+pub(crate) fn printed_issues(issues: &[IssueDraft]) -> Vec<String> {
+    issues
+        .iter()
+        .flat_map(|issue| {
+            std::iter::once(format!("known issue: {}", issue.title))
+                .chain(issue.body.lines().map(|line| format!("  {line}")))
+        })
+        .collect()
 }
 
 // What belongs to a goal is told by the store (its roadmap, its logbook, its runs) and by the maker
@@ -771,6 +844,73 @@ mod tests {
 
     fn slice(name: &str) -> SliceName {
         SliceName::parse(name).expect("a slice name")
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_printed_issue_is_its_title_then_its_body_indented(
+            drafts in proptest::collection::vec(
+                ("[a-z][a-z :/]{0,12}", proptest::collection::vec("[a-z][a-z .]{0,10}", 1..4)),
+                0..4,
+            ),
+        ) {
+            let issues: Vec<IssueDraft> = drafts
+                .iter()
+                .map(|(title, lines)| IssueDraft { title: title.clone(), body: lines.join("\n") })
+                .collect();
+            let mut wanted: Vec<String> = Vec::new();
+            for (title, lines) in &drafts {
+                wanted.push(format!("known issue: {title}"));
+                wanted.extend(lines.iter().map(|line| format!("  {line}")));
+            }
+            prop_assert_eq!(printed_issues(&issues), wanted);
+        }
+
+        #[test]
+        fn the_private_texts_print_the_issues_and_name_the_fold_in_the_git_folder(
+            keep in any::<bool>(),
+            titles in proptest::collection::vec("[a-z][a-z :]{0,10}", 0..3),
+            printed in 0_usize..5,
+            maps in 0_usize..4,
+        ) {
+            let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+            let ending = Ending { keep, decisions: None };
+            let (keeps, deletes) = if keep {
+                ("metrics/demo.toml.", "goals/demo/.")
+            } else {
+                ("nothing ([metrics] keep = false).", "goals/demo/ and metrics/demo.toml.")
+            };
+            let listed = if titles.is_empty() { "none".to_owned() } else { titles.join("; ") };
+            let noun = if maps == 1 { "1 coverage map".to_owned() } else { format!("{maps} coverage maps") };
+            let folds = if maps == 0 {
+                String::new()
+            } else {
+                format!(" Folds: {noun} into .git/shipit/coverage/demo.toml.")
+            };
+            prop_assert_eq!(
+                private_dry_run_text(&goal(), &titles, (0, 0), maps, &ending),
+                format!(
+                    "goal demo is complete. Keeps: {keeps} Known issues to print ({}): {listed}. Deletes: {deletes} After printing the issues it also removes what the lines below that start with a dash name.{folds} Owner: confirm, then run it again with --confirm.",
+                    titles.len()
+                )
+            );
+            let line = if keep {
+                format!("goal demo completed: metrics/demo.toml kept, {printed} known issues printed above, goals/demo/ deleted")
+            } else {
+                format!("goal demo completed: {printed} known issues printed above, goals/demo/ and metrics/demo.toml deleted")
+            };
+            let folded = if maps == 0 {
+                String::new()
+            } else {
+                format!("; {noun} folded into .git/shipit/coverage/demo.toml")
+            };
+            prop_assert_eq!(private_done_text(&goal(), printed, keep, maps), format!("{line}{folded}"));
+        }
     }
 
     fn roadmap(names: &[&str]) -> Roadmap {

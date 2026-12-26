@@ -257,14 +257,14 @@ pub(crate) fn fold(
     maps: &[(MapPlace, &CoverageMap)],
 ) -> Result<Folded, Vec<String>> {
     // The first path comes with the entry, so every named id has one.
-    let mut named: BTreeMap<DoneWhen, (Vec<String>, String, Vec<String>)> = BTreeMap::new();
+    let mut named: BTreeMap<DoneWhen, (Vec<String>, &MapPlace, Vec<String>)> = BTreeMap::new();
     for (place, map) in maps {
         let path = place.path();
         for (id, item) in &map.items {
             let (tests, _, _) = named
                 .entry(*id)
                 .and_modify(|(_, _, more)| more.push(path.clone()))
-                .or_insert_with(|| (Vec::new(), path.clone(), Vec::new()));
+                .or_insert_with(|| (Vec::new(), place, Vec::new()));
             for test in &item.tests {
                 if !tests.contains(test) {
                     tests.push(test.clone());
@@ -274,7 +274,8 @@ pub(crate) fn fold(
     }
     let mut items = BTreeMap::new();
     let mut gaps = Vec::new();
-    for (id, (tests, first, more)) in named {
+    for (id, (tests, place, more)) in named {
+        let (first, way_out) = (place.path(), place.way_out());
         let line = newest
             .iter()
             .find(|(found, _)| *found == id)
@@ -282,10 +283,10 @@ pub(crate) fn fold(
             .filter(|line| !line.trim().is_empty());
         match line {
             None => gaps.push(format!(
-                "{id} of {first} has no line in goal v{version}: ask the owner to restore the item, or take it out of {first} in a plain pull request"
+                "{id} of {first} has no line in goal v{version}: ask the owner to restore the item, or take it out of {first} {way_out}"
             )),
             Some(_) if tests.is_empty() => gaps.push(format!(
-                "{id} names no test in {}: name its tests there, or take it out, in a plain pull request",
+                "{id} names no test in {}: name its tests there, or take it out, {way_out}",
                 std::iter::once(first).chain(more).collect::<Vec<_>>().join(", ")
             )),
             Some(line) => {
@@ -309,13 +310,30 @@ pub(crate) fn fold(
     })
 }
 
-// The header is built from the goal's name only: the free text of the goal's line could hold a line break.
 pub(crate) fn folded_toml(goal: &GoalName, folded: &Folded) -> String {
+    folded_with(
+        goal,
+        folded,
+        "# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).",
+    )
+}
+
+// No CI runs a private fold: its second line says where it is kept instead.
+pub(crate) fn private_folded_toml(goal: &GoalName, folded: &Folded) -> String {
+    folded_with(
+        goal,
+        folded,
+        "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, name here the test that now proves the item.",
+    )
+}
+
+// The header is built from the goal's name only: the free text of the goal's line could hold a line break.
+fn folded_with(goal: &GoalName, folded: &Folded, second: &str) -> String {
     let items = to_toml(&folded.map);
     let gap = if items.is_empty() { "" } else { "\n" };
     format!(
         "# The done-when items of goal {goal}, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.\n\
-         # If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).\n\
+         {second}\n\
          # The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit\n\
          goal = {}\n{gap}{items}",
         toml_string(&folded.goal)
@@ -533,6 +551,57 @@ mod tests {
             } else {
                 prop_assert_eq!(got, Err(gaps));
             }
+        }
+        #[test]
+        fn a_gap_in_a_private_place_names_how_to_fix_it_there(
+            name in "[a-z][a-z0-9-]{0,8}",
+            slices in proptest::collection::btree_set("[a-z][a-z0-9]{0,4}", 1..4),
+            in_fold in any::<bool>(),
+            version in 1_u64..5,
+        ) {
+            prop_assume!(!slices.contains("roadmap"));
+            let goal = GoalName::parse(&name).expect("a goal name");
+            let id = |n: u64| parse_done_when(&format!("DW{n}")).expect("an id");
+            let untested = || MapItem { text: None, tests: Vec::new() };
+            let tested = || MapItem { text: None, tests: vec!["t".to_owned()] };
+            let mut built: Vec<(MapPlace, CoverageMap)> = slices
+                .iter()
+                .map(|slice| {
+                    let place = MapPlace::Private(goal.clone(), SliceName::parse(slice).expect("a slice name"));
+                    (place, CoverageMap { items: BTreeMap::from([(id(1), untested())]) })
+                })
+                .collect();
+            let first = if in_fold {
+                let place = MapPlace::PrivateFolded(goal.clone());
+                built.insert(0, (place.clone(), CoverageMap { items: BTreeMap::from([(id(2), tested())]) }));
+                place
+            } else {
+                let (place, map) = built.first_mut().expect("a slice map");
+                map.items.insert(id(2), tested());
+                place.clone()
+            };
+            let how = if in_fold { "by hand" } else { "with shipit store put coverage-map" };
+            let paths: Vec<String> = built
+                .iter()
+                .filter(|(_, map)| map.items.contains_key(&id(1)))
+                .map(|(place, _)| place.path())
+                .collect();
+            let first = first.path();
+            let newest = vec![(id(1), "a line".to_owned())];
+            let refs: Vec<(MapPlace, &CoverageMap)> =
+                built.iter().map(|(place, map)| (place.clone(), map)).collect();
+            prop_assert_eq!(
+                fold(&goal, None, (version, &newest), &refs),
+                Err(vec![
+                    format!(
+                        "DW1 names no test in {}: name its tests there, or take it out, with shipit store put coverage-map",
+                        paths.join(", ")
+                    ),
+                    format!(
+                        "DW2 of {first} has no line in goal v{version}: ask the owner to restore the item, or take it out of {first} {how}"
+                    ),
+                ])
+            );
         }
         #[test]
         fn a_printed_folded_file_parses_back_to_itself(

@@ -10,6 +10,7 @@ use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
+use crate::edge::private_map::{map_hash, read_map};
 use crate::edge::red_green::{run_at, slice_commits, word_count};
 use crate::edge::red_memo::{recall, remember};
 use crate::edge::run::run_check;
@@ -21,12 +22,13 @@ use crate::pure::baseline::{
 };
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::failure::Failure;
-use crate::pure::goal::QualifiedDoneWhen;
-use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid, SetupUsed};
+use crate::pure::goal::{GoalName, QualifiedDoneWhen};
+use crate::pure::receipt::{BaseUsed, CheckReceipt, MapUsed, Oid, SetupUsed};
 use crate::pure::red_green::{
     CommitKind, Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
 };
 use crate::pure::red_memo::{Passed, keys, split};
+use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{CheckCommand, HEAD, Setup};
 use crate::pure::size::size_verdict;
@@ -34,7 +36,7 @@ use crate::pure::tests_ran::{MapPlace, is_coverage_line, map_path};
 use crate::pure::text::{comma_list, plain};
 use crate::pure::work::{
     UNCOMMITTED, WorkChange, WorkFacts, change_verdict, dirty_paths, first_five, hidden_paths,
-    hidden_refusal,
+    hidden_refusal, shipit_files,
 };
 
 pub(crate) const HIDDEN: bool = false;
@@ -43,7 +45,7 @@ pub(crate) const USAGE: &str = "usage: shipit check [--base <name>]";
 pub(crate) const SUMMARY: &str = "Refuses a dirty tree, measures the size against the cap, runs the setup's check commands in order, then on a slice branch runs each test that the slice's done-when map names at the commit that added it, in a copy of that commit, and refuses one that passes there or does not fail, and on a full pass writes a check receipt for this exact version of the work.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written (marked setup_change when the slice only changes the setup file or the files it lists)",
-    "a check failed, a check changed the work, the change is over the cap, or the slice changes the checks together with other files, or a test the slice's map names passed, or did not fail, at the commit that added it",
+    "a check failed, a check changed the work, the change is over the cap, or the slice changes the checks together with other files, or a test the slice's map names passed, or did not fail, at the commit that added it, or with a private setup the change commits a ShipIt file or the private coverage map changed while the check ran",
     "usage or setup error (bad arguments, a base that is not a branch name, missing or invalid setup file, base branch not found, no shared history with it, a base that is the branch itself, sparse checkout, git failed, the receipt could not be written)",
     "uncommitted changes, or a tracked file hidden from git",
 ];
@@ -294,7 +296,7 @@ const SKIPPED: &str = "red-green: not run by shipit recheck, so no check receipt
 // no slice branch, with no own map, or with no coverage line.
 fn red_green(
     git: &Git,
-    setup: &Setup,
+    (setup, private): (&Setup, bool),
     merge_base: &Oid,
     out: &mut dyn Write,
     err: &mut dyn Write,
@@ -312,9 +314,15 @@ fn red_green(
     if commands.is_empty() {
         return Ok(());
     }
-    let place = MapPlace::Slice(goal, slice);
-    let maps = committed_maps(git)?;
-    let Some((_, map)) = maps.iter().find(|(at, _)| *at == place) else {
+    let found = if private {
+        read_map(git, &goal, &slice)?.map(|map| (MapPlace::Private(goal, slice), map))
+    } else {
+        let place = MapPlace::Slice(goal, slice);
+        committed_maps(git)?
+            .into_iter()
+            .find(|(at, _)| *at == place)
+    };
+    let Some((place, map)) = found else {
         return Ok(());
     };
     let (fork, commits) = slice_commits(git, merge_base)?;
@@ -394,9 +402,36 @@ fn red_green(
     Ok(())
 }
 
+// With a private setup no ShipIt file goes into a commit. The slice whose private map the check
+// reads: none with a committed setup or off a slice branch.
+fn private_slice(
+    git: &Git,
+    used: &SetupUsed,
+    merge_base: &Oid,
+) -> Result<Option<(GoalName, SliceName)>, Failure> {
+    match used {
+        SetupUsed::Committed => Ok(None),
+        SetupUsed::Private { .. } => {
+            let files = shipit_files(&git.commit_names(merge_base)?);
+            if !files.is_empty() {
+                return Err(Failure::no(format!(
+                    "with a private setup no ShipIt file goes into a commit, and this change has {}: take them out of the branch",
+                    first_five(&files)
+                )));
+            }
+            Ok(branch_name(git).and_then(|branch| parse_slice_branch(&branch)))
+        }
+    }
+}
+
+fn map_now(git: &Git, private: Option<&(GoalName, SliceName)>) -> Option<Oid> {
+    let (goal, slice) = private?;
+    map_hash(git, goal, slice)
+}
+
 fn write_receipt(
     git: &Git,
-    (setup, used): (&Setup, SetupUsed),
+    (setup, used, map): (&Setup, SetupUsed, Option<MapUsed>),
     (tree, commit): (Oid, Oid),
     (base_ref, base_commit, trusted): (&BaseRef, Oid, bool),
     (files, setup_fields): (u64, Option<Vec<String>>),
@@ -419,7 +454,7 @@ fn write_receipt(
             given: trusted,
         },
         (files, setup.gate.max_files),
-        (commands, used),
+        (commands, used, map),
         setup_fields,
         time,
     );
@@ -488,6 +523,7 @@ fn checked(
     let merge_base = git
         .merge_base_with_head(OsStr::new(&base_ref.full()))
         .ok_or_else(|| Failure::usage(format!("no shared history with {base_ref}")))?;
+    let private = private_slice(&git, &used, &merge_base)?;
     let own_map = branch_name(&git)
         .and_then(|branch| parse_slice_branch(&branch))
         .map(|(goal, slice)| map_path(&goal, &slice));
@@ -516,6 +552,7 @@ fn checked(
 
     let commit = head_commit(&git)?;
     let tree = git.tree_of(OsStr::new(HEAD))?;
+    let map_before = map_now(&git, private.as_ref());
     run_commands(
         &git,
         (&setup, red),
@@ -526,11 +563,21 @@ fn checked(
 
     match red {
         RedRuns::Run => {
-            red_green(&git, &setup, &merge_base, out, err)?;
+            red_green(&git, (&setup, private.is_some()), &merge_base, out, err)?;
             refuse_changed_work(&git, "red-green", &commit, &tree)?;
+            if map_now(&git, private.as_ref()) != map_before {
+                return Err(Failure::no(
+                    "the private coverage map changed while the check ran: run shipit check again",
+                ));
+            }
+            let map_used = private.map(|(goal, slice)| MapUsed {
+                goal,
+                slice,
+                hash: map_before,
+            });
             write_receipt(
                 &git,
-                (&setup, used),
+                (&setup, used, map_used),
                 (tree, commit),
                 (&base_ref, base_commit, trusted),
                 (files, setup_fields),

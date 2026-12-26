@@ -25,6 +25,7 @@ use crate::edge::store::{check_receipt_path, read_json, versions};
 use crate::edge::worktrees::{here, list as list_worktrees, size};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::{parse_slice_branch, slice_branch};
+use crate::pure::cleanup::held_line;
 use crate::pure::coverage_map::parse_map_file;
 use crate::pure::failure::Failure;
 use crate::pure::finding::Class;
@@ -58,7 +59,7 @@ use crate::pure::summary::{
     Answered, CheckRow, Disputed, Known, Row, SummaryInput, Unfixed, owner_runs, summary_md,
 };
 use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
-use crate::pure::worktrees::{place_worktree_lines, removable, removable_line};
+use crate::pure::worktrees::{held_worktrees, place_worktree_lines, removable, removable_line};
 
 pub(crate) use crate::edge::records::newest_goal_items;
 
@@ -560,7 +561,14 @@ fn worktree_lines(git: &Git, goals: &Goals, shown: &[&GoalView]) -> Vec<String> 
     let base = here().filter(|folder| *folder == top);
     removable(&listed, &top, &ended, &shipped)
         .iter()
-        .map(|found| removable_line(found, base.as_deref(), size(&found.path)))
+        .map(|found| {
+            let held = held_worktrees(&listed, &found.path, |_| false);
+            if held.is_empty() {
+                removable_line(found, base.as_deref(), size(&found.path))
+            } else {
+                held_line(&found.path, &held)
+            }
+        })
         .collect()
 }
 
@@ -797,7 +805,7 @@ fn unfixed(fact: &Facts) -> Vec<Unfixed> {
 fn summary_for(
     (goals, repo): (&Goals, &Repo),
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
-    rechecked: bool,
+    (rechecked, private): (bool, bool),
 ) -> String {
     let reading = Reading { goals, repo, fact };
     let (known, answers) = known_issues(&reading);
@@ -815,7 +823,12 @@ fn summary_for(
     summary_md(&SummaryInput {
         name: fact.name.clone(),
         state,
-        map_path: map_path(goal, &fact.name),
+        // The summary goes into the pull request, which names no private path.
+        map_path: if private {
+            "private coverage map".to_owned()
+        } else {
+            map_path(goal, &fact.name)
+        },
         done_when: judged.items.clone(),
         item_texts,
         check: check_row(&reading),
@@ -882,7 +895,10 @@ fn summary_command(
         summary_for(
             (goals, repo),
             (&goal, fact, &judged, &flags),
-            policy.gate.recheck
+            (
+                policy.gate.recheck,
+                matches!(now.used, SetupUsed::Private { .. })
+            )
         )
     )
     .ok();

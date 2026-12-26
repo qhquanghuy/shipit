@@ -348,7 +348,7 @@ store_with_files() {
   [ "$stderr" = "shipit: roadmap takes no --slice or --round" ]
   show nope --goal demo
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: shipit store show takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not nope" ]
+  [ "$stderr" = "shipit: shipit store show takes coverage-map, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not nope" ]
   show informed-review --goal demo --slice alpha
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: informed-review needs --round <n>" ]

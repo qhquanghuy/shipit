@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -157,10 +157,12 @@ fn subject_goal(doc: Option<&Value>) -> Option<GoalName> {
 
 // What the completion removes, as the edge found it; the dry run prints it and --confirm does it.
 pub(crate) struct Cleanup {
-    pub(crate) worktrees: Vec<(Removable, bool, u64)>,
+    // The last part: the listed worktrees inside it that would go with it, so it stays.
+    pub(crate) worktrees: Vec<(Removable, bool, u64, Vec<PathBuf>)>,
     pub(crate) branches: Vec<String>,
     pub(crate) kept_branches: Vec<KeptBranch>,
-    pub(crate) drafts: Vec<String>,
+    // The listed worktrees inside a drafts folder keep it: ShipIt did not make them.
+    pub(crate) drafts: Vec<(String, Vec<PathBuf>)>,
     pub(crate) marks: Option<PathBuf>,
     pub(crate) receipts: Result<Vec<PathBuf>, String>,
     pub(crate) work: Result<WorkCount, String>,
@@ -192,6 +194,20 @@ pub(crate) fn work_text(count: &WorkCount) -> Option<String> {
             count.dir.display()
         )
     })
+}
+
+// No command: removing it would delete the worktrees it holds too.
+fn holds_line(kept: &str, held: &[PathBuf]) -> String {
+    let held: Vec<String> = held.iter().map(|one| one.display().to_string()).collect();
+    format!("kept {kept}: it holds the worktree {}", held.join(", "))
+}
+
+pub(crate) fn held_line(path: &Path, held: &[PathBuf]) -> String {
+    holds_line(&format!("worktree {}", path.display()), held)
+}
+
+pub(crate) fn held_drafts_line(shown: &str, held: &[PathBuf]) -> String {
+    holds_line(&format!("drafts {shown}"), held)
 }
 
 pub(crate) fn kept_worktree_line(found: &Removable, size: u64) -> String {
@@ -248,8 +264,10 @@ pub(crate) fn kept_work_line(why: &str) -> String {
 
 pub(crate) fn dry_run_lines(goal: &GoalName, cleanup: &Cleanup) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
-    for (found, clean, size) in &cleanup.worktrees {
-        lines.push(if *clean {
+    for (found, clean, size, held) in &cleanup.worktrees {
+        lines.push(if !held.is_empty() {
+            held_line(&found.path, held)
+        } else if *clean {
             format!("worktree {}", found.path.display())
         } else {
             kept_worktree_line(found, *size)
@@ -262,12 +280,13 @@ pub(crate) fn dry_run_lines(goal: &GoalName, cleanup: &Cleanup) -> Vec<String> {
             .map(|branch| format!("branch {branch}")),
     );
     lines.extend(cleanup.kept_branches.iter().map(kept_branch_line));
-    lines.extend(
-        cleanup
-            .drafts
-            .iter()
-            .map(|drafts| format!("drafts {drafts}")),
-    );
+    lines.extend(cleanup.drafts.iter().map(|(drafts, held)| {
+        if held.is_empty() {
+            format!("drafts {drafts}")
+        } else {
+            held_drafts_line(drafts, held)
+        }
+    }));
     lines.extend(
         cleanup
             .marks
@@ -568,25 +587,27 @@ mod tests {
 
         #[test]
         fn the_dry_run_has_one_line_per_removal_in_the_order_of_remove(
-            worktrees in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..5000_u64), 0..3),
+            worktrees in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..5000_u64, 0..3_usize), 0..3),
             branches in proptest::collection::vec("[a-z]{1,4}", 0..3),
             held in proptest::collection::vec(("[a-z]{1,4}", 0..3_u8), 0..3),
-            drafts in proptest::collection::vec("[a-z]{1,4}", 0..3),
+            drafts in proptest::collection::vec(("[a-z]{1,4}", 0..3_usize), 0..3),
             marks in any::<bool>(),
             receipts in proptest::option::of(proptest::collection::vec("[a-z]{1,4}", 0..4)),
             work in proptest::option::of((0..3_usize, 0..3_usize, 0..3_usize)),
             records in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..3_usize), 0..3),
         ) {
             let demo = goal("demo");
-            let removables: Vec<(Removable, bool, u64)> = worktrees
+            let removables: Vec<(Removable, bool, u64, Vec<PathBuf>)> = worktrees
                 .iter()
-                .map(|(name, clean, size)| {
+                .map(|(name, clean, size, holds)| {
+                    let path = PathBuf::from(format!("/r/.shipit/wt/demo/{name}"));
+                    let held = (0..*holds).map(|i| path.join(format!(".claude/worktrees/h{i}"))).collect();
                     let removable = Removable {
-                        path: PathBuf::from(format!("/r/.shipit/wt/demo/{name}")),
+                        path,
                         why: Why::SliceShipped(demo.clone(), SliceName::parse(name).expect("a slice name")),
                         locked: false,
                     };
-                    (removable, *clean, *size)
+                    (removable, *clean, *size, held)
                 })
                 .collect();
             let cleanup = Cleanup {
@@ -603,7 +624,13 @@ mod tests {
                         },
                     })
                     .collect(),
-                drafts: drafts.iter().map(|name| format!(".shipit/td/{name}")).collect(),
+                drafts: drafts
+                    .iter()
+                    .map(|(name, holds)| {
+                        let held = (0..*holds).map(|i| PathBuf::from(format!("/r/.shipit/td/{name}/h{i}"))).collect();
+                        (format!(".shipit/td/{name}"), held)
+                    })
+                    .collect(),
                 marks: marks.then(|| PathBuf::from("/c/shipit/started/demo")),
                 receipts: receipts
                     .clone()
@@ -622,8 +649,11 @@ mod tests {
             };
             let plural = |count: usize, noun: &str| if count == 1 { format!("1 {noun}") } else { format!("{count} {noun}s") };
             let mut want: Vec<String> = Vec::new();
-            for (removable, clean, size) in &removables {
-                want.push(if *clean {
+            for (removable, clean, size, held) in &removables {
+                let held: Vec<String> = held.iter().map(|path| path.display().to_string()).collect();
+                want.push(if !held.is_empty() {
+                    format!("- kept worktree {}: it holds the worktree {}", removable.path.display(), held.join(", "))
+                } else if *clean {
                     format!("- worktree {}", removable.path.display())
                 } else {
                     format!("- kept, it has changes: {}", removable_line(removable, None, *size))
@@ -635,7 +665,14 @@ mod tests {
                 1 => format!("- kept branch slice/demo/{name}: it has commits of its own (git branch -D slice/demo/{name})"),
                 _ => format!("- kept branch slice/demo/{name}: git cannot tell whether it has commits of its own"),
             }));
-            want.extend(drafts.iter().map(|name| format!("- drafts .shipit/td/{name}")));
+            want.extend(drafts.iter().map(|(name, holds)| {
+                let held: Vec<String> = (0..*holds).map(|i| format!("/r/.shipit/td/{name}/h{i}")).collect();
+                if held.is_empty() {
+                    format!("- drafts .shipit/td/{name}")
+                } else {
+                    format!("- kept drafts .shipit/td/{name}: it holds the worktree {}", held.join(", "))
+                }
+            }));
             if marks {
                 want.push("- start marks /c/shipit/started/demo".to_owned());
             }

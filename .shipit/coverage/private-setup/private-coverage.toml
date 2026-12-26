@@ -1,0 +1,15 @@
+[DW1]
+text = "In a git project with no committed setup, `shipit init --private` sets ShipIt up in the git folder, and `git status` shows nothing new, also after start, check, reviews and drafts."
+tests = ["a private slice runs from start to its pull request summary: the map stays in the git folder, no ShipIt file is in its change, and git status shows nothing new", "start with a private setup makes the branch at the base's tip with no commit, the map skeleton in the git folder and the worktree, and keeps a map already there"]
+
+[DW4]
+text = "`shipit setup` shows the setup in use and says when it is private; `shipit store put setup` checks and writes a private one; each change is recorded and shown by `shipit status` and the pull request summary."
+tests = ["a private slice runs from start to its pull request summary: the map stays in the git folder, no ShipIt file is in its change, and git status shows nothing new"]
+
+[DW5]
+text = "A check receipt no longer counts when the private setup or the slice's private coverage map changed after it; a changed map also asks for a new review."
+tests = ["pure::receipt::tests::a_receipt_counts_only_with_the_map_it_was_checked_with", "a check receipt stops counting once the slice's private map changes, and a new check asks for new reviews"]
+
+[DW6]
+text = "A whole slice runs with a private setup: start, coverage map, check, reviews, pull request, complete. No ShipIt file is in the pull request, the summary says \"checked locally, not rechecked\", and `complete` prints the known issues instead of opening them."
+tests = ["a private slice runs from start to its pull request summary: the map stays in the git folder, no ShipIt file is in its change, and git status shows nothing new", "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file", "store put coverage-map writes a valid map of a started slice, also after it shipped, and store show prints it and copies it to the drafts", "complete: with a private setup it folds the maps into the git folder, prints the known issues, and opens no issue and no pull request", "pure::coverage_map::tests::a_gap_in_a_private_place_names_how_to_fix_it_there"]

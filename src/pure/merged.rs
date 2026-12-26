@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::pure::failure::Failure;
 use crate::pure::logbook::{Entry, Logged};
 use crate::pure::receipt::Oid;
@@ -85,14 +87,21 @@ pub(crate) enum Removal {
 }
 
 // A worktree is removed only when nobody works in it: it is not the folder the command runs in
-// and holds no change.
-pub(crate) const fn worktree_removal(present: bool, here: bool, clean: bool) -> Removal {
+// and holds no change, nor another worktree, which git would delete with it.
+pub(crate) const fn worktree_removal(
+    present: bool,
+    here: bool,
+    clean: bool,
+    held: &[PathBuf],
+) -> Removal {
     if !present {
         Removal::Absent
     } else if here {
         Removal::Keep("it is the folder this command runs in")
     } else if !clean {
         Removal::Keep("it has uncommitted changes")
+    } else if !held.is_empty() {
+        Removal::Keep("it holds another worktree")
     } else {
         Removal::Remove
     }
@@ -205,14 +214,25 @@ mod tests {
         }
 
         #[test]
-        fn a_worktree_goes_only_when_present_elsewhere_and_clean(
+        fn a_worktree_goes_only_when_present_elsewhere_clean_and_holding_no_other_worktree(
             present in any::<bool>(),
             here in any::<bool>(),
             clean in any::<bool>(),
+            holds in any::<bool>(),
         ) {
-            let removal = worktree_removal(present, here, clean);
-            prop_assert_eq!(removal == Removal::Absent, !present);
-            prop_assert_eq!(removal == Removal::Remove, present && !here && clean);
+            let wanted = if !present {
+                Removal::Absent
+            } else if here {
+                Removal::Keep("it is the folder this command runs in")
+            } else if !clean {
+                Removal::Keep("it has uncommitted changes")
+            } else if holds {
+                Removal::Keep("it holds another worktree")
+            } else {
+                Removal::Remove
+            };
+            let held = if holds { vec![PathBuf::from("/r/a/.claude/worktrees/b")] } else { Vec::new() };
+            prop_assert_eq!(worktree_removal(present, here, clean, &held), wanted);
         }
     }
 

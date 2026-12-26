@@ -3,6 +3,7 @@
 bats_require_minimum_version 1.5.0
 load helpers
 load slice-helpers
+load private-helpers
 
 # a_receipt <kind> <n>: a review receipt in the store with F1 (must fix) and F2 (nice to fix);
 # the key is <n> as 40 digits.
@@ -743,6 +744,52 @@ FOLDED
   [ "$(jq -r .session "$(user_folder)/sessions.jsonl")" = s2 ]
 }
 
+@test "complete: --confirm never deletes, and status never offers to delete, a worktree that is not ShipIt's inside a worktree it removes, also in an ignored folder" {
+  a_finished_goal
+  local top line
+  top=$(git rev-parse --show-toplevel)
+  git branch slice/demo/alpha main
+  mkdir -p .shipit/wt/demo
+  git worktree add -q .shipit/wt/demo/alpha slice/demo/alpha
+  printf '/.claude/worktrees/\n' >>"$(git rev-parse --git-common-dir)/info/exclude"
+  git worktree add -q -b mine .shipit/wt/demo/alpha/.claude/worktrees/mine main
+  printf 'work\n' >.shipit/wt/demo/alpha/.claude/worktrees/mine/new.rs
+  line="kept worktree $top/.shipit/wt/demo/alpha: it holds the worktree $top/.shipit/wt/demo/alpha/.claude/worktrees/mine"
+  run --separate-stderr "$SHIPIT_BIN" status
+  [ "$status" -eq 0 ]
+  [[ $output == *"$line"* ]]
+  [[ $output != *"git worktree remove"* ]]
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  grep -qxF -- "- $line" <<<"$output"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qxF -- "$line" <<<"$output"
+  [[ $output == *"kept branch slice/demo/alpha: a worktree has it checked out"* ]]
+  [ -f .shipit/wt/demo/alpha/.claude/worktrees/mine/new.rs ]
+  git worktree list --porcelain | grep -qxF "worktree $top/.shipit/wt/demo/alpha"
+  git worktree list --porcelain | grep -qxF "worktree $top/.shipit/wt/demo/alpha/.claude/worktrees/mine"
+  git rev-parse -q --verify refs/heads/slice/demo/alpha
+}
+
+@test "complete: --confirm never deletes, and the dry run never offers to delete, a drafts folder that holds a worktree" {
+  a_finished_goal
+  local top line
+  top=$(git rev-parse --show-toplevel)
+  mkdir -p .shipit/td/demo
+  git worktree add -q -b mine .shipit/td/demo/wt main
+  printf 'work\n' >.shipit/td/demo/wt/new.rs
+  line="kept drafts .shipit/td/demo: it holds the worktree $top/.shipit/td/demo/wt"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  grep -qxF -- "- $line" <<<"$output"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qxF -- "$line" <<<"$output"
+  [ -f .shipit/td/demo/wt/new.rs ]
+  git worktree list --porcelain | grep -qxF "worktree $top/.shipit/td/demo/wt"
+}
+
 @test "complete: a session that also served another goal keeps its line" {
   a_finished_goal
   a_maker_record s1 c1 demo aa11
@@ -1055,4 +1102,81 @@ no_work_receipts() {
   complete_goal demo --confirm
   [ "$status" -eq 0 ]
   diff <(printf '%s\n' "$dry") <(sed '$d' <<<"$output")
+}
+
+@test "complete: with a private setup it folds the maps into the git folder, prints the known issues, and opens no issue and no pull request" {
+  local before last_dash first_issue
+  a_finished_goal
+  a_goal_file
+  git rm -q .config/shipit.toml
+  git commit -q -n -m "no committed setup"
+  private_setup "$(fixture_with 'gate.check=[]')"
+  mkdir -p .git/shipit/coverage/demo .git/shipit/coverage/w2
+  printf 'DW1 = ["one"]\n' >.git/shipit/coverage/demo/alpha.toml
+  printf '[DW2]\ntext = "old words"\ntests = ["one", "two"]\n' >"$BATS_TEST_TMPDIR/beta.toml"
+  printf 'DW1 = ["x"]\n' >.git/shipit/coverage/w2/alpha.toml
+  printf 'goal = "demo: old aim"\n\n[DW1]\ntext = "old words"\ntests = ["zero"]\n' >.git/shipit/coverage/demo.toml
+  ln -s "$BATS_TEST_TMPDIR/beta.toml" .git/shipit/coverage/demo/beta.toml
+  before=$(fingerprint && find .git/shipit -exec stat -c '%n %s %Y' {} + | sort)
+  complete_goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: .git/shipit/coverage/demo/beta.toml is a symbolic link: ShipIt reads no coverage map through a link" ]
+  [ "$(fingerprint && find .git/shipit -exec stat -c '%n %s %Y' {} + | sort)" = "$before" ]
+  rm .git/shipit/coverage/demo/beta.toml
+  cp "$BATS_TEST_TMPDIR/beta.toml" .git/shipit/coverage/demo/beta.toml
+  before=$(fingerprint && find .git/shipit -exec stat -c '%n %s %Y' {} + | sort)
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *"Known issues to print (2): "* ]]
+  [[ $output == *"Folds: 2 coverage maps into .git/shipit/coverage/demo.toml."* ]]
+  grep -qxF "known issue: demo/alpha: second-opinion F1: a problem" <<<"$output"
+  [[ $(grep -A1 -xF "known issue: demo/alpha: second-opinion F1: a problem" <<<"$output" | sed -n 2p) == "  "?* ]]
+  last_dash=$(grep -n '^- ' <<<"$output" | tail -n 1 | cut -d: -f1)
+  first_issue=$(grep -n '^known issue: ' <<<"$output" | head -n 1 | cut -d: -f1)
+  [ "$first_issue" -gt "$last_dash" ]
+  [ "$(fingerprint && find .git/shipit -exec stat -c '%n %s %Y' {} + | sort)" = "$before" ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ ! -s "$GH_LOG" ]
+  [[ $output == *"2 known issues printed above"* ]]
+  [[ $output == *"; 2 coverage maps folded into .git/shipit/coverage/demo.toml"* ]]
+  grep -qxF "known issue: demo/alpha: second-opinion F1: a problem" <<<"$output"
+  [ "$(sed -n 2p .git/shipit/coverage/demo.toml)" = "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, name here the test that now proves the item." ]
+  [ "$(tail -n +4 .git/shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
+goal = "demo: The demo goal, in one paragraph."
+
+[DW1]
+text = "The first item."
+tests = ["zero", "one"]
+
+[DW2]
+text = "The second item."
+tests = ["one", "two"]
+FOLDED
+)" ]
+  [ ! -e .git/shipit/coverage/demo ]
+  [ -f .git/shipit/coverage/w2/alpha.toml ]
+  [ -z "$(git status --porcelain)" ]
+  ! git rev-parse -q --verify refs/heads/plain/demo-coverage
+}
+
+@test "complete: with a private setup a failure after the goal is deleted still leaves the known issues told" {
+  make_slice_repo
+  fake_gh
+  local slice
+  for slice in alpha beta gamma proof; do
+    ship_entry "$slice"
+  done
+  a_receipt second-opinion 1
+  log_issue alpha second-opinion 1 F1
+  git rm -q .config/shipit.toml
+  git commit -q -n -m "no committed setup"
+  private_setup "$(fixture_with 'gate.check=[]')"$'\n\n[metrics]\nkeep = false'
+  # mark_used cannot write: a file where its folder goes.
+  printf 'x\n' >"$(user_folder)/used"
+  complete_goal demo --confirm
+  [ "$status" -eq 2 ]
+  [ ! -d "$(user_folder)/goals/demo" ]
+  # The goal is gone, so no rerun can print its known issues: they must have been told already.
+  [[ $output == *"known issue: demo/alpha: second-opinion F1: a problem"* ]]
 }

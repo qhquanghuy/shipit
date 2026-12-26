@@ -995,3 +995,270 @@ changed by hand after $today, not recorded" ]
   echo "put: $status $output $stderr"
   [ "$status" -ne 0 ] || grep -rqF '# the owner: keep max_files low for the demo' "$common/shipit"
 }
+
+# private_goal: a project with a private setup and the goal demo, whose slice alpha has a counting
+# plan review.
+private_goal() {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  plan_ready alpha
+}
+
+@test "store put coverage-map writes a valid map of a started slice, also after it shipped, and store show prints it and copies it to the drafts" {
+  local top draft
+  private_goal
+  top=$(git rev-parse --show-toplevel)
+  logged_start alpha
+  mkdir -p .shipit/td/alpha
+  draft=.shipit/td/alpha/map.toml
+  printf 'DW1 = ["one"]\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "wrote the coverage map of demo/alpha (private)" ]
+  cmp "$draft" .git/shipit/coverage/demo/alpha.toml
+  status_is_clean
+  "$SHIPIT_BIN" store show coverage-map --goal demo --slice alpha | cmp - "$draft"
+  run --separate-stderr "$SHIPIT_BIN" store show coverage-map --goal demo --slice alpha --copy
+  [ "$status" -eq 0 ]
+  [ "$output" = "copied $top/.shipit/td/alpha/store/coverage-map.toml" ]
+  cmp "$draft" .shipit/td/alpha/store/coverage-map.toml
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "the coverage map of demo/alpha already holds this map: nothing written" ]
+  ship_entry alpha
+  printf 'DW1 = ["two"]\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "wrote the coverage map of demo/alpha (private)" ]
+  cmp "$draft" .git/shipit/coverage/demo/alpha.toml
+  status_is_clean
+}
+
+@test "store put coverage-map refuses a committed setup, a slice that has not started and an invalid draft, and writes nothing" {
+  local draft before
+  private_goal
+  logged_start alpha
+  mkdir -p .shipit/td/alpha
+  draft=.shipit/td/alpha/map.toml
+  printf 'DW1 = ["one"]\n' >"$draft"
+  refused "demo/beta is not a started slice: store put coverage-map writes nothing" \
+    store put coverage-map "$draft" --goal demo --slice beta
+  before=$(private_state)
+  printf 'DW1 = [\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: $draft is not valid TOML: "* ]]
+  printf 'DW1 = "one"\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: $draft is invalid:"$'\n'*"DW1"* ]]
+  [ "$(private_state)" = "$before" ]
+  [ ! -e .git/shipit/coverage ]
+  run --separate-stderr "$SHIPIT_BIN" store show coverage-map --goal demo --slice beta
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: no coverage map of demo/beta at .git/shipit/coverage/demo/beta.toml" ]
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha --round 1
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: coverage-map needs --goal and --slice, and takes no --round; usage: shipit store "* ]]
+  [ "$(private_state)" = "$before" ]
+
+  make_slice_repo
+  logged_start alpha
+  mkdir -p .shipit/td/alpha
+  printf 'DW1 = ["one"]\n' >"$draft"
+  refused "the setup is committed: the coverage map of demo/alpha is .shipit/coverage/demo/alpha.toml in the slice's commits" \
+    store put coverage-map "$draft" --goal demo --slice alpha
+  refused "the setup is committed: the coverage map of demo/alpha is .shipit/coverage/demo/alpha.toml in the slice's commits" \
+    store show coverage-map --goal demo --slice alpha
+}
+
+@test "start with a private setup makes the branch at the base's tip with no commit, the map skeleton in the git folder and the worktree, and keeps a map already there" {
+  local top
+  private_goal
+  top=$(git rev-parse --show-toplevel)
+  run --separate-stderr "$SHIPIT_BIN" start alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
+  [ "$(git rev-parse slice/demo/alpha)" = "$(git rev-parse main)" ]
+  [ "$(cat .git/shipit/coverage/demo/alpha.toml)" = "$(printf '[DW1]\ntests = []')" ]
+  [ -z "$(git ls-tree -r --name-only slice/demo/alpha | grep '^\.shipit')" ]
+  run --separate-stderr "$SHIPIT_BIN" status
+  [ "$status" -eq 0 ]
+  [[ $output == *"demo/alpha: build plan ready"* ]]
+  status_is_clean
+  git worktree remove .shipit/wt/demo/alpha
+  git branch -q -D slice/demo/alpha
+  printf 'DW1 = ["x"]\n' >.git/shipit/coverage/demo/alpha.toml
+  run --separate-stderr "$SHIPIT_BIN" start alpha
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p <<<"$output")" = "kept the coverage map already at .git/shipit/coverage/demo/alpha.toml" ]
+  [ "$(sed -n 2p <<<"$output")" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
+  [ "$(cat .git/shipit/coverage/demo/alpha.toml)" = 'DW1 = ["x"]' ]
+  status_is_clean
+}
+
+# put_private_setup <path=value>...: store put setup of the private setup with those values.
+put_private_setup() {
+  local draft
+  draft="$(git rev-parse --show-toplevel)/.shipit/td/s/setup.toml"
+  mkdir -p "$(dirname "$draft")"
+  setup_with_edits put "$(git rev-parse --git-common-dir)/shipit/setup.toml" "$@" >"$draft"
+  "$SHIPIT_BIN" store put setup "$draft" >/dev/null
+}
+
+# private_suite: private_goal whose only check is the coverage line over a committed fake suite.
+private_suite() {
+  private_goal
+  printf '%s\n' 'echo "test alpha::tests::one ... ok"' 'echo "ok 1 receipt: first"' >fake-suite
+  git add fake-suite
+  git commit -q -n -m "a suite"
+  put_private_setup "gate.check=[\"$SHIPIT_BIN coverage -- bash fake-suite\"]"
+}
+
+# put_alpha_map <toml>: store put coverage-map of demo/alpha with that text.
+put_alpha_map() {
+  mkdir -p .shipit/td/alpha
+  printf '%s\n' "$1" >.shipit/td/alpha/map.toml
+  "$SHIPIT_BIN" store put coverage-map .shipit/td/alpha/map.toml --goal demo --slice alpha >/dev/null
+}
+
+@test "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file" {
+  local map
+  private_suite
+  "$SHIPIT_BIN" start alpha >/dev/null
+  cd .shipit/wt/demo/alpha
+  map="$(git rev-parse --git-common-dir)/shipit/coverage/demo/alpha.toml"
+  printf 'a\n' >a.txt
+  git add a.txt
+  git commit -q -m "a"
+  put_alpha_map 'DW1 = ["one"]'
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 0 ]
+  [[ $output == *"coverage demo/alpha: demo:DW1 ✓ (1 test)"* ]]
+  put_alpha_map 'DW1 = ["gone"]'
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"demo:DW1: test not found: gone (.git/shipit/coverage/demo/alpha.toml); if it was renamed, write its new name there; if it was removed, name there the test that now proves this item"* ]]
+  rm "$map"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"this slice has no coverage map at .git/shipit/coverage/demo/alpha.toml: shipit start writes it; put one with shipit store put coverage-map"* ]]
+  put_alpha_map 'DW1 = ["one"]'
+  mkdir -p .shipit/coverage/demo
+  cp "$map" .shipit/coverage/demo/alpha.toml
+  git add -f .shipit/coverage/demo/alpha.toml
+  git commit -q -m "the map"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"with a private setup no ShipIt file goes into a commit, and this change has .shipit/coverage/demo/alpha.toml: take them out of the branch"* ]]
+  git reset -q --hard HEAD~1
+  [ -z "$(git log --format= --name-only main..HEAD -- .shipit)" ]
+  printf 'b\n' >b.txt
+  git add b.txt
+  git commit -q -m "b"
+  put_private_setup "gate.check=[\"$SHIPIT_BIN coverage -- bash fake-suite\", \"printf '# x\\\\n' >>$map\"]"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"the private coverage map changed while the check ran: run shipit check again"* ]]
+  run "$SHIPIT_BIN" verify
+  [ "$status" -eq 1 ]
+}
+
+@test "check with a private setup refuses a ShipIt file in any commit of the slice, also one a later commit removes" {
+  private_suite
+  "$SHIPIT_BIN" start alpha >/dev/null
+  cd .shipit/wt/demo/alpha
+  mkdir -p .shipit/coverage/demo
+  printf 'DW1 = ["one"]\n' >.shipit/coverage/demo/alpha.toml
+  git add -f .shipit/coverage/demo/alpha.toml
+  git commit -q -m "the map"
+  git rm -q .shipit/coverage/demo/alpha.toml
+  git commit -q -m "no map"
+  printf 'a\n' >a.txt
+  git add a.txt
+  git commit -q -m "a"
+  put_alpha_map 'DW1 = ["one"]'
+  [ -n "$(git log --format= --name-only main..HEAD -- .shipit)" ]
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"with a private setup no ShipIt file goes into a commit, and this change has .shipit/coverage/demo/alpha.toml: take them out of the branch"* ]]
+}
+
+@test "a check receipt stops counting once the slice's private map changes, and a new check asks for new reviews" {
+  local before
+  private_suite
+  "$SHIPIT_BIN" start alpha >/dev/null
+  cd .shipit/wt/demo/alpha
+  printf 'a\n' >a.txt
+  git add a.txt
+  git commit -q -m "a"
+  put_alpha_map 'DW1 = ["one"]'
+  check_here
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  st
+  [[ $output == *"demo/alpha: ready to ship"* ]]
+  put_alpha_map 'DW1 = ["one", "receipt: first"]'
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the private setup changed after this check: run shipit check" ]
+  before=$(private_state && user_state)
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"the private setup changed after this check: run shipit check on slice/demo/alpha" ]]
+  [ "$(private_state && user_state)" = "$before" ]
+  st
+  [[ $output == *"demo/alpha: made. Next: the private setup changed after this check: run shipit check on slice/demo/alpha."* ]]
+  check_here
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 0 ]
+  st
+  [[ $output == *"demo/alpha: checked"* ]]
+  [[ $output != *"demo/alpha: ready to ship"* ]]
+  put_alpha_map 'DW1 = ["one"]'
+  check_here
+  st
+  [[ $output == *"demo/alpha: ready to ship"* ]]
+}
+
+@test "a private slice runs from start to its pull request summary: the map stays in the git folder, no ShipIt file is in its change, and git status shows nothing new" {
+  local top
+  private_suite
+  top=$(git rev-parse --show-toplevel)
+  status_is_clean
+  "$SHIPIT_BIN" start alpha >/dev/null
+  status_is_clean
+  cd .shipit/wt/demo/alpha
+  "$SHIPIT_BIN" store show coverage-map --goal demo --slice alpha --copy >/dev/null
+  printf 'DW1 = ["one"]\n' >.shipit/td/alpha/store/coverage-map.toml
+  "$SHIPIT_BIN" store put coverage-map .shipit/td/alpha/store/coverage-map.toml --goal demo --slice alpha >/dev/null
+  status_is_clean
+  printf 'a\n' >a.txt
+  git add a.txt
+  git commit -q -m "a"
+  status_is_clean
+  put_private_setup gate.max_files=40
+  status_is_clean
+  check_here
+  status_is_clean
+  printf 'The change is fine.\n' >.shipit/td/alpha/informed-review.md
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" receipt second-opinion alpha --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  status_is_clean
+  (cd "$top" && status_is_clean)
+  [ -z "$(git diff --name-only main...slice/demo/alpha | grep '\.shipit')" ]
+  st --summary alpha
+  [ "$status" -eq 0 ]
+  [[ $output == "### ShipIt: alpha is ready to ship, checked locally, not rechecked"* ]]
+  [[ $output == *"Done-when (private coverage map):"* ]]
+  [[ $output == *"- private setup changed during the slice: gate.max_files"* ]]
+  [[ $output != *".git/shipit"* ]]
+  [[ $output != *".shipit/coverage"* ]]
+}
