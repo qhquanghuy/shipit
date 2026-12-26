@@ -77,27 +77,43 @@ fn running_carries(
     Ok((found, no_worktree))
 }
 
+// The outermost link on the way to `label`, the file included.
+fn link_on_the_way(top: &Path, label: &str) -> Option<String> {
+    let parts: Vec<&Path> = Path::new(label)
+        .ancestors()
+        .filter(|part| !part.as_os_str().is_empty())
+        .collect();
+    parts
+        .into_iter()
+        .rev()
+        .find(|part| is_link(&top.join(part)))
+        .map(|part| part.display().to_string())
+}
+
 // A base file the tree lacks waits while the take-over's pull request carries it, or once its merge
-// is on `origin/<base>` and not yet in the local base. A link is never written through. `main` is
-// the main working copy, whose index the take-over stages.
+// is on `origin/<base>` and not yet in the local base. A link anywhere on the way is refused, as the
+// private map readers do, so nothing is read or written through one. `main` is the main working
+// copy, whose index the take-over stages.
 fn target_of(
     main: &Git,
     top: &Path,
     base: &BranchName,
     (label, text, to): (&str, &str, &CarryTo),
-) -> Target {
-    let path = top.join(label);
-    if is_link(&path) {
-        return Target::Differs;
+) -> Result<Target, Failure> {
+    if let Some(link) = link_on_the_way(top, label) {
+        return Err(Failure::usage(format!(
+            "{link} is a symbolic link: ShipIt writes no coverage map through a link"
+        )));
     }
+    let path = top.join(label);
     if path_exists(&path) {
-        return if !read_text(&path).is_ok_and(|have| have == text) {
+        return Ok(if !read_text(&path).is_ok_and(|have| have == text) {
             Target::Differs
         } else if *to == CarryTo::Base && !main.file_exists(OsStr::new(""), label) {
             Target::Unstaged
         } else {
             Target::Same
-        };
+        });
     }
     let carried = [
         format!("refs/heads/{TAKE_OVER_BRANCH}"),
@@ -106,11 +122,11 @@ fn target_of(
     ]
     .iter()
     .any(|rev| main.file_exists(OsStr::new(rev), label));
-    if *to == CarryTo::Base && carried {
+    Ok(if *to == CarryTo::Base && carried {
         Target::Waiting
     } else {
         Target::Missing
-    }
+    })
 }
 
 // Every fact of the take-over, read before any write. `exclude`: the `.shipit/` line is still to
@@ -153,15 +169,15 @@ pub(crate) fn take_over(git: &Git, base: &BranchName, exclude: bool) -> Result<T
     let carries = found
         .into_iter()
         .map(|(label, text, to)| {
-            let target = target_of(&main, &top, base, (&label, &text, &to));
-            Carry {
+            let target = target_of(&main, &top, base, (&label, &text, &to))?;
+            Ok(Carry {
                 label,
                 text,
                 to,
                 target,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<_, Failure>>()?;
     Ok(TakeOver {
         exclude,
         carries,
