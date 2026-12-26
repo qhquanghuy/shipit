@@ -897,4 +897,29 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn the_dry_run_ends_with_the_refusal_while_a_worktree_in_claude_worktrees_is_held() {
+        let agent = |path: &str, clean: bool, locked: bool| WorkFolder {
+            kind: FolderKind::Agent,
+            path: path.to_owned(),
+            clean,
+            locked,
+            kept: None,
+        };
+        let plan = StopPlan {
+            folders: vec![
+                agent("/p/.claude/worktrees/a", false, false),
+                agent("/p/.claude/worktrees/b", true, true),
+                agent("/p/.claude/worktrees/c", true, false),
+            ],
+            ..every_part()
+        };
+        assert_eq!(
+            stop_lines(&plan).last().map(String::as_str),
+            Some(
+                "--confirm and --delete are refused while a worktree in .claude/worktrees has uncommitted work or a lock: /p/.claude/worktrees/a, /p/.claude/worktrees/b"
+            )
+        );
+    }
 }
