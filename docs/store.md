@@ -14,6 +14,7 @@ are in one folder inside its git common directory, so every working copy of the 
   started/<goal>/<slice>                        empty; shipit start began the slice here (docs/formats.md); removed by `shipit complete`
   setup.toml                                    the private setup: shipit init --private (docs/setup.md, Private setup)
   private-init.json                             the record of what shipit init --private added
+  setup-changes.jsonl                           append-only; one line per change of the private setup (docs/setup.md, Changing a private setup)
 ```
 
 `shipit deinit --confirm` moves this folder to `<git common dir>/shipit-stopped/`, named `.git/shipit-stopped` in messages; `shipit init --private --restore` moves it back, and `shipit deinit --delete` deletes both (docs/setup.md, Stopping).
@@ -122,6 +123,8 @@ Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command, and S
 | `plan-review` | `--slice` | `plan-review.md` (the plan review that approved the build plan) | as `build-plan` |
 | `informed-review`, `second-opinion`, `review` | `--slice`, `--round` | `reviews/round-<n>/<kind>.md` | refused |
 
+`shipit store put setup <draft>` takes no flag and puts the private setup, which is about the repository: `<git common dir>/shipit/setup.toml`, replaced and recorded in `setup-changes.jsonl`. Its checks, refusals and output are in docs/setup.md, Changing a private setup; the rules below are for the other kinds.
+
 Rules:
 
 - The draft is checked as `shipit validate <kind> <draft>` checks it, and nothing is written when it is not valid.
@@ -138,7 +141,7 @@ It prints `stored <path>` or `replaced <path>`, with the absolute path, on stdou
 
 The refusals, each after `shipit: `:
 
-- `shipit store put takes goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
+- `shipit store put takes setup, goal, roadmap, build-plan, plan-review, informed-review, second-opinion or review, not <kind>`
 - `<kind> takes no --slice or --round` (`goal` and `roadmap`)
 - `<kind> needs --slice <name>`
 - `--round is only for informed-review, second-opinion and review`
@@ -166,6 +169,14 @@ For every goal, started slice or not, its goal line in `shipit status` and each 
 - `<kind> v<n>: stored by hand, not recorded`: a version above the lowest recorded one that has no stored entry. When no version of that kind is recorded, its newest version, so an old goal shows it on every status until its next put. On an old goal this flag is constant: it cannot show an edit in place of a version that was never recorded, or of any version below the lowest record.
 - `<kind> v<n>: changed by hand after it was stored`: the file's hash is not the one its stored entry holds.
 - `<kind> v<n>: recorded but missing from the store`: a stored entry names a version whose file is gone.
+
+With a private setup, a slice's status line after `Changed:` and the part "Private setup:" of its summary, right after "Goal and roadmap versions:", also show what `setup-changes.jsonl` records (docs/setup.md, Changing a private setup):
+
+- `private setup changed during the slice: <fields>`: the fields of every `init --private` or put made while the slice was running, each once, in the order first changed; `its text only` when none of them changed a field;
+- `private setup changed by hand, not recorded`: a `by hand` line names the slice, or the slice is running and the file was changed by hand since the newest line;
+- `private setup changes not readable: <why>`: the slice is running and the record cannot be read; status goes on.
+
+No line names a private path, since the summary goes into the pull request. A shipped slice keeps the first line, and the second only when a `by hand` line names it.
 
 The limits: a stored line typed into the logbook by hand cannot be told from one the tool wrote, and a slice started without `shipit start` has no start to compare with. A version copied by hand before the start is not recorded, so the span since start can begin at an older version and show that copy's changes as changes since start.
 
@@ -228,7 +239,7 @@ design (`shipit check --base <own branch>` compares the slice with itself, and a
 ```json
 {"kind": "check", "version": 1, "key": "<tree hash>", "commit": "<commit hash>",
  "base_ref": "refs/heads/main", "base_commit": "<commit hash of the base>", "base_given": false,
- "size": {"files": 24, "cap": 60}, "commands": ["…"],
+ "size": {"files": 24, "cap": 60}, "commands": ["…"], "setup_source": "committed",
  "time": "2026-11-21T10:00:00Z", "tool": "shipit 0.3.0"}
 ```
 
@@ -236,7 +247,9 @@ design (`shipit check --base <own branch>` compares the slice with itself, and a
 `base_commit` the commit it was at. `base_given` is true when `--base` named the base (CI's receipts say so); a receipt
 without it reads as not given, and `shipit verify` names the ref of a given base. When the slice changed only the setup file and the files the base lists in `gate.setup_files` (docs/setup.md), the receipt also has
 `"setup_change": true` and `"setup_fields": ["gate.check", "deny.toml"]` (the changed field paths, in the setup's key order, then other keys by name, then the changed listed files by path, in git's order; a file path and a field name share the list),
-placed after `commands`; `shipit verify` says so. Receipts without a setup change have neither key.
+placed after the setup keys; `shipit verify` says so. Receipts without a setup change have neither key.
+
+`setup_source`, right after `commands`, is the setup the check ran with: `"committed"`, or `"private"` followed by `"setup_hash"`, the git hash of the private file's bytes. A receipt without `setup_source` (0.3.1) reads as committed; one with another word, or `"private"` without a hash, counts as no receipt. A receipt counts only while the setup in use is the one it records (docs/setup.md, Changing a private setup).
 
 ## Coverage record
 

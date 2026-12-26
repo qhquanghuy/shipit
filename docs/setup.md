@@ -218,6 +218,26 @@ After it `git status` shows nothing new, also after drafts, reviewers' worktrees
 
 `--private` with another flag is a usage error (exit 2): `--private takes only --base and --test; <usage>`.
 
+### Changing a private setup
+
+`shipit store put setup <draft>` checks a draft and writes it as `.git/shipit/setup.toml`, from any working copy. Every fact is read and every refusal decided before the first write. The draft is loaded as a setup, with its path in the messages of Loading, and must keep `gate.recheck = false`, since CI never rechecks a private setup. A draft with the same bytes as the file writes nothing: `.git/shipit/setup.toml already holds this setup: nothing written`. A file that is not valid TOML (a bad edit by hand) is repaired by the put, and every field of the draft counts as changed. It prints `wrote .git/shipit/setup.toml (private): <fields>`: the changed fields, as a committed setup change names them (`gate.max_files, agents.roles`), or `its text only` when no field changed.
+
+**The record.** Each change appends one line to `<git common dir>/shipit/setup-changes.jsonl` (docs/store.md): `init --private` (also with `--fresh`) writes the first, and each put one more, with the changed fields, the slices running then, the git hash of the file after the change, and the time. A slice is running when it is started and not shipped, the rule of Stopping. A put that finds the file changed by hand since the newest line first writes a line `by hand`, with no fields: what changed by hand is not known. The file is written before its line, so an append that fails (exit 2) leaves the change shown as changed by hand. The record moves with `.git/shipit` on a stop and comes back with `--restore`.
+
+`shipit setup --changes` lists the record, oldest first: `<date> init --private`, `<date> store put setup: <fields>` or `<date> changed by hand, seen by store put setup`, each followed by ` (during <goal>/<slice>, ...)` when slices were running; then `changed by hand after <date>, not recorded` when the file is not the one the newest line names. With no line it prints `no change of .git/shipit/setup.toml is recorded`. `shipit status` and the pull-request summary show the changes made while a slice ran (docs/store.md, What status and the summary show about versions).
+
+**Check receipts.** A check receipt records the setup it ran with: its source, and the hash of a private setup's bytes (docs/store.md, Check receipt). Once the private setup is not the one a check ran with, or the source switched (a committed setup now wins, or the reverse), its receipt no longer counts: `shipit verify` exits 1 with `shipit: the private setup changed after this check: run shipit check`, `shipit receipt` writes no review receipt (`shipit: the private setup changed after this check: run shipit check on <branch>`), `shipit log` finds no review of that version, and `shipit status` shows the slice made, with `Next: the private setup changed after this check: run shipit check on <branch>`. A setup changed and changed back counts again. A receipt of 0.3.1 has no source and reads as committed. A shipped slice's check is not judged against a later setup.
+
+**Refusals** of `store put setup` (exit 1, nothing written):
+- `shipit: no private setup is in use here: store put setup changes only .git/shipit/setup.toml, and a committed setup changes in a setup-only pull request`
+- `shipit: <draft> is not valid TOML: <the parser's message>`, or `<draft> is invalid:` and its problems
+- `shipit: <draft> lacks gate.recheck = false: CI never rechecks a private setup; store put setup writes nothing`
+- `shipit: a setup is committed at <label>, and a committed setup always wins: store put setup writes nothing`, for the base the draft names
+
+Exit 2: `shipit: setup takes no --goal, --slice or --round; <usage>`; `shipit: .git/shipit/setup-changes.jsonl <why>; fix that line by hand`, where `<why>` is `line <n> is not a setup change` (also for `setup --changes`; a last line cut short is skipped); `shipit: cannot append to <path>`.
+
+`shipit setup --changes` with a committed setup exits 1: `shipit: the setup is committed: its changes are in git log -- .config/shipit.toml`; with no setup at all, it fails as plain `shipit setup` does. With another argument it is a usage error (exit 2): `shipit: usage: shipit setup [ref] | shipit setup --changes`.
+
 ### Stopping
 
 `shipit deinit` lists what stopping a private setup takes away and changes nothing (exit 0). `--confirm` takes it away and keeps the notes: it moves `.git/shipit` to `<git common dir>/shipit-stopped`, named `.git/shipit-stopped` in messages (docs/store.md). `--delete` takes it away and deletes `.git/shipit` and `.git/shipit-stopped`. Every fact is read and every refusal decided before the first change, and a run that stops halfway can be run again. Each change prints one line: `removed <part>`, `kept <path>: <reason>` (also `kept <path>: it cannot be removed`), `moved <notes> to .git/shipit-stopped` or `deleted <notes>`, where `<notes>` is `.git/shipit`, and `deleted .git/shipit-stopped`. After a change to `lefthook-local.yml` the run ends with `run lefthook install`.

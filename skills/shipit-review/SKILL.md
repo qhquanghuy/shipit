@@ -43,7 +43,7 @@ Never: edit code, push, merge, or review the work itself as the lead. Post to th
    - The review lead never edits a reviewer's claims and never resumes a reviewer: it starts a new `shipit:work-reviewer` and sends the report back to it, or records its own disagreement beside it.
 8. Hand over. In a slice the file stays in the drafts folder and the slice lead goes on with `shipit-slice`. Outside a slice the owner gets the file and one `decision-point`.
 
-Anyone who finds that a light slice needs the full review (the lead, the informed reviewer, the maker) raises it with `shipit log <slice> raise --reason <why>`, and the review goes on at full. Nothing lowers it but a setup-only change to `[review]` that the owner merges.
+Anyone who finds that a light slice needs the full review (the lead, the informed reviewer, the maker) raises it with `shipit log <slice> raise --reason <why>`, and the review goes on at full. Nothing lowers it but a setup-only change to `[review]` that the owner approves.
 
 Fix rounds: from round 2 every reviewer of the level is a short review of the fix. It gets only its own report of the round before (`shipit store show` with `--round <k>`) and the fix diff (`git diff <the commit reviewed in that round>..slice/<goal>/<slice>`). One with an open must-fix checks each fix against its finding; one without checks only that the fix adds no must-fix. No reviewer judges the other's finding, and the second opinion stays blind.
 
