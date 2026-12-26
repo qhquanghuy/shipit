@@ -296,6 +296,7 @@ user_state() {
   echo draft >.shipit/td/x/f
   git worktree add -q .shipit/wt/g/s -b slice/g/s
   echo change >.shipit/wt/g/s/new
+  git worktree lock .shipit/wt/g/s
   git worktree add -q --detach .claude/worktrees/r
   mkdir -p .claude/worktrees/plain
   echo plain >.claude/worktrees/plain/f
