@@ -1239,6 +1239,32 @@ guarded_project() {
   [[ $output == *"shipit: coverage: old:DW1 \"The old item.\": test not found: old two (.git/shipit/coverage/old.toml)"* ]]
 }
 
+@test "check with a private setup warns, and does not fail, when a teammate removed a guarded test whose name is a prefix of another test's name" {
+  local top
+  private_suite
+  printf '%s\n' 'echo "ok 2 shipped one"' 'echo "ok 3 shipped one again"' >>fake-suite
+  git add fake-suite
+  git commit -q -n -m "more tests"
+  "$SHIPIT_BIN" start alpha >/dev/null
+  put_alpha_map 'DW1 = ["shipped one"]'
+  shipped_at alpha "$(git rev-parse main)"
+  top=$PWD
+  plan_ready beta
+  "$SHIPIT_BIN" start beta >/dev/null
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  sed -i '/ok 2 shipped one"/d' fake-suite
+  git commit -q -n -am "a teammate removes shipped one"
+  cd "$top/.shipit/wt/demo/beta"
+  echo beta >beta-work
+  git add beta-work
+  git commit -q -m "beta's own work"
+  git merge -q --no-edit main
+  run "$SHIPIT_BIN" check
+  [[ $output != *"the base still has it, so this change removed or renamed it"* ]]
+  [ "$status" -eq 0 ]
+  [[ $output == *"test not found: shipped one"*"neither the base nor a slice beside has it"* ]]
+}
+
 @test "store put coverage-map writes the fold of a completed private goal, records each new name, deleted line or skip on a shipped slice's map or a fold, and status and the summary show them and the tests kept with a warning" {
   local top wt common fold record hand hash before
   guarded_project
