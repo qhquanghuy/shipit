@@ -995,3 +995,83 @@ changed by hand after $today, not recorded" ]
   echo "put: $status $output $stderr"
   [ "$status" -ne 0 ] || grep -rqF '# the owner: keep max_files low for the demo' "$common/shipit"
 }
+
+# private_goal: a project with a private setup and the goal demo, whose slice alpha has a counting
+# plan review.
+private_goal() {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  plan_ready alpha
+}
+
+@test "store put coverage-map writes a valid map of a started slice, also after it shipped, and store show prints it and copies it to the drafts" {
+  local top draft
+  private_goal
+  top=$(git rev-parse --show-toplevel)
+  logged_start alpha
+  mkdir -p .shipit/td/alpha
+  draft=.shipit/td/alpha/map.toml
+  printf 'DW1 = ["one"]\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "wrote the coverage map of demo/alpha (private)" ]
+  cmp "$draft" .git/shipit/coverage/demo/alpha.toml
+  status_is_clean
+  "$SHIPIT_BIN" store show coverage-map --goal demo --slice alpha | cmp - "$draft"
+  run --separate-stderr "$SHIPIT_BIN" store show coverage-map --goal demo --slice alpha --copy
+  [ "$status" -eq 0 ]
+  [ "$output" = "copied $top/.shipit/td/alpha/store/coverage-map.toml" ]
+  cmp "$draft" .shipit/td/alpha/store/coverage-map.toml
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "the coverage map of demo/alpha already holds this map: nothing written" ]
+  ship_entry alpha
+  printf 'DW1 = ["two"]\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "wrote the coverage map of demo/alpha (private)" ]
+  cmp "$draft" .git/shipit/coverage/demo/alpha.toml
+  status_is_clean
+}
+
+@test "store put coverage-map refuses a committed setup, a slice that has not started and an invalid draft, and writes nothing" {
+  local draft before
+  private_goal
+  logged_start alpha
+  mkdir -p .shipit/td/alpha
+  draft=.shipit/td/alpha/map.toml
+  printf 'DW1 = ["one"]\n' >"$draft"
+  refused "demo/beta is not a started slice: store put coverage-map writes nothing" \
+    store put coverage-map "$draft" --goal demo --slice beta
+  before=$(private_state)
+  printf 'DW1 = [\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: $draft is not valid TOML: "* ]]
+  printf 'DW1 = "one"\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: $draft is invalid:"$'\n'*"DW1"* ]]
+  [ "$(private_state)" = "$before" ]
+  [ ! -e .git/shipit/coverage ]
+  run --separate-stderr "$SHIPIT_BIN" store show coverage-map --goal demo --slice beta
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: no coverage map of demo/beta at .git/shipit/coverage/demo/beta.toml" ]
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$draft" --goal demo --slice alpha --round 1
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: coverage-map needs --goal and --slice, and takes no --round; usage: shipit store "* ]]
+  [ "$(private_state)" = "$before" ]
+
+  make_slice_repo
+  logged_start alpha
+  mkdir -p .shipit/td/alpha
+  printf 'DW1 = ["one"]\n' >"$draft"
+  refused "the setup is committed: the coverage map of demo/alpha is .shipit/coverage/demo/alpha.toml in the slice's commits" \
+    store put coverage-map "$draft" --goal demo --slice alpha
+  refused "the setup is committed: the coverage map of demo/alpha is .shipit/coverage/demo/alpha.toml in the slice's commits" \
+    store show coverage-map --goal demo --slice alpha
+}
