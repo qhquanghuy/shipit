@@ -405,6 +405,19 @@ nothing changed: run it again with --delete to delete them" ]
   git rev-parse --verify --quiet refs/heads/plain/fix >/dev/null
 }
 
+@test "init --private --remove --confirm refuses for an untracked file in .claude/worktrees also with status.showUntrackedFiles=no" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  git worktree add -q --detach .claude/worktrees/a
+  echo work >.claude/worktrees/a/new.rs
+  git config status.showUntrackedFiles no
+  run --separate-stderr "$SHIPIT_BIN" init --private --remove --confirm
+  [ -f .claude/worktrees/a/new.rs ]
+  [ "$status" -eq 1 ]
+}
+
 @test "init --private --remove refuses with no private setup in use, over earlier stopped notes, with a record it cannot read and outside the main working copy, and changes nothing" {
   local repo common before red top
   local none="no private setup is in use here: init --private --remove changes nothing"
