@@ -1421,6 +1421,34 @@ guarded_project() {
   [[ $(the_line beta) == *'(mapped test "shipped one" edited or removed)'* ]]
 }
 
+@test "status --summary after a read error of the private maps or their record names no path in the git folder and calls the record by its name" {
+  local common record
+  guarded_project
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  record="$common/shipit/coverage-changes.jsonl"
+  plan_ready beta
+  "$SHIPIT_BIN" start beta >/dev/null
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  cd .shipit/wt/demo/beta
+  echo 'echo "ok 5 beta one"' >>fake-suite
+  git commit -q -am "an edit of fake-suite"
+  check_here
+  printf 'not json\n' >>"$record"
+  st --summary beta
+  [ "$status" -eq 0 ]
+  [[ $output == *"the record of the owner's map changes could not be read"* ]]
+  [[ $output != *".git/"* ]]
+
+  sed -i '$d' "$record"
+  [ -s "$record" ] || rm "$record"
+  printf 'x = [' >"$common/shipit/coverage/demo/alpha.toml"
+  st --summary beta
+  [ "$status" -eq 0 ]
+  [[ $output == *"the private coverage maps could not be read"* ]]
+  [[ $output != *"the record of the owner's map changes"* ]]
+  [[ $output != *".git/"* ]]
+}
+
 @test "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file" {
   local map
   private_suite
