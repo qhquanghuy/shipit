@@ -413,6 +413,28 @@ nothing changed: run it again with --delete to delete them" ]
   [ -z "$(git status --porcelain --untracked-files=all)" ]
 }
 
+@test "deinit: --confirm and --delete refuse while a worktree in .shipit/wt has uncommitted work or a lock, naming each with its mark, and change nothing" {
+  local repo top message
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  git worktree add -q .shipit/wt/g/s -b slice/g/s
+  echo change >.shipit/wt/g/s/new
+  git worktree add -q .shipit/wt/g/t -b slice/g/t
+  git worktree lock .shipit/wt/g/t
+  message="a worktree that deinit would remove has uncommitted work or a lock ($top/.shipit/wt/g/s (uncommitted), $top/.shipit/wt/g/t (locked)): an agent may be working there; commit or remove its work and unlock it first; nothing was removed"
+  refused "$message" deinit --confirm
+  refused "$message" deinit --delete
+  [ -f .shipit/wt/g/s/new ]
+  [ -d .shipit/wt/g/t ]
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  grep -qxF "  work folder $top/.shipit/wt/g/s (uncommitted)" <<<"$output"
+  grep -qxF "  work folder $top/.shipit/wt/g/t (locked)" <<<"$output"
+  [[ $output == *$'\n'"--confirm and --delete are refused while a worktree that deinit would remove has uncommitted work or a lock: $top/.shipit/wt/g/s, $top/.shipit/wt/g/t" ]]
+}
+
 @test "deinit: --confirm and --delete refuse while a worktree in .claude/worktrees has uncommitted work or a lock, naming each, and change nothing; once clean, --confirm removes it" {
   local repo top message
   repo=$(private_repo)
