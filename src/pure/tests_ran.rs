@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::pure::baseline::is_adoption_file;
@@ -222,6 +222,53 @@ pub(crate) fn verdict(maps: &Maps, passed: &BTreeSet<String>) -> Result<Vec<Cove
     }
 }
 
+// A test of a guarded map that did not run, as the record keeps it: `map` is the place's label,
+// `item` the qualified id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KeptTest {
+    pub(crate) map: String,
+    pub(crate) item: String,
+    pub(crate) test: String,
+}
+
+// One warning for each kept test, in the same order.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Guarded {
+    pub(crate) problems: Vec<String>,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) kept: Vec<KeptTest>,
+}
+
+// Where a guarded test that did not run is still found.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "coverage, store and status call it in step 2 or 3"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Seen {
+    MergeBase,
+    Newer,
+    Nowhere,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "coverage, store and status call it in step 2 or 3"
+    )
+)]
+pub(crate) fn guard(
+    _maps: &Maps,
+    _passed: &BTreeSet<String>,
+    _seen: impl Fn(&str) -> Seen,
+) -> Guarded {
+    Guarded::default()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MapRule {
     NotNeeded,
@@ -375,6 +422,8 @@ pub(crate) struct CoverageRecord<'a> {
     key: String,
     check: &'a str,
     maps: BTreeMap<String, BTreeMap<DoneWhen, &'a [String]>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    kept: Vec<KeptTest>,
     time: String,
     tool: String,
 }
@@ -395,10 +444,35 @@ impl<'a> CoverageRecord<'a> {
                 .iter()
                 .map(|(place, map)| (place.label(), map.tests()))
                 .collect(),
+            kept: Vec::new(),
             time,
             tool,
         }
     }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "coverage, store and status call it in step 2 or 3"
+        )
+    )]
+    pub(crate) fn with_kept(self, _kept: Vec<KeptTest>) -> Self {
+        self
+    }
+}
+
+// An entry that does not parse is skipped: the record is a guardrail, and the line goes into the
+// pull request.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "coverage, store and status call it in step 2 or 3"
+    )
+)]
+pub(crate) fn kept_lines(_doc: &Value, _skipped: &BTreeSet<(String, String)>) -> Vec<String> {
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -679,6 +753,202 @@ mod tests {
             prop_assert_eq!(private.goal(), folded.goal());
             prop_assert_eq!(MapPlace::parse(&private.path()), None);
         }
+
+        #[test]
+        fn a_guarded_test_that_did_not_run_fails_if_the_merge_base_has_it_asks_nothing_if_newer_and_warns_if_nowhere(
+            maps in proptest::collection::vec(a_guarded_map(), 1..=3),
+            passed in proptest::sample::subsequence(vec!["a", "b", "c", "d", "e", "x::a", "y::a", "x::b"], 0..=8),
+            seen in proptest::collection::vec(
+                prop::sample::select(vec![Seen::MergeBase, Seen::Newer, Seen::Nowhere]),
+                5,
+            ),
+        ) {
+            let passed: BTreeSet<String> = passed.into_iter().map(str::to_owned).collect();
+            let seen_of = |test: &str| {
+                ["a", "b", "c", "d", "e"]
+                    .iter()
+                    .position(|name| *name == test)
+                    .and_then(|at| seen.get(at).copied())
+                    .unwrap_or(Seen::Nowhere)
+            };
+            let mut wanted = Guarded::default();
+            let mut asked = Vec::new();
+            for (place, map) in &maps {
+                for (id, item) in &map.items {
+                    for test in &item.tests {
+                        let text = item.text.as_deref().map(|line| format!(" \"{line}\"")).unwrap_or_default();
+                        let qualified = QualifiedDoneWhen::of(place.goal(), *id);
+                        let head = format!("{qualified}{text}: test not found: {test} ({})", place.path());
+                        match find(test, &passed) {
+                            Found::Ran => {}
+                            Found::Ambiguous(all) => wanted.problems.push(format!(
+                                "{test}: matches several tests ({}): give the path",
+                                all.join(", ")
+                            )),
+                            Found::Missing => {
+                                asked.push(test.clone());
+                                match seen_of(test) {
+                                    Seen::MergeBase => wanted.problems.push(format!(
+                                        "{head}; the base still has it, so this change removed or renamed it: restore it, or ask the owner for its new name or to delete the line, and put the map with shipit store put coverage-map"
+                                    )),
+                                    Seen::Newer => {}
+                                    Seen::Nowhere => {
+                                        wanted.warnings.push(format!(
+                                            "{head}, and neither the base nor a slice beside has it, so it was removed or renamed since it was listed, or its name in the map is wrong: ask the owner for its new name or to delete the line (shipit store put coverage-map), or to skip this warning (shipit store put coverage-map --skip), which comes again at each check"
+                                        ));
+                                        wanted.kept.push(KeptTest {
+                                            map: place.label(),
+                                            item: qualified.to_string(),
+                                            test: test.clone(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let calls = std::cell::RefCell::new(Vec::new());
+            let got = guard(&maps, &passed, |test| {
+                calls.borrow_mut().push(test.to_owned());
+                seen_of(test)
+            });
+            prop_assert_eq!(got, wanted);
+            prop_assert_eq!(calls.into_inner(), asked);
+
+            let examples = [
+                (MapPlace::Private(goal("demo"), slice("alpha")), texted_map(Some("a line"), &["a"])),
+                (MapPlace::PrivateFolded(goal("old")), dw2_map(&["b", "c"])),
+            ];
+            let none = BTreeSet::new();
+            let seen = |test: &str| match test {
+                "a" => Seen::MergeBase,
+                "b" => Seen::Nowhere,
+                _ => Seen::Newer,
+            };
+            prop_assert_eq!(
+                guard(&examples, &none, seen),
+                Guarded {
+                    problems: vec!["demo:DW4 \"a line\": test not found: a (.git/shipit/coverage/demo/alpha.toml); the base still has it, so this change removed or renamed it: restore it, or ask the owner for its new name or to delete the line, and put the map with shipit store put coverage-map".to_owned()],
+                    warnings: vec!["old:DW2: test not found: b (.git/shipit/coverage/old.toml), and neither the base nor a slice beside has it, so it was removed or renamed since it was listed, or its name in the map is wrong: ask the owner for its new name or to delete the line (shipit store put coverage-map), or to skip this warning (shipit store put coverage-map --skip), which comes again at each check".to_owned()],
+                    kept: vec![KeptTest { map: "old".to_owned(), item: "old:DW2".to_owned(), test: "b".to_owned() }],
+                }
+            );
+            let twice: BTreeSet<String> = ["x::a", "y::a"].map(str::to_owned).into();
+            prop_assert_eq!(
+                guard(&examples, &twice, seen).problems.first().cloned(),
+                Some("a: matches several tests (x::a, y::a): give the path".to_owned())
+            );
+        }
+
+        #[test]
+        fn the_tests_kept_with_a_warning_read_back_from_the_coverage_record_as_summary_lines(
+            kept in proptest::collection::vec(
+                (
+                    prop::sample::select(vec!["demo/alpha", "old"]),
+                    prop::sample::select(vec!["demo:DW1", "old:DW2"]),
+                    prop::sample::select(vec!["a", "b", "c d", "say \"hi\""]),
+                ),
+                0..4,
+            ),
+            skipped in proptest::collection::btree_set(
+                (
+                    prop::sample::select(vec!["demo/alpha", "old"]),
+                    prop::sample::select(vec!["a", "b", "c d", "say \"hi\""]),
+                ),
+                0..4,
+            ),
+        ) {
+            let kept: Vec<KeptTest> = kept
+                .into_iter()
+                .map(|(map, item, test)| KeptTest { map: map.to_owned(), item: item.to_owned(), test: test.to_owned() })
+                .collect();
+            let skipped: BTreeSet<(String, String)> = skipped
+                .into_iter()
+                .map(|(map, test)| (map.to_owned(), test.to_owned()))
+                .collect();
+            let record = CoverageRecord::new("k".to_owned(), "check", &[], ("time".to_owned(), "tool".to_owned()))
+                .with_kept(kept.clone());
+            let mut doc = serde_json::to_value(record).expect("a record is JSON");
+            prop_assert_eq!(doc.get("kept").is_none(), kept.is_empty());
+            let expected: Vec<String> = kept
+                .iter()
+                .map(|found| {
+                    let answered = if skipped.contains(&(found.map.clone(), found.test.clone())) {
+                        ", skipped by the owner"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "guarded test not found, and gone from the base too: {} ({}, coverage map {}){answered}",
+                        found.test, found.item, found.map
+                    )
+                })
+                .collect();
+            prop_assert_eq!(kept_lines(&doc, &skipped), expected.clone());
+            if let Some(Value::Array(entries)) = doc.get_mut("kept") {
+                entries.push(serde_json::json!({ "map": 1 }));
+            }
+            prop_assert_eq!(kept_lines(&doc, &skipped), expected);
+            let example = serde_json::json!({ "kept": [{ "map": "old", "item": "old:DW2", "test": "b" }] });
+            prop_assert_eq!(
+                kept_lines(&example, &BTreeSet::new()),
+                vec!["guarded test not found, and gone from the base too: b (old:DW2, coverage map old)".to_owned()]
+            );
+            prop_assert_eq!(
+                kept_lines(&example, &BTreeSet::from([("old".to_owned(), "b".to_owned())])),
+                vec!["guarded test not found, and gone from the base too: b (old:DW2, coverage map old), skipped by the owner".to_owned()]
+            );
+        }
+    }
+
+    fn dw2_map(names: &[&str]) -> CoverageMap {
+        let mut items = BTreeMap::new();
+        if let Some(id) = parse_done_when("DW2") {
+            items.insert(
+                id,
+                MapItem {
+                    text: None,
+                    tests: names.iter().map(|name| (*name).to_owned()).collect(),
+                },
+            );
+        }
+        CoverageMap { items }
+    }
+
+    fn a_guarded_map() -> impl Strategy<Value = (MapPlace, CoverageMap)> {
+        (
+            prop::sample::select(vec!["demo", "old"]),
+            proptest::option::of(prop::sample::select(vec!["alpha", "beta"])),
+            proptest::collection::btree_map(
+                1..5_u64,
+                (
+                    proptest::option::of("[a-z]{1,6}( [a-z]{1,6}){0,2}"),
+                    proptest::sample::subsequence(vec!["a", "b", "c", "d", "e"], 0..=3)
+                        .prop_shuffle(),
+                ),
+                0..4,
+            ),
+        )
+            .prop_map(|(goal_name, slice_name, items)| {
+                let place = match slice_name {
+                    Some(name) => MapPlace::Private(goal(goal_name), slice(name)),
+                    None => MapPlace::PrivateFolded(goal(goal_name)),
+                };
+                let items = items
+                    .into_iter()
+                    .filter_map(|(n, (text, tests))| {
+                        Some((
+                            parse_done_when(&format!("DW{n}"))?,
+                            MapItem {
+                                text,
+                                tests: tests.into_iter().map(str::to_owned).collect(),
+                            },
+                        ))
+                    })
+                    .collect();
+                (place, CoverageMap { items })
+            })
     }
 
     fn counts() -> impl Strategy<Value = BTreeMap<u64, usize>> {

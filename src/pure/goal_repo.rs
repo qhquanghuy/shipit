@@ -118,6 +118,23 @@ pub(crate) fn used_refusal(goal: &GoalName, by: &Path) -> String {
     )
 }
 
+// Only a merge ships code, so the commit of a shipped merge is the one fact read: a proof step has
+// no map, and a slice started and not shipped runs beside, so neither is guarded.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "coverage, store and status call it in step 2 or 3"
+    )
+)]
+pub(crate) fn guarded_slices(
+    _goals: &[(GoalName, Vec<Logged>)],
+    _own: (&GoalName, &SliceName),
+    _holds: impl Fn(&str) -> bool,
+) -> Vec<(GoalName, SliceName)> {
+    Vec::new()
+}
+
 // The slices whose branch a repository must hold to be the goal's: a shipped slice's branch is
 // deleted after the merge.
 pub(crate) fn unshipped_started(entries: &[Logged]) -> Vec<SliceName> {
@@ -199,6 +216,79 @@ mod tests {
                 }
             }
             prop_assert_eq!(unshipped_started(&entries), expected);
+        }
+
+        #[test]
+        fn the_guarded_slices_are_the_shipped_ones_whose_merge_the_base_holds_and_never_the_own_one(
+            drawn in proptest::collection::btree_map(
+                prop::sample::select(vec!["demo", "old", "other"]),
+                proptest::collection::vec((0..3_usize, 0..4_u8, 0..4_usize), 0..8),
+                1..=3,
+            ),
+            held in proptest::collection::btree_set(0..4_usize, 0..4),
+            own in (prop::sample::select(vec!["demo", "old", "other"]), 0..3_usize),
+        ) {
+            let names = ["a", "b", "c"].map(|text| SliceName::parse(text).expect("a slice name"));
+            let goal = |text: &str| GoalName::parse(text).expect("a goal name");
+            // Reversed, so the result's name order is the function's work.
+            let goals: Vec<(GoalName, Vec<Logged>)> = drawn
+                .iter()
+                .rev()
+                .map(|(name, entries)| {
+                    let entries = entries
+                        .iter()
+                        .filter_map(|(at, kind, commit)| {
+                            let slice = names.get(*at)?.clone();
+                            let entry = match kind {
+                                0 => Entry::Started { branch: format!("slice/{name}/{slice}") },
+                                1 => Entry::ShippedMerge { commit: format!("c{commit}"), matched: true, note: None },
+                                2 => Entry::ShippedProof { note: "n".to_owned() },
+                                _ => Entry::Note { text: format!("c{commit}") },
+                            };
+                            Some(Logged { slice, entry })
+                        })
+                        .collect();
+                    (goal(name), entries)
+                })
+                .collect();
+            let own_goal = goal(own.0);
+            let own_slice = names.get(own.1).expect("a slice").clone();
+            let holds = |commit: &str| held.iter().any(|at| format!("c{at}") == commit);
+            let mut expected: Vec<(GoalName, SliceName)> = Vec::new();
+            for (name, entries) in &drawn {
+                for (at, kind, commit) in entries {
+                    let Some(slice) = names.get(*at) else { continue };
+                    let pair = (goal(name), slice.clone());
+                    if *kind == 1
+                        && held.contains(commit)
+                        && pair != (own_goal.clone(), own_slice.clone())
+                        && !expected.contains(&pair)
+                    {
+                        expected.push(pair);
+                    }
+                }
+            }
+            prop_assert_eq!(guarded_slices(&goals, (&own_goal, &own_slice), holds), expected);
+            let shipped = |slice: &str, commit: &str| Logged {
+                slice: SliceName::parse(slice).expect("a slice name"),
+                entry: Entry::ShippedMerge { commit: commit.to_owned(), matched: true, note: None },
+            };
+            let example = vec![(
+                goal("demo"),
+                vec![
+                    shipped("a", "c1"),
+                    shipped("b", "c2"),
+                    Logged {
+                        slice: SliceName::parse("c").expect("a slice name"),
+                        entry: Entry::Started { branch: "slice/demo/c".to_owned() },
+                    },
+                ],
+            )];
+            let c = SliceName::parse("c").expect("a slice name");
+            prop_assert_eq!(
+                guarded_slices(&example, (&goal("demo"), &c), |commit| commit == "c1"),
+                vec![(goal("demo"), SliceName::parse("a").expect("a slice name"))]
+            );
         }
     }
 }

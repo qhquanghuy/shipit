@@ -580,7 +580,7 @@ mod tests {
                 map.items.insert(id(2), tested());
                 place.clone()
             };
-            let how = if in_fold { "by hand" } else { "with shipit store put coverage-map" };
+            let how = "with shipit store put coverage-map";
             let paths: Vec<String> = built
                 .iter()
                 .filter(|(_, map)| map.items.contains_key(&id(1)))
