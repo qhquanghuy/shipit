@@ -910,6 +910,35 @@ mod tests {
         );
     }
 
+    proptest! {
+        #[test]
+        fn only_a_worktree_in_claude_worktrees_is_held_and_its_mark_names_why(
+            kind in prop_oneof![
+                Just(FolderKind::Drafts),
+                Just(FolderKind::Drive),
+                Just(FolderKind::Work),
+                Just(FolderKind::Agent),
+            ],
+            clean: bool,
+            locked: bool,
+        ) {
+            let one = WorkFolder {
+                kind,
+                path: "/p/w".to_owned(),
+                clean,
+                locked,
+                kept: None,
+            };
+            let why = held(&one);
+            prop_assert_eq!(why.is_some(), kind == FolderKind::Agent && (!clean || locked));
+            if let Some(why) = why {
+                prop_assert_eq!(why.contains("uncommitted"), !clean);
+                prop_assert_eq!(why.contains("locked"), locked);
+            }
+            prop_assert_eq!(held_refusal(&[one]).is_some(), why.is_some());
+        }
+    }
+
     #[test]
     fn the_dry_run_ends_with_the_refusal_while_a_worktree_in_claude_worktrees_is_held() {
         let agent = |path: &str, clean: bool, locked: bool| WorkFolder {
