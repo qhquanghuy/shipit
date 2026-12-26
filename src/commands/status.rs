@@ -805,7 +805,7 @@ fn unfixed(fact: &Facts) -> Vec<Unfixed> {
 fn summary_for(
     (goals, repo): (&Goals, &Repo),
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
-    rechecked: bool,
+    (rechecked, private): (bool, bool),
 ) -> String {
     let reading = Reading { goals, repo, fact };
     let (known, answers) = known_issues(&reading);
@@ -823,7 +823,12 @@ fn summary_for(
     summary_md(&SummaryInput {
         name: fact.name.clone(),
         state,
-        map_path: map_path(goal, &fact.name),
+        // The summary goes into the pull request, which names no private path.
+        map_path: if private {
+            "private coverage map".to_owned()
+        } else {
+            map_path(goal, &fact.name)
+        },
         done_when: judged.items.clone(),
         item_texts,
         check: check_row(&reading),
@@ -890,7 +895,10 @@ fn summary_command(
         summary_for(
             (goals, repo),
             (&goal, fact, &judged, &flags),
-            policy.gate.recheck
+            (
+                policy.gate.recheck,
+                matches!(now.used, SetupUsed::Private { .. })
+            )
         )
     )
     .ok();
