@@ -18,7 +18,9 @@ use crate::edge::records::{
 use crate::edge::red_green::word_count;
 use crate::edge::run::run_words;
 use crate::edge::setup_file::{chosen, setup_bytes};
-use crate::edge::slice_git::{branch_tip, changed_with_status, map_paths_at, refuse_unclean_work};
+use crate::edge::slice_git::{
+    branch_tip, changed_with_status, map_paths_at, merge_base, refuse_unclean_work,
+};
 use crate::edge::store::write_json_atomic;
 use crate::pure::baseline::parse_baseline;
 use crate::pure::block::toml_block;
@@ -268,9 +270,11 @@ fn private_maps(
 }
 
 // The tests of the maps of shipped slices and completed goals. A test that did not run fails while
-// the merge base has it; one only the base's tip or a slice beside has is newer than this slice's
-// base, so not its to keep. With no base tip only the branches beside are read: a newer test then
-// warns, the cautious side.
+// the merge base has it. The base's tip, or the branch of a slice beside, makes it newer than this
+// slice's base, so not its to keep, only where it added the name since it left the base: a slice
+// beside that forked before a teammate removed the test still holds the old name, which must not
+// hide the warning. With no base tip only the branches beside are read: a newer test then warns,
+// the cautious side.
 fn guarded(
     git: &Git,
     env: &CheckEnv,
@@ -279,16 +283,26 @@ fn guarded(
 ) -> Result<Guarded, Failure> {
     let logs = goal_logs(git)?.logs;
     let maps = guarded_maps(git, &logs, &env.merge_base, own)?;
+    let base = env.base_tip.as_ref().unwrap_or(&env.merge_base);
     let beside = running_now(git, &logs)
         .into_iter()
         .filter(|(goal, slice)| (goal, slice) != own)
-        .filter_map(|(goal, slice)| branch_tip(git, &slice_branch(&goal, &slice)));
-    let newer: Vec<Oid> = env.base_tip.iter().cloned().chain(beside).collect();
+        .filter_map(|(goal, slice)| branch_tip(git, &slice_branch(&goal, &slice)))
+        .filter_map(|tip| Some((merge_base(git, &tip, base)?, tip)));
+    let newer: Vec<(Oid, Oid)> = env
+        .base_tip
+        .iter()
+        .map(|tip| (env.merge_base.clone(), tip.clone()))
+        .chain(beside)
+        .collect();
     Ok(guard(&maps, passed, |test| {
         let name = searched(test);
         if word_count(git, &env.merge_base, name) > 0 {
             Seen::MergeBase
-        } else if newer.iter().any(|rev| word_count(git, rev, name) > 0) {
+        } else if newer
+            .iter()
+            .any(|(left, tip)| word_count(git, tip, name) > word_count(git, left, name))
+        {
             Seen::Newer
         } else {
             Seen::Nowhere
