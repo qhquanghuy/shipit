@@ -1641,6 +1641,7 @@ mod tests {
             files: if full { 11 } else { 1 },
             mapped: vec![],
             unreadable: vec![],
+            unreadable_private: vec![],
             unread_files: vec![],
             given_base: None,
             other_base: None,

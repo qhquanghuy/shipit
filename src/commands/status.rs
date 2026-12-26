@@ -36,16 +36,14 @@ use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::lead_action::{lead_acts, question_path};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
-use crate::pure::map_record::{
-    ChangeKind, MAP_RECORD_LABEL, MapChange, slice_map_lines, tests_during,
-};
+use crate::pure::map_record::{ChangeKind, MapChange, slice_map_lines, tests_during};
 use crate::pure::next_command::command_of;
 use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::review::{
     ReceiptKind, Verdict, check_base, claimed_of, latest_verdict, open_findings, read_receipt,
     stored_findings,
 };
-use crate::pure::risk::{DiffFacts, touched_tests};
+use crate::pure::risk::{DiffFacts, PrivateRead, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::read_runs;
 use crate::pure::setup::{HEAD, Setup, toml_table};
@@ -155,6 +153,7 @@ fn read_maps(
 struct MappedFacts {
     touched: Vec<String>,
     unreadable_maps: Vec<String>,
+    unreadable_private: Vec<PrivateRead>,
     unread_files: Vec<String>,
 }
 
@@ -186,6 +185,7 @@ fn mapped_touched(
     let mut found = MappedFacts {
         touched: Vec::new(),
         unreadable_maps: Vec::new(),
+        unreadable_private: Vec::new(),
         unread_files: Vec::new(),
     };
     if edited.is_empty() {
@@ -195,6 +195,7 @@ fn mapped_touched(
     let base_tip = base.full();
     let mut mapped = BTreeSet::new();
     let mut unreadable = BTreeSet::new();
+    let mut private = BTreeSet::new();
     read_maps(git, at, &mut mapped, &mut unreadable);
     read_maps(git, OsStr::new(&base_tip), &mut mapped, &mut unreadable);
     if let Some(guard) = guard {
@@ -207,17 +208,18 @@ fn mapped_touched(
                     .flat_map(|(_, map)| map.items.into_values().flat_map(|item| item.tests)),
             ),
             Some(Err(_)) | None => {
-                unreadable.insert(".git/shipit/coverage/".to_owned());
+                private.insert(PrivateRead::Maps);
             }
         }
         match &guard.removed {
             Some(removed) => mapped.extend(removed.iter().cloned()),
             None => {
-                unreadable.insert(MAP_RECORD_LABEL.to_owned());
+                private.insert(PrivateRead::Changes);
             }
         }
     }
     found.unreadable_maps = unreadable.into_iter().collect();
+    found.unreadable_private = private.into_iter().collect();
     if mapped.is_empty() {
         return found;
     }
@@ -265,6 +267,7 @@ fn diff_facts(
         files,
         mapped: found.touched,
         unreadable: found.unreadable_maps,
+        unreadable_private: found.unreadable_private,
         unread_files: found.unread_files,
         given_base,
         other_base,
