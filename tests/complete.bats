@@ -1141,7 +1141,7 @@ no_work_receipts() {
   [[ $output == *"2 known issues printed above"* ]]
   [[ $output == *"; 2 coverage maps folded into .git/shipit/coverage/demo.toml"* ]]
   grep -qxF "known issue: demo/alpha: second-opinion F1: a problem" <<<"$output"
-  [ "$(sed -n 2p .git/shipit/coverage/demo.toml)" = "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, name here the test that now proves the item." ]
+  [ "$(sed -n 2p .git/shipit/coverage/demo.toml)" = "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, ask the owner for the test that now proves the item, and put this map with shipit store put coverage-map <draft> --goal demo." ]
   [ "$(tail -n +4 .git/shipit/coverage/demo.toml)" = "$(cat <<'FOLDED'
 goal = "demo: The demo goal, in one paragraph."
 

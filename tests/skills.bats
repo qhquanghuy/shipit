@@ -16,10 +16,10 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1155
   skills/shipit-roadmap/SKILL.md:1475
-  skills/shipit-slice/SKILL.md:2060
+  skills/shipit-slice/SKILL.md:2162
   skills/shipit-review/SKILL.md:1960
   skills/shipit-test-drive/SKILL.md:680
-  agents/maker.md:725
+  agents/maker.md:765
   agents/model-scout.md:255
   agents/plan-reviewer.md:385
   agents/planner.md:335

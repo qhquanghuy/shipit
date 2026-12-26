@@ -302,7 +302,7 @@ The key `goal` is `<name>: <aim>`: the aim is the first paragraph under `## The 
 | `DW<n> of <path> has no line in goal v<N>: ask the owner to restore the item, or take it out of <path> in a plain pull request` | the newest goal version has no such item, or its line has no words; `<path>` is the first map that names it |
 | `DW<n> names no test in <path>[, <path>…]: name its tests there, or take it out, in a plain pull request` | the maps that name the item name no test for it |
 
-A private fold, `.git/shipit/coverage/<goal>.toml`, has the same form; its second comment line is `# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, name here the test that now proves the item.`, and its gaps end as docs/setup.md (A private slice) says.
+A private fold, `.git/shipit/coverage/<goal>.toml`, has the same form; its second comment line is `# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, ask the owner for the test that now proves the item, and put this map with shipit store put coverage-map <draft> --goal <goal>.`, and its gaps end as docs/setup.md (A private slice) says.
 ## Test lines
 
 `shipit coverage` reads the output of the test command, stdout and stderr together (nextest prints its `PASS` lines on stderr), line by line and keeps the name of each test that passed. Before a line is read, a Nix log prefix is read away: one word with no space in it, then `> ` (`demo-tests> `), once; a word with a space in it is no prefix, and the line is read whole. Then the spaces around the line are read away. A line counts in one of these forms:

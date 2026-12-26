@@ -323,7 +323,9 @@ pub(crate) fn private_folded_toml(goal: &GoalName, folded: &Folded) -> String {
     folded_with(
         goal,
         folded,
-        "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, name here the test that now proves the item.",
+        &format!(
+            "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, ask the owner for the test that now proves the item, and put this map with shipit store put coverage-map <draft> --goal {goal}."
+        ),
     )
 }
 
@@ -580,7 +582,7 @@ mod tests {
                 map.items.insert(id(2), tested());
                 place.clone()
             };
-            let how = if in_fold { "by hand" } else { "with shipit store put coverage-map" };
+            let how = "with shipit store put coverage-map";
             let paths: Vec<String> = built
                 .iter()
                 .filter(|(_, map)| map.items.contains_key(&id(1)))

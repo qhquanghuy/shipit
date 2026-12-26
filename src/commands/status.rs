@@ -11,6 +11,8 @@ use crate::edge::git::Git;
 use crate::edge::goal_place::{RepoGoals, open_goal_lines, repo_goals};
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
+use crate::edge::private_map::{guarded_maps, read_map_record};
+use crate::edge::private_stop::goal_logs;
 use crate::edge::records::{
     build_plan_path, completed_here, completed_in_user_folder, coverage_record_path, goal_dir,
     goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
@@ -34,6 +36,9 @@ use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::lead_action::{lead_acts, question_path};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
+use crate::pure::map_record::{
+    ChangeKind, MAP_RECORD_LABEL, MapChange, slice_map_lines, tests_during,
+};
 use crate::pure::next_command::command_of;
 use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::review::{
@@ -58,7 +63,7 @@ use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
     Answered, CheckRow, Disputed, Known, Row, SummaryInput, Unfixed, owner_runs, summary_md,
 };
-use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
+use crate::pure::tests_ran::{is_start_skeleton, kept_lines, map_path, recorded};
 use crate::pure::worktrees::{held_worktrees, place_worktree_lines, removable, removable_line};
 
 pub(crate) use crate::edge::records::newest_goal_items;
@@ -153,13 +158,25 @@ struct MappedFacts {
     unread_files: Vec<String>,
 }
 
+// What the risky rule reads with a private setup. `logs` is None when they could not be read;
+// `removed` holds the tests the owner's choices took out of a guarded map while the slice ran,
+// None when the record could not be read.
+struct PrivateGuard<'a> {
+    own: (&'a GoalName, &'a SliceName),
+    logs: Option<&'a [GoalLog]>,
+    removed: Option<BTreeSet<String>>,
+}
+
 // The mapped tests the change edits or removes. The maps are read at the fork and at the base's
-// tip, so a test mapped on the base after the fork still counts. Nothing here ends status: what
-// cannot be read counts against the slice.
+// tip, so a test mapped on the base after the fork still counts. With a private setup the guarded
+// maps count too, and so do the names the owner's choices took out of them: a guarded map has one
+// version only, so after the put only the record still names the old test. Nothing here ends
+// status: what cannot be read counts against the slice.
 fn mapped_touched(
     git: &Git,
     (fork, tip, base): (&Oid, &Oid, &BaseRef),
     changed: &[(char, String)],
+    guard: Option<&PrivateGuard<'_>>,
 ) -> MappedFacts {
     let edited: Vec<&str> = changed
         .iter()
@@ -180,6 +197,26 @@ fn mapped_touched(
     let mut unreadable = BTreeSet::new();
     read_maps(git, at, &mut mapped, &mut unreadable);
     read_maps(git, OsStr::new(&base_tip), &mut mapped, &mut unreadable);
+    if let Some(guard) = guard {
+        match guard
+            .logs
+            .map(|logs| guarded_maps(git, logs, fork, guard.own))
+        {
+            Some(Ok(maps)) => mapped.extend(
+                maps.into_iter()
+                    .flat_map(|(_, map)| map.items.into_values().flat_map(|item| item.tests)),
+            ),
+            Some(Err(_)) | None => {
+                unreadable.insert(".git/shipit/coverage/".to_owned());
+            }
+        }
+        match &guard.removed {
+            Some(removed) => mapped.extend(removed.iter().cloned()),
+            None => {
+                unreadable.insert(MAP_RECORD_LABEL.to_owned());
+            }
+        }
+    }
     found.unreadable_maps = unreadable.into_iter().collect();
     if mapped.is_empty() {
         return found;
@@ -208,6 +245,7 @@ fn diff_facts(
     repo: &Repo,
     base_ref: &BaseRef,
     (tip, checked): (&Tip, &Checked),
+    guard: Option<&PrivateGuard<'_>>,
 ) -> Result<DiffFacts, Failure> {
     let changed = changed_with_status(git, &checked.merge_base, OsStr::new(tip.commit.as_str()))?;
     let doc = check_doc(repo, &tip.tree);
@@ -216,7 +254,12 @@ fn diff_facts(
         .and_then(|doc| doc.get("size")?.get("files")?.as_u64())
         .unwrap_or_else(|| u64::try_from(changed.len()).unwrap_or(u64::MAX));
     let (given_base, other_base) = base_notes(doc.as_ref(), base_ref);
-    let found = mapped_touched(git, (&checked.merge_base, &tip.commit, base_ref), &changed);
+    let found = mapped_touched(
+        git,
+        (&checked.merge_base, &tip.commit, base_ref),
+        &changed,
+        guard,
+    );
     Ok(DiffFacts {
         names: changed.into_iter().map(|(_, path)| path).collect(),
         files,
@@ -253,6 +296,11 @@ fn only_the_skeleton(
     is_start_skeleton(&changes, &own, map.as_ref())
 }
 
+fn coverage_doc(repo: &Repo, tree: &Oid) -> Option<Value> {
+    let docs = read_json(&coverage_record_path(repo, tree))?;
+    docs.into_iter().next()
+}
+
 // A shipped slice keeps its work, but its diff is never judged: status reads no diff for it.
 fn work_of(
     git: &Git,
@@ -260,6 +308,7 @@ fn work_of(
     base_ref: &BaseRef,
     (branch, shipped): (&str, bool),
     (goal, slice): (&GoalName, &SliceName),
+    guard: Option<&PrivateGuard<'_>>,
 ) -> Result<Option<Work>, Failure> {
     let Some(commit) = branch_tip(git, branch) else {
         return Ok(None);
@@ -276,9 +325,7 @@ fn work_of(
         .checked
         .as_ref()
         .and_then(|checked| checked.patch_id.clone());
-    let tested = read_json(&coverage_record_path(repo, &tip.tree))
-        .and_then(|docs| docs.into_iter().next())
-        .and_then(|doc| recorded(&doc, goal, slice));
+    let tested = coverage_doc(repo, &tip.tree).and_then(|doc| recorded(&doc, goal, slice));
     let checked = match &tip.checked {
         Some(_) if shipped => Some(Check::Unjudged),
         Some(checked) => Some(Check::Judged(diff_facts(
@@ -286,6 +333,7 @@ fn work_of(
             repo,
             base_ref,
             (&tip, checked),
+            guard,
         )?)),
         None => None,
     };
@@ -360,6 +408,62 @@ fn changes_of(
         .collect()
 }
 
+type MapRecord = Result<Vec<MapChange>, String>;
+type GoalLog = (GoalName, Vec<Logged>);
+
+// The record of guarded map changes and the logbooks, read once per goal and only with a private
+// setup; what cannot be read is kept, never stops status.
+fn private_reads(git: &Git, now: &SetupNow) -> (Option<MapRecord>, Option<Vec<GoalLog>>) {
+    if !matches!(now.used, SetupUsed::Private { .. }) {
+        return (None, None);
+    }
+    let record =
+        read_map_record(git).unwrap_or_else(|_why| Err("the record cannot be read".to_owned()));
+    (Some(record), goal_logs(git).ok().map(|found| found.logs))
+}
+
+// Some only with a private setup, the only time the record is read.
+fn private_guard<'a>(
+    (record, logs): (Option<&MapRecord>, Option<&'a [GoalLog]>),
+    own: (&'a GoalName, &'a SliceName),
+) -> Option<PrivateGuard<'a>> {
+    record.map(|record| PrivateGuard {
+        own,
+        logs,
+        removed: record.as_ref().ok().map(|changes| {
+            tests_during(changes, own, ChangeKind::Removed)
+                .into_iter()
+                .map(|(_, test)| test)
+                .collect()
+        }),
+    })
+}
+
+// The private setup lines of a slice: the setup's changes and the guarded map changes made while
+// it ran, then the tests the newest check of its version kept with a warning.
+fn setup_lines(
+    repo: &Repo,
+    (now, record): (&SetupNow, Option<&MapRecord>),
+    slice: (&GoalName, &SliceName),
+    (running, work): (bool, Option<&Work>),
+) -> Vec<String> {
+    let kept = record.map_or_else(Vec::new, |record| {
+        let skipped = record
+            .as_ref()
+            .map(|changes| tests_during(changes, slice, ChangeKind::Skipped))
+            .unwrap_or_default();
+        work.and_then(|work| Oid::parse(&work.tree))
+            .and_then(|tree| coverage_doc(repo, &tree))
+            .map(|doc| kept_lines(&doc, &skipped))
+            .unwrap_or_default()
+    });
+    slice_lines(now, slice, running)
+        .into_iter()
+        .chain(slice_map_lines(record, slice, running))
+        .chain(kept)
+        .collect()
+}
+
 // The facts of every element of a goal, read and not judged.
 pub(crate) fn collect(
     git: &Git,
@@ -380,6 +484,7 @@ pub(crate) fn collect(
         .map(|kind| (*kind, versions(goals, goal, *kind)))
         .collect();
     let at = (goals, goal);
+    let (record, logs) = private_reads(git, now);
     let mut all = Vec::new();
     for element in &roadmap.elements {
         let name = element_name(element).clone();
@@ -390,6 +495,7 @@ pub(crate) fn collect(
             .collect();
         let branch = slice_branch(goal, &name);
         let plan_file = build_plan_path(goals, goal, &name);
+        let guard = private_guard((record.as_ref(), logs.as_deref()), (goal, &name));
         let (kind, after, meets, plan, work, owns) = match element {
             Element::Proof(proof) => (
                 Kind::Proof,
@@ -417,6 +523,7 @@ pub(crate) fn collect(
                         base_ref,
                         (&branch, is_shipped(&entries)),
                         (goal, &name),
+                        guard.as_ref(),
                     )?,
                     slice.owns.clone(),
                 )
@@ -434,7 +541,12 @@ pub(crate) fn collect(
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }))
             && !is_shipped(&entries);
-        let setup = slice_lines(now, (goal, &name), running);
+        let setup = setup_lines(
+            repo,
+            (now, record.as_ref()),
+            (goal, &name),
+            (running, work.as_ref()),
+        );
         all.push(Facts {
             goal: goal.clone(),
             name,
