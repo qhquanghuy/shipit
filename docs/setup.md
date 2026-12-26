@@ -214,8 +214,6 @@ After it `git status` shows nothing new, also after drafts, reviewers' worktrees
 - `the setup file .config/shipit.toml is in the working tree but not committed: commit it or remove it; init --private writes nothing`
 - `a private setup already exists at .git/shipit/setup.toml; init never overwrites it`
 - with a private setup in use, plain `shipit init` and `--hook-only`: `this project's setup is private, and shipit init without --private cannot change it yet`; `--ci-job`: `this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing`
-- `shipit start`: `this project's setup is private, and shipit start cannot start a slice with a private setup yet`
-
 `--private` with another flag is a usage error (exit 2): `--private takes only --base and --test; <usage>`.
 
 ### Changing a private setup

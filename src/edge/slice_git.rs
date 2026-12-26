@@ -369,6 +369,20 @@ pub(crate) fn create_branch_with_file(
     .map_err(|_why| cannot())
 }
 
+// A private slice's branch: the base's tip, created only if absent, with no commit of its own.
+pub(crate) fn create_branch_at(git: &Git, branch: &str, base: &BaseRef) -> Result<(), Failure> {
+    let cannot = || Failure::usage(format!("cannot create the branch {branch} at {base}"));
+    let tip = git.commit_of(OsStr::new(&base.full())).ok_or_else(cannot)?;
+    git.output(&[
+        OsStr::new("update-ref"),
+        OsStr::new(&format!("refs/heads/{branch}")),
+        OsStr::new(tip.as_str()),
+        OsStr::new(""),
+    ])
+    .map(|_bytes| ())
+    .map_err(|_why| cannot())
+}
+
 // A remote-tracking branch of the goal (no network: the last fetch decides), if there is one.
 pub(crate) fn origin_branch_of(git: &Git, goal: &GoalName) -> Result<Option<String>, Failure> {
     let prefix = format!("refs/remotes/origin/slice/{goal}/");
