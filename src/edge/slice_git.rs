@@ -469,10 +469,11 @@ pub(crate) struct Tip {
 }
 
 // The key a receipt of this kind would have for the slice's current version; None when the
-// version has none yet (no plan file, no branch, no checked change).
+// version has none yet (no plan file, no branch, no checked change). `now` is None for a shipped
+// slice, whose check is not judged against a later setup.
 pub(crate) fn current_key(
     git: &Git,
-    (goals, repo, now): (&Goals, &Repo, &SetupUsed),
+    (goals, repo, now): (&Goals, &Repo, Option<&SetupUsed>),
     (goal, slice): (&GoalName, &SliceName),
     kind: ReceiptKind,
 ) -> Result<Option<Oid>, Failure> {
@@ -482,7 +483,7 @@ pub(crate) fn current_key(
             let Some(commit) = branch_tip(git, &slice_branch(goal, slice)) else {
                 return Ok(None);
             };
-            let tip = tip_of(git, (repo, Some(now)), commit)?;
+            let tip = tip_of(git, (repo, now), commit)?;
             Ok(match kind {
                 ReceiptKind::TestDrive => Some(tip.tree),
                 ReceiptKind::PlanReview
