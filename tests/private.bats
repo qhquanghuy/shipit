@@ -151,10 +151,10 @@ user_state() {
   status_is_clean
 }
 
-# with_origin: a bare origin for the current repo, with main pushed.
+# with_origin: a bare origin beside the current repo, with main pushed.
 with_origin() {
-  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
-  git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git init -q --bare "$PWD-origin.git"
+  git remote add origin "$PWD-origin.git"
   git push -q --no-verify origin main
 }
 

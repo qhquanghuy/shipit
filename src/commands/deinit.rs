@@ -187,7 +187,7 @@ fn run_stop(git: &Git, stop: Stop, out: &mut dyn Write) -> Result<(), Failure> {
     let running = running(&goals.logs, |goal, slice| {
         branch_tip(git, &slice_branch(goal, slice)).is_some()
     });
-    match (stop, stop_refusal(&running)) {
+    match (stop, stop_refusal(&running, "nothing was removed")) {
         (Stop::Confirm | Stop::Delete, Some(refusal)) => return Err(Failure::no(refusal)),
         (Stop::Show, _) | (Stop::Confirm | Stop::Delete, None) => {}
     }

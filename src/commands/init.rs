@@ -8,15 +8,18 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::machine::probe;
+use crate::edge::private_map::running_now;
 use crate::edge::private_stop::{
-    bring_back, delete_stopped, read_record, recorded_file, stopped_base, stopped_dir,
+    apply_undo, bring_back, delete_stopped, goal_logs, read_record, recorded_file, stopped_base,
+    stopped_dir,
 };
 use crate::edge::projectfiles::{
     config_names, inside_project, is_executable, is_link, path_exists,
 };
 use crate::edge::records::write_text_atomic;
 use crate::edge::setup_file::{
-    append_change, chosen, committed_label, private_file, private_hash, private_record_file,
+    append_change, chosen, committed_label, load_chosen, private_file, private_hash,
+    private_in_use, private_record_file,
 };
 use crate::edge::store::write_json_atomic;
 use crate::edge::write::{append_block, append_line, write_new};
@@ -32,34 +35,38 @@ use crate::pure::init::{
     next_lines, permission_list, permission_rules, starting_setup, test_check, test_command,
     test_rule, tools_line,
 };
+use crate::pure::messages::{NOT_UTF8, say};
 use crate::pure::private_init::{
     HookAdded, PrivateFacts, PrivateRecord, SETTINGS_LOCAL, SettingsState, SettingsStep,
     exclude_lines, needed_excludes, private_exists, private_hook, private_plan, private_record,
     settings_step,
 };
-use crate::pure::private_stop::{EXCLUDE_LABEL, Undo, hook_file_undo, unreadable_stopped_record};
+use crate::pure::private_stop::{
+    EXCLUDE_LABEL, FileUndo, Undo, exclude_part, exclude_undo, hook_file_undo, stop_refusal,
+    unreadable_stopped_record,
+};
+use crate::pure::red_green::test_command as check_test;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 use crate::pure::setup_record::{ChangedBy, RecordedChange};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
+use crate::pure::team_move::{SHIPIT_EXCLUDE, team_setup};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --private [--base <branch>] [--test <command>] | shipit init --private --restore | shipit init --private --fresh [--base <branch>] [--test <command>] | shipit init --ci-job [--base <branch>]";
-pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file.";
+pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file. With a private setup in use, plain init moves it to the team setup: it copies it to .config/shipit.toml with gate.recheck = true (false with --no-recheck), writes the permission list, takes the .shipit/ line out of .git/info/exclude and goes on as an adoption.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
-    "a file exists that init never overwrites, a committed setup refuses --private, or a private setup refuses the other modes",
+    "a file exists that init never overwrites, a committed setup refuses --private, a private setup refuses --base, --test, --hook-only and --ci-job, or the move to the team setup is refused",
     "usage error, or the base cannot be told",
     "",
 ];
 
 const SETUP_EXISTS: &str = "a setup file already exists; init never overwrites it (in a new clone, run shipit init --hook-only)";
 const TOOLS: [&str; 6] = ["git", "bash", "gh", "jq", "rg", "nix"];
-// Slice private-to-team gives plain init its move to the team setup.
-const PRIVATE_PLAIN: &str =
-    "this project's setup is private, and shipit init without --private cannot change it yet";
-const PRIVATE_CI: &str = "this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing";
+const PRIVATE_FLAGS: &str = "this project's setup is private: shipit init moves it to the team setup with its own base and check, and takes no --base, --test or --hook-only; init writes nothing";
+const PRIVATE_CI: &str = "this project's setup is private, and a private setup is never rechecked in CI: run shipit init to move it to the team setup first; init --ci-job writes nothing";
 const STOPPED_HERE: &str = "ShipIt was stopped here and its notes are in .git/shipit-stopped: shipit init --private --restore brings them back, shipit init --private --fresh deletes them; init --private writes nothing";
 const NOTHING_TO_BRING_BACK: &str = "nothing to bring back: .git/shipit-stopped is missing";
 const NO_STOPPED_SETUP: &str =
@@ -743,6 +750,118 @@ fn kept_hooks(git: &Git, record: Option<PrivateRecord>) -> Result<Vec<HookAdded>
         .collect())
 }
 
+// ShipIt takes out only the line that init --private added; a record that cannot be read lists
+// nothing.
+fn shipit_exclude(git: &Git) -> Result<FileUndo, Failure> {
+    let path = exclude_path(git)?;
+    let listed = read_record(&private_record_file(git)?)
+        .ok()
+        .flatten()
+        .is_some_and(|record| {
+            record
+                .excludes
+                .iter()
+                .any(|line| line.trim() == SHIPIT_EXCLUDE)
+        });
+    let undo = if listed {
+        let common = git.common_dir()?;
+        match recorded_file(&[git.top(), common.as_path()], &path, false) {
+            Ok(Some(text)) => exclude_undo(&text, &[SHIPIT_EXCLUDE.to_owned()]),
+            Ok(None) => Undo::Nothing,
+            Err(reason) => Undo::Kept(reason.to_owned()),
+        }
+    } else {
+        Undo::Nothing
+    };
+    Ok(FileUndo {
+        path: path.display().to_string(),
+        undo,
+    })
+}
+
+fn apply_shipit_exclude(exclude: &FileUndo, out: &mut dyn Write) -> Result<(), Failure> {
+    apply_undo(
+        Path::new(&exclude.path),
+        &exclude.path,
+        &exclude.undo,
+        exclude_part(exclude, &[SHIPIT_EXCLUDE.to_owned()]),
+        out,
+    )
+}
+
+// The move to the team setup: the private text with recheck on, and the adoption's files. The
+// base and the test command come from the private setup, never from flags. Every fact is read
+// before the first write.
+fn run_move(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> {
+    if let Some(refusal) = stop_refusal(
+        &running_now(git, &goal_logs(git)?.logs),
+        "init writes nothing",
+    ) {
+        return Err(Failure::no(refusal));
+    }
+    let setup = load_chosen(git, OsStr::new(HEAD))?.setup;
+    let bytes = private_in_use(git)?.unwrap_or_default();
+    let private = String::from_utf8(bytes)
+        .map_err(|_why| Failure::usage(say(NOT_UTF8, &[("path", &PRIVATE_LABEL)])))?;
+    let team = team_setup(&private, init.recheck).map_err(Failure::no)?;
+    let base = setup.gate.base;
+    let test = setup
+        .gate
+        .check
+        .iter()
+        .find_map(|command| check_test(command.as_str()));
+    let settings = settings_file(git);
+    let steps = init_plan(
+        &InitFacts {
+            setup_exists: false,
+            settings,
+        },
+        init.mode,
+    )?;
+    let hooks = if steps.hook {
+        Some((
+            plan_hook(git, GitHook::Push)?,
+            plan_hook(git, GitHook::Commit)?,
+        ))
+    } else {
+        None
+    };
+    let exclude = shipit_exclude(git)?;
+    let born = git.commit_of(OsStr::new(HEAD)).is_some();
+
+    write_new(&git.top().join(SETUP_PATH), &team, false, SETUP_EXISTS)?;
+    writeln!(
+        out,
+        "wrote {SETUP_PATH} from the private setup (base {base})"
+    )
+    .ok();
+    if steps.write_settings {
+        let exists = format!("{SETTINGS_FILE} already exists; init never overwrites it");
+        let list = permission_list(&base, test);
+        write_new(&git.top().join(SETTINGS_FILE), &list, false, &exists)?;
+        writeln!(out, "wrote {SETTINGS_FILE}").ok();
+    }
+    let other_files = hooks.as_ref().is_some_and(|(push, commit)| {
+        changes_a_project_file(&push.0, &push.1) || changes_a_project_file(&commit.0, &commit.1)
+    });
+    if let Some((push, commit)) = hooks {
+        apply_hooks(git, push, commit, out)?;
+    }
+    apply_shipit_exclude(&exclude, out)?;
+    if let Some(line) = tools_line(&probe(&TOOLS)) {
+        writeln!(out, "{line}").ok();
+    }
+    let adoption = Adoption {
+        start: start_of(git, &base, born),
+        wrote_check: test.is_some(),
+        recheck: init.recheck,
+        settings: Settings::of(settings, test.and_then(test_rule).is_some()),
+        other_files,
+    };
+    print_lines(&next_lines(&base, &adoption), out);
+    Ok(())
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -756,15 +875,25 @@ pub(crate) fn run(
         Some(Private::Restore) => return run_restore(&git, out),
         None => {}
     }
+    let setup_path = git.top().join(SETUP_PATH);
     match chosen(&git)? {
         SetupSource::Committed => {}
-        SetupSource::Private if init.ci_job => return Err(Failure::no(PRIVATE_CI)),
-        SetupSource::Private => return Err(Failure::no(PRIVATE_PLAIN)),
+        // Once the move wrote the file, a rerun is today's flow, which never overwrites it.
+        SetupSource::Private if init.ci_job && !path_exists(&setup_path) => {
+            return Err(Failure::no(PRIVATE_CI));
+        }
+        SetupSource::Private if init.ci_job => {}
+        SetupSource::Private
+            if init.base.is_some() || init.test.is_some() || init.mode == HookMode::HookOnly =>
+        {
+            return Err(Failure::no(PRIVATE_FLAGS));
+        }
+        SetupSource::Private if path_exists(&setup_path) => {}
+        SetupSource::Private => return run_move(&git, &init, out),
     }
     if init.ci_job {
         return write_ci_job(&git, init.base, out);
     }
-    let setup_path = git.top().join(SETUP_PATH);
     let settings = settings_file(&git);
     let facts = InitFacts {
         setup_exists: path_exists(&setup_path),

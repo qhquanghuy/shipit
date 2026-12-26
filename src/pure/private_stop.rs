@@ -209,10 +209,11 @@ fn slice_list(running: &[(GoalName, SliceName)]) -> String {
     )
 }
 
-pub(crate) fn stop_refusal(running: &[(GoalName, SliceName)]) -> Option<String> {
+// `ending` says what the refused command leaves as it was.
+pub(crate) fn stop_refusal(running: &[(GoalName, SliceName)], ending: &str) -> Option<String> {
     (!running.is_empty()).then(|| {
         format!(
-            "a private slice is started and not shipped ({}): ship it first, or delete its branch (local and on origin) if it was given up; nothing was removed",
+            "a private slice is started and not shipped ({}): ship it first, or delete its branch (local and on origin) if it was given up; {ending}",
             slice_list(running)
         )
     })
@@ -734,7 +735,7 @@ mod tests {
             )];
             let found = running(&example, |_goal, slice| [self::slice("a"), self::slice("b")].contains(slice));
             prop_assert_eq!(
-                stop_refusal(&found),
+                stop_refusal(&found, "nothing was removed"),
                 Some("a private slice is started and not shipped (g/a): ship it first, or delete its branch (local and on origin) if it was given up; nothing was removed".to_owned())
             );
 
@@ -764,7 +765,7 @@ mod tests {
                 .collect();
             let found = running(&goals, has_branch);
             prop_assert_eq!(&found, &expected);
-            let refusal = stop_refusal(&found);
+            let refusal = stop_refusal(&found, "nothing was removed");
             prop_assert_eq!(refusal.is_some(), !expected.is_empty());
             for (goal, slice) in &expected {
                 let named = format!("{goal}/{slice}");

@@ -6,36 +6,23 @@ use crate::pure::init::RECHECK_ON;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the move calls it in a later commit")
-)]
+// The exclude line of init --private that keeps the drafts and slice worktrees out of git status.
+pub(crate) const SHIPIT_EXCLUDE: &str = ".shipit/";
+
 const RECHECK_REFUSED: &str = "cannot take gate.recheck = false out of .git/shipit/setup.toml: write it as the line recheck = false in its [gate] table with shipit store put setup; init writes nothing";
 
 // The name of the table a header line opens; an array of tables reads as a name that starts with `[`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the move calls it in a later commit")
-)]
 fn header(line: &str) -> Option<&str> {
     let rest = line.trim_start().strip_prefix('[')?;
     rest.split_once(']').map(|(name, _)| name.trim())
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the move calls it in a later commit")
-)]
 fn is_recheck(line: &str) -> bool {
     line.trim_start()
         .split_once('=')
         .is_some_and(|(key, _)| key.trim() == "recheck")
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the move calls it in a later commit")
-)]
 fn line_end(line: &str) -> &'static str {
     if line.ends_with("\r\n") {
         "\r\n"
@@ -48,10 +35,6 @@ fn line_end(line: &str) -> &'static str {
 
 // Only the one `recheck` line of the `[gate]` table is replaced, and the result must read as the
 // private table with `gate.recheck` true: any other form is refused, never guessed.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the move calls it in a later commit")
-)]
 pub(crate) fn team_setup(private: &str, recheck: bool) -> Result<String, String> {
     if !recheck {
         return Ok(private.to_owned());

@@ -213,7 +213,7 @@ After it `git status` shows nothing new, also after drafts, reviewers' worktrees
 - `a setup is committed at <label>, and a committed setup always wins: init --private writes nothing`
 - `the setup file .config/shipit.toml is in the working tree but not committed: commit it or remove it; init --private writes nothing`
 - `a private setup already exists at .git/shipit/setup.toml; init never overwrites it`
-- with a private setup in use, plain `shipit init` and `--hook-only`: `this project's setup is private, and shipit init without --private cannot change it yet`; `--ci-job`: `this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing`
+- with a private setup in use, `--base`, `--test` and `--hook-only` without `--private`: `this project's setup is private: shipit init moves it to the team setup with its own base and check, and takes no --base, --test or --hook-only; init writes nothing`; `--ci-job` before the move: `this project's setup is private, and a private setup is never rechecked in CI: run shipit init to move it to the team setup first; init --ci-job writes nothing`. Plain `shipit init` is the move (Moving to the team setup).
 
 `--private` with another flag is a usage error (exit 2): `--private takes only --base and --test; <usage>`. When the base cannot be told, exit 2 with `cannot tell the base branch; run shipit init --private --base <branch>` (with `--fresh`: `cannot tell the base branch; run shipit init --private --fresh --base <branch>`).
 
@@ -266,6 +266,23 @@ Where the check cannot tell this change's work from a teammate's, it fails, the 
 The owner decides; an agent reports the test and asks. A new name or a deleted line is a put of that map (`--goal` alone for a completed goal's fold); a skip is `--skip <test>`, which writes no map, so the warning comes again at each check, and status and the summary mark it `skipped by the owner`. The risky rule counts a guarded test the slice edits, and one the owner's choices took out of a map while the slice ran, as a mapped test edited or removed. A guarded map, a fold or a goal's logbook that cannot be read stops the check (exit 2).
 
 **Complete.** `shipit complete <goal>` folds the goal's private maps, and an earlier private fold of the goal first, into `.git/shipit/coverage/<goal>.toml` (its header in docs/formats.md). It reads no map at HEAD, so it runs on any branch. With `--confirm` it opens no issue and no pull request: it first prints each known issue, before anything of the goal is deleted, as `known issue: <title>`, then each line of its body with two spaces before it. Then it writes the fold and removes the regular map files of the goal's slices and then their folder when empty (`kept <map>: it cannot be removed` for a file that stays). The dry run says `Known issues to print (<count>): <titles>` and `After printing the issues it also removes what the lines below that start with a dash name.`, and prints the issues whole after the lines that start with a dash. The done line is `goal <goal> completed: metrics/<goal>.toml kept, <n> known issues printed above, goals/<goal>/ deleted`, with `; <maps> folded into .git/shipit/coverage/<goal>.toml` after a fold. A fold with a gap is refused as in docs/store.md (Completion record), with its gaps `<id> names no test in <map>: name its tests there, or take it out, <way out>` and `<id> of <first> has no line in goal v<version>: ask the owner to restore the item, or take it out of <first> <way out>`. `<way out>` is `with shipit store put coverage-map`, for a slice's map and for the private fold.
+
+### Moving to the team setup
+
+Plain `shipit init`, with a private setup in use, makes it the team's setup. Run `git fetch origin` first: a setup a teammate already merged then counts, and the move does not run. The base and the check come from the private setup, so the move takes no `--base`, `--test` or `--hook-only`. Every fact is read before the first write. Then:
+1. the setup: the private text, every byte kept but the `recheck` line of its `[gate]` table, which becomes the line plain init writes for `recheck = true` (with `--no-recheck` the text is copied whole): `wrote .config/shipit.toml from the private setup (base <base>)`. A `gate.recheck` written another way (a dotted key, an inline table) is refused: `cannot take gate.recheck = false out of .git/shipit/setup.toml: write it as the line recheck = false in its [gate] table with shipit store put setup; init writes nothing`;
+2. the permission list `.claude/settings.json`, as plain init writes it, with the rule of the test command of the private check (its `shipit coverage -- ` line); a file already there is kept;
+3. the hooks, which are already in place: `already installed`;
+4. the line `.shipit/` out of `.git/info/exclude`, only when the record `.git/shipit/private-init.json` lists it: `removed lines of .git/info/exclude: .shipit/`;
+5. the tools line and the next steps of an adoption (docs/adopt.md), from `Next: one adoption pull request on adopt/shipit`; with no `shipit coverage -- ` line in the private check they say `Then fill in check ...`.
+
+`shipit init --ci-job --base <base>` then writes the CI job; a second `shipit init` says `a setup file already exists`. A move that stops halfway leaves `.config/shipit.toml` in the tree, and a rerun refuses as plain init does: delete the files it names first.
+
+The move is refused (exit 1, nothing written) while a private slice is started and not shipped (Stopping): `a private slice is started and not shipped (<slices>): ship it first, or delete its branch (local and on origin) if it was given up; init writes nothing`.
+
+**What stays.** Once the committed setup counts, `deinit` changes nothing (`no private setup is in use here`), so no command takes out what `init --private` added: its rules in `.claude/settings.local.json`, its exclude lines `.claude/worktrees/` and `.claude/settings.local.json`, the private setup, its record and the private maps in the git folder. They change nothing while the committed setup counts; take them out by hand if you want.
+
+**Going back by hand.** No command undoes the move, and `init --private` then refuses while `.config/shipit.toml` is in the tree. Delete the files the move wrote, which its output names (a `.claude/settings.json` that was there before is not one of them), and add the line `.shipit/` to `.git/info/exclude` again.
 
 ### Stopping
 
