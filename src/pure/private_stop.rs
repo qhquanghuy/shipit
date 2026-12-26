@@ -806,7 +806,6 @@ mod tests {
                 folder(FolderKind::Drafts, "/p/.shipit/td", true, None),
                 folder(FolderKind::Drive, "/p/.shipit/drive", true, None),
                 folder(FolderKind::Work, "/p/.shipit/wt/g/s", true, None),
-                folder(FolderKind::Work, "/p/.shipit/wt/g/t", false, None),
                 folder(
                     FolderKind::Work,
                     "/p/.claude/worktrees",
@@ -834,7 +833,6 @@ mod tests {
             "  drafts .shipit/td",
             "  the test drive folder .shipit/drive",
             "  work folder /p/.shipit/wt/g/s",
-            "  work folder /p/.shipit/wt/g/t (changes not committed are lost)",
             "  notes .git/shipit: kept in .git/shipit-stopped with --confirm, deleted with --delete",
             "  earlier stopped notes .git/shipit-stopped: deleted with --delete",
             "kept /p/lefthook-local.yml: it is tracked, and a private setup changes no tracked file",
@@ -913,25 +911,19 @@ mod tests {
 
     proptest! {
         #[test]
-        fn only_a_worktree_in_claude_worktrees_is_held_and_its_mark_names_why(
-            kind in prop_oneof![
-                Just(FolderKind::Drafts),
-                Just(FolderKind::Drive),
-                Just(FolderKind::Work),
-                Just(FolderKind::Agent),
-            ],
+        fn a_worktree_is_held_exactly_while_it_has_uncommitted_work_or_a_lock_and_its_mark_says_which(
             clean: bool,
             locked: bool,
         ) {
             let one = WorkFolder {
-                kind,
+                kind: FolderKind::Work,
                 path: "/p/w".to_owned(),
                 clean,
                 locked,
                 kept: None,
             };
             let why = held(&one);
-            prop_assert_eq!(why.is_some(), kind == FolderKind::Agent && (!clean || locked));
+            prop_assert_eq!(why.is_some(), !clean || locked);
             if let Some(why) = why {
                 prop_assert_eq!(why.contains("uncommitted"), !clean);
                 prop_assert_eq!(why.contains("locked"), locked);
@@ -941,9 +933,9 @@ mod tests {
     }
 
     #[test]
-    fn the_dry_run_ends_with_the_refusal_while_a_worktree_in_claude_worktrees_is_held() {
-        let agent = |path: &str, clean: bool, locked: bool| WorkFolder {
-            kind: FolderKind::Agent,
+    fn the_dry_run_ends_with_the_refusal_while_a_worktree_is_held() {
+        let worktree = |path: &str, clean: bool, locked: bool| WorkFolder {
+            kind: FolderKind::Work,
             path: path.to_owned(),
             clean,
             locked,
@@ -951,16 +943,16 @@ mod tests {
         };
         let plan = StopPlan {
             folders: vec![
-                agent("/p/.claude/worktrees/a", false, false),
-                agent("/p/.claude/worktrees/b", true, true),
-                agent("/p/.claude/worktrees/c", true, false),
+                worktree("/p/.shipit/wt/g/a", false, false),
+                worktree("/p/.claude/worktrees/agent-b", true, true),
+                worktree("/p/.claude/worktrees/agent-c", true, false),
             ],
             ..every_part()
         };
         assert_eq!(
             stop_lines(&plan).last().map(String::as_str),
             Some(
-                "--confirm and --delete are refused while a worktree in .claude/worktrees has uncommitted work or a lock: /p/.claude/worktrees/a, /p/.claude/worktrees/b"
+                "--confirm and --delete are refused while a worktree that deinit would remove has uncommitted work or a lock: /p/.shipit/wt/g/a, /p/.claude/worktrees/agent-b"
             )
         );
     }
