@@ -184,19 +184,20 @@ pub(crate) fn removable(
 }
 
 // Deleting a folder deletes every worktree in it, also one that git ignores there.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "complete, status, wait and deinit call it in the next commit"
-    )
-)]
 pub(crate) fn held_worktrees(
-    _list: &[Listed],
-    _folder: &Path,
-    _going: impl Fn(&Path) -> bool,
+    list: &[Listed],
+    folder: &Path,
+    going: impl Fn(&Path) -> bool,
 ) -> Vec<PathBuf> {
-    Vec::new()
+    list.iter()
+        .filter(|other| {
+            !other.prunable
+                && other.path != folder
+                && other.path.starts_with(folder)
+                && !going(&other.path)
+        })
+        .map(|other| other.path.clone())
+        .collect()
 }
 
 const UNITS: [(&str, u64); 4] = [

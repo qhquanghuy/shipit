@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -195,6 +195,16 @@ pub(crate) fn work_text(count: &WorkCount) -> Option<String> {
     })
 }
 
+// No command: removing it would delete the worktrees it holds too.
+pub(crate) fn held_line(path: &Path, held: &[PathBuf]) -> String {
+    let held: Vec<String> = held.iter().map(|one| one.display().to_string()).collect();
+    format!(
+        "kept worktree {}: it holds the worktree {}",
+        path.display(),
+        held.join(", ")
+    )
+}
+
 pub(crate) fn kept_worktree_line(found: &Removable, size: u64) -> String {
     format!(
         "kept, it has changes: {}",
@@ -249,8 +259,10 @@ pub(crate) fn kept_work_line(why: &str) -> String {
 
 pub(crate) fn dry_run_lines(goal: &GoalName, cleanup: &Cleanup) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
-    for (found, clean, size, _held) in &cleanup.worktrees {
-        lines.push(if *clean {
+    for (found, clean, size, held) in &cleanup.worktrees {
+        lines.push(if !held.is_empty() {
+            held_line(&found.path, held)
+        } else if *clean {
             format!("worktree {}", found.path.display())
         } else {
             kept_worktree_line(found, *size)

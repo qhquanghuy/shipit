@@ -28,7 +28,7 @@ use crate::pure::private_stop::{
 use crate::pure::rules::invalid;
 use crate::pure::run_record::read_runs;
 use crate::pure::setup::toml_table;
-use crate::pure::worktrees::removable;
+use crate::pure::worktrees::{held_worktrees, removable};
 
 const STOPPED: &str = ".git/shipit-stopped";
 
@@ -110,12 +110,10 @@ pub(crate) fn work_folders(
     let own = removable(&listed, &top, agents, &[]);
     let going =
         |path: &Path| path.starts_with(&shipit) || own.iter().any(|found| found.path == path);
-    // Deleting a folder deletes every worktree in it, also one that git ignores there.
     let holds = |path: &Path| -> Vec<String> {
-        listed
+        held_worktrees(&listed, path, going)
             .iter()
-            .filter(|other| !other.prunable && other.path.starts_with(path) && !going(&other.path))
-            .map(|other| shown(&other.path))
+            .map(|held| shown(held))
             .collect()
     };
     let own_agents = own.iter().map(|found| WorkFolder {

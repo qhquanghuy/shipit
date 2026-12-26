@@ -87,12 +87,12 @@ pub(crate) enum Removal {
 }
 
 // A worktree is removed only when nobody works in it: it is not the folder the command runs in
-// and holds no change.
+// and holds no change, nor another worktree, which git would delete with it.
 pub(crate) const fn worktree_removal(
     present: bool,
     here: bool,
     clean: bool,
-    _held: &[PathBuf],
+    held: &[PathBuf],
 ) -> Removal {
     if !present {
         Removal::Absent
@@ -100,6 +100,8 @@ pub(crate) const fn worktree_removal(
         Removal::Keep("it is the folder this command runs in")
     } else if !clean {
         Removal::Keep("it has uncommitted changes")
+    } else if !held.is_empty() {
+        Removal::Keep("it holds another worktree")
     } else {
         Removal::Remove
     }
