@@ -1220,6 +1220,25 @@ guarded_project() {
   [[ $output != *"test not found: shipped two"* ]]
 }
 
+@test "check with a private setup warns of a guarded test a teammate removed, also while a slice that forked before the removal runs beside" {
+  guarded_project
+  plan_ready gamma
+  "$SHIPIT_BIN" start gamma >/dev/null
+  put_slice_map gamma 'DW3 = ["receipt: first"]'
+  sed -i '/old two/d' fake-suite
+  git commit -q -n -am "a teammate removes old two"
+  plan_ready beta
+  "$SHIPIT_BIN" start beta >/dev/null
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  cd .shipit/wt/demo/beta
+  echo x >f
+  git add f
+  git commit -q -m f
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 0 ]
+  [[ $output == *"shipit: coverage: old:DW1 \"The old item.\": test not found: old two (.git/shipit/coverage/old.toml)"* ]]
+}
+
 @test "store put coverage-map writes the fold of a completed private goal, records each new name, deleted line or skip on a shipped slice's map or a fold, and status and the summary show them and the tests kept with a warning" {
   local top wt common fold record hand hash before
   guarded_project
