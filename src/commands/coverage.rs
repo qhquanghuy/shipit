@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
@@ -34,6 +35,7 @@ use crate::pure::receipt::Oid;
 use crate::pure::red_green::searched;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::tool;
+use crate::pure::risk::touched_tests;
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, toml_table};
@@ -269,12 +271,14 @@ fn private_maps(
     Ok(vec![(MapPlace::Private(goal.clone(), slice.clone()), map)])
 }
 
-// The tests of the maps of shipped slices and completed goals. A test that did not run fails while
-// the merge base has it. The base's tip, or the branch of a slice beside, makes it newer than this
-// slice's base, so not its to keep, only where it added the name since it left the base: a slice
-// beside that forked before a teammate removed the test still holds the old name, which must not
-// hide the warning. With no base tip only the branches beside are read: a newer test then warns,
-// the cautious side.
+// The tests of the maps of shipped slices and completed goals. A test that did not run fails when
+// this change edits or removes the lines that name it at the merge base, read as the risky rule
+// reads a mapped test: a whole word elsewhere, such as in a longer test's name, says nothing of who
+// removed it. The base's tip, or the branch of a slice beside, makes it newer than this slice's
+// base, so not its to keep, only where it added the name since it left the base: a slice beside
+// that forked before a teammate removed the test still holds the old name, which must not hide the
+// warning. With no base tip only the branches beside are read: a newer test then warns, the
+// cautious side.
 fn guarded(
     git: &Git,
     env: &CheckEnv,
@@ -283,6 +287,12 @@ fn guarded(
 ) -> Result<Guarded, Failure> {
     let logs = goal_logs(git)?.logs;
     let maps = guarded_maps(git, &logs, &env.merge_base, own)?;
+    let changed = changed_with_status(git, &env.merge_base, OsStr::new(HEAD))?;
+    let names: BTreeSet<String> = maps
+        .iter()
+        .flat_map(|(_, map)| map.items.values().flat_map(|item| &item.tests))
+        .map(|test| searched(test).to_owned())
+        .collect();
     let base = env.base_tip.as_ref().unwrap_or(&env.merge_base);
     let beside = running_now(git, &logs)
         .into_iter()
@@ -295,9 +305,14 @@ fn guarded(
         .map(|tip| (env.merge_base.clone(), tip.clone()))
         .chain(beside)
         .collect();
+    // It shows every file the change edits at both ends, so only once a guarded test did not run.
+    let touched = OnceCell::new();
     Ok(guard(&maps, passed, |test| {
         let name = searched(test);
-        if word_count(git, &env.merge_base, name) > 0 {
+        if touched
+            .get_or_init(|| touched_here(git, &env.merge_base, &changed, &names))
+            .contains(name)
+        {
             Seen::MergeBase
         } else if newer
             .iter()
@@ -308,6 +323,29 @@ fn guarded(
             Seen::Nowhere
         }
     }))
+}
+
+fn touched_here(
+    git: &Git,
+    from: &Oid,
+    changed: &[(char, String)],
+    names: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let at = OsStr::new(from.as_str());
+    changed
+        .iter()
+        .filter(|(status, _)| *status != 'A')
+        .filter_map(|(_, path)| {
+            let old = git.show_file(at, path)?;
+            let new = git.show_file(OsStr::new(HEAD), path).unwrap_or_default();
+            Some(touched_tests(
+                &String::from_utf8_lossy(&old),
+                &String::from_utf8_lossy(&new),
+                names,
+            ))
+        })
+        .flatten()
+        .collect()
 }
 
 // The committed maps at HEAD, once the change adds its own; a map the slice removed is named.
