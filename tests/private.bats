@@ -955,3 +955,24 @@ changed by hand after $today, not recorded" ]
   [[ $beta == *"private setup changed by hand, not recorded"* ]]
   [ "$(grep -o 'gate.max_files' <<<"$beta" | wc -l)" -eq 1 ]
 }
+
+@test "shipit log finds the review of a shipped slice also after a later store put setup" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  plan_ready beta
+  logged_start beta
+  reviewed beta
+  ship_entry beta
+  lg beta known-issue --kind informed-review --finding F1 --reason x --by opus:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: informed-review has no finding F1" ]
+  mkdir -p .shipit/td/s
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >.shipit/td/s/setup.toml
+  "$SHIPIT_BIN" store put setup .shipit/td/s/setup.toml >/dev/null
+  lg beta known-issue --kind informed-review --finding F1 --reason x --by opus:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: informed-review has no finding F1" ]
+}
