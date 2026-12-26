@@ -253,10 +253,6 @@ fn recorded_setup(doc: &Value) -> Option<SetupUsed> {
 }
 
 // A changed map reads as a changed setup: the design's one message for both.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "check, verify and tip_of use it from commit 4")
-)]
 pub(crate) fn judged_receipt(
     docs: Option<&[Value]>,
     tree: &Oid,
@@ -276,10 +272,6 @@ pub(crate) fn judged_receipt(
 }
 
 // No map keys: no map recorded. Keys that do not read are a garbled receipt.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "check, verify and tip_of use it from commit 4")
-)]
 pub(crate) fn recorded_map(doc: &Value) -> Result<Option<MapUsed>, ()> {
     let hash = doc.get("map_hash");
     let Some(slice) = doc.get("map_slice") else {

@@ -23,7 +23,7 @@ use crate::pure::baseline::{
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
-use crate::pure::receipt::{BaseUsed, CheckReceipt, Oid, SetupUsed};
+use crate::pure::receipt::{BaseUsed, CheckReceipt, MapUsed, Oid, SetupUsed};
 use crate::pure::red_green::{
     CommitKind, Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
 };
@@ -431,7 +431,7 @@ fn map_now(git: &Git, private: Option<&(GoalName, SliceName)>) -> Option<Oid> {
 
 fn write_receipt(
     git: &Git,
-    (setup, used): (&Setup, SetupUsed),
+    (setup, used, map): (&Setup, SetupUsed, Option<MapUsed>),
     (tree, commit): (Oid, Oid),
     (base_ref, base_commit, trusted): (&BaseRef, Oid, bool),
     (files, setup_fields): (u64, Option<Vec<String>>),
@@ -454,7 +454,7 @@ fn write_receipt(
             given: trusted,
         },
         (files, setup.gate.max_files),
-        (commands, used, None),
+        (commands, used, map),
         setup_fields,
         time,
     );
@@ -570,9 +570,14 @@ fn checked(
                     "the private coverage map changed while the check ran: run shipit check again",
                 ));
             }
+            let map_used = private.map(|(goal, slice)| MapUsed {
+                goal,
+                slice,
+                hash: map_before,
+            });
             write_receipt(
                 &git,
-                (&setup, used),
+                (&setup, used, map_used),
                 (tree, commit),
                 (&base_ref, base_commit, trusted),
                 (files, setup_fields),

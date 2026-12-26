@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::edge::base::settle_base;
 use crate::edge::git::Git;
 use crate::edge::places::{Goals, Repo};
+use crate::edge::private_map::map_hash;
 use crate::edge::records::build_plan_path;
 use crate::edge::store::{check_receipt_path, read_json};
 use crate::pure::base::BaseRef;
@@ -13,7 +14,7 @@ use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::messages::{NO_FILE, say};
-use crate::pure::receipt::{Counted, Oid, SetupUsed, Stale, receipt_state};
+use crate::pure::receipt::{Counted, Oid, SetupUsed, Stale, judged_receipt, recorded_map};
 use crate::pure::review::{ReceiptKind, check_base};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Setup, read_setup, setup_label};
@@ -517,11 +518,12 @@ pub(crate) fn tip_of(
 ) -> Result<Tip, Failure> {
     let tree = git.tree_of(OsStr::new(commit.as_str()))?;
     let docs = read_json(&check_receipt_path(repo, &tree));
-    let (base, stale) = match receipt_state(docs.as_deref(), &tree, now) {
-        Counted::Valid(_) => (
-            docs.as_deref().and_then(<[_]>::first).and_then(check_base),
-            None,
-        ),
+    let doc = docs.as_deref().and_then(<[_]>::first);
+    let judged = judged_receipt(docs.as_deref(), &tree, now, |goal, slice| {
+        map_hash(git, goal, slice)
+    });
+    let (base, stale) = match judged {
+        Counted::Valid(_) => (doc.and_then(check_base), None),
         Counted::Stale(stale) => (None, Some(stale)),
         Counted::Missing => (None, None),
     };
@@ -530,8 +532,19 @@ pub(crate) fn tip_of(
         Some(base) => {
             let fork = merge_base(git, &base.commit, &commit)
                 .ok_or_else(|| Failure::usage(format!("no shared history with {}", base.name)))?;
+            // The map is not in the diff: a review counts for the change and the map it was
+            // checked with.
+            let map = doc
+                .and_then(|doc| recorded_map(doc).ok().flatten())
+                .and_then(|map| map.hash);
+            let key = patch_id(git, &fork, &commit)?
+                .map(|patch| match &map {
+                    Some(map) => bytes_hash(git, format!("{patch} {map}\n").as_bytes()),
+                    None => Ok(patch),
+                })
+                .transpose()?;
             Some(Checked {
-                patch_id: patch_id(git, &fork, &commit)?,
+                patch_id: key,
                 base: base.name,
                 merge_base: fork,
             })
