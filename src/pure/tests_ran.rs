@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::pure::baseline::is_adoption_file;
 use crate::pure::coverage_map::{CoverageMap, MapItem};
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, collapse, parse_done_when};
+use crate::pure::red_green::searched;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::SETUP_PATH;
@@ -292,12 +293,36 @@ pub(crate) fn guard(
     guarded
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "coverage calls it in the next commit")
-)]
-pub(crate) fn still_named(_text: &str, _name: &str, _passed: &BTreeSet<String>) -> bool {
-    false
+// A whole word as git grep -w reads one. A longer last name of a test that ran holds it there
+// (`shipped one again` holds `shipped one`), so that line is the other test's, not this one's.
+pub(crate) fn still_named(text: &str, name: &str, passed: &BTreeSet<String>) -> bool {
+    let longer: Vec<&str> = passed
+        .iter()
+        .map(|test| searched(test))
+        .filter(|other| other.len() > name.len() && other.contains(name))
+        .collect();
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    !name.is_empty()
+        && text.lines().any(|line| {
+            starts(line, name).into_iter().any(|at| {
+                let end = at + name.len();
+                !word(line.get(..at).and_then(|head| head.chars().next_back()))
+                    && !word(line.get(end..).and_then(|tail| tail.chars().next()))
+                    && !longer.iter().any(|other| {
+                        starts(line, other)
+                            .into_iter()
+                            .any(|from| from <= at && end <= from + other.len())
+                    })
+            })
+        })
+}
+
+// Overlapping ones too, which match_indices skips.
+fn starts(line: &str, part: &str) -> Vec<usize> {
+    line.char_indices()
+        .map(|(at, _)| at)
+        .filter(|at| line.get(*at..).is_some_and(|tail| tail.starts_with(part)))
+        .collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]

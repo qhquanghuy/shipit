@@ -42,7 +42,7 @@ use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::setup_source::SetupSource;
 use crate::pure::tests_ran::{
     CoverageRecord, Guarded, MapPlace, MapRule, Seen, guard, local_problems, map_path, map_rule,
-    passed_tests, text_problems, verdict,
+    passed_tests, still_named, text_problems, verdict,
 };
 
 pub(crate) const HIDDEN: bool = false;
@@ -273,12 +273,13 @@ fn private_maps(
 
 // The tests of the maps of shipped slices and completed goals. A test that did not run fails when
 // this change edits or removes the lines that name it at the merge base, read as the risky rule
-// reads a mapped test: a whole word elsewhere, such as in a longer test's name, says nothing of who
-// removed it. The base's tip, or the branch of a slice beside, makes it newer than this slice's
-// base, so not its to keep, only where it added the name since it left the base: a slice beside
-// that forked before a teammate removed the test still holds the old name, which must not hide the
-// warning. With no base tip only the branches beside are read: a newer test then warns, the
-// cautious side.
+// reads a mapped test, or while its tree still names it outside the longer name of a test that ran:
+// a test switched off from outside its lines, or a name used elsewhere, by this change or before its
+// base, which the check cannot tell apart, so it takes the cautious side. The base's tip, or the
+// branch of a slice beside, makes it newer than this slice's base, so not its to keep, only where
+// it added the name since it left the base: a slice beside that forked before a teammate removed
+// the test still holds the old name, which must not hide the warning. With no base tip only the
+// branches beside are read: a newer test then warns, the cautious side.
 fn guarded(
     git: &Git,
     env: &CheckEnv,
@@ -312,6 +313,7 @@ fn guarded(
         if touched
             .get_or_init(|| touched_here(git, &env.merge_base, &changed, &names))
             .contains(name)
+            || still_named(&lines_naming(git, name), name, passed)
         {
             Seen::MergeBase
         } else if newer
@@ -346,6 +348,28 @@ fn touched_here(
         })
         .flatten()
         .collect()
+}
+
+// As red, then green counts a test: binary files read as text, and no line of .shipit/coverage/;
+// git grep exits 1 when nothing matches, which reads as no line.
+fn lines_naming(git: &Git, name: &str) -> String {
+    let args = [
+        "grep",
+        "-h",
+        "--text",
+        "-w",
+        "-F",
+        "-e",
+        name,
+        HEAD,
+        "--",
+        ".",
+        ":(exclude).shipit/coverage/",
+    ]
+    .map(OsStr::new);
+    git.output(&args)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default()
 }
 
 // The committed maps at HEAD, once the change adds its own; a map the slice removed is named.
