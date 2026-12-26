@@ -151,21 +151,77 @@ user_state() {
   status_is_clean
 }
 
-@test "init: without --private, plain init, --hook-only and --ci-job refuse a private setup and write nothing" {
-  local repo
+# with_origin: a bare origin for the current repo, with main pushed.
+with_origin() {
+  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
+  git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git push -q --no-verify origin main
+}
+
+@test "init with a private setup refuses --base, --test and --hook-only, and --ci-job until the move, and writes nothing" {
+  local repo flags
   repo=$(private_repo)
   cd "$repo"
   "$SHIPIT_BIN" init --private >/dev/null
+  flags="this project's setup is private: shipit init moves it to the team setup with its own base and check, and takes no --base, --test or --hook-only; init writes nothing"
+  refused "$flags" init --base main
+  status_is_clean
+  refused "$flags" init --test x
+  status_is_clean
+  refused "$flags" init --hook-only
+  status_is_clean
+  refused "this project's setup is private, and a private setup is never rechecked in CI: run shipit init to move it to the team setup first; init --ci-job writes nothing" init --ci-job
+  status_is_clean
+}
+
+@test "init moves a private setup to the team setup: .config/shipit.toml without gate.recheck = false, no .shipit/ exclude line, the adoption files and steps, then --ci-job writes the job" {
+  local repo common before
+  repo=$(private_repo)
+  cd "$repo"
+  with_origin
+  "$SHIPIT_BIN" init --private --test 'bash tests/run.sh' >/dev/null
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  before=$(cksum <"$common/shipit/setup.toml")
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [ "$(diff "$common/shipit/setup.toml" .config/shipit.toml | grep -c '^[<>]')" -eq 2 ]
+  diff "$common/shipit/setup.toml" .config/shipit.toml | grep -qxF '> recheck = true  # CI rechecks every pull request (shipit init --ci-job writes the job); false: no CI job'
+  [ "$(grep -cxF '.shipit/' "$common/info/exclude")" -eq 0 ]
+  grep -qxF '.claude/worktrees/' "$common/info/exclude"
+  grep -qF '"Bash(bash tests/run.sh *)"' .claude/settings.json
+  [[ $output == *"wrote .config/shipit.toml from the private setup (base main)"* ]]
+  [[ $output == *"Then add your other checks to check in .config/shipit.toml"* ]]
+  [[ $output == *"removed lines of .git/info/exclude: .shipit/"* ]]
+  [[ $output == *"Next: one adoption pull request on adopt/shipit"* ]]
+  [ "$(git status --porcelain --untracked-files=all)" = "$(printf '?? .claude/settings.json\n?? .config/shipit.toml')" ]
+  [ "$(cksum <"$common/shipit/setup.toml")" = "$before" ]
+  run --separate-stderr "$SHIPIT_BIN" init --ci-job --base main
+  [ "$status" -eq 0 ]
+  [ -f .github/workflows/shipit.yml ]
   run --separate-stderr "$SHIPIT_BIN" init
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: this project's setup is private, and shipit init without --private cannot change it yet" ]
-  run --separate-stderr "$SHIPIT_BIN" init --hook-only
+  [[ $stderr == *"a setup file already exists"* ]]
+
+  repo=$(private_repo)
+  cd "$repo"
+  with_origin
+  "$SHIPIT_BIN" init --private >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" init --no-recheck
+  [ "$status" -eq 0 ]
+  cmp "$(git rev-parse --path-format=absolute --git-common-dir)/shipit/setup.toml" .config/shipit.toml
+  [[ $output != *"shipit init --ci-job"* ]]
+}
+
+@test "init refuses to move a private setup while a private slice is started and not shipped, naming it, and writes nothing" {
+  local before
+  private_suite
+  "$SHIPIT_BIN" start alpha >/dev/null
+  before=$(cksum <"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude")
+  run --separate-stderr "$SHIPIT_BIN" init
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: this project's setup is private, and shipit init without --private cannot change it yet" ]
-  run --separate-stderr "$SHIPIT_BIN" init --ci-job
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing" ]
-  status_is_clean
+  [ "$stderr" = "shipit: a private slice is started and not shipped (demo/alpha): ship it first, or delete its branch (local and on origin) if it was given up; init writes nothing" ]
+  [ ! -e .config/shipit.toml ]
+  [ "$(cksum <"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude")" = "$before" ]
 }
 
 @test "init --private: a tracked settings.local.json and a tracked hooks file are left as they are and their lines printed" {
