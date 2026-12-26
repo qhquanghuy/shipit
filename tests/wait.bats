@@ -80,6 +80,20 @@ wait_for() {
   git rev-parse -q --verify refs/heads/slice/demo/alpha
 }
 
+@test "wait: a slice worktree that holds another worktree is kept with its branch, also in an ignored folder" {
+  origin_repo
+  worktree_of_alpha
+  printf '/.claude/worktrees/\n' >>"$(git rev-parse --git-common-dir)/info/exclude"
+  git worktree add -q -b mine .shipit/wt/demo/alpha/.claude/worktrees/mine main
+  squash_on_origin >/dev/null
+  wait_for alpha --timeout 5 --every 1
+  [ "$status" -eq 0 ]
+  [[ $(sed -n 4p <<<"$output") == "kept the worktree "*"/.shipit/wt/demo/alpha: it holds another worktree" ]]
+  [ "$(wc -l <<<"$output")" -eq 4 ]
+  [ -d .shipit/wt/demo/alpha/.claude/worktrees/mine ]
+  git rev-parse -q --verify refs/heads/slice/demo/alpha
+}
+
 @test "wait: a slice with no review receipt is refused at once" {
   origin_repo
   wait_for beta --timeout 1

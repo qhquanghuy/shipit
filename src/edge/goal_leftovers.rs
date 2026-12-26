@@ -72,18 +72,19 @@ pub(crate) fn gather(
     base: &BranchName,
 ) -> Cleanup {
     let repo = Repo::of(common);
-    let worktrees: Vec<(Removable, bool, u64)> = removable_worktrees(git, goals, common, of)
-        .into_iter()
-        .map(|found| {
-            let clean = clean(git, &found.path);
-            let size = if clean { 0 } else { size(&found.path) };
-            (found, clean, size)
-        })
-        .collect();
+    let worktrees: Vec<(Removable, bool, u64, Vec<PathBuf>)> =
+        removable_worktrees(git, goals, common, of)
+            .into_iter()
+            .map(|found| {
+                let clean = clean(git, &found.path);
+                let size = if clean { 0 } else { size(&found.path) };
+                (found, clean, size, Vec::new())
+            })
+            .collect();
     let gone: Vec<PathBuf> = worktrees
         .iter()
-        .filter(|(_, clean, _)| *clean)
-        .map(|(found, _, _)| found.path.clone())
+        .filter(|(_, clean, _, _)| *clean)
+        .map(|(found, _, _, _)| found.path.clone())
         .collect();
     let (branches, kept_branches) =
         branch_plan(git, (common, goals), of, base, &gone).unwrap_or_default();

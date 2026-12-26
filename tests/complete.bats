@@ -743,6 +743,34 @@ FOLDED
   [ "$(jq -r .session "$(user_folder)/sessions.jsonl")" = s2 ]
 }
 
+@test "complete: --confirm never deletes, and status never offers to delete, a worktree that is not ShipIt's inside a worktree it removes, also in an ignored folder" {
+  a_finished_goal
+  local top line
+  top=$(git rev-parse --show-toplevel)
+  git branch slice/demo/alpha main
+  mkdir -p .shipit/wt/demo
+  git worktree add -q .shipit/wt/demo/alpha slice/demo/alpha
+  printf '/.claude/worktrees/\n' >>"$(git rev-parse --git-common-dir)/info/exclude"
+  git worktree add -q -b mine .shipit/wt/demo/alpha/.claude/worktrees/mine main
+  printf 'work\n' >.shipit/wt/demo/alpha/.claude/worktrees/mine/new.rs
+  line="kept worktree $top/.shipit/wt/demo/alpha: it holds the worktree $top/.shipit/wt/demo/alpha/.claude/worktrees/mine"
+  run --separate-stderr "$SHIPIT_BIN" status
+  [ "$status" -eq 0 ]
+  [[ $output == *"$line"* ]]
+  [[ $output != *"git worktree remove"* ]]
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  grep -qxF -- "- $line" <<<"$output"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qxF -- "$line" <<<"$output"
+  [[ $output == *"kept branch slice/demo/alpha: a worktree has it checked out"* ]]
+  [ -f .shipit/wt/demo/alpha/.claude/worktrees/mine/new.rs ]
+  git worktree list --porcelain | grep -qxF "worktree $top/.shipit/wt/demo/alpha"
+  git worktree list --porcelain | grep -qxF "worktree $top/.shipit/wt/demo/alpha/.claude/worktrees/mine"
+  git rev-parse -q --verify refs/heads/slice/demo/alpha
+}
+
 @test "complete: a session that also served another goal keeps its line" {
   a_finished_goal
   a_maker_record s1 c1 demo aa11

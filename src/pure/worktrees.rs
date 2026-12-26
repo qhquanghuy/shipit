@@ -183,6 +183,22 @@ pub(crate) fn removable(
         .collect()
 }
 
+// Deleting a folder deletes every worktree in it, also one that git ignores there.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "complete, status, wait and deinit call it in the next commit"
+    )
+)]
+pub(crate) fn held_worktrees(
+    _list: &[Listed],
+    _folder: &Path,
+    _going: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 const UNITS: [(&str, u64); 4] = [
     ("kB", 1_000),
     ("MB", 1_000_000),
@@ -658,6 +674,49 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        // Short segments from two letters, so that nesting and siblings such as /r/a and /r/ab
+        // are drawn often.
+        #[test]
+        fn a_folder_holds_the_listed_worktrees_inside_it_that_do_not_go(
+            entries in proptest::collection::vec(
+                (proptest::collection::vec("[ab]{1,2}", 1..5), any::<bool>(), any::<bool>()),
+                1..8,
+            ),
+            at in any::<proptest::sample::Index>(),
+        ) {
+            let list: Vec<Listed> = entries
+                .iter()
+                .map(|(segments, prunable, _)| Listed {
+                    path: PathBuf::from(format!("/r/{}", segments.join("/"))),
+                    branch: None,
+                    prunable: *prunable,
+                    locked: false,
+                    head: None,
+                })
+                .collect();
+            let going: Vec<PathBuf> = list
+                .iter()
+                .zip(&entries)
+                .filter(|(_, (_, _, goes))| *goes)
+                .map(|(listed, _)| listed.path.clone())
+                .collect();
+            let folder = at.get(&list).path.clone();
+            let wanted: Vec<PathBuf> = list
+                .iter()
+                .filter(|listed| {
+                    !listed.prunable
+                        && listed.path.starts_with(&folder)
+                        && listed.path != folder
+                        && !going.contains(&listed.path)
+                })
+                .map(|listed| listed.path.clone())
+                .collect();
+            prop_assert_eq!(
+                held_worktrees(&list, &folder, |path| going.iter().any(|gone| gone == path)),
+                wanted
+            );
+        }
 
         #[test]
         fn a_size_is_told_in_the_largest_unit_that_keeps_it_at_least_one(

@@ -157,7 +157,8 @@ fn subject_goal(doc: Option<&Value>) -> Option<GoalName> {
 
 // What the completion removes, as the edge found it; the dry run prints it and --confirm does it.
 pub(crate) struct Cleanup {
-    pub(crate) worktrees: Vec<(Removable, bool, u64)>,
+    // The last part: the listed worktrees inside it that would go with it, so it stays.
+    pub(crate) worktrees: Vec<(Removable, bool, u64, Vec<PathBuf>)>,
     pub(crate) branches: Vec<String>,
     pub(crate) kept_branches: Vec<KeptBranch>,
     pub(crate) drafts: Vec<String>,
@@ -248,7 +249,7 @@ pub(crate) fn kept_work_line(why: &str) -> String {
 
 pub(crate) fn dry_run_lines(goal: &GoalName, cleanup: &Cleanup) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
-    for (found, clean, size) in &cleanup.worktrees {
+    for (found, clean, size, _held) in &cleanup.worktrees {
         lines.push(if *clean {
             format!("worktree {}", found.path.display())
         } else {
@@ -568,7 +569,7 @@ mod tests {
 
         #[test]
         fn the_dry_run_has_one_line_per_removal_in_the_order_of_remove(
-            worktrees in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..5000_u64), 0..3),
+            worktrees in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..5000_u64, 0..3_usize), 0..3),
             branches in proptest::collection::vec("[a-z]{1,4}", 0..3),
             held in proptest::collection::vec(("[a-z]{1,4}", 0..3_u8), 0..3),
             drafts in proptest::collection::vec("[a-z]{1,4}", 0..3),
@@ -578,15 +579,17 @@ mod tests {
             records in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..3_usize), 0..3),
         ) {
             let demo = goal("demo");
-            let removables: Vec<(Removable, bool, u64)> = worktrees
+            let removables: Vec<(Removable, bool, u64, Vec<PathBuf>)> = worktrees
                 .iter()
-                .map(|(name, clean, size)| {
+                .map(|(name, clean, size, holds)| {
+                    let path = PathBuf::from(format!("/r/.shipit/wt/demo/{name}"));
+                    let held = (0..*holds).map(|i| path.join(format!(".claude/worktrees/h{i}"))).collect();
                     let removable = Removable {
-                        path: PathBuf::from(format!("/r/.shipit/wt/demo/{name}")),
+                        path,
                         why: Why::SliceShipped(demo.clone(), SliceName::parse(name).expect("a slice name")),
                         locked: false,
                     };
-                    (removable, *clean, *size)
+                    (removable, *clean, *size, held)
                 })
                 .collect();
             let cleanup = Cleanup {
@@ -622,8 +625,11 @@ mod tests {
             };
             let plural = |count: usize, noun: &str| if count == 1 { format!("1 {noun}") } else { format!("{count} {noun}s") };
             let mut want: Vec<String> = Vec::new();
-            for (removable, clean, size) in &removables {
-                want.push(if *clean {
+            for (removable, clean, size, held) in &removables {
+                let held: Vec<String> = held.iter().map(|path| path.display().to_string()).collect();
+                want.push(if !held.is_empty() {
+                    format!("- kept worktree {}: it holds the worktree {}", removable.path.display(), held.join(", "))
+                } else if *clean {
                     format!("- worktree {}", removable.path.display())
                 } else {
                     format!("- kept, it has changes: {}", removable_line(removable, None, *size))

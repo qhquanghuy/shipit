@@ -76,7 +76,7 @@ pub(crate) fn remove_slice(git: &Git, goal: &GoalName, slice: &SliceName) -> Vec
     };
     let path = slice_worktree(&top, goal, slice);
     let present = list(git).is_ok_and(|found| found.iter().any(|item| item.path == path));
-    let gone = match worktree_removal(present, git.top() == path, present && is_clean(&path)) {
+    let gone = match worktree_removal(present, git.top() == path, present && is_clean(&path), &[]) {
         Removal::Absent => true,
         Removal::Keep(why) => {
             lines.push(format!("kept the worktree {}: {why}", path.display()));
