@@ -71,6 +71,8 @@ Every review answers three questions, each with a reason. They are a start, not 
 
 The test drive runs in an empty folder with the built result, its documents and sample data, never the source. The tester knows only the goal and the done-when items it was given.
 
+Set `test_drive = true` on a slice that completes something its audience can do from start to end, when tests cannot fully show it; when unsure, leave it false. If parallel slices only complete it together, set it on one, and say so in one line under the toml block: `<slice> merges last: <why>`, the why naming the other slices.
+
 ## Ship
 
 Ship is the owner merging the pull request, or saying yes to a named tag. No agent merges, tags or pushes to the base branch.

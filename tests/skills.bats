@@ -747,6 +747,24 @@ check_status_named() {
   broken check_stays_small data/templates/roadmap.md 's/stays small/stays little/g' "data/templates/roadmap.md: no stays small line"
 }
 
+# check_merges_last: a slice that merges last ends as stopped while it waits, and every list of reasons to stop says so; the pack names the line.
+check_merges_last() {
+  local root=$1 file bad=0
+  for file in agents/slice.md skills/shipit-slice/SKILL.md skills/shipit-roadmap/SKILL.md; do
+    grep -qF 'waits for <slices> to merge' "$root/$file" || { echo "$file: no waits for <slices> to merge"; bad=1; }
+  done
+  grep -qF '<slice> merges last: <why>' "$root/data/packs/domain/coding.md" || { echo "data/packs/domain/coding.md: no merges last line"; bad=1; }
+  return "$bad"
+}
+
+@test "skills: a slice that merges last stops while it waits, and the lists of reasons to stop and the pack agree" {
+  holds check_merges_last
+  broken check_merges_last agents/slice.md 's/waits for <slices> to merge/waits/' "agents/slice.md: no waits for <slices> to merge"
+  broken check_merges_last skills/shipit-slice/SKILL.md 's/waits for <slices> to merge/waits/g' "skills/shipit-slice/SKILL.md: no waits for <slices> to merge"
+  broken check_merges_last skills/shipit-roadmap/SKILL.md 's/waits for <slices> to merge/waits/' "skills/shipit-roadmap/SKILL.md: no waits for <slices> to merge"
+  broken check_merges_last data/packs/domain/coding.md 's/merges last/merges late/g' "data/packs/domain/coding.md: no merges last line"
+}
+
 @test "skills: every drafts and test-drive folder is inside the project, and the two are apart" {
   holds check_drafts_in_project
   appended check_drafts_in_project skills/shipit-slice/SKILL.md 'Make it with `mktemp -d /tmp/shipit.XXXXXX`.' "under /tmp/shipit"

@@ -93,14 +93,19 @@ pub(crate) fn test_check(given: Option<&TestCommand>, top_files: &[String]) -> O
 
 // A `(`, `)` or `*` in the command could end or widen the rule, so no rule is made for it.
 fn rule_for(command: &str, tail: &str) -> Option<String> {
-    (!command.contains(['(', ')', '*'])).then(|| format!("Bash({command}{tail})"))
+    rule_ending_in("", command, tail)
+}
+
+// The rule's own `*` stands in `head`; the variable end is the exact text, so no option can follow it.
+fn rule_ending_in(head: &str, end: &str, tail: &str) -> Option<String> {
+    (!end.contains(['(', ')', '*'])).then(|| format!("Bash({head}{end}{tail})"))
 }
 
 pub(crate) fn test_rule(command: &str) -> Option<String> {
     rule_for(command, " *")
 }
 
-// The permission list of docs/claude-code.md: the base stands in two rules, the test command's rule
+// The permission list of docs/claude-code.md: the base stands in three rules, the test command's rule
 // where the doc has `Bash(./test.sh *)`, and no rule for the project's program.
 const ALLOW_TO_BASE: &[&str] = &[
     "Bash(shipit *)",
@@ -161,6 +166,15 @@ pub(crate) fn permission_rules(base: &BranchName, test: Option<&str>) -> Vec<Str
         .into_iter()
         .chain(rule_for(&format!("git switch {base}"), ""))
         .chain(rule_for(&format!("git merge --ff-only origin/{base}"), ""))
+        .chain(rule_ending_in(
+            "git -C .shipit/wt/* rebase origin/",
+            base.as_str(),
+            "",
+        ))
+        .chain(own(&[
+            "Bash(git -C .shipit/wt/* rebase --continue)",
+            "Bash(git -C .shipit/wt/* rebase --abort)",
+        ]))
         .chain(own(ALLOW_FROM_ADD))
         .chain(test.and_then(test_rule))
         .chain([PLUGIN_READ.to_owned()])
@@ -628,6 +642,8 @@ mod tests {
                     "Bash(git merge --ff-only origin/main)" => {
                         plain_base.then(|| format!("Bash(git merge --ff-only origin/{base})"))
                     }
+                    "Bash(git -C .shipit/wt/* rebase origin/main)" => plain_base
+                        .then(|| format!("Bash(git -C .shipit/wt/* rebase origin/{base})")),
                     other => Some(other.to_owned()),
                 })
                 .collect();
