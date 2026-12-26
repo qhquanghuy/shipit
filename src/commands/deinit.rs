@@ -160,7 +160,7 @@ fn apply_stop(git: &Git, plan: &StopPlan, stop: Stop, out: &mut dyn Write) -> Re
 
 // Refusals in this order: not the main working copy, no private setup in use, a record that
 // cannot be read, --confirm over earlier stopped notes, a slice started and not shipped, a
-// worktree in .claude/worktrees with uncommitted work or a lock.
+// worktree that deinit would remove with uncommitted work or a lock.
 fn run_stop(git: &Git, stop: Stop, out: &mut dyn Write) -> Result<(), Failure> {
     let main = git.main_top()?;
     if main != git.top() {
