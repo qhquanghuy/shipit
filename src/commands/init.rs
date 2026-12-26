@@ -19,8 +19,8 @@ use crate::edge::projectfiles::{
 };
 use crate::edge::records::write_text_atomic;
 use crate::edge::setup_file::{
-    append_change, chosen, committed_label, load_chosen, load_committed, private_file,
-    private_file_base, private_hash, private_in_use, private_record_file,
+    append_change, chosen, committed_at, committed_label, load_chosen, load_committed,
+    private_file, private_file_base, private_hash, private_in_use, private_record_file,
 };
 use crate::edge::store::write_json_atomic;
 use crate::edge::team_move::{apply as apply_take_over, take_over};
@@ -804,7 +804,7 @@ fn run_move(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> 
         "refs/remotes/origin/adopt/shipit",
     ]
     .iter()
-    .any(|rev| git.file_exists(OsStr::new(rev), SETUP_PATH));
+    .any(|rev| committed_at(git, OsStr::new(rev)));
     if adopted {
         return Err(Failure::no(adoption_open(&setup.gate.base)));
     }
@@ -892,14 +892,14 @@ fn in_main_copy(git: &Git) -> Result<(), Failure> {
 // With a committed setup and no flag: true when the take-over ran. Until the local base holds the
 // team setup, it refuses; when nothing is left to take over, plain init goes on as today.
 fn run_team(git: &Git, out: &mut dyn Write) -> Result<bool, Failure> {
-    if !git.file_exists(OsStr::new(HEAD), SETUP_PATH) {
+    if !committed_at(git, OsStr::new(HEAD)) {
         if path_exists(&git.top().join(SETUP_PATH)) {
             return Ok(false);
         }
         let Some(base) = private_file_base(git)? else {
             return Ok(false);
         };
-        let on = |rev: String| git.file_exists(OsStr::new(&rev), SETUP_PATH);
+        let on = |rev: String| committed_at(git, OsStr::new(&rev));
         let local = on(format!("refs/heads/{base}"));
         if !local && !on(format!("refs/remotes/origin/{base}")) {
             return Ok(false);

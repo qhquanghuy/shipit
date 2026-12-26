@@ -110,9 +110,12 @@ pub(crate) fn chosen(git: &Git) -> Result<SetupSource, Failure> {
     Ok(choose(git)?.0)
 }
 
-pub(crate) fn has_setup(git: &Git, rev: &OsStr) -> bool {
+pub(crate) fn committed_at(git: &Git, rev: &OsStr) -> bool {
     git.file_exists(rev, SETUP_PATH)
-        || chosen(git).is_ok_and(|source| source == SetupSource::Private)
+}
+
+pub(crate) fn has_setup(git: &Git, rev: &OsStr) -> bool {
+    committed_at(git, rev) || chosen(git).is_ok_and(|source| source == SetupSource::Private)
 }
 
 // The text of the setup a reader at this revision uses, and where it came from.
