@@ -54,7 +54,7 @@ impl MapPlace {
             Self::Slice(goal, slice) => map_path(goal, slice),
             Self::Folded(goal) => format!("{MAP_DIR}{goal}.toml"),
             Self::Private(goal, slice) => format!("{PRIVATE_MAP_DIR}{goal}/{slice}.toml"),
-            Self::PrivateFolded(_) => String::new(),
+            Self::PrivateFolded(goal) => format!("{PRIVATE_MAP_DIR}{goal}.toml"),
         }
     }
 
@@ -78,9 +78,11 @@ impl MapPlace {
     // How a gap of a fold is fixed in the map the place names.
     pub(crate) const fn way_out(&self) -> &'static str {
         match self {
-            Self::Slice(..) | Self::Folded(_) | Self::Private(..) | Self::PrivateFolded(_) => {
-                "in a plain pull request"
-            }
+            Self::Slice(..) | Self::Folded(_) => "in a plain pull request",
+            Self::Private(..) => "with shipit store put coverage-map",
+            // A private fold holds only items with tests: only an item the goal no longer has
+            // reaches it.
+            Self::PrivateFolded(_) => "by hand",
         }
     }
 }

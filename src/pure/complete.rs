@@ -381,6 +381,9 @@ pub(crate) struct Ending<'a> {
 }
 
 const LEFTOVERS: &str = "After the issues it also removes what the lines below name.";
+// The issues are printed after the removals: only the lines that start with a dash are removals.
+const PRIVATE_LEFTOVERS: &str =
+    "After printing the issues it also removes what the lines below that start with a dash name.";
 
 fn maps_noun(count: usize) -> String {
     if count == 1 {
@@ -400,9 +403,48 @@ pub(crate) fn maps_refusal(goal: &GoalName, gaps: &[String]) -> String {
 pub(crate) fn dry_run_text(
     goal: &GoalName,
     titles: &[&str],
-    (joined, fixed): (u64, u64),
+    counts: (u64, u64),
     maps_folded: usize,
     ending: &Ending<'_>,
+) -> String {
+    dry_run_with(
+        goal,
+        (titles, counts, maps_folded),
+        ending,
+        ("GitHub issues to create", LEFTOVERS, ".shipit/coverage"),
+    )
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "complete uses it from commit 4")
+)]
+pub(crate) fn private_dry_run_text(
+    goal: &GoalName,
+    titles: &[&str],
+    counts: (u64, u64),
+    maps_folded: usize,
+    ending: &Ending<'_>,
+) -> String {
+    dry_run_with(
+        goal,
+        (titles, counts, maps_folded),
+        ending,
+        (
+            "Known issues to print",
+            PRIVATE_LEFTOVERS,
+            ".git/shipit/coverage",
+        ),
+    )
+}
+
+// The words that differ between a committed and a private setup: what happens to the issues, the
+// leftovers sentence, and the folder of the fold.
+fn dry_run_with(
+    goal: &GoalName,
+    (titles, (joined, fixed), maps_folded): (&[&str], (u64, u64), usize),
+    ending: &Ending<'_>,
+    (issues_label, leftovers, fold_dir): (&str, &str, &str),
 ) -> String {
     let issue_count = if joined + fixed == 0 {
         titles.len().to_string()
@@ -426,7 +468,7 @@ pub(crate) fn dry_run_text(
         String::new()
     } else {
         format!(
-            " Folds: {} into .shipit/coverage/{goal}.toml.",
+            " Folds: {} into {fold_dir}/{goal}.toml.",
             maps_noun(maps_folded)
         )
     };
@@ -445,22 +487,8 @@ pub(crate) fn dry_run_text(
         ),
     };
     format!(
-        "goal {goal} is complete. Keeps: {keeps} GitHub issues to create ({issue_count}): {issues}. Deletes: {deletes} {LEFTOVERS}{folds}{decisions} {owner}"
+        "goal {goal} is complete. Keeps: {keeps} {issues_label} ({issue_count}): {issues}. Deletes: {deletes} {leftovers}{folds}{decisions} {owner}"
     )
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "complete uses it from commit 4")
-)]
-pub(crate) fn private_dry_run_text(
-    _goal: &GoalName,
-    _titles: &[&str],
-    (_joined, _fixed): (u64, u64),
-    _maps_folded: usize,
-    _ending: &Ending<'_>,
-) -> String {
-    String::new()
 }
 
 // What a goal name has left: a time of a record never counts, since an agent may be labelled with a
@@ -521,15 +549,8 @@ pub(crate) fn done_text(
     pull_request: Option<&PullRequest>,
 ) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
-    let line = if keep {
-        format!("goal {goal} completed: metrics/{goal}.toml kept, {made}, goals/{goal}/ deleted")
-    } else {
-        format!("goal {goal} completed: {made}, goals/{goal}/ and metrics/{goal}.toml deleted")
-    };
-    let folded = format!(
-        "{} folded into .shipit/coverage/{goal}.toml",
-        maps_noun(maps_folded)
-    );
+    let line = done_line(goal, &made, keep);
+    let folded = folded_into(goal, maps_folded, ".shipit/coverage");
     match pull_request {
         None => line,
         Some(PullRequest::Opened(url)) => format!(
@@ -554,12 +575,34 @@ pub(crate) fn done_text(
     expect(dead_code, reason = "complete uses it from commit 4")
 )]
 pub(crate) fn private_done_text(
-    _goal: &GoalName,
-    _printed: usize,
-    _keep: bool,
-    _maps_folded: usize,
+    goal: &GoalName,
+    printed: usize,
+    keep: bool,
+    maps_folded: usize,
 ) -> String {
-    String::new()
+    let line = done_line(goal, &format!("{printed} known issues printed below"), keep);
+    if maps_folded == 0 {
+        line
+    } else {
+        let folded = folded_into(goal, maps_folded, ".git/shipit/coverage");
+        format!("{line}; {folded}")
+    }
+}
+
+// The part that says what was made differs between a committed and a private setup.
+fn done_line(goal: &GoalName, made: &str, keep: bool) -> String {
+    if keep {
+        format!("goal {goal} completed: metrics/{goal}.toml kept, {made}, goals/{goal}/ deleted")
+    } else {
+        format!("goal {goal} completed: {made}, goals/{goal}/ and metrics/{goal}.toml deleted")
+    }
+}
+
+fn folded_into(goal: &GoalName, maps_folded: usize, fold_dir: &str) -> String {
+    format!(
+        "{} folded into {fold_dir}/{goal}.toml",
+        maps_noun(maps_folded)
+    )
 }
 
 // A private setup prints the known issues instead of opening them: each whole, its body indented.
@@ -567,8 +610,14 @@ pub(crate) fn private_done_text(
     not(test),
     expect(dead_code, reason = "complete uses it from commit 4")
 )]
-pub(crate) fn printed_issues(_issues: &[IssueDraft]) -> Vec<String> {
-    Vec::new()
+pub(crate) fn printed_issues(issues: &[IssueDraft]) -> Vec<String> {
+    issues
+        .iter()
+        .flat_map(|issue| {
+            std::iter::once(format!("known issue: {}", issue.title))
+                .chain(issue.body.lines().map(|line| format!("  {line}")))
+        })
+        .collect()
 }
 
 // What belongs to a goal is told by the store (its roadmap, its logbook, its runs) and by the maker
