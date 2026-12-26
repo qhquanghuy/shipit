@@ -628,6 +628,8 @@ mod tests {
                     "Bash(git merge --ff-only origin/main)" => {
                         plain_base.then(|| format!("Bash(git merge --ff-only origin/{base})"))
                     }
+                    "Bash(git -C .shipit/wt/* rebase origin/main)" => plain_base
+                        .then(|| format!("Bash(git -C .shipit/wt/* rebase origin/{base})")),
                     other => Some(other.to_owned()),
                 })
                 .collect();
@@ -635,6 +637,15 @@ mod tests {
             let at = wanted.len().saturating_sub(1);
             wanted.splice(at..at, rule);
             prop_assert_eq!(list, wanted);
+        }
+
+        #[test]
+        fn the_rebase_rule_ends_in_the_exact_base(base in base_name()) {
+            let list = rules_of(&permission_list(&base, None))?;
+            let rebases: Vec<&String> = list.iter().filter(|rule| rule.contains(" rebase ")).collect();
+            let plain_base = !base.as_str().contains(['(', ')']);
+            let wanted = format!("Bash(git -C .shipit/wt/* rebase origin/{base})");
+            prop_assert_eq!(rebases, if plain_base { vec![&wanted] } else { vec![] });
         }
 
         #[test]
