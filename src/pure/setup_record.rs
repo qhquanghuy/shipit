@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::pure::goal::GoalName;
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
@@ -17,6 +19,22 @@ pub(crate) enum ChangedBy {
     Hand,
 }
 
+impl ChangedBy {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Init => "init --private",
+            Self::Put => "store put setup",
+            Self::Hand => "by hand",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Self> {
+        [Self::Init, Self::Put, Self::Hand]
+            .into_iter()
+            .find(|by| by.word() == word)
+    }
+}
+
 // One change of the private setup. `during` are the slices running when it was made.
 #[cfg_attr(
     not(test),
@@ -34,16 +52,23 @@ pub(crate) struct RecordedChange {
     pub(crate) time: String,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put setup, init and setup --changes use it from commit 4"
-    )
-)]
-#[expect(clippy::unnecessary_wraps, reason = "a stub until the next commit")]
-pub(crate) fn change_line(_change: &RecordedChange, _tool: &str) -> Result<String, String> {
-    Ok(String::new())
+#[derive(Serialize)]
+struct LineOut<'a> {
+    by: &'static str,
+    fields: &'a [String],
+    during: Vec<String>,
+    hash: &'a Oid,
+    time: &'a str,
+    tool: &'a str,
+}
+
+#[derive(Deserialize)]
+struct LineIn {
+    by: String,
+    fields: Vec<String>,
+    during: Vec<String>,
+    hash: String,
+    time: String,
 }
 
 #[cfg_attr(
@@ -53,14 +78,63 @@ pub(crate) fn change_line(_change: &RecordedChange, _tool: &str) -> Result<Strin
         reason = "store put setup, init and setup --changes use it from commit 4"
     )
 )]
-#[expect(clippy::unnecessary_wraps, reason = "a stub until the next commit")]
-pub(crate) fn read_changes(_text: &str) -> Result<Vec<RecordedChange>, String> {
-    Ok(Vec::new())
+pub(crate) fn change_line(change: &RecordedChange, tool: &str) -> Result<String, String> {
+    let line = LineOut {
+        by: change.by.word(),
+        fields: &change.fields,
+        during: change
+            .during
+            .iter()
+            .map(|(goal, slice)| format!("{goal}/{slice}"))
+            .collect(),
+        hash: &change.hash,
+        time: &change.time,
+        tool,
+    };
+    let mut text = serde_json::to_string(&line).map_err(|why| why.to_string())?;
+    text.push('\n');
+    Ok(text)
 }
 
-#[expect(dead_code, reason = "listed uses it from the next commit")]
-pub(crate) fn fields_text(_fields: &[String]) -> String {
-    String::new()
+fn parsed(line: &str) -> Option<RecordedChange> {
+    let line: LineIn = serde_json::from_str(line).ok()?;
+    let during = line
+        .during
+        .iter()
+        .map(|name| {
+            let (goal, slice) = name.split_once('/')?;
+            Some((GoalName::parse(goal)?, SliceName::parse(slice)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(RecordedChange {
+        by: ChangedBy::parse(&line.by)?,
+        fields: line.fields,
+        during,
+        hash: Oid::parse(&line.hash)?,
+        time: line.time,
+    })
+}
+
+// A last line with no newline that is no change was cut short, as in the logbook: the next
+// append drops it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "store put setup, init and setup --changes use it from commit 4"
+    )
+)]
+pub(crate) fn read_changes(text: &str) -> Result<Vec<RecordedChange>, String> {
+    let mut changes = Vec::new();
+    for (at, line) in text.split_inclusive('\n').enumerate() {
+        let Some(whole) = line.strip_suffix('\n') else {
+            changes.extend(parsed(line));
+            break;
+        };
+        changes
+            .push(parsed(whole).ok_or_else(|| format!("line {} is not a setup change", at + 1))?);
+    }
+    Ok(changes)
 }
 
 #[cfg_attr(
@@ -70,8 +144,54 @@ pub(crate) fn fields_text(_fields: &[String]) -> String {
         reason = "store put setup, init and setup --changes use it from commit 4"
     )
 )]
-pub(crate) fn listed(_changes: &[RecordedChange], _now: &Oid) -> Vec<String> {
-    Vec::new()
+pub(crate) fn fields_text(fields: &[String]) -> String {
+    if fields.is_empty() {
+        "its text only".to_owned()
+    } else {
+        fields.join(", ")
+    }
+}
+
+fn date(time: &str) -> &str {
+    time.split_once('T').map_or(time, |(day, _)| day)
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "store put setup, init and setup --changes use it from commit 4"
+    )
+)]
+pub(crate) fn listed(changes: &[RecordedChange], now: &Oid) -> Vec<String> {
+    let mut lines: Vec<String> = changes
+        .iter()
+        .map(|change| {
+            let what = match change.by {
+                ChangedBy::Init => "init --private".to_owned(),
+                ChangedBy::Put => format!("store put setup: {}", fields_text(&change.fields)),
+                ChangedBy::Hand => "changed by hand, seen by store put setup".to_owned(),
+            };
+            let during = if change.during.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<String> = change
+                    .during
+                    .iter()
+                    .map(|(goal, slice)| format!("{goal}/{slice}"))
+                    .collect();
+                format!(" (during {})", names.join(", "))
+            };
+            format!("{} {what}{during}", date(&change.time))
+        })
+        .collect();
+    if let Some(newest) = changes.last().filter(|newest| newest.hash != *now) {
+        lines.push(format!(
+            "changed by hand after {}, not recorded",
+            date(&newest.time)
+        ));
+    }
+    lines
 }
 
 #[cfg(test)]
