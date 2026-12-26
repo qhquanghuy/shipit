@@ -1,0 +1,7 @@
+[DW1]
+text = "In a git project with no committed setup, `shipit init --private` sets ShipIt up in the git folder, and `git status` shows nothing new, also after start, check, reviews and drafts."
+tests = []
+
+[DW7]
+text = "After a private goal its listed tests stay guarded: the check fails when this change removed one, warns when a teammate did, and the owner decides (new name, delete the line, or skip a warning)."
+tests = []
