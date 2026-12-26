@@ -749,3 +749,32 @@ nothing changed: run it again with --delete to delete them" ]
   [ ! -e "$common/shipit" ]
   [ "$(private_state && find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
 }
+
+@test "a check receipt stops counting once the private setup changes: verify, the review key and status say so" {
+  local repo before
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  plan_ready beta
+  make_work slice/demo/beta 1
+  logged_start beta
+  check_here
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 0 ]
+  printf '# changed by hand\n' >>.git/shipit/setup.toml
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the private setup changed after this check: run shipit check" ]
+  before=$(private_state && user_state)
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"the private setup changed after this check: run shipit check on slice/demo/beta" ]]
+  [ "$(private_state && user_state)" = "$before" ]
+  st
+  [ "$status" -eq 0 ]
+  [[ $output == *"demo/beta: made. Next: the private setup changed after this check: run shipit check on slice/demo/beta."* ]]
+  check_here
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 0 ]
+}
