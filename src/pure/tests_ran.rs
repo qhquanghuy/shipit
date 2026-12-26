@@ -33,10 +33,6 @@ pub(crate) enum MapPlace {
     Slice(GoalName, SliceName),
     Folded(GoalName),
     Private(GoalName, SliceName),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "complete uses it from commit 4")
-    )]
     PrivateFolded(GoalName),
 }
 

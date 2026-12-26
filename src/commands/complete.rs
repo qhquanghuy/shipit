@@ -1,8 +1,8 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
+use std::path::Path;
 
 use crate::commands::coverage::committed_maps;
-use crate::commands::setup::load_setup_table;
 use crate::commands::status::newest_goal_items;
 use crate::edge::base::base_ref;
 use crate::edge::git::Git;
@@ -10,18 +10,21 @@ use crate::edge::github::create_issue;
 use crate::edge::goal_leftovers::{self, Belongs};
 use crate::edge::goal_place::repo_goals;
 use crate::edge::places::{Goals, Repo};
+use crate::edge::private_map::{goal_maps, remove_slice_maps, write_fold};
 use crate::edge::pull_request;
 use crate::edge::records::{
     goal_runs, kept_files, load_goal, mark_used, read_logbook, read_store_text, receipt_findings,
     remove_goal, remove_kept, write_completion, write_text_atomic,
 };
+use crate::edge::setup_file::load_chosen;
 use crate::pure::base::BranchName;
 use crate::pure::cleanup::{dry_run_lines, named_receipts};
 use crate::pure::complete::{
-    Ending, PullRequest, coverage_body, coverage_title, done_text, dry_run_text, maps_refusal,
-    metrics_toml, not_complete_text, owner_decisions, plan, recorded_issues,
+    Ending, IssueDraft, PullRequest, coverage_body, coverage_title, done_text, dry_run_text,
+    maps_refusal, metrics_toml, not_complete_text, owner_decisions, plan, printed_issues,
+    private_done_text, private_dry_run_text, recorded_issues,
 };
-use crate::pure::coverage_map::{Folded, fold, folded_toml};
+use crate::pure::coverage_map::{CoverageMap, Folded, fold, folded_toml, private_folded_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::{GoalName, goal_aim};
@@ -29,7 +32,8 @@ use crate::pure::goal_pick::element_name;
 use crate::pure::logbook::{Logged, is_shipped_by};
 use crate::pure::roadmap::{Roadmap, SliceName};
 use crate::pure::run_record::RunLine;
-use crate::pure::setup::{HEAD, toml_table};
+use crate::pure::setup::{HEAD, Setup, toml_table};
+use crate::pure::setup_source::SetupSource;
 use crate::pure::store_path::OwnerFile;
 use crate::pure::tests_ran::MapPlace;
 use crate::pure::text::comma_list;
@@ -37,7 +41,7 @@ use crate::pure::text::comma_list;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit complete <goal> [--confirm]";
-pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped (a split slice through its parts or a slice after it, which name each of its items), prints what it would keep, create, fold and delete (on the base branch at its newest commit only); with --confirm (the owner's yes, which the tool cannot check) it folds the goal's coverage maps into .shipit/coverage/<goal>.toml and stages the change in this working copy, keeps its record, metrics/<goal>.toml (unless the setup's metrics.keep is false, when it deletes it last), opens one GitHub issue per distinct finding without a fix, then deletes the goal's own files.";
+pub(crate) const SUMMARY: &str = "For a goal whose every slice and proof step has shipped (a split slice through its parts or a slice after it, which name each of its items), prints what it would keep, create, fold and delete (on the base branch at its newest commit only); with --confirm (the owner's yes, which the tool cannot check) it folds the goal's coverage maps into .shipit/coverage/<goal>.toml and stages the change in this working copy, keeps its record, metrics/<goal>.toml (unless the setup's metrics.keep is false, when it deletes it last), opens one GitHub issue per distinct finding without a fix, then deletes the goal's own files. With a private setup it folds the maps, and an earlier private fold of the goal first, into .git/shipit/coverage/<goal>.toml, prints the known issues with their bodies instead of opening them, and opens no pull request.";
 pub(crate) const EXITS: [&str; 4] = [
     "plan printed, or goal completed",
     "the goal is not complete, its maps cannot be folded, or a GitHub call failed (the goal's files kept; a staged fold stays staged)",
@@ -116,9 +120,32 @@ fn goal_fold(
         .into_iter()
         .filter(|(place, _)| place.goal() == goal)
         .collect();
+    fold_of(goals, goal, &maps)
+}
+
+// The private maps are not at HEAD, so their fold needs no base tip.
+fn chosen_fold(
+    git: &Git,
+    goals: &Goals,
+    goal: &GoalName,
+    (slices, private, base): (&[SliceName], bool, &BranchName),
+) -> Result<Option<(usize, Folded)>, Failure> {
+    if private {
+        fold_of(goals, goal, &goal_maps(git, goal, slices)?)
+    } else {
+        goal_fold(git, goals, goal, base)
+    }
+}
+
+// The fold of a goal's maps, its folded file first; none when no slice map is left to fold.
+fn fold_of(
+    goals: &Goals,
+    goal: &GoalName,
+    maps: &[(MapPlace, CoverageMap)],
+) -> Result<Option<(usize, Folded)>, Failure> {
     let slice_maps = maps
         .iter()
-        .filter(|(place, _)| matches!(place, MapPlace::Slice(..)))
+        .filter(|(place, _)| matches!(place, MapPlace::Slice(..) | MapPlace::Private(..)))
         .count();
     if slice_maps == 0 {
         return Ok(None);
@@ -200,6 +227,77 @@ fn belongs<'a>(
     }
 }
 
+// The plan, then the removals, then with a private setup the issues it would print: the lines that
+// start with a dash come first.
+fn print_dry_run(
+    git: &Git,
+    (common, goals): (&Path, &Goals),
+    (goal, of, head, entries): (&GoalName, &Belongs<'_>, &Setup, &[Logged]),
+    (remaining, counts, maps_folded, private): (&[IssueDraft], (u64, u64), usize, bool),
+    out: &mut dyn Write,
+) {
+    let titles: Vec<&str> = remaining.iter().map(|issue| issue.title.as_str()).collect();
+    let ending = Ending {
+        keep: head.metrics.keep,
+        decisions: head
+            .owner
+            .decisions
+            .as_ref()
+            .map(|path| (path, owner_decisions(entries))),
+    };
+    let text = if private {
+        private_dry_run_text
+    } else {
+        dry_run_text
+    };
+    writeln!(out, "{}", text(goal, &titles, counts, maps_folded, &ending)).ok();
+    let cleanup = goal_leftovers::gather(git, (common, goals), of, &head.gate.base);
+    for line in dry_run_lines(goal, &cleanup) {
+        writeln!(out, "{line}").ok();
+    }
+    if private {
+        for line in printed_issues(remaining) {
+            writeln!(out, "{line}").ok();
+        }
+    }
+}
+
+// With a private setup the fold stays in the git folder, no issue is opened, the issues are printed,
+// and there is no pull request.
+fn confirm_private(
+    git: &Git,
+    (common, goals, here): (&Path, &Goals, &Path),
+    (goal, of, base): (&GoalName, &Belongs<'_>, &BranchName),
+    (folded, slices): (Option<&(usize, Folded)>, &[SliceName]),
+    (issues, urls, keep, recorded): (&[IssueDraft], &[String], bool, bool),
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let maps_folded = folded.map_or(0, |(count, _)| *count);
+    if let Some((_, folded)) = folded {
+        write_fold(git, goal, &private_folded_toml(goal, folded))?;
+        remove_slice_maps(git, goal, slices, out)?;
+    }
+    if !recorded {
+        write_completion(goals, goal, &metrics_toml(urls, here))?;
+    }
+    remove_goal(goals, goal)?;
+    if !keep {
+        mark_used(goals, goal, here)?;
+        remove_kept(goals, goal)?;
+    }
+    goal_leftovers::remove(git, (common, goals), of, base, out);
+    writeln!(
+        out,
+        "{}",
+        private_done_text(goal, issues.len(), keep, maps_folded)
+    )
+    .ok();
+    for line in printed_issues(issues) {
+        writeln!(out, "{line}").ok();
+    }
+    Ok(())
+}
+
 fn open_coverage_pr(
     git: &Git,
     goal: &GoalName,
@@ -217,7 +315,8 @@ pub(crate) fn run(
     _err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let git = Git::find()?;
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let loaded = load_chosen(&git, OsStr::new(HEAD))?;
+    let (head, private) = (loaded.setup, loaded.source == SetupSource::Private);
     let (goal, confirm) = parse_args(args)?;
     let common = git.common_dir()?;
     let repo = Repo::of(&common);
@@ -231,7 +330,8 @@ pub(crate) fn run(
     let findings = receipt_findings(goals, &repo, &entries);
     let planned = plan(&goal, &roadmap, &entries, &findings)
         .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
-    let folded = goal_fold(&git, goals, &goal, &head.gate.base)?;
+    let slices: Vec<SliceName> = roadmap.elements.iter().map(element_name).cloned().collect();
+    let folded = chosen_fold(&git, goals, &goal, (&slices, private, &head.gate.base))?;
     let maps_folded = folded.as_ref().map_or(0, |(count, _)| *count);
     let recorded = recorded_so_far(goals, &goal)?;
     let mut urls = recorded.clone().unwrap_or_default();
@@ -240,38 +340,35 @@ pub(crate) fn run(
             "metrics/{goal}.toml records more issues than the goal has known issues"
         )));
     }
-    let remaining: Vec<_> = planned.issues.iter().skip(urls.len()).collect();
+    let remaining = planned.issues.get(urls.len()..).unwrap_or_default();
     let shipped = shipped_slices(&roadmap, &entries);
     let of = belongs(&goal, (&roadmap, &shipped), (&entries, &runs));
 
     let keep = head.metrics.keep;
     if !confirm {
-        let titles: Vec<&str> = remaining.iter().map(|issue| issue.title.as_str()).collect();
-        let ending = Ending {
-            keep,
-            decisions: head
-                .owner
-                .decisions
-                .as_ref()
-                .map(|path| (path, owner_decisions(&entries))),
-        };
-        writeln!(
-            out,
-            "{}",
-            dry_run_text(
-                &goal,
-                &titles,
+        print_dry_run(
+            &git,
+            (&common, goals),
+            (&goal, &of, &head, &entries),
+            (
+                remaining,
                 (planned.joined, planned.fixed),
                 maps_folded,
-                &ending
-            )
-        )
-        .ok();
-        let cleanup = goal_leftovers::gather(&git, (&common, goals), &of, &head.gate.base);
-        for line in dry_run_lines(&goal, &cleanup) {
-            writeln!(out, "{line}").ok();
-        }
+                private,
+            ),
+            out,
+        );
         return Ok(());
+    }
+    if private {
+        return confirm_private(
+            &git,
+            (&common, goals, here),
+            (&goal, &of, &head.gate.base),
+            (folded.as_ref(), &slices),
+            (remaining, &urls, keep, recorded.is_some()),
+            out,
+        );
     }
 
     if let Some((_, folded)) = &folded {

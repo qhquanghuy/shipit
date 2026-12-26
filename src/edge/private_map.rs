@@ -4,14 +4,14 @@
 )]
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
 use crate::edge::records::write_text_atomic;
 use crate::edge::slice_git::bytes_hash;
-use crate::pure::coverage_map::{CoverageMap, parse_map_file};
+use crate::pure::coverage_map::{CoverageMap, parse_folded, parse_map_file};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::messages::{NOT_TOML, say};
@@ -94,6 +94,71 @@ pub(crate) fn read_map(
 pub(crate) fn map_hash(git: &Git, goal: &GoalName, slice: &SliceName) -> Option<Oid> {
     let bytes = read_map_bytes(git, goal, slice).ok().flatten()?;
     bytes_hash(git, &bytes).ok()
+}
+
+// The goal's private fold first, as an earlier completion left it, then the map of each slice that
+// has one. A link anywhere is refused before anything changes.
+pub(crate) fn goal_maps(
+    git: &Git,
+    goal: &GoalName,
+    slices: &[SliceName],
+) -> Result<Vec<(MapPlace, CoverageMap)>, Failure> {
+    let mut maps = Vec::new();
+    let dir = coverage_dir(git)?;
+    let place = MapPlace::PrivateFolded(goal.clone());
+    let label = place.path();
+    if is_link(&dir) {
+        return Err(through_link(COVERAGE));
+    }
+    let path = dir.join(format!("{goal}.toml"));
+    if is_link(&path) {
+        return Err(through_link(&label));
+    }
+    match fs::read(&path) {
+        Ok(bytes) => {
+            let table = toml_table(&bytes)
+                .map_err(|why| Failure::usage(say(NOT_TOML, &[("file", &label), ("why", &why)])))?;
+            let folded = parse_folded(&table)
+                .map_err(|problems| Failure::usage(invalid(&label, &problems)))?;
+            maps.push((place, folded.map));
+        }
+        Err(why) if why.kind() == ErrorKind::NotFound => {}
+        Err(_why) => return Err(Failure::usage(format!("cannot read {label}"))),
+    }
+    for slice in slices {
+        if let Some(map) = read_map(git, goal, slice)? {
+            maps.push((MapPlace::Private(goal.clone(), slice.clone()), map));
+        }
+    }
+    Ok(maps)
+}
+
+pub(crate) fn write_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
+    let dir = coverage_dir(git)?;
+    fs::create_dir_all(&dir)
+        .map_err(|_why| Failure::usage(format!("cannot write in {COVERAGE}")))?;
+    write_text_atomic(&dir.join(format!("{goal}.toml")), text)
+}
+
+// Only the regular map files of the goal's own slices go, then the goal's folder when that leaves it
+// empty: anything else in it is not ShipIt's.
+pub(crate) fn remove_slice_maps(
+    git: &Git,
+    goal: &GoalName,
+    slices: &[SliceName],
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    for slice in slices {
+        let path = map_file(git, goal, slice)?;
+        if !fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
+            continue;
+        }
+        if fs::remove_file(&path).is_err() {
+            writeln!(out, "kept {}: it cannot be removed", map_label(goal, slice)).ok();
+        }
+    }
+    fs::remove_dir(coverage_dir(git)?.join(goal.to_string())).ok();
+    Ok(())
 }
 
 pub(crate) fn write_map(

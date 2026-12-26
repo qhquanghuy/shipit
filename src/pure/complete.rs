@@ -415,10 +415,6 @@ pub(crate) fn dry_run_text(
     )
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "complete uses it from commit 4")
-)]
 pub(crate) fn private_dry_run_text(
     goal: &GoalName,
     titles: &[&str],
@@ -570,10 +566,6 @@ pub(crate) fn done_text(
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "complete uses it from commit 4")
-)]
 pub(crate) fn private_done_text(
     goal: &GoalName,
     printed: usize,
@@ -606,10 +598,6 @@ fn folded_into(goal: &GoalName, maps_folded: usize, fold_dir: &str) -> String {
 }
 
 // A private setup prints the known issues instead of opening them: each whole, its body indented.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "complete uses it from commit 4")
-)]
 pub(crate) fn printed_issues(issues: &[IssueDraft]) -> Vec<String> {
     issues
         .iter()

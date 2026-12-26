@@ -310,13 +310,30 @@ pub(crate) fn fold(
     })
 }
 
-// The header is built from the goal's name only: the free text of the goal's line could hold a line break.
 pub(crate) fn folded_toml(goal: &GoalName, folded: &Folded) -> String {
+    folded_with(
+        goal,
+        folded,
+        "# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).",
+    )
+}
+
+// No CI runs a private fold: its second line says where it is kept instead.
+pub(crate) fn private_folded_toml(goal: &GoalName, folded: &Folded) -> String {
+    folded_with(
+        goal,
+        folded,
+        "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, name here the test that now proves the item.",
+    )
+}
+
+// The header is built from the goal's name only: the free text of the goal's line could hold a line break.
+fn folded_with(goal: &GoalName, folded: &Folded, second: &str) -> String {
     let items = to_toml(&folded.map);
     let gap = if items.is_empty() { "" } else { "\n" };
     format!(
         "# The done-when items of goal {goal}, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.\n\
-         # If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).\n\
+         {second}\n\
          # The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit\n\
          goal = {}\n{gap}{items}",
         toml_string(&folded.goal)
