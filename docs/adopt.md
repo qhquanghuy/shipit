@@ -46,3 +46,13 @@ Known gaps:
   uses ShipIt; the summary says `mode: plain` and a warning shows it, and the owner's review is the guard.
 - A pull request can edit `.github/workflows/*` or `action.yml` itself (drop the recheck, change the pin). Recheck prints
   `CI job: CHANGED` and a warning, but it cannot judge the change: the owner reads workflow changes in the diff.
+
+## Try ShipIt privately
+
+One person can try ShipIt before the team adopts it, with no pull request and no tracked file.
+
+**Try it.** `shipit init --private [--base <branch>] [--test <command>]` writes the setup into the git folder, adds the permission rules to `.claude/settings.local.json`, the hooks, and lines of `.git/info/exclude`, so `git status` stays clean. Slices then run as usual; their coverage maps stay in the git folder, and every pull request summary says checked locally, not rechecked. What it writes, and how to change the private setup: [setup.md](setup.md#private-setup).
+
+**Move to the team setup.** Run `git fetch origin`, then `shipit init` on the base branch: it copies the private setup to `.config/shipit.toml` with CI's recheck on, writes `.claude/settings.json`, takes the `.shipit/` line out of `.git/info/exclude`, and goes on with steps 2 to 5 above. It is refused while a private slice is started and not shipped. Once the adoption is merged, bring the base up (`git fetch origin`, `git switch <base>`, `git merge --ff-only origin/<base>`) and run `shipit init` again: it writes the coverage maps of the private slices and goals as committed files and stages them for one plain pull request, whose commands it prints. Before that commit, give each test that the private check warned about its new name in the staged map, or delete its line: once committed, a missing test fails every later check. When a teammate commits a setup first, theirs counts: `shipit status` says what to do, and `shipit init` on the base branch takes the private files over. See [setup.md](setup.md#moving-to-the-team-setup).
+
+**Stop.** `shipit deinit` lists what stopping takes away and changes nothing; `shipit deinit --confirm` takes it away and keeps the notes in `.git/shipit-stopped`; `--delete` deletes the notes too. Code, branches and goals stay. See [setup.md](setup.md#stopping).

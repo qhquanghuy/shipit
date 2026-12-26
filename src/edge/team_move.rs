@@ -31,7 +31,9 @@ type Running = (Vec<Found>, Vec<(GoalName, SliceName)>);
 
 // Only then are the logbooks read: a committed project with no private maps reads no user folder.
 pub(crate) fn has_private_coverage(git: &Git) -> Result<bool, Failure> {
-    Ok(path_exists(&Repo::of(&git.common_dir()?).dir().join("coverage")))
+    Ok(path_exists(
+        &Repo::of(&git.common_dir()?).dir().join("coverage"),
+    ))
 }
 
 fn private_text(git: &Git, map: &PrivateMap) -> Result<Option<String>, Failure> {
@@ -77,7 +79,12 @@ fn running_carries(
 
 // A base file the tree lacks waits while the take-over's pull request carries it, or once its merge
 // is on `origin/<base>` and not yet in the local base. A link is never written through.
-fn target_of(git: &Git, top: &Path, base: &BranchName, (label, text, to): (&str, &str, &CarryTo)) -> Target {
+fn target_of(
+    git: &Git,
+    top: &Path,
+    base: &BranchName,
+    (label, text, to): (&str, &str, &CarryTo),
+) -> Target {
     let path = top.join(label);
     if is_link(&path) {
         return Target::Differs;
@@ -131,7 +138,8 @@ pub(crate) fn take_over(git: &Git, base: &BranchName, exclude: bool) -> Result<T
         shipped.sort();
         shipped.dedup();
         for slice in shipped {
-            if let Some(text) = private_text(git, &PrivateMap::Slice(goal.clone(), slice.clone()))? {
+            if let Some(text) = private_text(git, &PrivateMap::Slice(goal.clone(), slice.clone()))?
+            {
                 found.push((map_path(goal, slice), text, CarryTo::Base));
             }
         }
@@ -211,7 +219,13 @@ pub(crate) fn apply(
     )
     .ok();
     let title = take_over_title(&goals);
-    for command in coverage_commands(TAKE_OVER_BRANCH, base.as_str(), Step::Branch, &title, TAKE_OVER_BODY) {
+    for command in coverage_commands(
+        TAKE_OVER_BRANCH,
+        base.as_str(),
+        Step::Branch,
+        &title,
+        TAKE_OVER_BODY,
+    ) {
         writeln!(out, "{command}").ok();
     }
     Ok(())

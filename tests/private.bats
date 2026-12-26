@@ -1641,13 +1641,13 @@ guarded_project() {
   [[ $output == *"wrote .shipit/coverage/demo/alpha.toml from the private coverage map"* ]]
   [[ $output == *"wrote .shipit/coverage/old.toml from the private coverage map"* ]]
   [[ $output == *"staged 2 coverage files in this working copy; run each of these alone:"* ]]
-  [[ $output == *"git switch -c plain/shipit-private-maps"* ]]
+  [[ $output == *"git switch -c plain/private-coverage-maps"* ]]
   cmp "$common/shipit/coverage/demo/alpha.toml" .shipit/coverage/demo/alpha.toml
   [ "$(sed -n 2p .shipit/coverage/old.toml)" = "# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item)." ]
   [ "$(sed 2d "$fold")" = "$(sed 2d .shipit/coverage/old.toml)" ]
   [ "$(git diff --cached --name-only)" = "$(printf '%s\n' .shipit/coverage/demo/alpha.toml .shipit/coverage/old.toml)" ]
 
-  git switch -q -c plain/shipit-private-maps
+  git switch -q -c plain/private-coverage-maps
   git commit -q -n -m "the private coverage maps"
   git switch -q main
   run --separate-stderr "$SHIPIT_BIN" init

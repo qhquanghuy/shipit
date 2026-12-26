@@ -78,6 +78,8 @@ You need Linux, git, bash and `gh` (without `gh`, agents only push the branch). 
 
 Start a new session in your project and type `/shipit:shipit`. It offers `shipit init`: your setup, in one pull request you merge. Then tell it your goal.
 
+To try it alone first, with no pull request and no tracked file: `shipit init --private`, then `shipit init` moves it to the team ([docs/adopt.md](docs/adopt.md), Try ShipIt privately).
+
 ## Limits
 
 - Still early.

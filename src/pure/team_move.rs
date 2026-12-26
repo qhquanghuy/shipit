@@ -108,7 +108,7 @@ pub(crate) struct TakeOver {
 }
 
 // No goal's `coverage_branch` gives this name, so `shipit complete` never reads or cleans it.
-pub(crate) const TAKE_OVER_BRANCH: &str = "plain/shipit-private-maps";
+pub(crate) const TAKE_OVER_BRANCH: &str = "plain/private-coverage-maps";
 
 pub(crate) const TAKE_OVER_BODY: &str = "shipit init wrote the coverage maps that a private setup kept in the git folder as committed files, so that CI guards their tests.";
 
