@@ -119,6 +119,22 @@ impl From<SetupUsed> for SetupKeys {
     }
 }
 
+#[derive(Debug, Serialize)]
+struct MapKeys {
+    map_slice: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    map_hash: Option<Oid>,
+}
+
+impl From<MapUsed> for MapKeys {
+    fn from(used: MapUsed) -> Self {
+        Self {
+            map_slice: format!("{}/{}", used.goal, used.slice),
+            map_hash: used.hash,
+        }
+    }
+}
+
 // Field order is the file's order (docs/store.md).
 #[derive(Debug, Serialize)]
 pub(crate) struct CheckReceipt {
@@ -134,6 +150,8 @@ pub(crate) struct CheckReceipt {
     #[serde(flatten)]
     setup: SetupKeys,
     #[serde(flatten)]
+    map: Option<MapKeys>,
+    #[serde(flatten)]
     setup_change: Option<SetupChange>,
     time: String,
     tool: String,
@@ -144,7 +162,7 @@ impl CheckReceipt {
         (tree, commit): (Oid, Oid),
         base: BaseUsed,
         (files, cap): (u64, Cap),
-        (commands, setup, _map): (Vec<String>, SetupUsed, Option<MapUsed>),
+        (commands, setup, map): (Vec<String>, SetupUsed, Option<MapUsed>),
         setup_fields: Option<Vec<String>>,
         time: String,
     ) -> Self {
@@ -159,6 +177,7 @@ impl CheckReceipt {
             size: ReceiptSize { files, cap },
             commands,
             setup: setup.into(),
+            map: map.map(Into::into),
             setup_change: setup_fields.map(|setup_fields| SetupChange {
                 setup_change: true,
                 setup_fields,
@@ -242,9 +261,40 @@ pub(crate) fn judged_receipt(
     docs: Option<&[Value]>,
     tree: &Oid,
     now: Option<&SetupUsed>,
-    _map_now: impl Fn(&GoalName, &SliceName) -> Option<Oid>,
+    map_now: impl Fn(&GoalName, &SliceName) -> Option<Oid>,
 ) -> Counted {
-    receipt_state(docs, tree, now)
+    let Ok(map) = docs.and_then(<[_]>::first).map_or(Ok(None), recorded_map) else {
+        return Counted::Missing;
+    };
+    let state = receipt_state(docs, tree, now);
+    if let (Counted::Valid(_), Some(_), Some(map)) = (&state, now, &map)
+        && map_now(&map.goal, &map.slice) != map.hash
+    {
+        return Counted::Stale(Stale::Setup);
+    }
+    state
+}
+
+// No map keys: no map recorded. Keys that do not read are a garbled receipt.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "check, verify and tip_of use it from commit 4")
+)]
+pub(crate) fn recorded_map(doc: &Value) -> Result<Option<MapUsed>, ()> {
+    let hash = doc.get("map_hash");
+    let Some(slice) = doc.get("map_slice") else {
+        return if hash.is_none() { Ok(None) } else { Err(()) };
+    };
+    let (goal, slice) = slice
+        .as_str()
+        .and_then(|text| text.split_once('/'))
+        .and_then(|(goal, slice)| Some((GoalName::parse(goal)?, SliceName::parse(slice)?)))
+        .ok_or(())?;
+    let hash = match hash {
+        None => None,
+        Some(value) => Some(value.as_str().and_then(Oid::parse).ok_or(())?),
+    };
+    Ok(Some(MapUsed { goal, slice, hash }))
 }
 
 pub(crate) fn valid_line(short: &str, valid: &Valid) -> String {
