@@ -1,0 +1,7 @@
+[DW4]
+text = "`shipit setup` shows the setup in use and says when it is private; `shipit store put setup` checks and writes a private one; each change is recorded and shown by `shipit status` and the pull request summary."
+tests = []
+
+[DW5]
+text = "A check receipt no longer counts when the private setup or the slice's private coverage map changed after it; a changed map also asks for a new review."
+tests = []
