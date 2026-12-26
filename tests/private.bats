@@ -273,7 +273,7 @@ user_state() {
   [[ $output == *$'\n'"  work folder $top/.claude/worktrees/r (uncommitted)"$'\n'* ]]
   [[ $output == *$'\n'"goals of this repository stay in $(user_folder): g"$'\n'* ]]
   [[ $output == *$'\n'"goals completed here before 0.3.1, whose names can be used again after this: old"$'\n'* ]]
-  [[ $output == *$'\n'"nothing changed: run it again with --confirm, or with --delete to delete the notes too" ]]
+  [[ $output == *$'\n'"--confirm and --delete are refused while a worktree in .claude/worktrees has uncommitted work or a lock: $top/.claude/worktrees/r" ]]
   [ "$(private_state)" = "$before" ]
   [ "$(git worktree list --porcelain)" = "$worktrees" ]
   [ "$(find .shipit .claude | sort)" = "$files" ]

@@ -427,6 +427,18 @@ fn last_line(plan: &StopPlan) -> String {
             slice_list(&plan.running)
         );
     }
+    let held_paths: Vec<&str> = plan
+        .folders
+        .iter()
+        .filter(|folder| held(folder).is_some())
+        .map(|folder| folder.path.as_str())
+        .collect();
+    if !held_paths.is_empty() {
+        return format!(
+            "--confirm and --delete are refused while a worktree in .claude/worktrees has uncommitted work or a lock: {}",
+            comma_list(&held_paths)
+        );
+    }
     match (plan.notes, plan.stopped) {
         (true, true) => "nothing changed: run it again with --delete to delete the notes too",
         (true, false) => {
