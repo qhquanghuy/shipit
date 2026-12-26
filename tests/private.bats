@@ -1322,6 +1322,31 @@ guarded_project() {
   status_is_clean
 }
 
+@test "status: with a private setup, a change that edits a test of a shipped slice's private map, or removes one the owner then renames, asks for the full review" {
+  local top
+  guarded_project
+  top=$PWD
+  plan_ready beta
+  "$SHIPIT_BIN" start beta >/dev/null
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  cd .shipit/wt/demo/beta
+  sed -i "s/^echo \"ok 2 shipped one\"$/printf 'ok 2 shipped one\\\\n'/" fake-suite
+  grep -qxF "printf 'ok 2 shipped one\\n'" fake-suite
+  git commit -q -am "shipped one, printed"
+  check_here
+  st
+  [[ $(the_line beta) == *'(mapped test "shipped one" edited or removed)'* ]]
+
+  sed -i 's/shipped one/shipped two/' fake-suite
+  git commit -q -am "shipped two"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  (cd "$top" && put_alpha_map 'DW1 = ["shipped two"]')
+  check_here
+  st
+  [[ $(the_line beta) == *'(mapped test "shipped one" edited or removed)'* ]]
+}
+
 @test "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file" {
   local map
   private_suite
