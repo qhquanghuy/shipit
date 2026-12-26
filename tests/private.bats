@@ -1168,6 +1168,26 @@ put_alpha_map() {
   [ "$status" -eq 1 ]
 }
 
+@test "check with a private setup refuses a ShipIt file in any commit of the slice, also one a later commit removes" {
+  private_suite
+  "$SHIPIT_BIN" start alpha >/dev/null
+  cd .shipit/wt/demo/alpha
+  mkdir -p .shipit/coverage/demo
+  printf 'DW1 = ["one"]\n' >.shipit/coverage/demo/alpha.toml
+  git add -f .shipit/coverage/demo/alpha.toml
+  git commit -q -m "the map"
+  git rm -q .shipit/coverage/demo/alpha.toml
+  git commit -q -m "no map"
+  printf 'a\n' >a.txt
+  git add a.txt
+  git commit -q -m "a"
+  put_alpha_map 'DW1 = ["one"]'
+  [ -n "$(git log --format= --name-only main..HEAD -- .shipit)" ]
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"with a private setup no ShipIt file goes into a commit, and this change has .shipit/coverage/demo/alpha.toml: take them out of the branch"* ]]
+}
+
 @test "a check receipt stops counting once the slice's private map changes, and a new check asks for new reviews" {
   local before
   private_suite
