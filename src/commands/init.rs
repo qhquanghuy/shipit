@@ -229,7 +229,13 @@ fn write_ci_job(git: &Git, base: Option<BranchName>, out: &mut dyn Write) -> Res
     Ok(())
 }
 
-fn base_of(git: &Git, given: Option<BranchName>, born: bool) -> Result<BranchName, Failure> {
+// `command` is the init the person ran, so the hint repeats its own flags.
+fn base_of(
+    git: &Git,
+    given: Option<BranchName>,
+    born: bool,
+    command: &str,
+) -> Result<BranchName, Failure> {
     let origin_head = git_text(
         git,
         &[
@@ -251,7 +257,9 @@ fn base_of(git: &Git, given: Option<BranchName>, born: bool) -> Result<BranchNam
         git_text(git, &["symbolic-ref", "--short", "--quiet", HEAD])
     };
     choose_base(given, origin_head.as_deref(), &locals, unborn.as_deref()).ok_or_else(|| {
-        Failure::usage("cannot tell the base branch; run shipit init --base <branch>")
+        Failure::usage(format!(
+            "cannot tell the base branch; run {command} --base <branch>"
+        ))
     })
 }
 
@@ -604,7 +612,12 @@ fn run_private(git: &Git, init: &Init, fresh: bool, out: &mut dyn Write) -> Resu
         return Err(Failure::no(STOPPED_HERE));
     }
     let born = git.commit_of(OsStr::new(HEAD)).is_some();
-    let base = base_of(git, init.base.clone(), born)?;
+    let command = if fresh {
+        "shipit init --private --fresh"
+    } else {
+        "shipit init --private"
+    };
+    let base = base_of(git, init.base.clone(), born, command)?;
     let setup_path = private_file(git)?;
     private_plan(&PrivateFacts {
         committed: committed_label(git, &base),
@@ -763,7 +776,7 @@ pub(crate) fn run(
     let check = test_check(init.test.as_ref(), &top_files);
     let test = test_command(init.test.as_ref(), &top_files);
     let setup = if steps.write_setup {
-        let base = base_of(&git, init.base, born)?;
+        let base = base_of(&git, init.base, born, "shipit init")?;
         Some((checked_setup(&base, check.as_deref(), init.recheck)?, base))
     } else {
         None
