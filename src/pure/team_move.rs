@@ -75,13 +75,16 @@ pub(crate) fn team_setup(private: &str, recheck: bool) -> Result<String, String>
     (got == want).then_some(text).ok_or_else(refused)
 }
 
-// `Waiting`: the tree lacks a base file that a pull request still carries.
+// `Waiting`: the tree lacks a base file that a pull request still carries. `Unstaged`: the tree
+// holds a base file as the private map gives it and the index lacks it, so a take-over that stopped
+// before its staging is done again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
     Missing,
     Same,
     Differs,
     Waiting,
+    Unstaged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +184,10 @@ fn carry_line(carry: &Carry) -> Option<String> {
         (Target::Differs, CarryTo::Base | CarryTo::Worktree(..)) => Some(format!(
             "kept {label}: it differs from the private coverage map, and init never overwrites it"
         )),
-        (Target::Same | Target::Waiting, CarryTo::Base | CarryTo::Worktree(..)) => None,
+        (
+            Target::Same | Target::Waiting | Target::Unstaged,
+            CarryTo::Base | CarryTo::Worktree(..),
+        ) => None,
     }
 }
 
@@ -200,7 +206,7 @@ impl TakeOver {
             || self
                 .carries
                 .iter()
-                .any(|carry| carry.target == Target::Missing)
+                .any(|carry| matches!(carry.target, Target::Missing | Target::Unstaged))
     }
 
     pub(crate) fn lines(&self) -> Vec<String> {
@@ -260,7 +266,8 @@ mod tests {
             0 => Target::Missing,
             1 => Target::Same,
             2 => Target::Differs,
-            _ => Target::Waiting,
+            3 => Target::Waiting,
+            _ => Target::Unstaged,
         }
     }
 
@@ -365,7 +372,7 @@ mod tests {
         fn a_take_over_writes_each_missing_file_once_and_never_over_one_that_differs(
             carries in proptest::collection::btree_map(
                 (0_u8..3, proptest::option::of(0_u8..3), any::<bool>()),
-                0_u8..4,
+                0_u8..5,
                 0..8,
             ),
             no_worktree in proptest::collection::btree_set((0_u8..3, 0_u8..3), 0..3),
@@ -403,7 +410,10 @@ mod tests {
                     (Target::Differs, CarryTo::Base | CarryTo::Worktree(..)) => Some(format!(
                         "kept {label}: it differs from the private coverage map, and init never overwrites it"
                     )),
-                    (Target::Same | Target::Waiting, CarryTo::Base | CarryTo::Worktree(..)) => None,
+                    (
+                        Target::Same | Target::Waiting | Target::Unstaged,
+                        CarryTo::Base | CarryTo::Worktree(..),
+                    ) => None,
                 };
                 if let Some(line) = line {
                     said.push((carry.to != CarryTo::Base, label.clone(), line));
@@ -420,14 +430,20 @@ mod tests {
                 )))
                 .collect();
             prop_assert_eq!(plan.lines(), wanted);
-            let missing = carries.iter().any(|carry| carry.target == Target::Missing);
+            let missing = carries
+                .iter()
+                .any(|carry| matches!(carry.target, Target::Missing | Target::Unstaged));
             prop_assert_eq!(plan.pending(), exclude || missing || !no_worktree.is_empty());
             let after = TakeOver {
                 exclude: false,
                 carries: carries
                     .into_iter()
                     .map(|carry| Carry {
-                        target: if carry.target == Target::Missing { Target::Same } else { carry.target },
+                        target: if matches!(carry.target, Target::Missing | Target::Unstaged) {
+                            Target::Same
+                        } else {
+                            carry.target
+                        },
                         ..carry
                     })
                     .collect(),

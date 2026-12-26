@@ -78,9 +78,10 @@ fn running_carries(
 }
 
 // A base file the tree lacks waits while the take-over's pull request carries it, or once its merge
-// is on `origin/<base>` and not yet in the local base. A link is never written through.
+// is on `origin/<base>` and not yet in the local base. A link is never written through. `main` is
+// the main working copy, whose index the take-over stages.
 fn target_of(
-    git: &Git,
+    main: &Git,
     top: &Path,
     base: &BranchName,
     (label, text, to): (&str, &str, &CarryTo),
@@ -90,10 +91,12 @@ fn target_of(
         return Target::Differs;
     }
     if path_exists(&path) {
-        return if read_text(&path).is_ok_and(|have| have == text) {
-            Target::Same
-        } else {
+        return if !read_text(&path).is_ok_and(|have| have == text) {
             Target::Differs
+        } else if *to == CarryTo::Base && !main.file_exists(OsStr::new(""), label) {
+            Target::Unstaged
+        } else {
+            Target::Same
         };
     }
     let carried = [
@@ -102,7 +105,7 @@ fn target_of(
         format!("refs/remotes/origin/{base}"),
     ]
     .iter()
-    .any(|rev| git.file_exists(OsStr::new(rev), label));
+    .any(|rev| main.file_exists(OsStr::new(rev), label));
     if *to == CarryTo::Base && carried {
         Target::Waiting
     } else {
@@ -146,10 +149,11 @@ pub(crate) fn take_over(git: &Git, base: &BranchName, exclude: bool) -> Result<T
     }
     let (running, no_worktree) = running_carries(git, &top, running_now(git, &logs))?;
     found.extend(running);
+    let main = Git::at(&top)?;
     let carries = found
         .into_iter()
         .map(|(label, text, to)| {
-            let target = target_of(git, &top, base, (&label, &text, &to));
+            let target = target_of(&main, &top, base, (&label, &text, &to));
             Carry {
                 label,
                 text,
@@ -165,9 +169,9 @@ pub(crate) fn take_over(git: &Git, base: &BranchName, exclude: bool) -> Result<T
     })
 }
 
-// New files only; the base files are staged in the main working copy for one plain pull request,
-// whose commands are printed: init never pushes. The maps of running slices are their makers' to
-// commit.
+// New files only; the base files, with those an earlier run wrote and could not stage, are staged
+// in the main working copy for one plain pull request, whose commands are printed: init never
+// pushes. The maps of running slices are their makers' to commit.
 pub(crate) fn apply(
     git: &Git,
     plan: &TakeOver,
@@ -187,9 +191,12 @@ pub(crate) fn apply(
     for line in plan.lines() {
         writeln!(out, "{line}").ok();
     }
-    let staged: Vec<&str> = missing
+    let staged: Vec<&str> = plan
+        .carries
         .iter()
-        .filter(|carry| carry.to == CarryTo::Base)
+        .filter(|carry| {
+            carry.to == CarryTo::Base && matches!(carry.target, Target::Missing | Target::Unstaged)
+        })
         .map(|carry| carry.label.as_str())
         .collect();
     let Some(first) = staged.first() else {
