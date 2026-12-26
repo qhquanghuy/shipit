@@ -226,7 +226,7 @@ in_repo() {
   in_repo "$(cat "$FIXTURE")"
   stub_run ""
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: empty ref; usage: shipit setup [ref]" ]
+  [ "$stderr" = "shipit: empty ref; usage: shipit setup [ref] | shipit setup --changes" ]
   [ -z "$output" ]
 }
 

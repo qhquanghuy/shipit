@@ -702,6 +702,7 @@ nothing changed: run it again with --delete to delete them" ]
   [ "$status" -eq 0 ]
   [ ! -e "$common/shipit-stopped" ]
   [ "$(cd "$common/shipit" && find . -type f | sort)" = "./private-init.json
+./setup-changes.jsonl
 ./setup.toml" ]
 
   "$SHIPIT_BIN" deinit --confirm >/dev/null
@@ -748,4 +749,249 @@ nothing changed: run it again with --delete to delete them" ]
   [[ $stderr == "shipit: .git/shipit-stopped/private-init.json cannot be read ("?*"): nothing was moved; move that file away to bring the notes back without it" ]]
   [ ! -e "$common/shipit" ]
   [ "$(private_state && find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
+}
+
+@test "a check receipt stops counting once the private setup changes: verify, the review key and status say so" {
+  local repo before
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  plan_ready beta
+  make_work slice/demo/beta 1
+  logged_start beta
+  check_here
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 0 ]
+  printf '# changed by hand\n' >>.git/shipit/setup.toml
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the private setup changed after this check: run shipit check" ]
+  before=$(private_state && user_state)
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"the private setup changed after this check: run shipit check on slice/demo/beta" ]]
+  [ "$(private_state && user_state)" = "$before" ]
+  st
+  [ "$status" -eq 0 ]
+  [[ $output == *"demo/beta: made. Next: the private setup changed after this check: run shipit check on slice/demo/beta."* ]]
+  check_here
+  run --separate-stderr "$SHIPIT_BIN" verify
+  [ "$status" -eq 0 ]
+}
+
+@test "store put setup writes a valid draft as the private setup and records what changed and which slices ran" {
+  local repo draft last before hand broken fields
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  make_work slice/demo/beta 1
+  logged_start beta
+  git checkout -q main
+  mkdir -p .shipit/td/s
+  draft=.shipit/td/s/setup.toml
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft"
+  [ "$status" -eq 0 ]
+  [ "$output" = "wrote .git/shipit/setup.toml (private): gate.max_files" ]
+  cmp "$draft" .git/shipit/setup.toml
+  last=$(tail -n 1 .git/shipit/setup-changes.jsonl)
+  [ "$(jq -r .by <<<"$last")" = "store put setup" ]
+  [ "$(jq -c .fields <<<"$last")" = '["gate.max_files"]' ]
+  [ "$(jq -c .during <<<"$last")" = '["demo/beta"]' ]
+  [ "$(jq -r .hash <<<"$last")" = "$(git hash-object .git/shipit/setup.toml)" ]
+
+  before=$(cksum .git/shipit/setup-changes.jsonl)
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft"
+  [ "$status" -eq 0 ]
+  [ "$output" = ".git/shipit/setup.toml already holds this setup: nothing written" ]
+  [ "$(cksum .git/shipit/setup-changes.jsonl)" = "$before" ]
+
+  printf '# by hand\n' >>.git/shipit/setup.toml
+  hand=$(git hash-object .git/shipit/setup.toml)
+  { cat "$draft" && printf '# another comment\n'; } >"$draft.2"
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft.2"
+  [ "$status" -eq 0 ]
+  [ "$output" = "wrote .git/shipit/setup.toml (private): its text only
+kept the text ShipIt did not write at .git/shipit/setup-by-hand-$hand.toml" ]
+  last=$(tail -n 2 .git/shipit/setup-changes.jsonl | head -n 1)
+  [ "$(jq -r .by <<<"$last")" = "by hand" ]
+  [ "$(jq -r .hash <<<"$last")" = "$hand" ]
+  [ "$(jq -c .during <<<"$last")" = '["demo/beta"]' ]
+  last=$(tail -n 1 .git/shipit/setup-changes.jsonl)
+  [ "$(jq -r .by <<<"$last")" = "store put setup" ]
+  [ "$(jq -r .hash <<<"$last")" = "$(git hash-object "$draft.2")" ]
+
+  printf 'not = [toml\n' >.git/shipit/setup.toml
+  broken=$(git hash-object .git/shipit/setup.toml)
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft"
+  [ "$status" -eq 0 ]
+  cmp "$draft" .git/shipit/setup.toml
+  [ "$(tail -n 2 .git/shipit/setup-changes.jsonl | head -n 1 | jq -r .by)" = "by hand" ]
+  last=$(tail -n 1 .git/shipit/setup-changes.jsonl)
+  jq -e '.fields | index("version") and index("gate.base") and index("gate.max_files") and index("gate.recheck") and index("agents.roles")' <<<"$last"
+  fields=$(jq -r '.fields | join(", ")' <<<"$last")
+  [ "$output" = "wrote .git/shipit/setup.toml (private): $fields
+kept the text ShipIt did not write at .git/shipit/setup-by-hand-$broken.toml" ]
+  status_is_clean
+}
+
+@test "store put setup refuses with no private setup in use, an invalid draft, a draft without gate.recheck = false and a base with a committed setup, and writes nothing" {
+  local repo draft before
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  mkdir -p .shipit/td/s
+  draft=.shipit/td/s/setup.toml
+  before=$(private_state)
+  printf 'not = [toml\n' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft"
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: $draft is not valid TOML: "* ]]
+  setup_with_edits put .git/shipit/setup.toml 'agents.max_fix_rounds="x"' >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft"
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: $draft is invalid:"* ]]
+  [ "$(private_state)" = "$before" ]
+  setup_with_edits put .git/shipit/setup.toml gate.recheck=true >"$draft"
+  refused "$draft lacks gate.recheck = false: CI never rechecks a private setup; store put setup writes nothing" store put setup "$draft"
+  git checkout -q -b team
+  mkdir .config
+  cp "$FIXTURE" .config/shipit.toml
+  git add .config/shipit.toml
+  git commit -q -n -m "the team's setup"
+  git checkout -q main
+  setup_with_edits put .git/shipit/setup.toml 'gate.base="team"' >"$draft"
+  refused "a setup is committed at team:.config/shipit.toml, and a committed setup always wins: store put setup writes nothing" store put setup "$draft"
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >"$draft"
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft" --goal demo
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: setup takes no --goal, --slice or --round; usage: "* ]]
+  [ "$(private_state)" = "$before" ]
+
+  repo=$(make_repo)
+  cd "$repo"
+  cp "$FIXTURE" "$BATS_TEST_TMPDIR/draft.toml"
+  refused "no private setup is in use here: store put setup changes only .git/shipit/setup.toml, and a committed setup changes in a setup-only pull request" store put setup "$BATS_TEST_TMPDIR/draft.toml"
+}
+
+@test "setup --changes lists init --private, each put and a change by hand, and refuses a committed setup" {
+  local repo draft today
+  repo=$(private_repo)
+  cd "$repo"
+  run --separate-stderr "$SHIPIT_BIN" setup --changes
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: no setup file at .config/shipit.toml (see docs/setup.md)" ]
+  "$SHIPIT_BIN" init --private >/dev/null
+  mkdir -p .shipit/td/s
+  draft=.shipit/td/s/setup.toml
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >"$draft"
+  "$SHIPIT_BIN" store put setup "$draft" >/dev/null
+  today=$(date -u +%F)
+  run --separate-stderr "$SHIPIT_BIN" setup --changes
+  [ "$status" -eq 0 ]
+  [ "$output" = "$today init --private
+$today store put setup: gate.max_files" ]
+  printf '# by hand\n' >>.git/shipit/setup.toml
+  run --separate-stderr "$SHIPIT_BIN" setup --changes
+  [ "$status" -eq 0 ]
+  [ "$output" = "$today init --private
+$today store put setup: gate.max_files
+changed by hand after $today, not recorded" ]
+  run --separate-stderr "$SHIPIT_BIN" setup --changes HEAD
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: usage: shipit setup [ref] | shipit setup --changes" ]
+
+  repo=$(private_repo)
+  cd "$repo"
+  private_setup "$(fixture_with gate.recheck=false)"
+  run --separate-stderr "$SHIPIT_BIN" setup --changes
+  [ "$status" -eq 0 ]
+  [ "$output" = "no change of .git/shipit/setup.toml is recorded" ]
+
+  repo=$(make_repo)
+  cd "$repo"
+  run --separate-stderr "$SHIPIT_BIN" setup --changes
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the setup is committed: its changes are in git log -- .config/shipit.toml" ]
+}
+
+@test "status and the summary show the private setup changes made while a slice ran, and a change by hand" {
+  local repo draft beta
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  make_work slice/demo/beta 1
+  logged_start beta
+  git checkout -q main
+  mkdir -p .shipit/td/s
+  draft=.shipit/td/s/setup.toml
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >"$draft"
+  "$SHIPIT_BIN" store put setup "$draft" >/dev/null
+  st
+  [ "$status" -eq 0 ]
+  beta=$(the_line beta)
+  [[ $beta == *"Changed: private setup changed during the slice: gate.max_files."* ]]
+  [[ $(the_line alpha) != *"private setup"* ]]
+
+  printf '# by hand\n' >>.git/shipit/setup.toml
+  st
+  [ "$status" -eq 0 ]
+  beta=$(the_line beta)
+  [[ $beta == *"private setup changed during the slice: gate.max_files"* ]]
+  [[ $beta == *"private setup changed by hand, not recorded"* ]]
+  st --summary beta
+  [ "$status" -eq 0 ]
+  [[ $output == *"Private setup:
+- private setup changed during the slice: gate.max_files
+- private setup changed by hand, not recorded"* ]]
+  [[ $output != *".git/shipit"* ]]
+
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=41 >"$draft"
+  "$SHIPIT_BIN" store put setup "$draft" >/dev/null
+  st
+  [ "$status" -eq 0 ]
+  beta=$(the_line beta)
+  [[ $beta == *"private setup changed during the slice: gate.max_files;"* ]]
+  [[ $beta == *"private setup changed by hand, not recorded"* ]]
+  [ "$(grep -o 'gate.max_files' <<<"$beta" | wc -l)" -eq 1 ]
+}
+
+@test "shipit log finds the review of a shipped slice also after a later store put setup" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  plan_ready beta
+  logged_start beta
+  reviewed beta
+  ship_entry beta
+  lg beta known-issue --kind informed-review --finding F1 --reason x --by opus:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: informed-review has no finding F1" ]
+  mkdir -p .shipit/td/s
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >.shipit/td/s/setup.toml
+  "$SHIPIT_BIN" store put setup .shipit/td/s/setup.toml >/dev/null
+  lg beta known-issue --kind informed-review --finding F1 --reason x --by opus:high
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: informed-review has no finding F1" ]
+}
+
+# A private setup has no git history: a line typed into it by hand exists only in that file.
+@test "store put setup keeps what was typed by hand into the private setup, or writes nothing" {
+  local repo draft common
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir -p .shipit/td/s
+  draft=.shipit/td/s/setup.toml
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >"$draft"
+  printf '# the owner: keep max_files low for the demo\n' >>.git/shipit/setup.toml
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft"
+  echo "put: $status $output $stderr"
+  [ "$status" -ne 0 ] || grep -rqF '# the owner: keep max_files low for the demo' "$common/shipit"
 }

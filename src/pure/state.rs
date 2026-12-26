@@ -10,6 +10,7 @@ use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::lead_action::{LeadAct, LeadFacts};
 use crate::pure::logbook::{Decision, Entry, Logged, closed, decisions};
 use crate::pure::rank::rank_verdict;
+use crate::pure::receipt::Stale;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{
     Claimed, ReceiptView, Stored, Verdict, counts, latest_verdict, open_findings,
@@ -215,6 +216,8 @@ pub(crate) struct Work {
     pub(crate) tested: Option<Tested>,
     // Origin's remote-tracking ref, which `git push -u` moves, so no fetch is needed.
     pub(crate) pushed: bool,
+    // Why the receipt of this version no longer counts; `checked` is then None.
+    pub(crate) stale: Option<Stale>,
 }
 
 #[derive(Debug)]
@@ -230,6 +233,8 @@ pub(crate) struct Facts {
     pub(crate) work: Option<Work>,
     pub(crate) entries: Vec<Logged>,
     pub(crate) changes: Vec<String>,
+    // What the private setup did while the slice ran; shown after `changes`.
+    pub(crate) setup: Vec<String>,
     pub(crate) owns: Vec<RepoPath>,
     // The slice's `split_into`, and the items of its that no part and no slice after it names;
     // both empty for a proof step and for a slice that is not split.
@@ -964,7 +969,13 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             })
         }
         (Kind::Slice { .. }, State::Made) => {
-            Next::one(Part::Plain(format!("run shipit check on {}", facts.branch)))
+            let check = format!("run shipit check on {}", facts.branch);
+            Next::one(Part::Plain(
+                match facts.work.as_ref().and_then(|work| work.stale) {
+                    Some(why) => format!("{}: {check}", why.reason()),
+                    None => check,
+                },
+            ))
         }
         (Kind::Slice { .. }, State::Checked) => checked_step(
             facts,
@@ -1010,7 +1021,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         merged: None,
         command: None,
         claims,
-        changes: facts.changes.clone(),
+        changes: facts.changes.iter().chain(&facts.setup).cloned().collect(),
         branch: work.map(|_| facts.branch.clone()),
         test_drive,
         meets: facts.meets.clone(),
@@ -1052,7 +1063,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
         merged: None,
         command: None,
         claims: Vec::new(),
-        changes: facts.changes.clone(),
+        changes: facts.changes.iter().chain(&facts.setup).cloned().collect(),
         branch: facts.work.as_ref().map(|_| facts.branch.clone()),
         test_drive,
         meets: facts.meets.clone(),
@@ -1647,6 +1658,7 @@ mod tests {
             drive: given.drive.then(|| counting("tree")),
             tested: None,
             pushed: true,
+            stale: None,
         });
         let entries = if given.shipped {
             vec![Logged {
@@ -1677,6 +1689,7 @@ mod tests {
             work,
             entries,
             changes: Vec::new(),
+            setup: Vec::new(),
             owns: Vec::new(),
             parts: Vec::new(),
             unnamed: Vec::new(),
@@ -2371,6 +2384,31 @@ mod tests {
         assert_eq!(
             (seen.state, seen.next.to_string().as_str(), seen.started),
             (State::Shipped, "nothing", false)
+        );
+    }
+
+    #[test]
+    fn a_check_the_private_setup_outdated_asks_for_a_new_check() {
+        let mut outdated = facts(&Given {
+            plan_file: true,
+            plan_ok: true,
+            made: true,
+            checked: false,
+            informed: false,
+            second: false,
+            drive: false,
+            test_drive: false,
+            shipped: false,
+            full: false,
+        });
+        if let Some(work) = outdated.work.as_mut() {
+            work.stale = Some(Stale::Setup);
+        }
+        let view = judged(&outdated, &[]);
+        assert_eq!(view.state.to_string(), "made");
+        assert_eq!(
+            view.next.to_string(),
+            "the private setup changed after this check: run shipit check on slice/demo/beta"
         );
     }
 

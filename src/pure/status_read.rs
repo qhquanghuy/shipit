@@ -148,6 +148,7 @@ mod tests {
                 drive: None,
                 tested: None,
                 pushed: false,
+                stale: None,
             }),
             entries: if shipped {
                 vec![Logged {
@@ -160,6 +161,7 @@ mod tests {
                 Vec::new()
             },
             changes: Vec::new(),
+            setup: Vec::new(),
             owns: Vec::new(),
             parts: Vec::new(),
             unnamed: Vec::new(),

@@ -1,10 +1,11 @@
 #![expect(
     clippy::disallowed_methods,
-    reason = "this module reads the private setup file"
+    reason = "this module reads the private setup file and its record"
 )]
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use toml::Table;
@@ -13,10 +14,17 @@ use crate::edge::check_env::under_recheck;
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
 use crate::edge::projectfiles::path_exists;
+use crate::edge::records::{WriteNew, append_line, copy_new, write_text_atomic};
+use crate::edge::slice_git::bytes_hash;
 use crate::pure::base::BranchName;
 use crate::pure::baseline::parse_baseline;
 use crate::pure::failure::Failure;
+use crate::pure::receipt::{Oid, SetupUsed};
+use crate::pure::review::tool;
 use crate::pure::setup::{HEAD, SETUP_PATH, Setup, read_setup, setup_label, toml_table};
+use crate::pure::setup_record::{
+    RECORD_LABEL, RecordedChange, SetupNow, change_line, kept_name, read_changes,
+};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupFacts, SetupSource, pick};
 
 #[derive(Debug)]
@@ -35,12 +43,65 @@ pub(crate) fn load_setup_table(git: &Git, rev: &OsStr) -> Result<(Setup, Table),
 
 // A private setup is used for every revision.
 pub(crate) fn load_chosen(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
+    Ok(load_picked(git, rev)?.0)
+}
+
+// The hash is of the very bytes that were parsed, so a check never records another file's.
+pub(crate) fn load_used(git: &Git, rev: &OsStr) -> Result<(Loaded, SetupUsed), Failure> {
+    let (loaded, private) = load_picked(git, rev)?;
+    let used = match private {
+        None => SetupUsed::Committed,
+        Some(bytes) => SetupUsed::Private {
+            setup: private_hash(git, &bytes)?,
+        },
+    };
+    Ok((loaded, used))
+}
+
+// The private file's bytes come back only when the private setup was loaded.
+fn load_picked(git: &Git, rev: &OsStr) -> Result<(Loaded, Option<Vec<u8>>), Failure> {
     match choose(git)? {
-        (SetupSource::Committed, _) => load_committed(git, rev),
+        (SetupSource::Committed, _) => Ok((load_committed(git, rev)?, None)),
         (SetupSource::Private, bytes) => {
             let bytes = bytes.ok_or_else(|| no_setup(PRIVATE_LABEL))?;
-            loaded(PRIVATE_LABEL, &bytes, SetupSource::Private)
+            let loaded = loaded(PRIVATE_LABEL, &bytes, SetupSource::Private)?;
+            Ok((loaded, Some(bytes)))
         }
+    }
+}
+
+pub(crate) fn private_hash(git: &Git, bytes: &[u8]) -> Result<Oid, Failure> {
+    bytes_hash(git, bytes).map_err(|_why| Failure::usage(format!("cannot hash {PRIVATE_LABEL}")))
+}
+
+// For the readers: a private file is hashed, never loaded as a setup, and a committed project
+// pays no hash.
+pub(crate) fn setup_used(git: &Git) -> Result<SetupUsed, Failure> {
+    Ok(match private_in_use(git)? {
+        None => SetupUsed::Committed,
+        Some(bytes) => SetupUsed::Private {
+            setup: private_hash(git, &bytes)?,
+        },
+    })
+}
+
+// The record is read once per command; one that cannot be read is shown, never stops a reader.
+pub(crate) fn setup_now(git: &Git) -> Result<SetupNow, Failure> {
+    let used = setup_used(git)?;
+    let record = match used {
+        SetupUsed::Committed => None,
+        SetupUsed::Private { .. } => Some(
+            read_record(git).unwrap_or_else(|_why| Err("the record cannot be read".to_owned())),
+        ),
+    };
+    Ok(SetupNow { used, record })
+}
+
+// The bytes of the private file when it is the setup in use; None when a committed one is.
+pub(crate) fn private_in_use(git: &Git) -> Result<Option<Vec<u8>>, Failure> {
+    match choose(git)? {
+        (SetupSource::Committed, _) => Ok(None),
+        (SetupSource::Private, bytes) => bytes.ok_or_else(|| no_setup(PRIVATE_LABEL)).map(Some),
     }
 }
 
@@ -122,6 +183,68 @@ pub(crate) fn private_file(git: &Git) -> Result<PathBuf, Failure> {
 // What `init --private` added, so that stopping takes away only that.
 pub(crate) fn private_record_file(git: &Git) -> Result<PathBuf, Failure> {
     Ok(Repo::of(&git.common_dir()?).dir().join("private-init.json"))
+}
+
+// Beside the private setup, so it moves with it on a stop.
+pub(crate) fn setup_record_file(git: &Git) -> Result<PathBuf, Failure> {
+    Ok(Repo::of(&git.common_dir()?)
+        .dir()
+        .join("setup-changes.jsonl"))
+}
+
+// A missing record is empty; the inner error names the line that is no change.
+pub(crate) fn read_record(git: &Git) -> Result<Result<Vec<RecordedChange>, String>, Failure> {
+    match fs::read_to_string(setup_record_file(git)?) {
+        Ok(text) => Ok(read_changes(&text)),
+        Err(why) if why.kind() == ErrorKind::NotFound => Ok(Ok(Vec::new())),
+        Err(_why) => Err(Failure::usage(format!("cannot read {RECORD_LABEL}"))),
+    }
+}
+
+pub(crate) fn unreadable_record(why: &str) -> Failure {
+    Failure::usage(format!(
+        ".git/shipit/setup-changes.jsonl {why}; fix that line by hand"
+    ))
+}
+
+pub(crate) fn append_change(git: &Git, change: &RecordedChange) -> Result<(), Failure> {
+    let line = change_line(change, &tool())
+        .map_err(|why| Failure::usage(format!("cannot write the setup change line: {why}")))?;
+    append_line(&setup_record_file(git)?, &line)
+}
+
+// Made only by `keep_unwritten`, so the private file is replaced only once the bytes ShipIt did not
+// write in it are kept.
+pub(crate) struct Kept {
+    copy: Option<String>,
+}
+
+impl Kept {
+    pub(crate) fn copy(&self) -> Option<&str> {
+        self.copy.as_deref()
+    }
+}
+
+// A copy already there has the same name, so the same bytes: it is never replaced.
+pub(crate) fn keep_unwritten(
+    git: &Git,
+    changes: &[RecordedChange],
+    (bytes, hash): (&[u8], &Oid),
+) -> Result<Kept, Failure> {
+    let Some(name) = kept_name(changes, hash) else {
+        return Ok(Kept { copy: None });
+    };
+    let file = private_file(git)?;
+    match copy_new(&file, &file.with_file_name(&name), bytes) {
+        Ok(()) | Err(WriteNew::Exists) => Ok(Kept {
+            copy: Some(format!(".git/shipit/{name}")),
+        }),
+        Err(WriteNew::Cannot(failure)) => Err(failure),
+    }
+}
+
+pub(crate) fn replace_private(git: &Git, _kept: &Kept, text: &str) -> Result<(), Failure> {
+    write_text_atomic(&private_file(git)?, text)
 }
 
 // A private file that names no branch as its base counts as having no committed base; its

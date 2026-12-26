@@ -16,11 +16,12 @@ A background agent's result comes back by itself, but only to the main lead: it 
 Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
 A `decision-point` is plain text, at most `owner.max_lines` lines: the label `[project · slice · phase]`, What, Context, Recommendation and Next (last), with a ```` ```example ```` block where it helps. It stands on its own, for an owner who has not read the build plan: what is being built, what happens today, what each choice changes; a step, a done-when id or a slice is named only with what it is.
 When `shipit init --private` says ShipIt was stopped here, the lead asks the owner in a decision point (bring the notes back, or delete them), never picking. Run `shipit deinit` with `--confirm` or `--delete` only after the owner saw the dry run (without those flags) and said yes.
+With a private setup, a setup-only change is a draft the lead puts with `shipit store put setup <draft>` once the owner approves it in chat; it is recorded, not merged.
 Never: change a project file itself (a plain agent makes a small change), merge a branch (the fast-forward of the local base is not one), or tag.
 ## Outcomes
 - **waiting-for-the-owner**: the decision point is written. Next: the owner picks; the act or skill it names runs.
 - **not a ShipIt project**: `shipit setup` exits 2 with `no setup file`. Next: the adoption decision point of step 2.
-- **model advice ready**: the advice is written. Next: the owner picks; the lead writes the values in a setup-only pull request.
+- **model advice ready**: the advice is written. Next: the owner picks; the lead writes the values in a setup-only change.
 - **tool missing**: `shipit` is not on the PATH. Next: the install lines of `../../docs/claude-code.md`.
 - **a slice was merged**: a pull request was opened or merged. Next: for a slice, its `main lead:` act, with no word from the owner. Any other pull request (adoption, plain) has no `shipit wait`: bring the local base up with `git fetch origin`, `git switch <base>` and `git merge --ff-only origin/<base>`.
 - **small change**: the owner asks for a change that meets no done-when item of any goal. Next: a plain pull request (Small change).

@@ -11,12 +11,18 @@ use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
 use crate::edge::goal_place::{claim, repo_goals, set_repo, user_goals};
 use crate::edge::places::Repo;
+use crate::edge::private_stop::goal_logs;
 use crate::edge::records::{
     Put, Written, append_logbook, copy_text, exists, goal_names, load_goal, newest_roadmap,
     put_text, read_logbook, read_store_text, store_file,
 };
-use crate::edge::slice_git::{file_hash, load_policy};
+use crate::edge::setup_file::{
+    append_change, committed_label, keep_unwritten, private_hash, private_in_use, read_record,
+    replace_private, unreadable_record,
+};
+use crate::edge::slice_git::{branch_tip, file_hash, load_policy};
 use crate::edge::store::versions;
+use crate::pure::baseline::setup_changes;
 use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
@@ -24,21 +30,24 @@ use crate::pure::goal::{GoalName, goal_items};
 use crate::pure::goal_pick::element_named;
 use crate::pure::goal_repo::unshipped_started;
 use crate::pure::logbook::{StoredVersion, stored_line};
+use crate::pure::private_stop::running;
 use crate::pure::review::tool;
 use crate::pure::roadmap::Element;
-use crate::pure::setup::{HEAD, Setup};
+use crate::pure::setup::{HEAD, Setup, read_setup, toml_table};
+use crate::pure::setup_record::{ChangedBy, RecordedChange, fields_text};
+use crate::pure::setup_source::PRIVATE_LABEL;
 use crate::pure::state::State;
 use crate::pure::store_path::{OwnerFile, Place, PutKind, Shown, put_kind, roadmap_goal, shown};
 use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit store put goal|roadmap <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy] | shipit store repo <path> --goal <name>";
-pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store repo sets the repository of a goal, from any folder, once it holds the branches of the goal's started slices.";
+pub(crate) const USAGE: &str = "usage: shipit store put setup <draft> | shipit store put goal|roadmap <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy] | shipit store repo <path> --goal <name>";
+pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store repo sets the repository of a goal, from any folder, once it holds the branches of the goal's started slices. shipit store put setup checks a draft and writes it as the private setup, and records the change, which shipit setup --changes lists.";
 pub(crate) const EXITS: [&str; 4] = [
     "stored, shown or copied",
-    "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, or the file to show is not in the store",
-    "usage, setup, goal, roadmap or slice error, a link on the way into the store, or a write that failed",
+    "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, the file to show is not in the store, or the setup in use is not private",
+    "usage, setup, goal, roadmap or slice error, a link on the way into the store, a write that failed, or a record of setup changes that cannot be read",
     "",
 ];
 
@@ -89,11 +98,104 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    match args.first().and_then(|verb| verb.to_str()) {
-        Some("repo") => run_repo(args, out),
-        Some("show") => run_show(&Git::find()?, args, out),
-        Some(_) | None => run_put(&Git::find()?, args, out, err),
+    match (
+        args.first().and_then(|verb| verb.to_str()),
+        args.get(1).and_then(|kind| kind.to_str()),
+    ) {
+        (Some("put"), Some("setup")) => {
+            put_setup(&Git::find()?, args.get(2..).unwrap_or_default(), out)
+        }
+        (Some("repo"), _) => run_repo(args, out),
+        (Some("show"), _) => run_show(&Git::find()?, args, out),
+        (Some(_) | None, _) => run_put(&Git::find()?, args, out, err),
     }
+}
+
+// Every fact is read and every refusal decided before the first write. The file is written
+// before its line: a failed append then shows as a change by hand, which is the truth. The file
+// has no history, so what ShipIt did not write in it is kept first.
+fn put_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
+    let draft = match args {
+        [draft] => draft,
+        [] => return Err(Failure::usage(USAGE)),
+        [_, _, ..] => {
+            return Err(Failure::usage(format!(
+                "setup takes no --goal, --slice or --round; {USAGE}"
+            )));
+        }
+    };
+    let Some(file) = private_in_use(git)? else {
+        return Err(Failure::no(
+            "no private setup is in use here: store put setup changes only .git/shipit/setup.toml, and a committed setup changes in a setup-only pull request",
+        ));
+    };
+    let label = draft.to_string_lossy();
+    let text = read_text(Path::new(draft))?;
+    let table = toml_table(text.as_bytes())
+        .map_err(|why| Failure::no(format!("{label} is not valid TOML: {why}")))?;
+    let setup = read_setup(&label, &table).map_err(Failure::no)?;
+    if setup.gate.recheck {
+        return Err(Failure::no(format!(
+            "{label} lacks gate.recheck = false: CI never rechecks a private setup; store put setup writes nothing"
+        )));
+    }
+    if let Some(committed) = committed_label(git, &setup.gate.base) {
+        return Err(Failure::no(format!(
+            "a setup is committed at {committed}, and a committed setup always wins: store put setup writes nothing"
+        )));
+    }
+    if file == text.as_bytes() {
+        writeln!(
+            out,
+            "{PRIVATE_LABEL} already holds this setup: nothing written"
+        )
+        .ok();
+        return Ok(());
+    }
+    // A file that is not TOML (a bad edit by hand) is repaired by the put, so every field counts.
+    let fields = setup_changes(&toml_table(&file).unwrap_or_default(), &table);
+    let during = running(&goal_logs(git)?.logs, |goal, slice| {
+        branch_tip(git, &slice_branch(goal, slice)).is_some()
+    });
+    let changes = read_record(git)?.map_err(|why| unreadable_record(&why))?;
+    let (before, after) = (
+        private_hash(git, &file)?,
+        private_hash(git, text.as_bytes())?,
+    );
+    let time = now_utc();
+    let by_hand = changes
+        .last()
+        .filter(|newest| newest.hash != before)
+        .map(|_| RecordedChange {
+            by: ChangedBy::Hand,
+            fields: Vec::new(),
+            during: during.clone(),
+            hash: before.clone(),
+            time: time.clone(),
+        });
+    let put = RecordedChange {
+        by: ChangedBy::Put,
+        fields,
+        during,
+        hash: after,
+        time,
+    };
+    let kept = keep_unwritten(git, &changes, (&file, &before))?;
+    if let Some(by_hand) = &by_hand {
+        append_change(git, by_hand)?;
+    }
+    replace_private(git, &kept, &text)?;
+    append_change(git, &put)?;
+    writeln!(
+        out,
+        "wrote {PRIVATE_LABEL} (private): {}",
+        fields_text(&put.fields)
+    )
+    .ok();
+    if let Some(copy) = kept.copy() {
+        writeln!(out, "kept the text ShipIt did not write at {copy}").ok();
+    }
+    Ok(())
 }
 
 // From any folder and with no setup read: the repository it names may have none yet.

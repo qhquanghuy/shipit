@@ -11,6 +11,7 @@ use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     append_logbook, load_goal, metrics_path, read_logbook_noting, receipt_findings, receipt_path,
 };
+use crate::edge::setup_file::setup_used;
 use crate::edge::slice_git::{
     Merged, current_key, load_policy, merge_base, merged_tree, on_first_parent_line, parents,
     patch_id,
@@ -25,7 +26,7 @@ use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::log_rules::{
     Case, Decided, Event, Merge, Seen, already_named_by, decide, needs_receipt, newest_review,
 };
-use crate::pure::logbook::{Entry, Logged, closed, line};
+use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{ReceiptKind, Verdict, counts, read_receipt, stored_findings, tool};
 use crate::pure::roadmap::SliceName;
@@ -325,13 +326,20 @@ fn event(args: Args, event: &str) -> Result<Event, Failure> {
 }
 
 // The receipt of this kind for the slice's current version, when it is there and can be read.
+// A shipped slice's check was judged before its merge, as in status: a later setup does not take
+// it away.
 fn read_seen(
     git: &Git,
-    (goals, repo): (&Goals, &Repo),
+    (goals, repo, entries): (&Goals, &Repo, &[Logged]),
     (goal, slice): (&GoalName, &SliceName),
     kind: ReceiptKind,
 ) -> Result<Option<Seen>, Failure> {
-    let Some(key) = current_key(git, (goals, repo), (goal, slice), kind)? else {
+    let now = if is_shipped_by(entries, slice) {
+        None
+    } else {
+        Some(setup_used(git)?)
+    };
+    let Some(key) = current_key(git, (goals, repo, now.as_ref()), (goal, slice), kind)? else {
         return Ok(None);
     };
     let docs = read_json(&receipt_path(goals, repo, kind, &key));
@@ -548,7 +556,7 @@ pub(crate) fn run(
         writeln!(err, "shipit: {warning}").ok();
     }
     let seen = match needs_receipt(&event, element) {
-        Some(kind) => read_seen(&git, (goals, &repo), (&goal, &slice), kind)?,
+        Some(kind) => read_seen(&git, (goals, &repo, &entries), (&goal, &slice), kind)?,
         None => None,
     };
     let case = Case {

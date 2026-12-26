@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::check::base_argument;
 use crate::commands::setup::load_setup_table;
+use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::machine::probe;
@@ -14,7 +15,9 @@ use crate::edge::projectfiles::{
     config_names, inside_project, is_executable, is_link, path_exists,
 };
 use crate::edge::records::write_text_atomic;
-use crate::edge::setup_file::{chosen, committed_label, private_file, private_record_file};
+use crate::edge::setup_file::{
+    append_change, chosen, committed_label, private_file, private_hash, private_record_file,
+};
 use crate::edge::store::write_json_atomic;
 use crate::edge::write::{append_block, append_line, write_new};
 use crate::pure::base::BranchName;
@@ -37,6 +40,7 @@ use crate::pure::private_init::{
 use crate::pure::private_stop::{EXCLUDE_LABEL, Undo, hook_file_undo, unreadable_stopped_record};
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
+use crate::pure::setup_record::{ChangedBy, RecordedChange};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 
 pub(crate) const HIDDEN: bool = false;
@@ -612,10 +616,18 @@ fn run_private(git: &Git, init: &Init, fresh: bool, out: &mut dyn Write) -> Resu
     let text = checked_setup(&base, check.as_deref(), false)?;
     let rules = permission_rules(&base, test_command(init.test.as_ref(), &top_files));
     let steps = private_steps(git, &rules)?;
+    let first = RecordedChange {
+        by: ChangedBy::Init,
+        fields: Vec::new(),
+        during: Vec::new(),
+        hash: private_hash(git, text.as_bytes())?,
+        time: now_utc(),
+    };
     if stopped {
         delete_stopped(git, out)?;
     }
     write_record(git, &steps, Vec::new())?;
+    append_change(git, &first)?;
 
     write_new(&setup_path, &text, false, &private_exists())?;
     writeln!(out, "wrote {PRIVATE_LABEL} (private, base {base})").ok();

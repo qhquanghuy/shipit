@@ -14,7 +14,7 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # One limit for each skill and role file: its words when the limit was set, plus at most about 5%. A file
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
-  skills/shipit/SKILL.md:1095
+  skills/shipit/SKILL.md:1130
   skills/shipit-roadmap/SKILL.md:1475
   skills/shipit-slice/SKILL.md:1880
   skills/shipit-review/SKILL.md:1960
