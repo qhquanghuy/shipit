@@ -772,6 +772,24 @@ FOLDED
   git rev-parse -q --verify refs/heads/slice/demo/alpha
 }
 
+@test "complete: --confirm never deletes, and the dry run never offers to delete, a drafts folder that holds a worktree" {
+  a_finished_goal
+  local top line
+  top=$(git rev-parse --show-toplevel)
+  mkdir -p .shipit/td/demo
+  git worktree add -q -b mine .shipit/td/demo/wt main
+  printf 'work\n' >.shipit/td/demo/wt/new.rs
+  line="kept drafts .shipit/td/demo: it holds the worktree $top/.shipit/td/demo/wt"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  grep -qxF -- "- $line" <<<"$output"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qxF -- "$line" <<<"$output"
+  [ -f .shipit/td/demo/wt/new.rs ]
+  git worktree list --porcelain | grep -qxF "worktree $top/.shipit/td/demo/wt"
+}
+
 @test "complete: a session that also served another goal keeps its line" {
   a_finished_goal
   a_maker_record s1 c1 demo aa11
