@@ -480,13 +480,6 @@ impl<'a> CoverageRecord<'a> {
 
 // An entry that does not parse is skipped: the record is a guardrail, and the line goes into the
 // pull request.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "coverage, store and status call it in step 2 or 3"
-    )
-)]
 pub(crate) fn kept_lines(doc: &Value, skipped: &BTreeSet<(String, String)>) -> Vec<String> {
     doc.get("kept")
         .and_then(Value::as_array)

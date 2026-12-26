@@ -8,10 +8,9 @@ use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup_record::{fields_text, name_texts, read_lines, slice_names};
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store and status call it in step 3")
-)]
+// A label in messages and in the risky rule, never a path to open.
+pub(crate) const MAP_RECORD_LABEL: &str = ".git/shipit/coverage-changes.jsonl";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChangeKind {
     Removed,
@@ -99,10 +98,6 @@ fn tests_of(map: &CoverageMap, id: DoneWhen) -> &[String] {
 }
 
 // A new name is a removed and an added test; a deleted line a removed one.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store and status call it in step 3")
-)]
 pub(crate) fn map_changes(
     goal: &GoalName,
     before: &CoverageMap,
@@ -136,10 +131,6 @@ pub(crate) fn map_changes(
     changes
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store and status call it in step 3")
-)]
 pub(crate) fn skip_changes(goal: &GoalName, map: &CoverageMap, test: &str) -> Vec<TestChange> {
     map.items
         .iter()
@@ -152,10 +143,6 @@ pub(crate) fn skip_changes(goal: &GoalName, map: &CoverageMap, test: &str) -> Ve
         .collect()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store and status call it in step 3")
-)]
 pub(crate) fn map_change_line(change: &MapChange, tool: &str) -> Result<String, String> {
     let line = LineOut {
         map: &change.map,
@@ -183,10 +170,6 @@ fn parsed(line: &str) -> Option<MapChange> {
     })
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store and status call it in step 3")
-)]
 pub(crate) fn read_map_changes(text: &str) -> Result<Vec<MapChange>, String> {
     read_lines(text, "a coverage map change", parsed)
 }
@@ -199,10 +182,6 @@ fn made_during(change: &MapChange, (goal, slice): (&GoalName, &SliceName)) -> bo
 }
 
 // The lines go into the pull request: none names a private path.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store and status call it in step 3")
-)]
 pub(crate) fn slice_map_lines(
     record: Option<&Result<Vec<MapChange>, String>>,
     slice: (&GoalName, &SliceName),
@@ -228,10 +207,6 @@ pub(crate) fn slice_map_lines(
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store and status call it in step 3")
-)]
 pub(crate) fn tests_during(
     record: &[MapChange],
     slice: (&GoalName, &SliceName),

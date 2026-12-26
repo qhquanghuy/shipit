@@ -11,6 +11,7 @@ use crate::edge::git::Git;
 use crate::edge::goal_place::{RepoGoals, open_goal_lines, repo_goals};
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
+use crate::edge::private_map::read_map_record;
 use crate::edge::records::{
     build_plan_path, completed_here, completed_in_user_folder, coverage_record_path, goal_dir,
     goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
@@ -34,6 +35,7 @@ use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::lead_action::{lead_acts, question_path};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
+use crate::pure::map_record::{ChangeKind, MapChange, slice_map_lines, tests_during};
 use crate::pure::next_command::command_of;
 use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::review::{
@@ -58,7 +60,7 @@ use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
     Answered, CheckRow, Disputed, Known, Row, SummaryInput, Unfixed, owner_runs, summary_md,
 };
-use crate::pure::tests_ran::{is_start_skeleton, map_path, recorded};
+use crate::pure::tests_ran::{is_start_skeleton, kept_lines, map_path, recorded};
 use crate::pure::worktrees::{held_worktrees, place_worktree_lines, removable, removable_line};
 
 pub(crate) use crate::edge::records::newest_goal_items;
@@ -253,6 +255,11 @@ fn only_the_skeleton(
     is_start_skeleton(&changes, &own, map.as_ref())
 }
 
+fn coverage_doc(repo: &Repo, tree: &Oid) -> Option<Value> {
+    let docs = read_json(&coverage_record_path(repo, tree))?;
+    docs.into_iter().next()
+}
+
 // A shipped slice keeps its work, but its diff is never judged: status reads no diff for it.
 fn work_of(
     git: &Git,
@@ -276,9 +283,7 @@ fn work_of(
         .checked
         .as_ref()
         .and_then(|checked| checked.patch_id.clone());
-    let tested = read_json(&coverage_record_path(repo, &tip.tree))
-        .and_then(|docs| docs.into_iter().next())
-        .and_then(|doc| recorded(&doc, goal, slice));
+    let tested = coverage_doc(repo, &tip.tree).and_then(|doc| recorded(&doc, goal, slice));
     let checked = match &tip.checked {
         Some(_) if shipped => Some(Check::Unjudged),
         Some(checked) => Some(Check::Judged(diff_facts(
@@ -360,6 +365,31 @@ fn changes_of(
         .collect()
 }
 
+// The private setup lines of a slice: the setup's changes and the guarded map changes made while
+// it ran, then the tests the newest check of its version kept with a warning.
+fn setup_lines(
+    repo: &Repo,
+    (now, record): (&SetupNow, Option<&Result<Vec<MapChange>, String>>),
+    slice: (&GoalName, &SliceName),
+    (running, work): (bool, Option<&Work>),
+) -> Vec<String> {
+    let kept = record.map_or_else(Vec::new, |record| {
+        let skipped = record
+            .as_ref()
+            .map(|changes| tests_during(changes, slice, ChangeKind::Skipped))
+            .unwrap_or_default();
+        work.and_then(|work| Oid::parse(&work.tree))
+            .and_then(|tree| coverage_doc(repo, &tree))
+            .map(|doc| kept_lines(&doc, &skipped))
+            .unwrap_or_default()
+    });
+    slice_lines(now, slice, running)
+        .into_iter()
+        .chain(slice_map_lines(record, slice, running))
+        .chain(kept)
+        .collect()
+}
+
 // The facts of every element of a goal, read and not judged.
 pub(crate) fn collect(
     git: &Git,
@@ -380,6 +410,10 @@ pub(crate) fn collect(
         .map(|kind| (*kind, versions(goals, goal, *kind)))
         .collect();
     let at = (goals, goal);
+    // Read once; a record that cannot be read is shown, never stops status.
+    let record = matches!(now.used, SetupUsed::Private { .. }).then(|| {
+        read_map_record(git).unwrap_or_else(|_why| Err("the record cannot be read".to_owned()))
+    });
     let mut all = Vec::new();
     for element in &roadmap.elements {
         let name = element_name(element).clone();
@@ -434,7 +468,12 @@ pub(crate) fn collect(
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }))
             && !is_shipped(&entries);
-        let setup = slice_lines(now, (goal, &name), running);
+        let setup = setup_lines(
+            repo,
+            (now, record.as_ref()),
+            (goal, &name),
+            (running, work.as_ref()),
+        );
         all.push(Facts {
             goal: goal.clone(),
             name,

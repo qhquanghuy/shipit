@@ -131,7 +131,7 @@ Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command, and S
 - `shipit: <goal>/<slice> is not a started slice: store put coverage-map writes nothing`
 - `shipit: <draft> is not valid TOML: <why>`, or `<draft> is invalid:` and its problems
 
-Exit 2: `shipit: coverage-map needs --goal and --slice, and takes no --round; <usage>` (`--copy` with put is an unknown argument), and `shipit: <map> is a symbolic link: ShipIt reads no coverage map through a link`.
+Exit 2: `shipit: coverage-map takes no --round; <usage>` (`--copy` with put is an unknown argument), and `shipit: <map> is a symbolic link: ShipIt reads no coverage map through a link`.
 
 Rules:
 
