@@ -186,6 +186,10 @@ pub(crate) fn permission_list(base: &BranchName, test: Option<&str>) -> String {
     format!("{:#}\n", json!({ "permissions": { "allow": rules } }))
 }
 
+pub(crate) const RECHECK_ON: &str = "recheck = true  # CI rechecks every pull request (shipit init --ci-job writes the job); false: no CI job";
+const RECHECK_OFF: &str =
+    "recheck = false  # no CI job: every pull request summary says checked locally, not rechecked";
+
 // `pack` is the starting setup's `[agents]` table. The base and the check line are quoted as JSON
 // strings, which are TOML strings too.
 pub(crate) fn starting_setup(
@@ -202,11 +206,7 @@ pub(crate) fn starting_setup(
         ),
         None => "check = []  # your check commands, in order; wrap the test run as \"shipit coverage -- <test command>\"".to_owned(),
     };
-    let recheck = if recheck {
-        "recheck = true  # CI rechecks every pull request (shipit init --ci-job writes the job); false: no CI job"
-    } else {
-        "recheck = false  # no CI job: every pull request summary says checked locally, not rechecked"
-    };
+    let recheck = if recheck { RECHECK_ON } else { RECHECK_OFF };
     let addons = format!(
         "# addons = [{}]  # optional rules for the code; shipit pack prints them",
         comma_list(Addon::all().iter().map(|addon| json_string(addon.name())))

@@ -329,6 +329,14 @@ pub(crate) fn private_folded_toml(goal: &GoalName, folded: &Folded) -> String {
     )
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the take-over calls it in a later commit")
+)]
+pub(crate) fn committed_fold(_goal: &GoalName, text: &str) -> String {
+    text.to_owned()
+}
+
 // The header is built from the goal's name only: the free text of the goal's line could hold a line break.
 fn folded_with(goal: &GoalName, folded: &Folded, second: &str) -> String {
     let items = to_toml(&folded.map);
@@ -354,6 +362,37 @@ mod tests {
     fn names_or_empty() -> impl Strategy<Value = Vec<String>> {
         proptest::collection::btree_set("[a-z][a-z :,_-]{0,12}", 0..4)
             .prop_map(|set| set.into_iter().collect::<Vec<_>>())
+    }
+
+    fn folds() -> impl Strategy<Value = Folded> {
+        (
+            any::<String>().prop_filter("non-empty", |text| !text.is_empty()),
+            proptest::collection::btree_map(
+                1_u64..40,
+                (
+                    any::<String>().prop_filter("non-empty", |text| !text.is_empty()),
+                    names_or_empty().prop_filter("non-empty", |names| !names.is_empty()),
+                ),
+                0..6,
+            ),
+        )
+            .prop_map(|(goal, items)| Folded {
+                goal,
+                map: CoverageMap {
+                    items: items
+                        .into_iter()
+                        .filter_map(|(n, (text, tests))| {
+                            Some((
+                                parse_done_when(&format!("DW{n}"))?,
+                                MapItem {
+                                    text: Some(text),
+                                    tests,
+                                },
+                            ))
+                        })
+                        .collect(),
+                },
+            })
     }
 
     proptest! {
@@ -607,29 +646,10 @@ mod tests {
         }
         #[test]
         fn a_printed_folded_file_parses_back_to_itself(
-            goal_line in any::<String>().prop_filter("non-empty", |text| !text.is_empty()),
-            items in proptest::collection::btree_map(
-                1_u64..40,
-                (
-                    any::<String>().prop_filter("non-empty", |text| !text.is_empty()),
-                    names_or_empty().prop_filter("non-empty", |names| !names.is_empty()),
-                ),
-                0..6,
-            ),
+            folded in folds(),
             name in "[a-z][a-z0-9-]{0,8}",
         ) {
             let goal = GoalName::parse(&name).expect("a goal name");
-            let folded = Folded {
-                goal: goal_line,
-                map: CoverageMap {
-                    items: items
-                        .into_iter()
-                        .filter_map(|(n, (text, tests))| {
-                            Some((parse_done_when(&format!("DW{n}"))?, MapItem { text: Some(text), tests }))
-                        })
-                        .collect(),
-                },
-            };
             let printed = folded_toml(&goal, &folded);
             let header = format!(
                 "# The done-when items of goal {name}, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed.\n# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item).\n# The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit\n"
@@ -637,6 +657,26 @@ mod tests {
             prop_assert!(printed.starts_with(&header));
             let table = toml_table(printed.as_bytes()).expect("it prints valid toml");
             prop_assert_eq!(parse_folded(&table).expect("a printed folded file parses"), folded);
+        }
+        #[test]
+        fn a_private_fold_is_carried_with_the_committed_second_line(
+            folded in folds(),
+            name in "[a-z][a-z0-9-]{0,8}",
+            other in "[a-z][a-z0-9-]{0,8}",
+            text in any::<String>(),
+        ) {
+            let goal = GoalName::parse(&name).expect("a goal name");
+            let committed = folded_toml(&goal, &folded);
+            prop_assert_eq!(committed_fold(&goal, &private_folded_toml(&goal, &folded)), committed.clone());
+            prop_assert_eq!(committed_fold(&goal, &committed), committed);
+            let other = GoalName::parse(&other).expect("a goal name");
+            if other != goal {
+                let theirs = private_folded_toml(&other, &folded);
+                prop_assert_eq!(committed_fold(&goal, &theirs), theirs);
+            }
+            let by_hand = format!("goal = {}\n\n{}", json_string(&folded.goal), to_toml(&folded.map));
+            prop_assert_eq!(committed_fold(&goal, &by_hand), by_hand.clone());
+            prop_assert_eq!(committed_fold(&goal, &text), text.clone());
         }
         #[test]
         fn a_printed_map_parses_back_to_itself(
