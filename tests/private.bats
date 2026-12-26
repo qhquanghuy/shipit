@@ -976,3 +976,19 @@ changed by hand after $today, not recorded" ]
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: informed-review has no finding F1" ]
 }
+
+# A private setup has no git history: a line typed into it by hand exists only in that file.
+@test "store put setup keeps what was typed by hand into the private setup, or writes nothing" {
+  local repo draft common
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir -p .shipit/td/s
+  draft=.shipit/td/s/setup.toml
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >"$draft"
+  printf '# the owner: keep max_files low for the demo\n' >>.git/shipit/setup.toml
+  run --separate-stderr "$SHIPIT_BIN" store put setup "$draft"
+  echo "put: $status $output $stderr"
+  [ "$status" -ne 0 ] || grep -rqF '# the owner: keep max_files low for the demo' "$common/shipit"
+}
