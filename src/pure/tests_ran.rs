@@ -292,6 +292,14 @@ pub(crate) fn guard(
     guarded
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "coverage calls it in the next commit")
+)]
+pub(crate) fn still_named(_text: &str, _name: &str, _passed: &BTreeSet<String>) -> bool {
+    false
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MapRule {
     NotNeeded,
@@ -867,6 +875,61 @@ mod tests {
                 guard(&examples, &twice, seen).problems.first().cloned(),
                 Some("a: matches several tests (x::a, y::a): give the path".to_owned())
             );
+        }
+
+        #[test]
+        fn a_guarded_test_is_still_named_by_a_whole_word_that_no_longer_name_of_a_test_that_ran_holds(
+            name in "(aa|ab)( (aa|ab))?",
+            lines in proptest::collection::vec(
+                proptest::collection::vec(
+                    (
+                        prop::sample::select(vec!["other", "alone", "word after", "word before", "longer after", "longer before"]),
+                        prop::sample::select(vec!["|", "\"", "(", ","]),
+                    ),
+                    0..4,
+                ),
+                0..4,
+            ),
+            ran_after in proptest::option::of(any::<bool>()),
+            ran_before in proptest::option::of(any::<bool>()),
+            ran_same in proptest::option::of(any::<bool>()),
+        ) {
+            let (after, before) = (format!("{name} zz"), format!("zz {name}"));
+            let piece = |kind: &str| match kind {
+                "alone" => name.clone(),
+                "word after" => format!("{name}_x"),
+                "word before" => format!("x{name}"),
+                "longer after" => after.clone(),
+                "longer before" => before.clone(),
+                _ => "ff".to_owned(),
+            };
+            let mut passed = BTreeSet::from(["ff gg".to_owned()]);
+            for (test, ran) in [(&after, ran_after), (&before, ran_before), (&name, ran_same)] {
+                if let Some(path) = ran {
+                    passed.insert(if path { format!("m::{test}") } else { test.clone() });
+                }
+            }
+            let mut text = String::new();
+            for pieces in &lines {
+                for (kind, separator) in pieces {
+                    text.push_str(separator);
+                    text.push_str(&piece(kind));
+                }
+                text.push('\n');
+            }
+            let unexplained = |kind: &str| match kind {
+                "alone" => true,
+                "longer after" => ran_after.is_none(),
+                "longer before" => ran_before.is_none(),
+                _ => false,
+            };
+            let wanted = lines.iter().any(|pieces| pieces.iter().any(|(kind, _)| unexplained(kind)));
+            prop_assert_eq!(still_named(&text, &name, &passed), wanted);
+            prop_assert!(!still_named(&text, "", &passed));
+
+            let again = BTreeSet::from(["shipped one again".to_owned()]);
+            prop_assert!(!still_named("echo \"ok 3 shipped one again\"\n", "shipped one", &again));
+            prop_assert!(still_named("if false; then\necho \"ok 2 shipped one\"\nfi\n", "shipped one", &again));
         }
 
         #[test]

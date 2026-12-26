@@ -1265,6 +1265,35 @@ guarded_project() {
   [[ $output == *"test not found: shipped one"*"neither the base nor a slice beside has it"* ]]
 }
 
+@test "check with a private setup fails when this change switches a guarded test off from outside its lines" {
+  guarded_project
+  plan_ready beta
+  "$SHIPIT_BIN" start beta >/dev/null
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  cd .shipit/wt/demo/beta
+  sed -i 's/^echo "ok 2 shipped one"$/if false; then\n&\nfi/' fake-suite
+  git commit -q -am "switch shipped one off"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"demo:DW1: test not found: shipped one (.git/shipit/coverage/demo/alpha.toml); the base still has it, so this change removed or renamed it"* ]]
+  [[ $output != *"neither the base nor a slice beside has it"* ]]
+}
+
+@test "check with a private setup fails when this change switches a guarded test off from outside its lines, also while the base's tip gained another line that names it" {
+  guarded_project
+  plan_ready beta
+  "$SHIPIT_BIN" start beta >/dev/null
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  echo 'echo "ok 9 shipped one more"' >>fake-suite
+  git commit -q -n -am "a teammate adds shipped one more"
+  cd .shipit/wt/demo/beta
+  sed -i 's/^echo "ok 2 shipped one"$/if false; then\n&\nfi/' fake-suite
+  git commit -q -am "switch shipped one off"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"test not found: shipped one"* ]]
+}
+
 @test "store put coverage-map writes the fold of a completed private goal, records each new name, deleted line or skip on a shipped slice's map or a fold, and status and the summary show them and the tests kept with a warning" {
   local top wt common fold record hand hash before
   guarded_project
