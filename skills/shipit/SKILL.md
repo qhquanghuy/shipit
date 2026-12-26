@@ -15,7 +15,7 @@ Run each command alone in its own Bash call, from the folder you started in, as 
 A background agent's result comes back by itself, but only to the main lead: it waits, never with `sleep`, `tail` or the Monitor tool. A slice lead starts every agent with `run_in_background: false`.
 Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
 A `decision-point` is plain text, at most `owner.max_lines` lines: the label `[project · slice · phase]`, What, Context, Recommendation and Next (last), with a ```` ```example ```` block where it helps. It stands on its own, for an owner who has not read the build plan: what is being built, what happens today, what each choice changes; a step, a done-when id or a slice is named only with what it is.
-When `shipit init --private` says ShipIt was stopped here, the lead asks the owner in a decision point (bring the notes back, or delete them), never picking. Run `shipit init --private --remove` with `--confirm` or `--delete` only after the owner saw the dry run (without those flags) and said yes.
+When `shipit init --private` says ShipIt was stopped here, the lead asks the owner in a decision point (bring the notes back, or delete them), never picking. Run `shipit deinit` with `--confirm` or `--delete` only after the owner saw the dry run (without those flags) and said yes.
 Never: change a project file itself (a plain agent makes a small change), merge a branch (the fast-forward of the local base is not one), or tag.
 ## Outcomes
 - **waiting-for-the-owner**: the decision point is written. Next: the owner picks; the act or skill it names runs.

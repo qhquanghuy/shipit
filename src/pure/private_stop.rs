@@ -17,12 +17,12 @@ pub(crate) const OUTSIDE: &str = "it is outside this project and its git folder"
 pub(crate) const LINKED_FILE: &str = "it is a link";
 pub(crate) const NOT_OWNED: &str = "it holds what ShipIt does not own";
 pub(crate) const NOT_IN_USE: &str =
-    "no private setup is in use here: init --private --remove changes nothing";
+    "no private setup is in use here: deinit changes nothing";
 pub(crate) const STOPPED_THERE: &str = ".git/shipit-stopped already holds the notes of an earlier stop, and --confirm never overwrites it: move that folder away, or delete both with --delete";
 
 pub(crate) fn not_main(main: &Path) -> String {
     format!(
-        "init --private --remove runs only in the main working copy {}",
+        "deinit runs only in the main working copy {}",
         main.display()
     )
 }
