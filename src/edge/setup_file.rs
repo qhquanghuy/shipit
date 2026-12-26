@@ -247,6 +247,15 @@ pub(crate) fn replace_private(git: &Git, _kept: &Kept, text: &str) -> Result<(),
     write_text_atomic(&private_file(git)?, text)
 }
 
+// The base the private file names, read also while a committed setup counts: it tells where the
+// team setup was merged.
+pub(crate) fn private_file_base(git: &Git) -> Result<Option<BranchName>, Failure> {
+    Ok(fs::read(private_file(git)?)
+        .ok()
+        .as_deref()
+        .and_then(private_base))
+}
+
 // A private file that names no branch as its base counts as having no committed base; its
 // problems are reported when it is loaded.
 fn private_base(bytes: &[u8]) -> Option<BranchName> {

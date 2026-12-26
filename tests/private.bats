@@ -1616,7 +1616,7 @@ guarded_project() {
   git switch -q main
   run --separate-stderr "$SHIPIT_BIN" init
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: a team setup is committed on adopt/shipit and not yet on main: once its pull request is merged, run git fetch origin, git switch main and git merge --ff-only origin/main, then shipit init; if that branch is yours and you want to move again, delete it (local and on origin); init writes nothing" ]
+  [ "$stderr" = "shipit: a team setup is committed on adopt/shipit, and not yet on main: once its pull request is merged, run git fetch origin, git switch main and git merge --ff-only origin/main, then shipit init; if that branch is yours and you want to move again, delete it (local and on origin); init writes nothing" ]
   [ ! -e .config/shipit.toml ]
 
   git push -q --no-verify origin adopt/shipit:main

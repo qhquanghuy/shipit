@@ -556,7 +556,7 @@ pub(crate) fn done_text(
         Some(PullRequest::Left { why, next }) => {
             let title = coverage_title(goal, maps_folded);
             let body = coverage_body(goal, maps_folded, urls);
-            let commands = coverage_commands(goal, base, *next, &title, &body);
+            let commands = coverage_commands(&coverage_branch(goal), base, *next, &title, &body);
             format!(
                 "{line}; {folded}, {}, and no pull request is open ({why}); run each of these alone:\n{}",
                 coverage_state(goal, *next),
@@ -788,13 +788,12 @@ pub(crate) fn coverage_body(goal: &GoalName, maps: usize, issues: &[String]) -> 
 
 // The commands that do what is left, each to run alone.
 pub(crate) fn coverage_commands(
-    goal: &GoalName,
+    branch: &str,
     base: &str,
     from: Step,
     title: &str,
     body: &str,
 ) -> Vec<String> {
-    let branch = coverage_branch(goal);
     let all = [
         (Step::Branch, format!("git switch -c {branch}")),
         (Step::Commit, format!("git commit -m {}", shell_word(title))),
@@ -1852,10 +1851,11 @@ mod tests {
             title in "[ -~]{0,20}",
             body in "[ -~]{0,20}",
         ) {
-            let all = coverage_commands(&goal(), "main", Step::Branch, &title, &body);
+            let branch = coverage_branch(&goal());
+            let all = coverage_commands(&branch, "main", Step::Branch, &title, &body);
             prop_assert_eq!(all.len(), 4);
             for (step, left) in [(Step::Commit, 3), (Step::Push, 2), (Step::Pr, 1)] {
-                let rest = coverage_commands(&goal(), "main", step, &title, &body);
+                let rest = coverage_commands(&branch, "main", step, &title, &body);
                 prop_assert_eq!(rest.as_slice(), &all[4 - left..]);
             }
         }
@@ -1863,7 +1863,8 @@ mod tests {
 
     #[test]
     fn a_quote_in_the_title_cannot_end_its_shell_word() {
-        let commands = coverage_commands(&goal(), "main", Step::Commit, "it's", "b");
+        let commands =
+            coverage_commands(&coverage_branch(&goal()), "main", Step::Commit, "it's", "b");
         assert_eq!(commands[0], "git commit -m 'it'\\''s'");
     }
 }

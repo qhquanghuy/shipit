@@ -1,10 +1,14 @@
+use std::path::Path;
+
 use toml::Value;
 
+use crate::pure::base::BranchName;
 use crate::pure::branch::slice_branch;
 use crate::pure::goal::GoalName;
 use crate::pure::init::RECHECK_ON;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
+use crate::pure::text::comma_list;
 
 // The exclude line of init --private that keeps the drafts and slice worktrees out of git status.
 pub(crate) const SHIPIT_EXCLUDE: &str = ".shipit/";
@@ -73,10 +77,6 @@ pub(crate) fn team_setup(private: &str, recheck: bool) -> Result<String, String>
 
 // `Waiting`: the tree lacks a base file that a pull request still carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the take-over reads it in a later commit")
-)]
 pub(crate) enum Target {
     Missing,
     Same,
@@ -85,43 +85,89 @@ pub(crate) enum Target {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the take-over reads it in a later commit")
-)]
 pub(crate) enum CarryTo {
     Base,
     Worktree(GoalName, SliceName),
 }
 
-// `label` is the path from the top of the main working copy.
+// `label` is the path from the top of the main working copy; `text` is what is written there.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the take-over reads it in a later commit")
-)]
 pub(crate) struct Carry {
     pub(crate) label: String,
+    pub(crate) text: String,
     pub(crate) to: CarryTo,
     pub(crate) target: Target,
 }
 
 // `no_worktree`: running slices whose map has no worktree to go to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the take-over reads it in a later commit")
-)]
 pub(crate) struct TakeOver {
     pub(crate) exclude: bool,
     pub(crate) carries: Vec<Carry>,
     pub(crate) no_worktree: Vec<(GoalName, SliceName)>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the take-over calls it in a later commit")
-)]
+// No goal's `coverage_branch` gives this name, so `shipit complete` never reads or cleans it.
+pub(crate) const TAKE_OVER_BRANCH: &str = "plain/shipit-private-maps";
+
+pub(crate) const TAKE_OVER_BODY: &str = "shipit init wrote the coverage maps that a private setup kept in the git folder as committed files, so that CI guards their tests.";
+
+pub(crate) fn take_over_title(goals: &[GoalName]) -> String {
+    format!(
+        "Coverage: the private coverage maps of {} as committed files (shipit init)",
+        comma_list(goals)
+    )
+}
+
+// The refusals of `shipit init` while the team setup is not where the take-over runs.
+pub(crate) fn base_only(base: &BranchName) -> String {
+    format!(
+        "the team setup counts here, and shipit init takes over what the private setup left only on the base branch {base}: git switch {base}, then shipit init; init writes nothing"
+    )
+}
+
+pub(crate) fn not_brought_up(base: &BranchName) -> String {
+    format!(
+        "the team setup is merged on origin/{base} and not yet on the local {base}: run git switch {base} and git merge --ff-only origin/{base}, then shipit init; init writes nothing"
+    )
+}
+
+pub(crate) fn main_only(main: &Path) -> String {
+    format!(
+        "the team setup counts here, and shipit init takes over what the private setup left only in the main working copy {}; init writes nothing",
+        main.display()
+    )
+}
+
+// The branch may be a teammate's: only its owner deletes it.
+pub(crate) fn adoption_open(base: &BranchName) -> String {
+    format!(
+        "a team setup is committed on adopt/shipit, and not yet on {base}: once its pull request is merged, run git fetch origin, git switch {base} and git merge --ff-only origin/{base}, then shipit init; if that branch is yours and you want to move again, delete it (local and on origin); init writes nothing"
+    )
+}
+
+pub(crate) fn run_again_line(base: &BranchName) -> String {
+    format!(
+        "once the adoption pull request is merged, bring {base} up (git fetch origin, git switch {base}, git merge --ff-only origin/{base}) and run shipit init again: it writes the coverage maps of the private slices and goals as committed files"
+    )
+}
+
+// Under a running slice's status line, with a committed setup: how its private map becomes a
+// committed file.
+pub(crate) fn running_line(goal: &GoalName, slice: &SliceName, base: &str) -> String {
+    format!(
+        "started with the private setup, and a setup is committed now: rebase it on {base}, run shipit init, which writes its map into its worktree as .shipit/coverage/{goal}/{slice}.toml, and commit that file on {}",
+        slice_branch(goal, slice)
+    )
+}
+
+// The status line while the take-over is pending, so that the lead runs init.
+pub(crate) fn pending_line(base: &str) -> String {
+    format!(
+        "the private setup left files that the team setup takes over: run shipit init on {base} (docs/setup.md, Moving to the team setup)"
+    )
+}
+
 fn carry_line(carry: &Carry) -> Option<String> {
     let label = &carry.label;
     match (carry.target, &carry.to) {
@@ -139,10 +185,6 @@ fn carry_line(carry: &Carry) -> Option<String> {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the take-over calls it in a later commit")
-)]
 fn no_worktree_line(goal: &GoalName, slice: &SliceName) -> String {
     format!(
         "no worktree of {goal}/{slice} at .shipit/wt/{goal}/{slice}: its map stays in the git folder; add the worktree with git worktree add .shipit/wt/{goal}/{slice} {}, then shipit init, or delete its branch (local and on origin) if it was given up",
@@ -150,10 +192,6 @@ fn no_worktree_line(goal: &GoalName, slice: &SliceName) -> String {
     )
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the take-over calls it in a later commit")
-)]
 impl TakeOver {
     // A target that differs is kept, and asks nothing more of init.
     pub(crate) fn pending(&self) -> bool {
@@ -242,6 +280,7 @@ mod tests {
         };
         Carry {
             label,
+            text: String::new(),
             to,
             target: target(target_n),
         }

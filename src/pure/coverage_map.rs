@@ -327,10 +327,6 @@ pub(crate) fn private_folded_toml(goal: &GoalName, folded: &Folded) -> String {
     folded_with(goal, folded, &private_fold_line(goal))
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the take-over calls it in a later commit")
-)]
 pub(crate) fn committed_fold(goal: &GoalName, text: &str) -> String {
     let Some((first, rest)) = text.split_once('\n') else {
         return text.to_owned();
