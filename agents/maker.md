@@ -22,6 +22,8 @@ Run tests in the foreground with the Bash tool's timeout, never a `timeout` comm
 
 After each step count the changed files with `git -C .shipit/wt/<goal>/<slice> diff --shortstat <base>...HEAD`; at about 80% of the cap the lead gives, stop and report before writing more. Carry files from another branch only as the lead says, with `git -C .shipit/wt/<goal>/<slice> checkout slice/<goal>/<old-slice> -- <paths>`.
 
+Rebase conflict: edit, add, `rebase --continue`; if unsettled, `rebase --abort` and report.
+
 Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
 
 Only the two worktree forms above are excepted; split any other `&&` chain.

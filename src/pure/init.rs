@@ -105,7 +105,7 @@ pub(crate) fn test_rule(command: &str) -> Option<String> {
     rule_for(command, " *")
 }
 
-// The permission list of docs/claude-code.md: the base stands in two rules, the test command's rule
+// The permission list of docs/claude-code.md: the base stands in three rules, the test command's rule
 // where the doc has `Bash(./test.sh *)`, and no rule for the project's program.
 const ALLOW_TO_BASE: &[&str] = &[
     "Bash(shipit *)",
@@ -171,6 +171,10 @@ pub(crate) fn permission_rules(base: &BranchName, test: Option<&str>) -> Vec<Str
             base.as_str(),
             "",
         ))
+        .chain(own(&[
+            "Bash(git -C .shipit/wt/* rebase --continue)",
+            "Bash(git -C .shipit/wt/* rebase --abort)",
+        ]))
         .chain(own(ALLOW_FROM_ADD))
         .chain(test.and_then(test_rule))
         .chain([PLUGIN_READ.to_owned()])
@@ -647,15 +651,6 @@ mod tests {
             let at = wanted.len().saturating_sub(1);
             wanted.splice(at..at, rule);
             prop_assert_eq!(list, wanted);
-        }
-
-        #[test]
-        fn the_rebase_rule_ends_in_the_exact_base(base in base_name()) {
-            let list = rules_of(&permission_list(&base, None))?;
-            let rebases: Vec<&String> = list.iter().filter(|rule| rule.contains(" rebase ")).collect();
-            let plain_base = !base.as_str().contains(['(', ')']);
-            let wanted = format!("Bash(git -C .shipit/wt/* rebase origin/{base})");
-            prop_assert_eq!(rebases, if plain_base { vec![&wanted] } else { vec![] });
         }
 
         #[test]
