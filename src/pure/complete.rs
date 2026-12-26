@@ -572,7 +572,7 @@ pub(crate) fn private_done_text(
     keep: bool,
     maps_folded: usize,
 ) -> String {
-    let line = done_line(goal, &format!("{printed} known issues printed below"), keep);
+    let line = done_line(goal, &format!("{printed} known issues printed above"), keep);
     if maps_folded == 0 {
         line
     } else {
@@ -900,9 +900,9 @@ mod tests {
                 )
             );
             let line = if keep {
-                format!("goal demo completed: metrics/demo.toml kept, {printed} known issues printed below, goals/demo/ deleted")
+                format!("goal demo completed: metrics/demo.toml kept, {printed} known issues printed above, goals/demo/ deleted")
             } else {
-                format!("goal demo completed: {printed} known issues printed below, goals/demo/ and metrics/demo.toml deleted")
+                format!("goal demo completed: {printed} known issues printed above, goals/demo/ and metrics/demo.toml deleted")
             };
             let folded = if maps == 0 {
                 String::new()

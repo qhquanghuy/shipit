@@ -262,8 +262,8 @@ fn print_dry_run(
     }
 }
 
-// With a private setup the fold stays in the git folder, no issue is opened, the issues are printed,
-// and there is no pull request.
+// With a private setup the fold stays in the git folder, no issue is opened, and there is no pull
+// request. The printed issues are their only copy, so they come before anything of the goal goes.
 fn confirm_private(
     git: &Git,
     (common, goals, here): (&Path, &Goals, &Path),
@@ -272,6 +272,9 @@ fn confirm_private(
     (issues, urls, keep, recorded): (&[IssueDraft], &[String], bool, bool),
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
+    for line in printed_issues(issues) {
+        writeln!(out, "{line}").ok();
+    }
     let maps_folded = folded.map_or(0, |(count, _)| *count);
     if let Some((_, folded)) = folded {
         write_fold(git, goal, &private_folded_toml(goal, folded))?;
@@ -292,9 +295,6 @@ fn confirm_private(
         private_done_text(goal, issues.len(), keep, maps_folded)
     )
     .ok();
-    for line in printed_issues(issues) {
-        writeln!(out, "{line}").ok();
-    }
     Ok(())
 }
 
