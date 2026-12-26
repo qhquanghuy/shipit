@@ -161,6 +161,7 @@ mod tests {
                 Vec::new()
             },
             changes: Vec::new(),
+            setup: Vec::new(),
             owns: Vec::new(),
             parts: Vec::new(),
             unnamed: Vec::new(),

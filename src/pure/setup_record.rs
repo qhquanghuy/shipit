@@ -120,7 +120,6 @@ pub(crate) fn fields_text(fields: &[String]) -> String {
 }
 
 // The setup in use, and its record once read: None with a committed setup.
-#[cfg_attr(not(test), expect(dead_code, reason = "status uses it from commit 4"))]
 #[derive(Debug)]
 pub(crate) struct SetupNow {
     pub(crate) used: SetupUsed,
@@ -128,7 +127,6 @@ pub(crate) struct SetupNow {
 }
 
 // The lines go into the pull request: none names a private path.
-#[cfg_attr(not(test), expect(dead_code, reason = "status uses it from commit 4"))]
 pub(crate) fn slice_lines(
     now: &SetupNow,
     (goal, slice): (&GoalName, &SliceName),

@@ -233,6 +233,8 @@ pub(crate) struct Facts {
     pub(crate) work: Option<Work>,
     pub(crate) entries: Vec<Logged>,
     pub(crate) changes: Vec<String>,
+    // What the private setup did while the slice ran; shown after `changes`.
+    pub(crate) setup: Vec<String>,
     pub(crate) owns: Vec<RepoPath>,
     // The slice's `split_into`, and the items of its that no part and no slice after it names;
     // both empty for a proof step and for a slice that is not split.
@@ -1019,7 +1021,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         merged: None,
         command: None,
         claims,
-        changes: facts.changes.clone(),
+        changes: facts.changes.iter().chain(&facts.setup).cloned().collect(),
         branch: work.map(|_| facts.branch.clone()),
         test_drive,
         meets: facts.meets.clone(),
@@ -1061,7 +1063,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
         merged: None,
         command: None,
         claims: Vec::new(),
-        changes: facts.changes.clone(),
+        changes: facts.changes.iter().chain(&facts.setup).cloned().collect(),
         branch: facts.work.as_ref().map(|_| facts.branch.clone()),
         test_drive,
         meets: facts.meets.clone(),
@@ -1687,6 +1689,7 @@ mod tests {
             work,
             entries,
             changes: Vec::new(),
+            setup: Vec::new(),
             owns: Vec::new(),
             parts: Vec::new(),
             unnamed: Vec::new(),

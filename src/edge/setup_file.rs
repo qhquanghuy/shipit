@@ -22,7 +22,9 @@ use crate::pure::failure::Failure;
 use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::review::tool;
 use crate::pure::setup::{HEAD, SETUP_PATH, Setup, read_setup, setup_label, toml_table};
-use crate::pure::setup_record::{RECORD_LABEL, RecordedChange, change_line, read_changes};
+use crate::pure::setup_record::{
+    RECORD_LABEL, RecordedChange, SetupNow, change_line, read_changes,
+};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupFacts, SetupSource, pick};
 
 #[derive(Debug)]
@@ -81,6 +83,18 @@ pub(crate) fn setup_used(git: &Git) -> Result<SetupUsed, Failure> {
             setup: private_hash(git, &bytes)?,
         },
     })
+}
+
+// The record is read once per command; one that cannot be read is shown, never stops a reader.
+pub(crate) fn setup_now(git: &Git) -> Result<SetupNow, Failure> {
+    let used = setup_used(git)?;
+    let record = match used {
+        SetupUsed::Committed => None,
+        SetupUsed::Private { .. } => {
+            Some(read_record(git).unwrap_or_else(|_why| Err(format!("cannot read {RECORD_LABEL}"))))
+        }
+    };
+    Ok(SetupNow { used, record })
 }
 
 // The bytes of the private file when it is the setup in use; None when a committed one is.

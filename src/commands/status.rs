@@ -16,7 +16,7 @@ use crate::edge::records::{
     goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
     stored_goals,
 };
-use crate::edge::setup_file::{has_setup, setup_used};
+use crate::edge::setup_file::{has_setup, setup_now};
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
     map_paths_at, merge_base, slice_branches, tip_of,
@@ -43,6 +43,7 @@ use crate::pure::risk::{DiffFacts, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::read_runs;
 use crate::pure::setup::{HEAD, Setup, toml_table};
+use crate::pure::setup_record::{SetupNow, slice_lines};
 use crate::pure::state::{
     Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
     View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
@@ -361,7 +362,7 @@ fn changes_of(
 // The facts of every element of a goal, read and not judged.
 pub(crate) fn collect(
     git: &Git,
-    (goals, repo, now): (&Goals, &Repo, &SetupUsed),
+    (goals, repo, now): (&Goals, &Repo, &SetupNow),
     base_ref: &BaseRef,
     (goal, roadmap): (&GoalName, &Roadmap),
 ) -> Result<(Vec<Facts>, Vec<String>), Failure> {
@@ -411,7 +412,7 @@ pub(crate) fn collect(
                     plan,
                     work_of(
                         git,
-                        (goals, repo, now),
+                        (goals, repo, &now.used),
                         base_ref,
                         (&branch, is_shipped(&entries)),
                         (goal, &name),
@@ -428,6 +429,11 @@ pub(crate) fn collect(
             Element::Proof(_) => (Vec::new(), Vec::new()),
         };
         let changes = changes_of(at, &history, &held, &name);
+        let running = entries
+            .iter()
+            .any(|logged| matches!(logged.entry, Entry::Started { .. }))
+            && !is_shipped(&entries);
+        let setup = slice_lines(now, (goal, &name), running);
         all.push(Facts {
             goal: goal.clone(),
             name,
@@ -440,6 +446,7 @@ pub(crate) fn collect(
             work,
             entries,
             changes,
+            setup,
             owns,
             parts,
             unnamed,
@@ -477,7 +484,7 @@ pub(crate) fn judge_goals(
     (policy, base_ref): (&Setup, &BaseRef),
     loaded: &[(GoalName, Roadmap)],
 ) -> Result<Vec<GoalView>, Failure> {
-    let now = setup_used(git)?;
+    let now = setup_now(git)?;
     let mut all = Vec::new();
     for (goal, roadmap) in loaded {
         let (facts, flags) = collect(git, (goals, repo, &now), base_ref, (goal, roadmap))?;
@@ -819,7 +826,7 @@ fn summary_for(
         unfixed: unfixed(fact),
         answers,
         changes: fact.changes.iter().chain(flags).cloned().collect(),
-        setup: Vec::new(),
+        setup: fact.setup.clone(),
         review: judged.review.clone(),
         rechecked,
     })
@@ -851,7 +858,7 @@ fn summary_command(
             )));
         }
     }
-    let now = setup_used(git)?;
+    let now = setup_now(git)?;
     let (facts, flags) = collect(git, (goals, repo, &now), base_ref, (&goal, roadmap))?;
     let splits = splits(roadmap);
     let shipped = carried(&shipped_names(&facts), &splits);
