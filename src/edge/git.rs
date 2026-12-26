@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use crate::pure::failure::Failure;
 use crate::pure::receipt::Oid;
 use crate::pure::setup::HEAD;
+use crate::pure::work::CommitNames;
 use crate::pure::worktrees::main_working_copy;
 
 const NOT_A_REPOSITORY: &str = "not inside a git repository; go to the project folder first: run \"cd <project folder>\" alone, then run shipit again";
@@ -335,6 +336,29 @@ impl Git {
             .collect())
     }
 
+    // A merge counts only for what differs from each of its parents (combined), so what a merged
+    // base brought in is not the branch's, while a file the merge itself adds is.
+    pub(crate) fn commit_names(&self, since: &Oid) -> Result<CommitNames, Failure> {
+        let range = format!("{since}..{HEAD}");
+        self.run(&[
+            "log",
+            "-z",
+            "--format=",
+            "--name-only",
+            "--no-renames",
+            "--diff-merges=combined",
+            "--no-show-signature",
+            "--end-of-options",
+            &range,
+        ])
+        .map(|bytes| CommitNames::parse(&bytes))
+        .map_err(|_why| {
+            Failure::usage(format!(
+                "cannot list the files of the commits since {since}"
+            ))
+        })
+    }
+
     pub(crate) fn changed_paths(&self, before: &Oid, after: &Oid) -> Result<String, Failure> {
         self.run(&[
             "diff",
@@ -355,6 +379,7 @@ mod tests {
 
     use super::*;
     use crate::edge::testing::scratch;
+    use crate::pure::work::shipit_files;
 
     fn init(dir: &Path) {
         let status = Command::new("git")
@@ -419,6 +444,54 @@ mod tests {
         listed.sort_unstable();
         ours.sort_unstable();
         assert_eq!(ours, listed);
+    }
+
+    fn git_ok(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args([
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@b",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "{args:?}");
+        text(&output.stdout)
+    }
+
+    fn commit_file(dir: &Path, name: &str) {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+        fs::write(&path, name).expect("writes");
+        git_ok(dir, &["add", "-f", name]);
+        git_ok(dir, &["commit", "-q", "-m", name]);
+    }
+
+    #[test]
+    fn the_commit_names_hold_what_a_merge_or_a_removed_file_adds_and_not_what_the_base_brought() {
+        let dir = scratch("git-commit-names");
+        git_ok(&dir, &["init", "-q", "-b", "main"]);
+        commit_file(&dir, "first");
+        git_ok(&dir, &["switch", "-q", "-c", "slice"]);
+        commit_file(&dir, ".shipit/gone");
+        git_ok(&dir, &["rm", "-q", ".shipit/gone"]);
+        git_ok(&dir, &["commit", "-q", "-m", "gone"]);
+        git_ok(&dir, &["switch", "-q", "main"]);
+        commit_file(&dir, ".shipit/base");
+        git_ok(&dir, &["switch", "-q", "slice"]);
+        git_ok(&dir, &["merge", "-q", "--no-commit", "main"]);
+        fs::write(dir.join(".shipit/merged"), "merged").expect("writes");
+        git_ok(&dir, &["add", ".shipit/merged"]);
+        git_ok(&dir, &["commit", "-q", "-m", "merge"]);
+        let fork = Oid::parse(&git_ok(&dir, &["merge-base", "main", "HEAD"])).expect("an oid");
+        let names = Git { top: dir.clone() }.commit_names(&fork).expect("lists");
+        assert_eq!(shipit_files(&names), [".shipit/gone", ".shipit/merged"]);
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

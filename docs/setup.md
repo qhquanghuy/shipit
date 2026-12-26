@@ -248,7 +248,7 @@ With a private setup no ShipIt file goes into a commit. A slice's done-when map 
 
 **Check and coverage.** `shipit coverage` and `shipit check` read the slice's own map at `<map>` instead of the committed maps, and name `<map>` in their lines. Refusals (exit 1):
 - `shipit: this slice has no coverage map at <map>: shipit start writes it; put one with shipit store put coverage-map`
-- `shipit: with a private setup no ShipIt file goes into a commit, and this change has <paths>: take them out of the branch`, with the first five paths under `.shipit/` the change adds or changes
+- `shipit: with a private setup no ShipIt file goes into a commit, and this change has <paths>: take them out of the branch`, with the first five paths under `.shipit/` that a commit of the change adds, changes or deletes, also when a later commit takes the file back out; a merge of the base counts only for what the merge itself changes. Rebuild the branch without those commits
 - `shipit: the private coverage map changed while the check ran: run shipit check again`
 
 Exit 2: `shipit: <map> is a symbolic link: ShipIt reads no coverage map through a link`, also for the store and complete; a map that is not valid TOML or is invalid, with the messages of Loading.

@@ -1155,8 +1155,8 @@ put_alpha_map() {
   run "$SHIPIT_BIN" check
   [ "$status" -eq 1 ]
   [[ $output == *"with a private setup no ShipIt file goes into a commit, and this change has .shipit/coverage/demo/alpha.toml: take them out of the branch"* ]]
-  git rm -q --cached .shipit/coverage/demo/alpha.toml
-  git commit -q -m "no map"
+  git reset -q --hard HEAD~1
+  [ -z "$(git log --format= --name-only main..HEAD -- .shipit)" ]
   printf 'b\n' >b.txt
   git add b.txt
   git commit -q -m "b"

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::pure::receipt::Oid;
 use crate::pure::text::comma_list;
 
@@ -92,9 +94,27 @@ pub(crate) fn hidden_refusal(paths: &[String]) -> String {
     )
 }
 
+// The paths each commit of a change touches, not the change's net difference: a file that one
+// commit adds and a later one removes is still in a commit.
+pub(crate) struct CommitNames(BTreeSet<Vec<u8>>);
+
+impl CommitNames {
+    // git log -z --name-only: NUL ends each name, and an empty part ends a commit.
+    pub(crate) fn parse(bytes: &[u8]) -> Self {
+        Self(
+            bytes
+                .split(|byte| *byte == 0)
+                .filter(|name| !name.is_empty())
+                .map(<[u8]>::to_vec)
+                .collect(),
+        )
+    }
+}
+
 // A private setup keeps ShipIt's files out of every commit, so a change holds none.
-pub(crate) fn shipit_files(names: &[Vec<u8>]) -> Vec<String> {
+pub(crate) fn shipit_files(names: &CommitNames) -> Vec<String> {
     names
+        .0
         .iter()
         .filter(|name| name.starts_with(b".shipit/"))
         .map(|name| String::from_utf8_lossy(name).into_owned())
@@ -242,9 +262,16 @@ mod tests {
                 .iter()
                 .filter(|name| name.starts_with(".shipit/"))
                 .cloned()
+                .collect::<BTreeSet<String>>()
+                .into_iter()
                 .collect();
-            let bytes: Vec<Vec<u8>> = names.iter().map(|name| name.clone().into_bytes()).collect();
-            prop_assert_eq!(shipit_files(&bytes), expected);
+            // Each name twice, as an add and a later removal list it, with commits ended by NUL.
+            let mut log: Vec<u8> = Vec::new();
+            for name in names.iter().chain(&names) {
+                log.extend_from_slice(name.as_bytes());
+                log.extend_from_slice(b"\0\0");
+            }
+            prop_assert_eq!(shipit_files(&CommitNames::parse(&log)), expected);
         }
     }
 }

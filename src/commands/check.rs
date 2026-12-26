@@ -412,7 +412,7 @@ fn private_slice(
     match used {
         SetupUsed::Committed => Ok(None),
         SetupUsed::Private { .. } => {
-            let files = shipit_files(&git.changed_names(merge_base)?);
+            let files = shipit_files(&git.commit_names(merge_base)?);
             if !files.is_empty() {
                 return Err(Failure::no(format!(
                     "with a private setup no ShipIt file goes into a commit, and this change has {}: take them out of the branch",
