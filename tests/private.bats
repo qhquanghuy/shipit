@@ -4,6 +4,7 @@ bats_require_minimum_version 1.5.0
 load helpers
 load claude-helpers
 load private-helpers
+load slice-helpers
 
 ZEROS=0000000000000000000000000000000000000000
 
@@ -28,15 +29,36 @@ private_state() {
   find "$common/shipit" "$common/hooks" "$common/info" .claude -type f -exec cksum {} + 2>/dev/null | sort
 }
 
-# init_refused <message> [<args>]: init --private exits 1 with the message and changes nothing.
-init_refused() {
+# refused <message> <args>: shipit <args> exits 1 with the message and changes nothing.
+refused() {
   local message=$1 before
   shift
   before=$(private_state)
-  run --separate-stderr "$SHIPIT_BIN" init --private "$@"
+  run --separate-stderr "$SHIPIT_BIN" "$@"
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: $message" ]
   [ "$(private_state)" = "$before" ]
+}
+
+# init_refused <message> [<args>]: the same for init --private.
+init_refused() {
+  local message=$1
+  shift
+  refused "$message" init --private "$@"
+}
+
+# started_line <goal> <slice>: a started line in the goal's logbook, as shipit start writes it.
+started_line() {
+  local book
+  book="$(user_folder)/goals/$1/logbook.jsonl"
+  mkdir -p "$(dirname "$book")"
+  printf '{"slice":"%s","event":"started","branch":"slice/%s/%s","author_rule":true,"time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$2" "$1" "$2" >>"$book"
+}
+
+# user_state: the files of the user folder, as text to compare.
+user_state() {
+  find "$(user_folder)" -type f -exec cksum {} + 2>/dev/null | sort
 }
 
 @test "setup readers: outside the one place, no command or edge file reads the setup file by its path" {
@@ -229,4 +251,501 @@ init_refused() {
   [[ $output == *"run lefthook install"* ]]
   [[ $output != *".gitignore"* ]]
   status_is_clean
+}
+
+@test "deinit lists what stopping takes away, the goals that stay and the names that goals completed here free, and changes nothing" {
+  local repo top before worktrees files
+  repo=$(private_repo)
+  cd "$repo"
+  mkdir .claude
+  printf '{"model":"x"}\n' >.claude/settings.local.json
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  mkdir -p .shipit/td/x
+  own_goal g
+  a_maker_record s1 c1 g r1
+  git worktree add -q --detach .claude/worktrees/agent-r1
+  echo change >.claude/worktrees/agent-r1/new
+  mkdir -p .git/shipit/metrics
+  printf 'x\n' >.git/shipit/metrics/old.toml
+  before=$(private_state)
+  worktrees=$(git worktree list --porcelain)
+  files=$(find .shipit .claude | sort)
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  [[ $output == "stopping ShipIt here takes away:"$'\n'* ]]
+  [[ $output == *$'\n'"  rules that init --private added to .claude/settings.local.json: "[1-9]* ]]
+  [[ $output == *$'\n'"  $top/.git/hooks/pre-push (made by init --private)"$'\n'* ]]
+  [[ $output == *$'\n'"  lines of .git/info/exclude: .shipit/, .claude/worktrees/, .claude/settings.local.json"$'\n'* ]]
+  [[ $output == *$'\n'"  drafts .shipit/td"$'\n'* ]]
+  [[ $output == *$'\n'"  work folder $top/.claude/worktrees/agent-r1 (uncommitted)"$'\n'* ]]
+  [[ $output == *$'\n'"goals of this repository stay in $(user_folder): g"$'\n'* ]]
+  [[ $output == *$'\n'"goals completed here before 0.3.1, whose names can be used again after this: old"$'\n'* ]]
+  [[ $output == *$'\n'"--confirm and --delete are refused while a worktree that deinit would remove has uncommitted work or a lock: $top/.claude/worktrees/agent-r1" ]]
+  [ "$(private_state)" = "$before" ]
+  [ "$(git worktree list --porcelain)" = "$worktrees" ]
+  [ "$(find .shipit .claude | sort)" = "$files" ]
+}
+
+@test "deinit --confirm takes away the rules, hook lines, exclude lines, drafts and work folders, keeps the notes in .git/shipit-stopped, and leaves code and branches" {
+  local repo mine status_before head tracked user
+  repo=$(private_repo)
+  cd "$repo"
+  printf '#!/bin/sh\necho mine\n' >.git/hooks/pre-push
+  chmod +x .git/hooks/pre-push
+  mkdir .claude
+  # The form init writes: two spaces, sorted keys, a final newline.
+  printf '{\n  "model": "x",\n  "permissions": {\n    "allow": [\n      "Bash(ls)"\n    ]\n  }\n}\n' >.claude/settings.local.json
+  printf 'mine/\n' >>.git/info/exclude
+  mine=$(cksum .git/hooks/pre-push .claude/settings.local.json .git/info/exclude)
+  status_before=$(git status --porcelain --untracked-files=all)
+  "$SHIPIT_BIN" init --private >/dev/null
+  mkdir -p .shipit/td/x
+  echo draft >.shipit/td/x/f
+  git worktree add -q .shipit/wt/g/s -b slice/g/s
+  own_goal g
+  a_maker_record s1 c1 g r1
+  git worktree add -q --detach .claude/worktrees/agent-r1
+  head=$(git rev-parse HEAD)
+  tracked=$(git ls-files -s)
+  user=$(user_state)
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 0 ]
+  [ "$(cksum .git/hooks/pre-push .claude/settings.local.json .git/info/exclude)" = "$mine" ]
+  [ ! -e .git/hooks/pre-commit ]
+  [ ! -e .shipit ]
+  [ ! -e .claude/worktrees ]
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]
+  git rev-parse --verify --quiet refs/heads/slice/g/s >/dev/null
+  [ "$(git rev-parse HEAD)" = "$head" ]
+  [ "$(git ls-files -s)" = "$tracked" ]
+  [ ! -e .git/shipit ]
+  [ -f .git/shipit-stopped/setup.toml ]
+  [ -f .git/shipit-stopped/private-init.json ]
+  [ "$(git status --porcelain --untracked-files=all)" = "$status_before" ]
+  [ "$(user_state)" = "$user" ]
+}
+
+@test "deinit --delete leaves nothing of ShipIt in the project or its git folder, also after an earlier --confirm" {
+  local repo user
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  git checkout -q -b try
+  echo one >f1
+  git add f1
+  git commit -q -n -m "add f1"
+  "$SHIPIT_BIN" check >/dev/null
+  git checkout -q main
+  mkdir .git/shipit-stopped
+  echo old >.git/shipit-stopped/setup.toml
+  mkdir -p .shipit/td/x
+  user=$(user_state)
+  run --separate-stderr "$SHIPIT_BIN" deinit --delete
+  [ "$status" -eq 0 ]
+  [ -z "$(find .git -name 'shipit*')" ]
+  [ ! -e .shipit ]
+  [ ! -e .claude ]
+  [ -z "$(git status --porcelain --untracked-files=all)" ]
+  [ "$(user_state)" = "$user" ]
+  "$SHIPIT_BIN" init --private --base main >/dev/null
+  "$SHIPIT_BIN" deinit --confirm >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  [ "$output" = "stopping ShipIt here takes away:
+  earlier stopped notes .git/shipit-stopped: deleted with --delete
+nothing changed: run it again with --delete to delete them" ]
+  run --separate-stderr "$SHIPIT_BIN" deinit --delete
+  [ "$status" -eq 0 ]
+  [ "$output" = "deleted .git/shipit-stopped" ]
+  [ -z "$(find .git -name 'shipit*')" ]
+}
+
+@test "deinit: --confirm and --delete refuse, naming the slice, while a slice is started and not shipped, and change nothing" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  own_goal g
+  started_line g s
+  started_line g t
+  started_line g u
+  git worktree add -q .shipit/wt/g/s -b slice/g/s
+  git update-ref refs/remotes/origin/slice/g/t HEAD
+  local message="a private slice is started and not shipped (g/s, g/t): ship it first, or delete its branch (local and on origin) if it was given up; nothing was removed"
+  refused "$message" deinit --confirm
+  [ -d .shipit/wt/g/s ]
+  refused "$message" deinit --delete
+  [ -d .shipit/wt/g/s ]
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  [[ $output == *$'\n'"--confirm and --delete are refused while a slice is started and not shipped: g/s, g/t" ]]
+}
+
+@test "deinit --confirm removes only ShipIt's own agent worktrees: an unrecorded worktree, clean or dirty, a folder and a file in .claude/worktrees stay, and git status stays clean" {
+  local repo top
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  own_goal g
+  a_maker_record s1 c1 g aa11
+  git worktree add -q .claude/worktrees/agent-aa11 -b worktree-agent-aa11
+  git worktree add -q .claude/worktrees/clean -b worktree-clean
+  git worktree add -q --detach .claude/worktrees/agent-bb22
+  echo work >.claude/worktrees/agent-bb22/new.rs
+  mkdir -p .claude/worktrees/plain
+  echo plain >.claude/worktrees/plain/f
+  echo note >.claude/worktrees/note
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 0 ]
+  grep -qxF "removed work folder $top/.claude/worktrees/agent-aa11" <<<"$output"
+  grep -qxF "kept $top/.claude/worktrees: it holds what ShipIt does not own" <<<"$output"
+  [ ! -e .claude/worktrees/agent-aa11 ]
+  git rev-parse --verify --quiet refs/heads/worktree-agent-aa11 >/dev/null
+  [ -d .claude/worktrees/clean ]
+  [ -f .claude/worktrees/agent-bb22/new.rs ]
+  [ -f .claude/worktrees/plain/f ]
+  [ -f .claude/worktrees/note ]
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 3 ]
+  [ -z "$(git status --porcelain --untracked-files=all)" ]
+}
+
+@test "deinit: --confirm and --delete refuse while a worktree in .shipit/wt has uncommitted work or a lock, naming each with its mark, and change nothing" {
+  local repo top message
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  git worktree add -q .shipit/wt/g/s -b slice/g/s
+  echo change >.shipit/wt/g/s/new
+  git worktree add -q .shipit/wt/g/t -b slice/g/t
+  git worktree lock .shipit/wt/g/t
+  message="a worktree that deinit would remove has uncommitted work or a lock ($top/.shipit/wt/g/s (uncommitted), $top/.shipit/wt/g/t (locked)): an agent may be working there; commit or remove its work and unlock it first; nothing was removed"
+  refused "$message" deinit --confirm
+  refused "$message" deinit --delete
+  [ -f .shipit/wt/g/s/new ]
+  [ -d .shipit/wt/g/t ]
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  grep -qxF "  work folder $top/.shipit/wt/g/s (uncommitted)" <<<"$output"
+  grep -qxF "  work folder $top/.shipit/wt/g/t (locked)" <<<"$output"
+  [[ $output == *$'\n'"--confirm and --delete are refused while a worktree that deinit would remove has uncommitted work or a lock: $top/.shipit/wt/g/s, $top/.shipit/wt/g/t" ]]
+}
+
+@test "deinit: a worktree under .shipit outside .shipit/wt refuses --confirm while it has uncommitted work, and goes once clean" {
+  local repo top
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  mkdir -p .shipit/td
+  git worktree add -q --detach .shipit/td/w
+  echo work >.shipit/td/w/new.rs
+  refused "a worktree that deinit would remove has uncommitted work or a lock ($top/.shipit/td/w (uncommitted)): an agent may be working there; commit or remove its work and unlock it first; nothing was removed" deinit --confirm
+  [ -f .shipit/td/w/new.rs ]
+  rm .shipit/td/w/new.rs
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 0 ]
+  [ ! -e .shipit ]
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]
+}
+
+@test "deinit: --confirm and --delete refuse while a worktree in .claude/worktrees has uncommitted work or a lock, naming each, and change nothing; once clean, --confirm removes it" {
+  local repo top message
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  own_goal g
+  a_maker_record s1 c1 g 1
+  a_maker_record s2 c2 g 2
+  a_maker_record s3 c3 g 3
+  git worktree add -q .claude/worktrees/agent-1 -b plain/fix
+  echo 'fn work_in_progress() {}' >.claude/worktrees/agent-1/new.rs
+  git worktree add -q --detach .claude/worktrees/agent-2
+  git worktree lock .claude/worktrees/agent-2
+  git worktree add -q --detach .claude/worktrees/agent-3
+  message="a worktree that deinit would remove has uncommitted work or a lock ($top/.claude/worktrees/agent-1 (uncommitted), $top/.claude/worktrees/agent-2 (locked)): an agent may be working there; commit or remove its work and unlock it first; nothing was removed"
+  refused "$message" deinit --confirm
+  refused "$message" deinit --delete
+  [ -f .claude/worktrees/agent-1/new.rs ]
+  [ -d .claude/worktrees/agent-3 ]
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  grep -qxF "  work folder $top/.claude/worktrees/agent-1 (uncommitted)" <<<"$output"
+  grep -qxF "  work folder $top/.claude/worktrees/agent-2 (locked)" <<<"$output"
+  grep -qxF "  work folder $top/.claude/worktrees/agent-3" <<<"$output"
+  rm .claude/worktrees/agent-1/new.rs
+  git worktree unlock .claude/worktrees/agent-2
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 0 ]
+  [ ! -e .claude/worktrees ]
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]
+  git rev-parse --verify --quiet refs/heads/plain/fix >/dev/null
+}
+
+@test "deinit --confirm refuses for an untracked file in .claude/worktrees also with status.showUntrackedFiles=no" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  own_goal g
+  a_maker_record s1 c1 g a
+  git worktree add -q --detach .claude/worktrees/agent-a
+  echo work >.claude/worktrees/agent-a/new.rs
+  git config status.showUntrackedFiles no
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ -f .claude/worktrees/agent-a/new.rs ]
+  [ "$status" -eq 1 ]
+}
+
+@test "deinit --confirm refuses for work inside a submodule of a worktree it would remove also when git is told to ignore the submodule" {
+  local repo sub="$BATS_TEST_TMPDIR/sub"
+  repo=$(private_repo)
+  cd "$repo"
+  git init -q -b main "$sub"
+  git -C "$sub" config user.name t
+  git -C "$sub" config user.email t@example.invalid
+  git -C "$sub" config commit.gpgsign false
+  printf 's\n' >"$sub/s"
+  git -C "$sub" add s
+  git -C "$sub" commit -q -m s
+  git -c protocol.file.allow=always submodule add -q "$sub" vendor
+  git commit -q -m "add a submodule"
+  "$SHIPIT_BIN" init --private >/dev/null
+  own_goal g
+  a_maker_record s1 c1 g a
+  git worktree add -q --detach .claude/worktrees/agent-a
+  git -C .claude/worktrees/agent-a -c protocol.file.allow=always submodule update -q --init
+  echo work >.claude/worktrees/agent-a/vendor/new.rs
+  git config diff.ignoreSubmodules all
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ -f .claude/worktrees/agent-a/vendor/new.rs ]
+  [ "$status" -eq 1 ]
+}
+
+@test "deinit --confirm leaves the entry of a worktree that is not ShipIt's while its folder is away" {
+  local repo away="$BATS_TEST_TMPDIR/drive/mine"
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  git worktree add -q "$away" -b mine
+  echo staged >"$away/staged.rs"
+  git -C "$away" add staged.rs
+  mv "$BATS_TEST_TMPDIR/drive" "$BATS_TEST_TMPDIR/drive-away"
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 0 ]
+  mv "$BATS_TEST_TMPDIR/drive-away" "$BATS_TEST_TMPDIR/drive"
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 2 ]
+  [ "$(git -C "$away" status --porcelain)" = "A  staged.rs" ]
+}
+
+@test "deinit --confirm never deletes a worktree that is not ShipIt's inside one it removes, also in an ignored folder" {
+  local repo top
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  own_goal g
+  a_maker_record s1 c1 g r1
+  git worktree add -q -b worktree-agent-r1 .claude/worktrees/agent-r1
+  echo build/ >>.git/info/exclude
+  git worktree add -q -b mine .claude/worktrees/agent-r1/build/w
+  echo work >.claude/worktrees/agent-r1/build/w/new.rs
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ -f .claude/worktrees/agent-r1/build/w/new.rs ]
+  [ "$(git -C .claude/worktrees/agent-r1/build/w status --porcelain)" = "?? new.rs" ]
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: a folder that deinit would remove holds a worktree that deinit does not remove ($top/.claude/worktrees/agent-r1 holds $top/.claude/worktrees/agent-r1/build/w): move that worktree out first; nothing was removed" ]
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  grep -qxF "  work folder $top/.claude/worktrees/agent-r1 (holds $top/.claude/worktrees/agent-r1/build/w)" <<<"$output"
+  [[ $output == *$'
+'"--confirm and --delete are refused while a folder that deinit would remove holds a worktree that deinit does not remove: $top/.claude/worktrees/agent-r1/build/w" ]]
+}
+
+@test "deinit refuses with no private setup in use, over earlier stopped notes, with a record it cannot read and outside the main working copy, and changes nothing" {
+  local repo common before red top
+  local none="no private setup is in use here: deinit changes nothing"
+  repo=$(make_repo)
+  cd "$repo"
+  write_setup "$(fixture_with 'gate.check=[]')"
+  git checkout -q -b try
+  echo one >f1
+  git add f1
+  git commit -q -m "add f1"
+  "$SHIPIT_BIN" check >/dev/null
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  [ -n "$(find "$common/shipit" -type f)" ]
+  refused "$none" deinit --confirm
+  refused "$none" deinit --delete
+  mkdir "$common/shipit-stopped" "$common/shipit-red"
+  echo old >"$common/shipit-stopped/f"
+  echo red >"$common/shipit-red/f"
+  refused "$none" deinit --confirm
+  before=$(private_state)
+  red=$(cksum "$common/shipit-red/f")
+  run --separate-stderr "$SHIPIT_BIN" deinit --delete
+  [ "$status" -eq 0 ]
+  [ "$output" = "deleted .git/shipit-stopped" ]
+  [ ! -e "$common/shipit-stopped" ]
+  [ "$(private_state)" = "$before" ]
+  [ "$(cksum "$common/shipit-red/f")" = "$red" ]
+
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  mkdir .git/shipit-stopped
+  refused ".git/shipit-stopped already holds the notes of an earlier stop, and --confirm never overwrites it: move that folder away, or delete both with --delete" deinit --confirm
+
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  printf '{\n' >.git/shipit/private-init.json
+  before=$(private_state)
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: .git/shipit/private-init.json cannot be read ("?*"): nothing was removed; move that file away to stop without it, and take its rules, hook lines and exclude lines out by hand" ]]
+  [ "$(private_state)" = "$before" ]
+
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  own_goal g
+  started_line g s
+  git worktree add -q .shipit/wt/g/s -b slice/g/s
+  cd .shipit/wt/g/s
+  refused "deinit runs only in the main working copy $top" deinit --confirm
+}
+
+@test "deinit keeps a recorded file that is outside the project, a link or tracked, and a folder that is a link, and says why" {
+  local repo top common outside linked drafts before flag
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  outside="$BATS_TEST_TMPDIR/outside-hook"
+  linked="$BATS_TEST_TMPDIR/linked-hook"
+  drafts="$BATS_TEST_TMPDIR/drafts"
+  printf 'x\nLINE\n' >"$outside"
+  printf 'y\nLINE\n' >"$linked"
+  rm .git/hooks/pre-commit
+  ln -s "$linked" .git/hooks/pre-commit
+  printf 'z\nLINE\n' >lefthook-local.yml
+  git add -f lefthook-local.yml
+  git commit -q -n -m "a tracked lefthook-local.yml"
+  printf '{"version":1,"settings":null,"hooks":[{"file":"%s","created":false,"text":"LINE"},{"file":"%s","created":false,"text":"LINE"},{"file":"lefthook-local.yml","created":false,"text":"LINE"}],"excludes":[]}\n' \
+    "$outside" "$top/.git/hooks/pre-commit" >"$common/shipit/private-init.json"
+  mkdir "$drafts"
+  echo draft >"$drafts/f"
+  mkdir .shipit
+  ln -s "$drafts" .shipit/td
+  before=$(cksum "$outside" "$linked" lefthook-local.yml "$drafts/f")
+  for flag in "" --confirm; do
+    run --separate-stderr "$SHIPIT_BIN" deinit ${flag:+"$flag"}
+    [ "$status" -eq 0 ]
+    grep -qxF "kept $outside: it is outside this project and its git folder" <<<"$output"
+    grep -qxF "kept $top/.git/hooks/pre-commit: it is a link" <<<"$output"
+    grep -qxF "kept $top/lefthook-local.yml: it is tracked, and a private setup changes no tracked file" <<<"$output"
+    grep -qxF "kept $top/.shipit/td: it is a link" <<<"$output"
+  done
+  [ -L .git/hooks/pre-commit ]
+  [ -L .shipit/td ]
+  [ "$(cksum "$outside" "$linked" lefthook-local.yml "$drafts/f")" = "$before" ]
+}
+
+@test "init --private after a stop writes nothing and names --restore and --fresh; --restore brings the notes back and --fresh deletes them" {
+  local repo common notes added before stopped
+  repo=$(private_repo)
+  cd "$repo"
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  init_refused "nothing to bring back: .git/shipit-stopped is missing" --restore
+  printf 'test:\n\ttrue\n' >Makefile
+  git add Makefile
+  git commit -q -m "a Makefile"
+  "$SHIPIT_BIN" init --private --base main --test "make test" >/dev/null
+  # The check runs shipit coverage by its name.
+  mkdir "$BATS_TEST_TMPDIR/bin"
+  ln -s "$SHIPIT_BIN" "$BATS_TEST_TMPDIR/bin/shipit"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  git checkout -q -b try
+  echo one >f1
+  git add f1
+  git commit -q -n -m "add f1"
+  "$SHIPIT_BIN" check >/dev/null
+  git checkout -q main
+  [ -n "$(find "$common/shipit/receipts/check" -type f)" ]
+  notes=$(cd "$common/shipit" && find . -type f ! -name private-init.json -exec cksum {} + | sort)
+  added=$(cksum .git/hooks/pre-push .git/hooks/pre-commit .git/info/exclude .claude/settings.local.json)
+  grep -qF '"Bash(make test *)"' .claude/settings.local.json
+  "$SHIPIT_BIN" deinit --confirm >/dev/null
+
+  before=$(private_state)
+  stopped=$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)
+  init_refused "ShipIt was stopped here and its notes are in .git/shipit-stopped: shipit init --private --restore brings them back, shipit init --private --fresh deletes them; init --private writes nothing"
+  [ "$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$stopped" ]
+
+  run --separate-stderr "$SHIPIT_BIN" init --private --restore
+  [ "$status" -eq 0 ]
+  [ ! -e "$common/shipit-stopped" ]
+  [ "$(cd "$common/shipit" && find . -type f ! -name private-init.json -exec cksum {} + | sort)" = "$notes" ]
+  [ "$(cksum .git/hooks/pre-push .git/hooks/pre-commit .git/info/exclude .claude/settings.local.json)" = "$added" ]
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" setup
+  [[ $output == *'"source":"private"'* ]]
+
+  "$SHIPIT_BIN" deinit --confirm >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" init --private --fresh --base main
+  [ "$status" -eq 0 ]
+  [ ! -e "$common/shipit-stopped" ]
+  [ "$(cd "$common/shipit" && find . -type f | sort)" = "./private-init.json
+./setup.toml" ]
+
+  "$SHIPIT_BIN" deinit --confirm >/dev/null
+  mkdir "$common/shipit"
+  echo mine >"$common/shipit/f"
+  before=$(find "$common/shipit" "$common/shipit-stopped" -type f -exec cksum {} + | sort)
+  init_refused ".git/shipit is already there, and --restore never overwrites it: move it away first" --restore
+  [ "$(find "$common/shipit" "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
+  rm -r "$common/shipit"
+  rm "$common/shipit-stopped/setup.toml"
+  before=$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)
+  init_refused ".git/shipit-stopped holds no setup.toml: use shipit init --private --fresh" --restore
+  [ ! -e "$common/shipit" ]
+  [ "$(find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
+}
+
+@test "init --private --restore keeps naming a hook file that the stop kept" {
+  local repo top
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
+  sed -i 's/^if command/  if command/' .git/hooks/pre-push
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 0 ]
+  grep -qF "kept $top/.git/hooks/pre-push: it no longer holds what init --private added" <<<"$output"
+  "$SHIPIT_BIN" init --private --restore >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  grep -qF "$top/.git/hooks/pre-push" <<<"$output"
+}
+
+@test "init --private --restore refuses with a stopped record it cannot read, and moves nothing" {
+  local repo common before
+  repo=$(private_repo)
+  cd "$repo"
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  "$SHIPIT_BIN" init --private >/dev/null
+  "$SHIPIT_BIN" deinit --confirm >/dev/null
+  printf '{\n' >"$common/shipit-stopped/private-init.json"
+  before=$(private_state && find "$common/shipit-stopped" -type f -exec cksum {} + | sort)
+  run --separate-stderr "$SHIPIT_BIN" init --private --restore
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: .git/shipit-stopped/private-init.json cannot be read ("?*"): nothing was moved; move that file away to bring the notes back without it" ]]
+  [ ! -e "$common/shipit" ]
+  [ "$(private_state && find "$common/shipit-stopped" -type f -exec cksum {} + | sort)" = "$before" ]
 }

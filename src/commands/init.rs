@@ -1,12 +1,15 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::commands::check::base_argument;
 use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::machine::probe;
+use crate::edge::private_stop::{
+    bring_back, delete_stopped, read_record, recorded_file, stopped_base, stopped_dir,
+};
 use crate::edge::projectfiles::{
     config_names, inside_project, is_executable, is_link, path_exists,
 };
@@ -27,16 +30,18 @@ use crate::pure::init::{
     test_rule, tools_line,
 };
 use crate::pure::private_init::{
-    PrivateFacts, SETTINGS_LOCAL, SettingsState, SettingsStep, exclude_lines, needed_excludes,
-    private_exists, private_hook, private_plan, private_record, settings_step,
+    HookAdded, PrivateFacts, PrivateRecord, SETTINGS_LOCAL, SettingsState, SettingsStep,
+    exclude_lines, needed_excludes, private_exists, private_hook, private_plan, private_record,
+    settings_step,
 };
+use crate::pure::private_stop::{EXCLUDE_LABEL, Undo, hook_file_undo, unreadable_stopped_record};
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
-pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --private [--base <branch>] [--test <command>] | shipit init --ci-job [--base <branch>]";
+pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --private [--base <branch>] [--test <command>] | shipit init --private --restore | shipit init --private --fresh [--base <branch>] [--test <command>] | shipit init --ci-job [--base <branch>]";
 pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
@@ -51,8 +56,20 @@ const TOOLS: [&str; 6] = ["git", "bash", "gh", "jq", "rg", "nix"];
 const PRIVATE_PLAIN: &str =
     "this project's setup is private, and shipit init without --private cannot change it yet";
 const PRIVATE_CI: &str = "this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing";
+const STOPPED_HERE: &str = "ShipIt was stopped here and its notes are in .git/shipit-stopped: shipit init --private --restore brings them back, shipit init --private --fresh deletes them; init --private writes nothing";
+const NOTHING_TO_BRING_BACK: &str = "nothing to bring back: .git/shipit-stopped is missing";
+const NO_STOPPED_SETUP: &str =
+    ".git/shipit-stopped holds no setup.toml: use shipit init --private --fresh";
+const NOTES_THERE: &str =
+    ".git/shipit is already there, and --restore never overwrites it: move it away first";
 const PARENT_LINE: &str = "a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):";
-const EXCLUDE_LABEL: &str = ".git/info/exclude";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Private {
+    Init,
+    Restore,
+    Fresh,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Init {
@@ -61,13 +78,14 @@ struct Init {
     ci_job: bool,
     recheck: bool,
     test: Option<TestCommand>,
-    private: bool,
+    private: Option<Private>,
 }
 
 fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
     let mut base: Option<BranchName> = None;
     let (mut no_hook, mut hook_only, mut ci_job, mut no_recheck) = (false, false, false, false);
     let mut private = false;
+    let (mut restore, mut fresh) = (false, false);
     let mut test: Option<TestCommand> = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -98,6 +116,10 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             no_recheck = true;
         } else if arg == "--private" {
             private = true;
+        } else if arg == "--restore" {
+            restore = true;
+        } else if arg == "--fresh" {
+            fresh = true;
         } else {
             return Err(Failure::usage(format!(
                 "unknown argument '{}'; {USAGE}",
@@ -110,6 +132,9 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             "--private takes only --base and --test; {USAGE}"
         )));
     }
+    let private = private_mode(private, (restore, fresh), {
+        base.is_some() || test.is_some()
+    })?;
     if no_hook && hook_only {
         return Err(Failure::usage(format!(
             "--no-hook and --hook-only cannot be given together; {USAGE}"
@@ -145,6 +170,33 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
         test,
         private,
     })
+}
+
+// The flags of a start after a stop; `--base` and `--test` are `given`.
+fn private_mode(
+    private: bool,
+    (restore, fresh): (bool, bool),
+    given: bool,
+) -> Result<Option<Private>, Failure> {
+    let refuse = |message: String| Err(Failure::usage(message));
+    if (restore || fresh) && !private {
+        return refuse(format!("--restore and --fresh need --private; {USAGE}"));
+    }
+    if restore && fresh {
+        return refuse(format!(
+            "--restore and --fresh cannot be given together; {USAGE}"
+        ));
+    }
+    if restore && given {
+        return refuse(format!("--restore takes no other flag; {USAGE}"));
+    }
+    Ok(private.then_some(if restore {
+        Private::Restore
+    } else if fresh {
+        Private::Fresh
+    } else {
+        Private::Init
+    }))
 }
 
 fn git_text(git: &Git, args: &[&str]) -> Option<String> {
@@ -397,11 +449,11 @@ fn apply_hooks(
     Ok(())
 }
 
-fn tracked(git: &Git, file: &str) -> bool {
+pub(crate) fn tracked(git: &Git, file: &str) -> bool {
     git_succeeds(git, &["ls-files", "--error-unmatch", "--", file])
 }
 
-fn settings_state(git: &Git, tracked: bool) -> SettingsState {
+pub(crate) fn settings_state(git: &Git, tracked: bool) -> SettingsState {
     let path = git.top().join(SETTINGS_LOCAL);
     let claude = git.top().join(".claude");
     if tracked {
@@ -471,8 +523,82 @@ fn apply_settings(
     Ok(())
 }
 
-// Every fact is read and the record written before anything in the project changes.
-fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> {
+pub(crate) fn exclude_path(git: &Git) -> Result<PathBuf, Failure> {
+    git_text(
+        git,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    )
+    .map(PathBuf::from)
+    .ok_or_else(|| Failure::usage("cannot find the exclude file of this repository"))
+}
+
+// What a first `init --private` adds beside the setup, planned before the first write.
+struct PrivateSteps {
+    settings: SettingsStep,
+    push: (Manager, HookStep),
+    commit: (Manager, HookStep),
+    exclude_path: PathBuf,
+    excludes: Vec<String>,
+}
+
+fn private_steps(git: &Git, rules: &[String]) -> Result<PrivateSteps, Failure> {
+    let settings_tracked = tracked(git, SETTINGS_LOCAL);
+    let settings = settings_step(&settings_state(git, settings_tracked), rules);
+    let (push_manager, push_step, push_exclude) = private_hook_of(git, GitHook::Push)?;
+    let (commit_manager, commit_step, commit_exclude) = private_hook_of(git, GitHook::Commit)?;
+    let exclude_path = exclude_path(git)?;
+    let needed = needed_excludes(settings_tracked, &[push_exclude, commit_exclude]);
+    let excludes = exclude_lines(&read_text(&exclude_path).unwrap_or_default(), &needed);
+    Ok(PrivateSteps {
+        settings,
+        push: (push_manager, push_step),
+        commit: (commit_manager, commit_step),
+        exclude_path,
+        excludes,
+    })
+}
+
+// `kept`: entries of an earlier record, named before what this run adds.
+fn write_record(git: &Git, steps: &PrivateSteps, kept: Vec<HookAdded>) -> Result<(), Failure> {
+    let hooks = merge_steps(steps.push.1.clone(), steps.commit.1.clone());
+    let record = private_record(&steps.settings, &hooks, &steps.excludes);
+    write_json_atomic(
+        &private_record_file(git)?,
+        &PrivateRecord {
+            hooks: kept.into_iter().chain(record.hooks).collect(),
+            ..record
+        },
+    )
+}
+
+fn apply_private_steps(
+    git: &Git,
+    steps: PrivateSteps,
+    rules: &[String],
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    apply_settings(git, &steps.settings, rules, out)?;
+    apply_hooks(git, steps.push, steps.commit, out)?;
+    for line in &steps.excludes {
+        if append_line(&steps.exclude_path, line)? {
+            writeln!(out, "added to {EXCLUDE_LABEL}: {line}").ok();
+        }
+    }
+    Ok(())
+}
+
+// Every fact is read and the record written before anything in the project changes; --fresh
+// deletes the notes of an earlier stop only then.
+fn run_private(git: &Git, init: &Init, fresh: bool, out: &mut dyn Write) -> Result<(), Failure> {
+    let stopped = path_exists(&stopped_dir(git)?);
+    if stopped && !fresh {
+        return Err(Failure::no(STOPPED_HERE));
+    }
     let born = git.commit_of(OsStr::new(HEAD)).is_some();
     let base = base_of(git, init.base.clone(), born)?;
     let setup_path = private_file(git)?;
@@ -485,44 +611,111 @@ fn run_private(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failur
     let check = test_check(init.test.as_ref(), &top_files);
     let text = checked_setup(&base, check.as_deref(), false)?;
     let rules = permission_rules(&base, test_command(init.test.as_ref(), &top_files));
-    let settings_tracked = tracked(git, SETTINGS_LOCAL);
-    let settings = settings_step(&settings_state(git, settings_tracked), &rules);
-    let (push_manager, push_step, push_exclude) = private_hook_of(git, GitHook::Push)?;
-    let (commit_manager, commit_step, commit_exclude) = private_hook_of(git, GitHook::Commit)?;
-    let exclude_path = git_text(
-        git,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "info/exclude",
-        ],
-    )
-    .ok_or_else(|| Failure::usage("cannot find the exclude file of this repository"))?;
-    let exclude_path = Path::new(&exclude_path);
-    let needed = needed_excludes(settings_tracked, &[push_exclude, commit_exclude]);
-    let excludes = exclude_lines(&read_text(exclude_path).unwrap_or_default(), &needed);
-    let hooks = merge_steps(push_step.clone(), commit_step.clone());
-    write_json_atomic(
-        &private_record_file(git)?,
-        &private_record(&settings, &hooks, &excludes),
-    )?;
+    let steps = private_steps(git, &rules)?;
+    if stopped {
+        delete_stopped(git, out)?;
+    }
+    write_record(git, &steps, Vec::new())?;
 
     write_new(&setup_path, &text, false, &private_exists())?;
     writeln!(out, "wrote {PRIVATE_LABEL} (private, base {base})").ok();
-    apply_settings(git, &settings, &rules, out)?;
-    apply_hooks(
-        git,
-        (push_manager, push_step),
-        (commit_manager, commit_step),
+    apply_private_steps(git, steps, &rules, out)
+}
+
+// The setup comes back as it was; the rules are those the stopped record lists, so a rule of
+// --test comes back too.
+fn run_restore(git: &Git, out: &mut dyn Write) -> Result<(), Failure> {
+    let stopped = stopped_dir(git)?;
+    if !path_exists(&stopped) {
+        return Err(Failure::no(NOTHING_TO_BRING_BACK));
+    }
+    let setup_path = private_file(git)?;
+    if path_exists(&setup_path) {
+        return Err(Failure::no(private_exists()));
+    }
+    if setup_path.parent().is_some_and(path_exists) {
+        return Err(Failure::no(NOTES_THERE));
+    }
+    let base = stopped_base(git)?.ok_or_else(|| Failure::no(NO_STOPPED_SETUP))?;
+    private_plan(&PrivateFacts {
+        committed: committed_label(git, &base),
+        private_exists: false,
+        setup_in_tree: path_exists(&git.top().join(SETUP_PATH)),
+    })?;
+    let record = read_record(&stopped.join("private-init.json"))
+        .map_err(|why| Failure::no(unreadable_stopped_record(&why)))?;
+    let listed: Vec<String> = record
+        .as_ref()
+        .and_then(|record| record.settings.as_ref())
+        .map(|settings| settings.rules.clone())
+        .unwrap_or_default();
+    let kept = kept_hooks(git, record)?;
+    let rules = if listed.is_empty() {
+        permission_rules(&base, test_command(None, &config_names(git.top())))
+    } else {
+        listed
+    };
+    let steps = private_steps(git, &rules)?;
+    bring_back(git)?;
+    writeln!(
         out,
-    )?;
-    for line in &excludes {
-        if append_line(exclude_path, line)? {
-            writeln!(out, "added to {EXCLUDE_LABEL}: {line}").ok();
+        "brought back .git/shipit-stopped as .git/shipit (private, base {base})"
+    )
+    .ok();
+    write_record(git, &steps, kept)?;
+    apply_private_steps(git, steps, &rules, out)
+}
+
+pub(crate) fn print_lines(lines: &[String], out: &mut dyn Write) {
+    for line in lines {
+        writeln!(out, "{line}").ok();
+    }
+}
+
+// The entries of each recorded hook file, files in the order the record first names them.
+pub(crate) fn hook_files(record: Option<&PrivateRecord>) -> Vec<(&str, Vec<&HookAdded>)> {
+    let mut files: Vec<(&str, Vec<&HookAdded>)> = Vec::new();
+    for added in record
+        .map(|record| record.hooks.as_slice())
+        .unwrap_or_default()
+    {
+        match files.iter_mut().find(|(file, _)| *file == added.file) {
+            Some((_, entries)) => entries.push(added),
+            None => files.push((added.file.as_str(), vec![added])),
         }
     }
-    Ok(())
+    files
+}
+
+pub(crate) fn hook_file_undo_at(
+    git: &Git,
+    roots: &[&Path],
+    file: &str,
+    entries: &[&HookAdded],
+) -> Undo {
+    match recorded_file(roots, &git.top().join(file), tracked(git, file)) {
+        Ok(text) => hook_file_undo(text.as_deref(), entries),
+        Err(reason) => Undo::Kept(reason.to_owned()),
+    }
+}
+
+// The entries of each hook file a stop would keep, so that the next stop names it again.
+fn kept_hooks(git: &Git, record: Option<PrivateRecord>) -> Result<Vec<HookAdded>, Failure> {
+    let common = git.common_dir()?;
+    let roots = [git.top(), common.as_path()];
+    let kept_files: Vec<String> = hook_files(record.as_ref())
+        .into_iter()
+        .filter(|(file, entries)| {
+            matches!(hook_file_undo_at(git, &roots, file, entries), Undo::Kept(_))
+        })
+        .map(|(file, _)| file.to_owned())
+        .collect();
+    Ok(record
+        .map(|record| record.hooks)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|added| kept_files.contains(&added.file))
+        .collect())
 }
 
 pub(crate) fn run(
@@ -532,8 +725,11 @@ pub(crate) fn run(
 ) -> Result<(), Failure> {
     let init = parse_args(args)?;
     let git = Git::find()?;
-    if init.private {
-        return run_private(&git, &init, out);
+    match init.private {
+        Some(Private::Init) => return run_private(&git, &init, false, out),
+        Some(Private::Fresh) => return run_private(&git, &init, true, out),
+        Some(Private::Restore) => return run_restore(&git, out),
+        None => {}
     }
     match chosen(&git)? {
         SetupSource::Committed => {}
@@ -620,7 +816,7 @@ mod tests {
                 ci_job: false,
                 recheck: true,
                 test: TestCommand::parse("cargo nextest run"),
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -631,7 +827,7 @@ mod tests {
                 ci_job: false,
                 recheck: true,
                 test: None,
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -642,7 +838,7 @@ mod tests {
                 ci_job: false,
                 recheck: false,
                 test: None,
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -653,7 +849,7 @@ mod tests {
                 ci_job: false,
                 recheck: false,
                 test: None,
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -664,7 +860,7 @@ mod tests {
                 ci_job: false,
                 recheck: true,
                 test: None,
-                private: false,
+                private: None,
             })
         );
         assert_eq!(
@@ -675,7 +871,7 @@ mod tests {
                 ci_job: true,
                 recheck: true,
                 test: None,
-                private: false,
+                private: None,
             })
         );
     }
@@ -725,6 +921,40 @@ mod tests {
             (
                 vec!["--hook-only", "--ci-job", "--no-recheck"],
                 "--ci-job cannot be given with --no-hook or --hook-only",
+            ),
+        ] {
+            assert_eq!(
+                parse_args(&os(&words)),
+                Err(Failure::usage(format!("{message}; {USAGE}"))),
+                "{words:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn restore_flags() {
+        for (words, private) in [
+            (vec!["--private", "--restore"], Private::Restore),
+            (
+                vec!["--private", "--fresh", "--base", "main"],
+                Private::Fresh,
+            ),
+        ] {
+            assert_eq!(
+                parse_args(&os(&words)).map(|init| init.private),
+                Ok(Some(private)),
+                "{words:?}"
+            );
+        }
+        for (words, message) in [
+            (vec!["--restore"], "--restore and --fresh need --private"),
+            (
+                vec!["--private", "--restore", "--base", "main"],
+                "--restore takes no other flag",
+            ),
+            (
+                vec!["--private", "--restore", "--fresh"],
+                "--restore and --fresh cannot be given together",
             ),
         ] {
             assert_eq!(

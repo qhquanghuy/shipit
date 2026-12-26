@@ -16,6 +16,8 @@ are in one folder inside its git common directory, so every working copy of the 
   private-init.json                             the record of what shipit init --private added
 ```
 
+`shipit deinit --confirm` moves this folder to `<git common dir>/shipit-stopped/`, named `.git/shipit-stopped` in messages; `shipit init --private --restore` moves it back, and `shipit deinit --delete` deletes both (docs/setup.md, Stopping).
+
 The goals, their records and the plan-review receipts are about a goal, which can outlive a clone: they are in the user folder (The user folder, below), shared by every repository on the machine:
 
 ```

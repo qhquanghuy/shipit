@@ -49,13 +49,17 @@ pub(crate) struct Belongs<'a> {
 }
 
 // --no-optional-locks: the dry run writes nothing, not even an index refresh.
-fn clean(git: &Git, path: &Path) -> bool {
+// --untracked-files=normal and --ignore-submodules=none: an untracked file and work inside a
+// submodule are work, whatever status.showUntrackedFiles and the submodule settings say.
+pub(crate) fn clean(git: &Git, path: &Path) -> bool {
     git.output(&[
         OsStr::new("--no-optional-locks"),
         OsStr::new("-C"),
         path.as_os_str(),
         OsStr::new("status"),
         OsStr::new("--porcelain"),
+        OsStr::new("--untracked-files=normal"),
+        OsStr::new("--ignore-submodules=none"),
     ])
     .is_ok_and(|status| status.is_empty())
 }
@@ -219,13 +223,18 @@ fn remove_work(repo: &Repo, files: &WorkFiles, out: &mut dyn Write) {
 }
 
 // The agents of the goal: those its runs name and those its lines in the maker record name.
-fn goal_agents(goals: &Goals, common: &Path, of: &Belongs<'_>) -> Vec<String> {
+pub(crate) fn goal_agents(
+    goals: &Goals,
+    common: &Path,
+    goal: &GoalName,
+    run_agents: &[String],
+) -> Vec<String> {
     let lines = read_text(&makers_path(goals)).unwrap_or_default();
-    let mut agents: Vec<String> = trim_records(&lines, "", of.goal, common)
+    let mut agents: Vec<String> = trim_records(&lines, "", goal, common)
         .agents
         .into_iter()
         .collect();
-    agents.extend(of.run_agents.iter().cloned());
+    agents.extend(run_agents.iter().cloned());
     agents
 }
 
@@ -238,7 +247,7 @@ fn removable_worktrees(
     let (Ok(listed), Ok(main)) = (list_worktrees(git), git.main_top()) else {
         return Vec::new();
     };
-    let agents = goal_agents(goals, common, of);
+    let agents = goal_agents(goals, common, of.goal, &of.run_agents);
     let shipped: Vec<_> = of
         .shipped
         .iter()
@@ -304,10 +313,12 @@ fn branch_plan(
         .map(checked_out)
         .collect();
     let mut delete = branches_to_delete(of.goal, of.shipped, &local, &held);
-    let (held_agents, free): (Vec<String>, Vec<String>) =
-        agent_branches(&goal_agents(goals, common, of), &all_local)
-            .into_iter()
-            .partition(|branch| held.contains(branch));
+    let (held_agents, free): (Vec<String>, Vec<String>) = agent_branches(
+        &goal_agents(goals, common, of.goal, &of.run_agents),
+        &all_local,
+    )
+    .into_iter()
+    .partition(|branch| held.contains(branch));
     kept.extend(held_agents.into_iter().map(checked_out));
     let stay: Vec<String> = all_local
         .into_iter()
@@ -380,7 +391,7 @@ fn branches(
 }
 
 // A link is not followed: only a folder of the project's own is removed.
-fn own_folder(path: &Path) -> bool {
+pub(crate) fn own_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
 }
 

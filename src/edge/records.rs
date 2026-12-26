@@ -647,6 +647,26 @@ pub(crate) fn old_used_path(repo: &Repo, goal: &GoalName) -> PathBuf {
     repo.dir().join("used").join(goal.to_string())
 }
 
+// The goals whose names `old_metrics_path` and `old_used_path` hold, in name order.
+pub(crate) fn old_completed_names(repo: &Repo) -> Vec<GoalName> {
+    let names = |dir: PathBuf, suffix: &str| -> Vec<GoalName> {
+        fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .filter_map(|name| name.strip_suffix(suffix).and_then(GoalName::parse))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut found = names(repo.dir().join("metrics"), ".toml");
+    found.extend(names(repo.dir().join("used"), ""));
+    found.sort();
+    found.dedup();
+    found
+}
+
 // Empty: `shipit start` began this slice in this repository, which then fails a check whose goal
 // cannot be read. Start writes it before the branch, so no started branch is without one.
 pub(crate) fn started_mark(repo: &Repo, goal: &GoalName, slice: &SliceName) -> PathBuf {
