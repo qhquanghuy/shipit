@@ -90,7 +90,7 @@ pub(crate) fn read_map(
         .map_err(|problems| Failure::usage(invalid(&label, &problems)))
 }
 
-// None: no file, or one that cannot be read.
+// A map that cannot be read counts as no map, so a receipt checked with one stops counting.
 pub(crate) fn map_hash(git: &Git, goal: &GoalName, slice: &SliceName) -> Option<Oid> {
     let bytes = read_map_bytes(git, goal, slice).ok().flatten()?;
     bytes_hash(git, &bytes).ok()
