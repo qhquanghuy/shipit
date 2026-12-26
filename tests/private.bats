@@ -1204,3 +1204,41 @@ put_alpha_map() {
   st
   [[ $output == *"demo/alpha: ready to ship"* ]]
 }
+
+@test "a private slice runs from start to its pull request summary: the map stays in the git folder, no ShipIt file is in its change, and git status shows nothing new" {
+  local top
+  private_suite
+  top=$(git rev-parse --show-toplevel)
+  status_is_clean
+  "$SHIPIT_BIN" start alpha >/dev/null
+  status_is_clean
+  cd .shipit/wt/demo/alpha
+  "$SHIPIT_BIN" store show coverage-map --goal demo --slice alpha --copy >/dev/null
+  printf 'DW1 = ["one"]\n' >.shipit/td/alpha/store/coverage-map.toml
+  "$SHIPIT_BIN" store put coverage-map .shipit/td/alpha/store/coverage-map.toml --goal demo --slice alpha >/dev/null
+  status_is_clean
+  printf 'a\n' >a.txt
+  git add a.txt
+  git commit -q -m "a"
+  status_is_clean
+  put_private_setup gate.max_files=40
+  status_is_clean
+  check_here
+  status_is_clean
+  printf 'The change is fine.\n' >.shipit/td/alpha/informed-review.md
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" receipt second-opinion alpha --author sonnet:high --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  status_is_clean
+  (cd "$top" && status_is_clean)
+  [ -z "$(git diff --name-only main...slice/demo/alpha | grep '\.shipit')" ]
+  st --summary alpha
+  [ "$status" -eq 0 ]
+  [[ $output == "### ShipIt: alpha is ready to ship, checked locally, not rechecked"* ]]
+  [[ $output == *"Done-when (private coverage map):"* ]]
+  [[ $output == *"- private setup changed during the slice: gate.max_files"* ]]
+  [[ $output != *".git/shipit"* ]]
+  [[ $output != *".shipit/coverage"* ]]
+}
