@@ -1075,3 +1075,28 @@ private_goal() {
   refused "the setup is committed: the coverage map of demo/alpha is .shipit/coverage/demo/alpha.toml in the slice's commits" \
     store show coverage-map --goal demo --slice alpha
 }
+
+@test "start with a private setup makes the branch at the base's tip with no commit, the map skeleton in the git folder and the worktree, and keeps a map already there" {
+  local top
+  private_goal
+  top=$(git rev-parse --show-toplevel)
+  run --separate-stderr "$SHIPIT_BIN" start alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
+  [ "$(git rev-parse slice/demo/alpha)" = "$(git rev-parse main)" ]
+  [ "$(cat .git/shipit/coverage/demo/alpha.toml)" = "$(printf '[DW1]\ntests = []')" ]
+  [ -z "$(git ls-tree -r --name-only slice/demo/alpha | grep '^\.shipit')" ]
+  run --separate-stderr "$SHIPIT_BIN" status
+  [ "$status" -eq 0 ]
+  [[ $output == *"demo/alpha: build plan ready"* ]]
+  status_is_clean
+  git worktree remove .shipit/wt/demo/alpha
+  git branch -q -D slice/demo/alpha
+  printf 'DW1 = ["x"]\n' >.git/shipit/coverage/demo/alpha.toml
+  run --separate-stderr "$SHIPIT_BIN" start alpha
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p <<<"$output")" = "kept the coverage map already at .git/shipit/coverage/demo/alpha.toml" ]
+  [ "$(sed -n 2p <<<"$output")" = "started alpha on slice/demo/alpha; its worktree: $top/.shipit/wt/demo/alpha" ]
+  [ "$(cat .git/shipit/coverage/demo/alpha.toml)" = 'DW1 = ["x"]' ]
+  status_is_clean
+}
