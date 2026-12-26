@@ -542,10 +542,11 @@ nothing changed: run it again with --delete to delete them" ]
 }
 
 @test "deinit --confirm never deletes a worktree that is not ShipIt's inside one it removes, also in an ignored folder" {
-  local repo
+  local repo top
   repo=$(private_repo)
   cd "$repo"
   "$SHIPIT_BIN" init --private >/dev/null
+  top=$(git rev-parse --show-toplevel)
   own_goal g
   a_maker_record s1 c1 g r1
   git worktree add -q -b worktree-agent-r1 .claude/worktrees/agent-r1
@@ -555,6 +556,13 @@ nothing changed: run it again with --delete to delete them" ]
   run --separate-stderr "$SHIPIT_BIN" deinit --confirm
   [ -f .claude/worktrees/agent-r1/build/w/new.rs ]
   [ "$(git -C .claude/worktrees/agent-r1/build/w status --porcelain)" = "?? new.rs" ]
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: a folder that deinit would remove holds a worktree that deinit does not remove ($top/.claude/worktrees/agent-r1 holds $top/.claude/worktrees/agent-r1/build/w): move that worktree out first; nothing was removed" ]
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  grep -qxF "  work folder $top/.claude/worktrees/agent-r1 (holds $top/.claude/worktrees/agent-r1/build/w)" <<<"$output"
+  [[ $output == *$'
+'"--confirm and --delete are refused while a folder that deinit would remove holds a worktree that deinit does not remove: $top/.claude/worktrees/agent-r1/build/w" ]]
 }
 
 @test "deinit refuses with no private setup in use, over earlier stopped notes, with a record it cannot read and outside the main working copy, and changes nothing" {

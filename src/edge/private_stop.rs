@@ -107,15 +107,25 @@ pub(crate) fn work_folders(
     let worktrees = top.join(".claude").join("worktrees");
     let shown = |path: &Path| path.display().to_string();
     let listed = list(git)?;
-    let own_agents = removable(&listed, &top, agents, &[])
-        .into_iter()
-        .map(|found| WorkFolder {
-            kind: FolderKind::Work,
-            path: shown(&found.path),
-            clean: clean(git, &found.path),
-            locked: found.locked,
-            kept: None,
-        });
+    let own = removable(&listed, &top, agents, &[]);
+    let going =
+        |path: &Path| path.starts_with(&shipit) || own.iter().any(|found| found.path == path);
+    // Deleting a folder deletes every worktree in it, also one that git ignores there.
+    let holds = |path: &Path| -> Vec<String> {
+        listed
+            .iter()
+            .filter(|other| !other.prunable && other.path.starts_with(path) && !going(&other.path))
+            .map(|other| shown(&other.path))
+            .collect()
+    };
+    let own_agents = own.iter().map(|found| WorkFolder {
+        kind: FolderKind::Work,
+        path: shown(&found.path),
+        clean: clean(git, &found.path),
+        locked: found.locked,
+        kept: None,
+        holds: holds(&found.path),
+    });
     let mut folders: Vec<WorkFolder> = listed
         .iter()
         .filter(|listed| listed.path.starts_with(&shipit))
@@ -126,6 +136,7 @@ pub(crate) fn work_folders(
             clean: listed.prunable || clean(git, &listed.path),
             locked: listed.locked,
             kept: None,
+            holds: holds(&listed.path),
         })
         .chain(own_agents)
         .collect();
@@ -149,6 +160,7 @@ pub(crate) fn work_folders(
                 clean: true,
                 locked: false,
                 kept: Some(reason.to_owned()),
+                holds: Vec::new(),
             }),
             None => own_folder(&path).then(|| WorkFolder {
                 kind,
@@ -156,6 +168,7 @@ pub(crate) fn work_folders(
                 clean: true,
                 locked: false,
                 kept: None,
+                holds: holds(&path),
             }),
         };
         // A parent that is a link is named once.
@@ -173,6 +186,7 @@ pub(crate) fn work_folders(
             clean: true,
             locked: false,
             kept: Some(NOT_OWNED.to_owned()),
+            holds: Vec::new(),
         });
     }
     Ok((folders, stays))

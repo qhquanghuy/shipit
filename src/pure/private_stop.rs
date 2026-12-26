@@ -239,6 +239,8 @@ pub(crate) struct WorkFolder {
     pub(crate) clean: bool,
     pub(crate) locked: bool,
     pub(crate) kept: Option<String>,
+    // The listed worktrees inside it that deinit does not remove.
+    pub(crate) holds: Vec<String>,
 }
 
 // An agent may still be working in a worktree that deinit would remove.
@@ -260,6 +262,24 @@ pub(crate) fn held_refusal(folders: &[WorkFolder]) -> Option<String> {
         format!(
             "a worktree that deinit would remove has uncommitted work or a lock ({}): an agent may be working there; commit or remove its work and unlock it first; nothing was removed",
             comma_list(&held)
+        )
+    })
+}
+
+pub(crate) fn holds_refusal(folders: &[WorkFolder]) -> Option<String> {
+    let holding: Vec<String> = folders
+        .iter()
+        .flat_map(|folder| {
+            folder
+                .holds
+                .iter()
+                .map(|other| format!("{} holds {other}", folder.path))
+        })
+        .collect();
+    (!holding.is_empty()).then(|| {
+        format!(
+            "a folder that deinit would remove holds a worktree that deinit does not remove ({}): move that worktree out first; nothing was removed",
+            comma_list(&holding)
         )
     })
 }
@@ -362,7 +382,12 @@ pub(crate) fn stop_lines(plan: &StopPlan) -> Vec<String> {
             let mark = held(folder)
                 .map(|why| format!(" ({why})"))
                 .unwrap_or_default();
-            parts.push(format!("{}{mark}", folder_part(folder)));
+            let holds = if folder.holds.is_empty() {
+                String::new()
+            } else {
+                format!(" (holds {})", comma_list(&folder.holds))
+            };
+            parts.push(format!("{}{mark}{holds}", folder_part(folder)));
         }
     }
     if plan.notes {
@@ -429,6 +454,17 @@ fn last_line(plan: &StopPlan) -> String {
         return format!(
             "--confirm and --delete are refused while a worktree that deinit would remove has uncommitted work or a lock: {}",
             comma_list(&held_paths)
+        );
+    }
+    let others: Vec<&str> = plan
+        .folders
+        .iter()
+        .flat_map(|folder| folder.holds.iter().map(String::as_str))
+        .collect();
+    if !others.is_empty() {
+        return format!(
+            "--confirm and --delete are refused while a folder that deinit would remove holds a worktree that deinit does not remove: {}",
+            comma_list(&others)
         );
     }
     match (plan.notes, plan.stopped) {
@@ -768,6 +804,7 @@ mod tests {
             clean,
             locked: false,
             kept: kept.map(str::to_owned),
+            holds: Vec::new(),
         }
     }
 
@@ -912,6 +949,7 @@ mod tests {
                 clean,
                 locked,
                 kept: None,
+                holds: Vec::new(),
             };
             let why = held(&one);
             prop_assert_eq!(why.is_some(), !clean || locked);
@@ -931,6 +969,7 @@ mod tests {
             clean,
             locked,
             kept: None,
+            holds: Vec::new(),
         };
         let plan = StopPlan {
             folders: vec![
