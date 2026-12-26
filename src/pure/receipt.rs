@@ -75,6 +75,14 @@ pub(crate) enum Stale {
     Setup,
 }
 
+impl Stale {
+    pub(crate) const fn reason(self) -> &'static str {
+        match self {
+            Self::Setup => "the private setup changed after this check",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
     not(test),

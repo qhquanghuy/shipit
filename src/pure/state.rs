@@ -217,10 +217,6 @@ pub(crate) struct Work {
     // Origin's remote-tracking ref, which `git push -u` moves, so no fetch is needed.
     pub(crate) pushed: bool,
     // Why the receipt of this version no longer counts; `checked` is then None.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the made step reads it in the next commit")
-    )]
     pub(crate) stale: Option<Stale>,
 }
 
@@ -971,7 +967,13 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             })
         }
         (Kind::Slice { .. }, State::Made) => {
-            Next::one(Part::Plain(format!("run shipit check on {}", facts.branch)))
+            let check = format!("run shipit check on {}", facts.branch);
+            Next::one(Part::Plain(
+                match facts.work.as_ref().and_then(|work| work.stale) {
+                    Some(why) => format!("{}: {check}", why.reason()),
+                    None => check,
+                },
+            ))
         }
         (Kind::Slice { .. }, State::Checked) => checked_step(
             facts,
