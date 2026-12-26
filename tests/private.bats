@@ -1126,6 +1126,100 @@ put_alpha_map() {
   "$SHIPIT_BIN" store put coverage-map .shipit/td/alpha/map.toml --goal demo --slice alpha >/dev/null
 }
 
+# put_slice_map <slice> <toml>: store put coverage-map of demo/<slice> with that text.
+put_slice_map() {
+  mkdir -p ".shipit/td/$1"
+  printf '%s\n' "$2" >".shipit/td/$1/map.toml"
+  "$SHIPIT_BIN" store put coverage-map ".shipit/td/$1/map.toml" --goal demo --slice "$1" >/dev/null
+}
+
+# shipped_at <slice> <commit> [goal]: a shipped line with that commit, as the owner's merge leaves it.
+shipped_at() {
+  local book
+  book="$(user_folder)/goals/${3:-demo}/logbook.jsonl"
+  mkdir -p "$(dirname "$book")"
+  printf '{"slice":"%s","event":"shipped","commit":"%s","matched":true,"time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+    "$1" "$2" >>"$book"
+}
+
+# old_fold <tests>: the fold of the completed goal old, written by hand, whose DW1 lists those tests.
+old_fold() {
+  local dir
+  dir="$(git rev-parse --path-format=absolute --git-common-dir)/shipit/coverage"
+  mkdir -p "$dir"
+  printf 'goal = "old"\n\n[DW1]\ntext = "The old item."\ntests = [%s]\n' "$1" >"$dir/old.toml"
+}
+
+# guarded_project: private_suite with three more tests; alpha started with a map that names
+# "shipped one" and shipped at main's tip; and the fold of a completed goal old.
+guarded_project() {
+  private_suite
+  printf '%s\n' 'echo "ok 2 shipped one"' 'echo "ok 3 old one"' 'echo "ok 4 old two"' >>fake-suite
+  git add fake-suite
+  git commit -q -n -m "more tests"
+  "$SHIPIT_BIN" start alpha >/dev/null
+  put_alpha_map 'DW1 = ["shipped one"]'
+  shipped_at alpha "$(git rev-parse main)"
+  old_fold '"old one", "old two"'
+}
+
+@test "check with a private setup guards the tests of shipped slices and completed goals: it fails when this change removed one, warns when a teammate did, and asks nothing of what its merge base does not hold yet" {
+  local top warned
+  guarded_project
+  top=$PWD
+  warned=", and neither the base nor a slice beside has it, so it was removed or renamed since it was listed, or its name in the map is wrong: ask the owner for its new name or to delete the line (shipit store put coverage-map), or to skip this warning (shipit store put coverage-map --skip), which comes again at each check"
+  plan_ready beta
+  "$SHIPIT_BIN" start beta >/dev/null
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  echo 'echo "ok 5 old three"' >>fake-suite
+  git commit -q -n -am "old three"
+  old_fold '"old one", "old two", "old three"'
+
+  cd "$top/.shipit/wt/demo/beta"
+  sed -i '/shipped one/d' fake-suite
+  git commit -q -am "no shipped one"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 1 ]
+  [[ $output == *"demo:DW1: test not found: shipped one (.git/shipit/coverage/demo/alpha.toml); the base still has it, so this change removed or renamed it: restore it, or ask the owner for its new name or to delete the line, and put the map with shipit store put coverage-map"* ]]
+  [[ $output != *"test not found: old three"* ]]
+  git revert --no-edit HEAD >/dev/null
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 0 ]
+
+  cd "$top"
+  plan_ready gamma
+  "$SHIPIT_BIN" start gamma >/dev/null
+  put_slice_map gamma 'DW3 = ["beside one"]'
+  (cd .shipit/wt/demo/gamma && sed -i 's/shipped one/shipped two/' fake-suite && git commit -q -am "shipped two")
+  put_alpha_map 'DW1 = ["shipped two"]'
+  cd "$top/.shipit/wt/demo/beta"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 0 ]
+  [[ $output != *"test not found: shipped two"* ]]
+  [[ $output != *"test not found: beside one"* ]]
+
+  cd "$top"
+  git merge -q --no-ff --no-verify -m "gamma" slice/demo/gamma
+  shipped_at gamma "$(git rev-parse main)"
+  cd "$top/.shipit/wt/demo/beta"
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 0 ]
+  [[ $output != *"test not found: beside one"* ]]
+  [[ $output != *"test not found: shipped two"* ]]
+
+  cd "$top"
+  sed -i '/old two/d' fake-suite
+  git commit -q -n -am "no old two"
+  cd "$top/.shipit/wt/demo/beta"
+  git merge -q --no-edit main
+  run "$SHIPIT_BIN" check
+  [ "$status" -eq 0 ]
+  [[ $output == *"shipit: coverage: old:DW1 \"The old item.\": test not found: old two (.git/shipit/coverage/old.toml)$warned"* ]]
+  [[ $output == *"shipit: coverage: demo:DW3: test not found: beside one (.git/shipit/coverage/demo/gamma.toml)$warned"* ]]
+  [[ $output != *"test not found: old three"* ]]
+  [[ $output != *"test not found: shipped two"* ]]
+}
+
 @test "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file" {
   local map
   private_suite
