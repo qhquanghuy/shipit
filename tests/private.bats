@@ -507,6 +507,22 @@ nothing changed: run it again with --delete to delete them" ]
   [ "$status" -eq 1 ]
 }
 
+@test "deinit --confirm leaves the entry of a worktree that is not ShipIt's while its folder is away" {
+  local repo away="$BATS_TEST_TMPDIR/drive/mine"
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  git worktree add -q "$away" -b mine
+  echo staged >"$away/staged.rs"
+  git -C "$away" add staged.rs
+  mv "$BATS_TEST_TMPDIR/drive" "$BATS_TEST_TMPDIR/drive-away"
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 0 ]
+  mv "$BATS_TEST_TMPDIR/drive-away" "$BATS_TEST_TMPDIR/drive"
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 2 ]
+  [ "$(git -C "$away" status --porcelain)" = "A  staged.rs" ]
+}
+
 @test "deinit refuses with no private setup in use, over earlier stopped notes, with a record it cannot read and outside the main working copy, and changes nothing" {
   local repo common before red top
   local none="no private setup is in use here: deinit changes nothing"
