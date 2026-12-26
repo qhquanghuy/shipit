@@ -1,0 +1,35 @@
+## Form
+
+```toml
+kind = "second-opinion"
+outcome = "approve | approve-after-fixes | rework"
+input = "the change alone, without the goal or the build plan"
+```
+
+## Summary
+One short paragraph: what you think the change does and how sure you are.
+
+## Correctness
+Does the change do what it must, also with old data, on errors, and when it runs twice? You do not know the goal or the build plan: judge it against the done-when or the claim you were given. Each item starts `none found: `, `concern: ` or `not relevant: `, then the case you looked at and how: the command run, or `<file>:<line>`. A bug is also a finding, with its proof level. This part and the next two are a start, not the limit: look for what this change in particular can break. With a concern in any of them the outcome is not approve.
+
+## Security
+What can someone reach or break that they should not? Items start as in Correctness, then the reason.
+
+## Performance
+Does the work grow more than it must? Structural problems only, no micro-tuning unless the owner asks or the goal sets a budget. Items start as in Correctness, then the reason.
+
+## Findings
+Needed for approve-after-fixes and rework, with at least one must fix; allowed with approve when none is a must fix. One item per finding: `issue (blocking, shown): text`, `issue (blocking, traced, security): text`, `suggestion (non-blocking): text`, `question: text` or `nitpick: text`. Blocking is must fix, non-blocking and nitpick are nice to fix, a question is must answer.
+
+A must-fix finding names its proof level. `shown`: a command you ran fails today; give the command, what it printed, what was expected, and your test as text, which the maker commits first. Try a test of your own, then the project's program with an input of your own, then a search, before a trace (a lint output counts as a search). `traced`: only when none of those can show it; give the steps from an input to the wrong result, each with its file and line, and why no test can show it. Any other finding is an opinion (`opinion`, or no level) and never blocks.
+
+A finding about a broken convention (a rule of the project's guide) ends with `check: <the lint, type or test that would enforce it>` or `check: none, <why>`; when a check can enforce it, the fix adds that check.
+
+## Verified
+One item per command or test you ran, in a code span (`bats tests/x.bats`), then what it showed, or the single item `none`.
+
+## Inferred
+One item per thing you reasoned from the code or the docs and did not run, with what it rests on, or the single item `none`. The reader must check this list.
+
+## Unverifiable
+One item per thing you could not check here, with why, or the single item `none`.
