@@ -298,6 +298,7 @@ fn work_of(
         drive: receipt_of((goals, repo), ReceiptKind::TestDrive, &tip.tree),
         tested,
         pushed,
+        stale: None,
         patch_id: patch.map(|key| key.to_string()),
         tree: tip.tree.to_string(),
     }))

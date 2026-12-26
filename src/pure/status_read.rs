@@ -148,6 +148,7 @@ mod tests {
                 drive: None,
                 tested: None,
                 pushed: false,
+                stale: None,
             }),
             entries: if shipped {
                 vec![Logged {
