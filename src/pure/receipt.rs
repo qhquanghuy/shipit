@@ -3,6 +3,8 @@ use std::fmt;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::pure::goal::GoalName;
+use crate::pure::roadmap::SliceName;
 use crate::pure::setup::Cap;
 use crate::pure::setup_source::SetupSource;
 
@@ -63,6 +65,15 @@ pub(crate) struct BaseUsed {
 pub(crate) enum SetupUsed {
     Committed,
     Private { setup: Oid },
+}
+
+// The private coverage map a check ran with: per slice, so apart from the setup. No hash: the
+// slice had no map file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MapUsed {
+    pub(crate) goal: GoalName,
+    pub(crate) slice: SliceName,
+    pub(crate) hash: Option<Oid>,
 }
 
 // Why a receipt of this content no longer counts.
@@ -133,7 +144,7 @@ impl CheckReceipt {
         (tree, commit): (Oid, Oid),
         base: BaseUsed,
         (files, cap): (u64, Cap),
-        (commands, setup): (Vec<String>, SetupUsed),
+        (commands, setup, _map): (Vec<String>, SetupUsed, Option<MapUsed>),
         setup_fields: Option<Vec<String>>,
         time: String,
     ) -> Self {
@@ -220,6 +231,20 @@ fn recorded_setup(doc: &Value) -> Option<SetupUsed> {
             .map(|setup| SetupUsed::Private { setup }),
         _ => None,
     }
+}
+
+// A changed map reads as a changed setup: the design's one message for both.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "check, verify and tip_of use it from commit 4")
+)]
+pub(crate) fn judged_receipt(
+    docs: Option<&[Value]>,
+    tree: &Oid,
+    now: Option<&SetupUsed>,
+    _map_now: impl Fn(&GoalName, &SliceName) -> Option<Oid>,
+) -> Counted {
+    receipt_state(docs, tree, now)
 }
 
 pub(crate) fn valid_line(short: &str, valid: &Valid) -> String {
@@ -379,6 +404,116 @@ mod tests {
         }
     }
 
+    #[derive(Debug, Clone)]
+    enum MapKeys {
+        None,
+        Map(Option<char>),
+        Garbled(String),
+    }
+
+    fn map_keys() -> impl Strategy<Value = MapKeys> {
+        let hash = || proptest::sample::select(vec!['1', '2']);
+        prop_oneof![
+            Just(MapKeys::None),
+            proptest::option::of(hash()).prop_map(MapKeys::Map),
+            prop_oneof![
+                Just(",\"map_slice\":\"demo\"".to_owned()),
+                Just(",\"map_slice\":\"demo/alpha/x\"".to_owned()),
+                Just(",\"map_slice\":7".to_owned()),
+                hash().prop_map(|c| format!(",\"map_hash\":\"{}\"", oid(c))),
+                "[0-9a-z]{0,39}".prop_map(|bad| format!(
+                    ",\"map_slice\":\"demo/alpha\",\"map_hash\":\"{bad}\""
+                )),
+            ]
+            .prop_map(MapKeys::Garbled),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_receipt_counts_only_with_the_map_it_was_checked_with(
+            (setup_keys, _) in recorded_setup().prop_filter("setup keys that read", |(_, recorded)| recorded.is_some()),
+            map in map_keys(),
+            now in setup_now(),
+            map_now in proptest::option::of(proptest::sample::select(vec!['1', '2'])),
+        ) {
+            let key = "a".repeat(40);
+            let keys = match &map {
+                MapKeys::None => String::new(),
+                MapKeys::Map(None) => ",\"map_slice\":\"demo/alpha\"".to_owned(),
+                MapKeys::Map(Some(c)) => format!(",\"map_slice\":\"demo/alpha\",\"map_hash\":\"{}\"", oid(*c)),
+                MapKeys::Garbled(keys) => keys.clone(),
+            };
+            let text = format!("{{\"kind\":\"check\",\"version\":1,\"key\":\"{key}\"{setup_keys}{keys}}}");
+            let docs = parsed(&text);
+            // Another slice's map is never this receipt's.
+            let map_hash_now = |goal: &GoalName, slice: &SliceName| {
+                if goal.to_string() == "demo" && slice.to_string() == "alpha" {
+                    map_now.map(oid)
+                } else {
+                    Some(oid('3'))
+                }
+            };
+            let state = receipt_state(Some(&docs), &oid('a'), now.as_ref());
+            let expected = match &map {
+                MapKeys::Garbled(_) => Counted::Missing,
+                MapKeys::Map(hash)
+                    if matches!(state, Counted::Valid(_))
+                        && now.is_some()
+                        && hash.map(oid) != map_now.map(oid) =>
+                {
+                    Counted::Stale(Stale::Setup)
+                }
+                MapKeys::None | MapKeys::Map(_) => state,
+            };
+            prop_assert_eq!(
+                judged_receipt(Some(&docs), &oid('a'), now.as_ref(), map_hash_now),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn a_private_receipt_names_its_map_after_the_setup_hash() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let written = |hash: Option<Oid>| {
+            let receipt = CheckReceipt::new(
+                (oid('a'), oid('b')),
+                base(false),
+                (3, cap(60)),
+                (
+                    vec!["true".to_owned()],
+                    SetupUsed::Private { setup: oid('a') },
+                    Some(MapUsed {
+                        goal: GoalName::parse("demo").expect("a goal name"),
+                        slice: SliceName::parse("alpha").expect("a slice name"),
+                        hash,
+                    }),
+                ),
+                None,
+                "2026-11-21T10:00:00Z".to_owned(),
+            );
+            serde_json::to_string(&receipt).expect("serializes")
+        };
+        let text = written(Some(oid('b')));
+        assert!(
+            text.contains(&format!(
+                "\"setup_source\":\"private\",\"setup_hash\":\"{a}\",\"map_slice\":\"demo/alpha\",\"map_hash\":\"{b}\",\"time\":"
+            )),
+            "{text}"
+        );
+        let text = written(None);
+        assert!(
+            text.contains("\"map_slice\":\"demo/alpha\",\"time\":"),
+            "{text}"
+        );
+    }
+
     fn base(given: bool) -> BaseUsed {
         BaseUsed {
             name: "refs/heads/main".to_owned(),
@@ -412,7 +547,7 @@ mod tests {
             (tree, oid('b')),
             base(given),
             (3, cap(60)),
-            (vec!["true".to_owned()], setup),
+            (vec!["true".to_owned()], setup, None),
             setup_fields,
             "2026-11-21T10:00:00Z".to_owned(),
         )

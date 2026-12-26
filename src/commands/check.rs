@@ -454,7 +454,7 @@ fn write_receipt(
             given: trusted,
         },
         (files, setup.gate.max_files),
-        (commands, used),
+        (commands, used, None),
         setup_fields,
         time,
     );
