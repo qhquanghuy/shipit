@@ -281,7 +281,7 @@ user_state() {
   [[ $output == *$'\n'"  work folder $top/.claude/worktrees/agent-r1 (uncommitted)"$'\n'* ]]
   [[ $output == *$'\n'"goals of this repository stay in $(user_folder): g"$'\n'* ]]
   [[ $output == *$'\n'"goals completed here before 0.3.1, whose names can be used again after this: old"$'\n'* ]]
-  [[ $output == *$'\n'"--confirm and --delete are refused while a worktree in .claude/worktrees has uncommitted work or a lock: $top/.claude/worktrees/agent-r1" ]]
+  [[ $output == *$'\n'"--confirm and --delete are refused while a worktree that deinit would remove has uncommitted work or a lock: $top/.claude/worktrees/agent-r1" ]]
   [ "$(private_state)" = "$before" ]
   [ "$(git worktree list --porcelain)" = "$worktrees" ]
   [ "$(find .shipit .claude | sort)" = "$files" ]
@@ -303,8 +303,6 @@ user_state() {
   mkdir -p .shipit/td/x
   echo draft >.shipit/td/x/f
   git worktree add -q .shipit/wt/g/s -b slice/g/s
-  echo change >.shipit/wt/g/s/new
-  git worktree lock .shipit/wt/g/s
   own_goal g
   a_maker_record s1 c1 g r1
   git worktree add -q --detach .claude/worktrees/agent-r1
@@ -450,7 +448,7 @@ nothing changed: run it again with --delete to delete them" ]
   git worktree add -q --detach .claude/worktrees/agent-2
   git worktree lock .claude/worktrees/agent-2
   git worktree add -q --detach .claude/worktrees/agent-3
-  message="a worktree in .claude/worktrees has uncommitted work or a lock ($top/.claude/worktrees/agent-1 (uncommitted), $top/.claude/worktrees/agent-2 (locked)): an agent may be working there; commit or remove its work and unlock it first; nothing was removed"
+  message="a worktree that deinit would remove has uncommitted work or a lock ($top/.claude/worktrees/agent-1 (uncommitted), $top/.claude/worktrees/agent-2 (locked)): an agent may be working there; commit or remove its work and unlock it first; nothing was removed"
   refused "$message" deinit --confirm
   refused "$message" deinit --delete
   [ -f .claude/worktrees/agent-1/new.rs ]

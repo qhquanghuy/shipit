@@ -16,8 +16,7 @@ pub(crate) const EXCLUDE_LABEL: &str = ".git/info/exclude";
 pub(crate) const OUTSIDE: &str = "it is outside this project and its git folder";
 pub(crate) const LINKED_FILE: &str = "it is a link";
 pub(crate) const NOT_OWNED: &str = "it holds what ShipIt does not own";
-pub(crate) const NOT_IN_USE: &str =
-    "no private setup is in use here: deinit changes nothing";
+pub(crate) const NOT_IN_USE: &str = "no private setup is in use here: deinit changes nothing";
 pub(crate) const STOPPED_THERE: &str = ".git/shipit-stopped already holds the notes of an earlier stop, and --confirm never overwrites it: move that folder away, or delete both with --delete";
 
 pub(crate) fn not_main(main: &Path) -> String {
@@ -231,8 +230,6 @@ pub(crate) enum FolderKind {
     Drafts,
     Drive,
     Work,
-    // The worktree of an agent ShipIt's records name: the agent may still be working in it.
-    Agent,
 }
 
 #[derive(Debug)]
@@ -244,13 +241,13 @@ pub(crate) struct WorkFolder {
     pub(crate) kept: Option<String>,
 }
 
+// An agent may still be working in a worktree that deinit would remove.
 fn held(folder: &WorkFolder) -> Option<&'static str> {
-    match (folder.kind, folder.clean, folder.locked) {
-        (FolderKind::Agent, false, true) => Some("uncommitted, locked"),
-        (FolderKind::Agent, false, false) => Some("uncommitted"),
-        (FolderKind::Agent, true, true) => Some("locked"),
-        (FolderKind::Agent, true, false)
-        | (FolderKind::Drafts | FolderKind::Drive | FolderKind::Work, _, _) => None,
+    match (folder.clean, folder.locked) {
+        (false, true) => Some("uncommitted, locked"),
+        (false, false) => Some("uncommitted"),
+        (true, true) => Some("locked"),
+        (true, false) => None,
     }
 }
 
@@ -261,7 +258,7 @@ pub(crate) fn held_refusal(folders: &[WorkFolder]) -> Option<String> {
         .collect();
     (!held.is_empty()).then(|| {
         format!(
-            "a worktree in .claude/worktrees has uncommitted work or a lock ({}): an agent may be working there; commit or remove its work and unlock it first; nothing was removed",
+            "a worktree that deinit would remove has uncommitted work or a lock ({}): an agent may be working there; commit or remove its work and unlock it first; nothing was removed",
             comma_list(&held)
         )
     })
@@ -343,7 +340,7 @@ pub(crate) fn folder_part(folder: &WorkFolder) -> String {
     match folder.kind {
         FolderKind::Drafts => "drafts .shipit/td".to_owned(),
         FolderKind::Drive => "the test drive folder .shipit/drive".to_owned(),
-        FolderKind::Work | FolderKind::Agent => format!("work folder {}", folder.path),
+        FolderKind::Work => format!("work folder {}", folder.path),
     }
 }
 
@@ -356,21 +353,15 @@ pub(crate) fn stop_lines(plan: &StopPlan) -> Vec<String> {
     parts.extend(settings_part(&plan.settings, plan.rules));
     parts.extend(plan.hooks.iter().filter_map(hook_part));
     parts.extend(exclude_part(&plan.exclude, &plan.excludes));
-    for kinds in [
-        &[FolderKind::Drafts][..],
-        &[FolderKind::Drive],
-        &[FolderKind::Work, FolderKind::Agent],
-    ] {
+    for kind in [FolderKind::Drafts, FolderKind::Drive, FolderKind::Work] {
         for folder in plan
             .folders
             .iter()
-            .filter(|folder| kinds.contains(&folder.kind) && folder.kept.is_none())
+            .filter(|folder| folder.kind == kind && folder.kept.is_none())
         {
-            let mark = match held(folder) {
-                Some(why) => format!(" ({why})"),
-                None if !folder.clean => " (changes not committed are lost)".to_owned(),
-                None => String::new(),
-            };
+            let mark = held(folder)
+                .map(|why| format!(" ({why})"))
+                .unwrap_or_default();
             parts.push(format!("{}{mark}", folder_part(folder)));
         }
     }
@@ -436,7 +427,7 @@ fn last_line(plan: &StopPlan) -> String {
         .collect();
     if !held_paths.is_empty() {
         return format!(
-            "--confirm and --delete are refused while a worktree in .claude/worktrees has uncommitted work or a lock: {}",
+            "--confirm and --delete are refused while a worktree that deinit would remove has uncommitted work or a lock: {}",
             comma_list(&held_paths)
         );
     }

@@ -110,7 +110,7 @@ pub(crate) fn work_folders(
     let own_agents = removable(&listed, &top, agents, &[])
         .into_iter()
         .map(|found| WorkFolder {
-            kind: FolderKind::Agent,
+            kind: FolderKind::Work,
             path: shown(&found.path),
             clean: clean(git, &found.path),
             locked: found.locked,
@@ -201,8 +201,8 @@ fn remove_path(path: &Path) -> std::io::Result<()> {
     }
 }
 
-// Branches stay: a worktree goes with `git worktree remove`, twice forced because it may hold
-// changes or be locked.
+// Branches stay: a worktree goes with `git worktree remove`, forced twice; the refusal before
+// found each one clean and unlocked.
 pub(crate) fn remove_work_folders(git: &Git, folders: &[WorkFolder], out: &mut dyn Write) {
     for folder in folders {
         if let Some(reason) = &folder.kept {
@@ -211,7 +211,7 @@ pub(crate) fn remove_work_folders(git: &Git, folders: &[WorkFolder], out: &mut d
         }
         let path = Path::new(&folder.path);
         match folder.kind {
-            FolderKind::Work | FolderKind::Agent => {
+            FolderKind::Work => {
                 git.output(&[
                     OsStr::new("worktree"),
                     OsStr::new("remove"),
