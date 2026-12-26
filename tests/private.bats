@@ -136,6 +136,21 @@ user_state() {
   init_refused "a private setup already exists at .git/shipit/setup.toml; init never overwrites it"
 }
 
+@test "init --private: when the base cannot be told, the hint names init --private --base" {
+  local repo
+  repo=$(private_repo)
+  cd "$repo"
+  git branch other
+  run --separate-stderr "$SHIPIT_BIN" init --private
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot tell the base branch; run shipit init --private --base <branch>" ]
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" init --private --fresh
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot tell the base branch; run shipit init --private --fresh --base <branch>" ]
+  status_is_clean
+}
+
 @test "init: without --private, plain init, --hook-only and --ci-job refuse a private setup and write nothing" {
   local repo
   repo=$(private_repo)
