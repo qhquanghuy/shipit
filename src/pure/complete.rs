@@ -449,6 +449,20 @@ pub(crate) fn dry_run_text(
     )
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "complete uses it from commit 4")
+)]
+pub(crate) fn private_dry_run_text(
+    _goal: &GoalName,
+    _titles: &[&str],
+    (_joined, _fixed): (u64, u64),
+    _maps_folded: usize,
+    _ending: &Ending<'_>,
+) -> String {
+    String::new()
+}
+
 // What a goal name has left: a time of a record never counts, since an agent may be labelled with a
 // goal before the goal is stored.
 pub(crate) struct NameTraces {
@@ -533,6 +547,28 @@ pub(crate) fn done_text(
             )
         }
     }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "complete uses it from commit 4")
+)]
+pub(crate) fn private_done_text(
+    _goal: &GoalName,
+    _printed: usize,
+    _keep: bool,
+    _maps_folded: usize,
+) -> String {
+    String::new()
+}
+
+// A private setup prints the known issues instead of opening them: each whole, its body indented.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "complete uses it from commit 4")
+)]
+pub(crate) fn printed_issues(_issues: &[IssueDraft]) -> Vec<String> {
+    Vec::new()
 }
 
 // What belongs to a goal is told by the store (its roadmap, its logbook, its runs) and by the maker
@@ -771,6 +807,73 @@ mod tests {
 
     fn slice(name: &str) -> SliceName {
         SliceName::parse(name).expect("a slice name")
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_printed_issue_is_its_title_then_its_body_indented(
+            drafts in proptest::collection::vec(
+                ("[a-z][a-z :/]{0,12}", proptest::collection::vec("[a-z][a-z .]{0,10}", 1..4)),
+                0..4,
+            ),
+        ) {
+            let issues: Vec<IssueDraft> = drafts
+                .iter()
+                .map(|(title, lines)| IssueDraft { title: title.clone(), body: lines.join("\n") })
+                .collect();
+            let mut wanted: Vec<String> = Vec::new();
+            for (title, lines) in &drafts {
+                wanted.push(format!("known issue: {title}"));
+                wanted.extend(lines.iter().map(|line| format!("  {line}")));
+            }
+            prop_assert_eq!(printed_issues(&issues), wanted);
+        }
+
+        #[test]
+        fn the_private_texts_print_the_issues_and_name_the_fold_in_the_git_folder(
+            keep in any::<bool>(),
+            titles in proptest::collection::vec("[a-z][a-z :]{0,10}", 0..3),
+            printed in 0_usize..5,
+            maps in 0_usize..4,
+        ) {
+            let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+            let ending = Ending { keep, decisions: None };
+            let (keeps, deletes) = if keep {
+                ("metrics/demo.toml.", "goals/demo/.")
+            } else {
+                ("nothing ([metrics] keep = false).", "goals/demo/ and metrics/demo.toml.")
+            };
+            let listed = if titles.is_empty() { "none".to_owned() } else { titles.join("; ") };
+            let noun = if maps == 1 { "1 coverage map".to_owned() } else { format!("{maps} coverage maps") };
+            let folds = if maps == 0 {
+                String::new()
+            } else {
+                format!(" Folds: {noun} into .git/shipit/coverage/demo.toml.")
+            };
+            prop_assert_eq!(
+                private_dry_run_text(&goal(), &titles, (0, 0), maps, &ending),
+                format!(
+                    "goal demo is complete. Keeps: {keeps} Known issues to print ({}): {listed}. Deletes: {deletes} After printing the issues it also removes what the lines below that start with a dash name.{folds} Owner: confirm, then run it again with --confirm.",
+                    titles.len()
+                )
+            );
+            let line = if keep {
+                format!("goal demo completed: metrics/demo.toml kept, {printed} known issues printed below, goals/demo/ deleted")
+            } else {
+                format!("goal demo completed: {printed} known issues printed below, goals/demo/ and metrics/demo.toml deleted")
+            };
+            let folded = if maps == 0 {
+                String::new()
+            } else {
+                format!("; {noun} folded into .git/shipit/coverage/demo.toml")
+            };
+            prop_assert_eq!(private_done_text(&goal(), printed, keep, maps), format!("{line}{folded}"));
+        }
     }
 
     fn roadmap(names: &[&str]) -> Roadmap {

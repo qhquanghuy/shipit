@@ -33,6 +33,11 @@ pub(crate) enum MapPlace {
     Slice(GoalName, SliceName),
     Folded(GoalName),
     Private(GoalName, SliceName),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "complete uses it from commit 4")
+    )]
+    PrivateFolded(GoalName),
 }
 
 impl MapPlace {
@@ -49,12 +54,16 @@ impl MapPlace {
             Self::Slice(goal, slice) => map_path(goal, slice),
             Self::Folded(goal) => format!("{MAP_DIR}{goal}.toml"),
             Self::Private(goal, slice) => format!("{PRIVATE_MAP_DIR}{goal}/{slice}.toml"),
+            Self::PrivateFolded(_) => String::new(),
         }
     }
 
     pub(crate) fn goal(&self) -> &GoalName {
         match self {
-            Self::Slice(goal, _) | Self::Folded(goal) | Self::Private(goal, _) => goal,
+            Self::Slice(goal, _)
+            | Self::Folded(goal)
+            | Self::Private(goal, _)
+            | Self::PrivateFolded(goal) => goal,
         }
     }
 
@@ -62,7 +71,16 @@ impl MapPlace {
     pub(crate) fn label(&self) -> String {
         match self {
             Self::Slice(goal, slice) | Self::Private(goal, slice) => format!("{goal}/{slice}"),
-            Self::Folded(goal) => goal.to_string(),
+            Self::Folded(goal) | Self::PrivateFolded(goal) => goal.to_string(),
+        }
+    }
+
+    // How a gap of a fold is fixed in the map the place names.
+    pub(crate) const fn way_out(&self) -> &'static str {
+        match self {
+            Self::Slice(..) | Self::Folded(_) | Self::Private(..) | Self::PrivateFolded(_) => {
+                "in a plain pull request"
+            }
         }
     }
 }
@@ -650,6 +668,17 @@ mod tests {
             prop_assert_eq!(private.path(), format!(".git/shipit/coverage/{g}/{s}.toml"));
             prop_assert_eq!(private.label(), MapPlace::Slice(goal.clone(), slice).label());
             prop_assert_eq!(private.goal(), &goal);
+            prop_assert_eq!(MapPlace::parse(&private.path()), None);
+        }
+
+        #[test]
+        fn a_private_fold_is_named_by_its_place_in_the_git_folder(g in "[a-z][a-z0-9-]{0,6}") {
+            let goal = goal(&g);
+            let private = MapPlace::PrivateFolded(goal.clone());
+            let folded = MapPlace::Folded(goal);
+            prop_assert_eq!(private.path(), format!(".git/shipit/coverage/{g}.toml"));
+            prop_assert_eq!(private.label(), folded.label());
+            prop_assert_eq!(private.goal(), folded.goal());
             prop_assert_eq!(MapPlace::parse(&private.path()), None);
         }
     }
