@@ -49,6 +49,7 @@ pub(crate) struct Belongs<'a> {
 }
 
 // --no-optional-locks: the dry run writes nothing, not even an index refresh.
+// --untracked-files=normal: an untracked file is work, whatever status.showUntrackedFiles says.
 pub(crate) fn clean(git: &Git, path: &Path) -> bool {
     git.output(&[
         OsStr::new("--no-optional-locks"),
@@ -56,6 +57,7 @@ pub(crate) fn clean(git: &Git, path: &Path) -> bool {
         path.as_os_str(),
         OsStr::new("status"),
         OsStr::new("--porcelain"),
+        OsStr::new("--untracked-files=normal"),
     ])
     .is_ok_and(|status| status.is_empty())
 }
