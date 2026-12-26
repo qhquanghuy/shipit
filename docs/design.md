@@ -59,7 +59,7 @@ functional.
 | check | Tools enforce, not prose. Runs once per exact version and leaves a receipt. A slice cannot change its own checks; only a setup-only change may, and it touches only the setup file and the files the setup lists as setup files (the configs its check tools read), nothing else. |
 | review | Not ranked below the maker. At the light level one ranked review, the informed review; at the full level also the blind second opinion and the teach-back reader, which is a signal. One rule sets the level (Review levels, below). Findings are fixed or written down as known issues. |
 | test drive | Use it as its audience would, from the goal only, never the code. Checklist first, then exploration. |
-| fix rounds | Limited (2 by default). From round 2 each reviewer reads only its own earlier report and the fix diff. Past the limit, the reviewer who raised each open must-fix says whether it may wait as a known issue (`shipit log <slice> known-issue`) or not (`shipit log <slice> no-wait`); a no goes to the owner. |
+| fix rounds | Limited (2 by default); the build plan review has its own rounds under the same limit and takes no no-wait: its "no" goes to the owner directly. From round 2 each reviewer reads only its own earlier report and the fix diff. Past the limit, the reviewer who raised each open must-fix says whether it may wait as a known issue (`shipit log <slice> known-issue`) or not (`shipit log <slice> no-wait`); a no goes to the owner. |
 | recheck | Trust no receipt; run everything again where the maker has no control, except the runs of each named test at the commit that added it, which only the local check runs. |
 | ship | Only the owner. Always asked. Shows the evidence and known issues, short. |
 

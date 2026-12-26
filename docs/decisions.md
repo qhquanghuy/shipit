@@ -107,8 +107,8 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A finding carries a proof level: shown and traced block, an opinion never starts a fix round alone; a disputed trace goes to the owner.**
   Shown is a failing test or command. Traced is steps with file and line, and the maker checks the steps. An opinion is neither.
   - Ruled out: every finding blocking by its label alone.
-- **Fix rounds are limited (two by default); past the limit the reviewer who raised each open must-fix says whether it may wait as a known issue, with a reason; a no goes to the owner.**
-  Nothing is hidden: each open must-fix becomes a known issue with a reason, or a decision point. The reviewer knows its finding, and the lead runs on a cheaper model. The limit is `agents.max_fix_rounds`.
+- **Fix rounds are limited (two by default), also those of the build plan, counted apart; past the limit the reviewer who raised each open must-fix says whether it may wait as a known issue, with a reason; a no goes to the owner.**
+  Nothing is hidden: each open must-fix becomes a known issue with a reason, or a decision point. The reviewer knows its finding, and the lead runs on a cheaper model. The limit is `agents.max_fix_rounds`. A build plan with only waiting must-fix findings is approved after fixes and they become known issues; the build plan review takes no no-wait, so a finding that may not wait is a decision point, and so is a question or a rework.
   - Ruled out: review rounds without end.
   - Replaced: a ruling by the lead past the limit.
 - **From round 2 each reviewer gets only its own earlier report and the fix diff; the second opinion stays blind.**
