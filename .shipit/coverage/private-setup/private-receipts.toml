@@ -1,7 +1,23 @@
 [DW4]
 text = "`shipit setup` shows the setup in use and says when it is private; `shipit store put setup` checks and writes a private one; each change is recorded and shown by `shipit status` and the pull request summary."
-tests = []
+tests = [
+  "setup: a private setup is printed with its source, and a setup committed at HEAD or on the base wins over it",
+  "pure::setup_record::tests::the_record_reads_back_what_was_written",
+  "pure::setup_record::tests::a_line_that_is_no_change_stops_the_read_with_its_number",
+  "pure::setup_record::tests::the_changes_are_listed_oldest_first_with_their_fields_and_slices",
+  "pure::setup_record::tests::a_slice_shows_the_changes_made_while_it_ran_and_a_change_by_hand",
+  "pure::summary::tests::the_private_setup_lines_have_their_own_part",
+  "store put setup writes a valid draft as the private setup and records what changed and which slices ran",
+  "store put setup refuses with no private setup in use, an invalid draft, a draft without gate.recheck = false and a base with a committed setup, and writes nothing",
+  "setup --changes lists init --private, each put and a change by hand, and refuses a committed setup",
+  "status and the summary show the private setup changes made while a slice ran, and a change by hand",
+]
 
 [DW5]
 text = "A check receipt no longer counts when the private setup or the slice's private coverage map changed after it; a changed map also asks for a new review."
-tests = []
+tests = [
+  "pure::receipt::tests::a_receipt_counts_only_with_the_setup_it_was_checked_with",
+  "pure::receipt::tests::the_receipt_serializes_in_the_documented_order",
+  "pure::state::tests::a_check_the_private_setup_outdated_asks_for_a_new_check",
+  "a check receipt stops counting once the private setup changes: verify, the review key and status say so",
+]
