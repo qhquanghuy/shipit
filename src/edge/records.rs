@@ -320,9 +320,19 @@ fn cannot_write_in(dir: &Path) -> Failure {
 // A temporary file in the final folder is hard-linked to the final name, which fails when the
 // name is taken, a dangling link included: what is there is never replaced.
 fn link_new(path: &Path, bytes: &[u8]) -> Result<(), WriteNew> {
+    link_new_with(path, bytes, None)
+}
+
+// A copy keeps the mode of the file it copies: a file its owner made private stays private.
+pub(crate) fn copy_new(from: &Path, to: &Path, bytes: &[u8]) -> Result<(), WriteNew> {
+    let mode = fs::metadata(from).ok().map(|file| file.permissions());
+    link_new_with(to, bytes, mode.as_ref())
+}
+
+fn link_new_with(path: &Path, bytes: &[u8], mode: Option<&Permissions>) -> Result<(), WriteNew> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let cannot = || WriteNew::Cannot(cannot_write_in(dir));
-    let temporary = write_temporary(dir, bytes, None).map_err(|_why| cannot())?;
+    let temporary = write_temporary(dir, bytes, mode).map_err(|_why| cannot())?;
     let linked = fs::hard_link(&temporary, path);
     fs::remove_file(&temporary).ok();
     match linked {

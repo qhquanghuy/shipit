@@ -12,14 +12,13 @@ use crate::edge::goal_file::newest_goal;
 use crate::edge::goal_place::{claim, repo_goals, set_repo, user_goals};
 use crate::edge::places::Repo;
 use crate::edge::private_stop::goal_logs;
-use crate::edge::records::write_text_atomic;
 use crate::edge::records::{
     Put, Written, append_logbook, copy_text, exists, goal_names, load_goal, newest_roadmap,
     put_text, read_logbook, read_store_text, store_file,
 };
 use crate::edge::setup_file::{
-    append_change, committed_label, private_file, private_hash, private_in_use, read_record,
-    unreadable_record,
+    append_change, committed_label, keep_unwritten, private_hash, private_in_use, read_record,
+    replace_private, unreadable_record,
 };
 use crate::edge::slice_git::{branch_tip, file_hash, load_policy};
 use crate::edge::store::versions;
@@ -113,7 +112,8 @@ pub(crate) fn run(
 }
 
 // Every fact is read and every refusal decided before the first write. The file is written
-// before its line: a failed append then shows as a change by hand, which is the truth.
+// before its line: a failed append then shows as a change by hand, which is the truth. The file
+// has no history, so what ShipIt did not write in it is kept first.
 fn put_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
     let draft = match args {
         [draft] => draft,
@@ -170,7 +170,7 @@ fn put_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fa
             by: ChangedBy::Hand,
             fields: Vec::new(),
             during: during.clone(),
-            hash: before,
+            hash: before.clone(),
             time: time.clone(),
         });
     let put = RecordedChange {
@@ -180,10 +180,11 @@ fn put_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fa
         hash: after,
         time,
     };
+    let kept = keep_unwritten(git, &changes, (&file, &before))?;
     if let Some(by_hand) = &by_hand {
         append_change(git, by_hand)?;
     }
-    write_text_atomic(&private_file(git)?, &text)?;
+    replace_private(git, &kept, &text)?;
     append_change(git, &put)?;
     writeln!(
         out,
@@ -191,6 +192,9 @@ fn put_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fa
         fields_text(&put.fields)
     )
     .ok();
+    if let Some(copy) = kept.copy() {
+        writeln!(out, "kept the text ShipIt did not write at {copy}").ok();
+    }
     Ok(())
 }
 

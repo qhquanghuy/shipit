@@ -14,7 +14,7 @@ use crate::edge::check_env::under_recheck;
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
 use crate::edge::projectfiles::path_exists;
-use crate::edge::records::append_line;
+use crate::edge::records::{WriteNew, append_line, copy_new, write_text_atomic};
 use crate::edge::slice_git::bytes_hash;
 use crate::pure::base::BranchName;
 use crate::pure::baseline::parse_baseline;
@@ -23,7 +23,7 @@ use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::review::tool;
 use crate::pure::setup::{HEAD, SETUP_PATH, Setup, read_setup, setup_label, toml_table};
 use crate::pure::setup_record::{
-    RECORD_LABEL, RecordedChange, SetupNow, change_line, read_changes,
+    RECORD_LABEL, RecordedChange, SetupNow, change_line, kept_name, read_changes,
 };
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupFacts, SetupSource, pick};
 
@@ -211,6 +211,40 @@ pub(crate) fn append_change(git: &Git, change: &RecordedChange) -> Result<(), Fa
     let line = change_line(change, &tool())
         .map_err(|why| Failure::usage(format!("cannot write the setup change line: {why}")))?;
     append_line(&setup_record_file(git)?, &line)
+}
+
+// Made only by `keep_unwritten`, so the private file is replaced only once the bytes ShipIt did not
+// write in it are kept.
+pub(crate) struct Kept {
+    copy: Option<String>,
+}
+
+impl Kept {
+    pub(crate) fn copy(&self) -> Option<&str> {
+        self.copy.as_deref()
+    }
+}
+
+// A copy already there has the same name, so the same bytes: it is never replaced.
+pub(crate) fn keep_unwritten(
+    git: &Git,
+    changes: &[RecordedChange],
+    (bytes, hash): (&[u8], &Oid),
+) -> Result<Kept, Failure> {
+    let Some(name) = kept_name(changes, hash) else {
+        return Ok(Kept { copy: None });
+    };
+    let file = private_file(git)?;
+    match copy_new(&file, &file.with_file_name(&name), bytes) {
+        Ok(()) | Err(WriteNew::Exists) => Ok(Kept {
+            copy: Some(format!(".git/shipit/{name}")),
+        }),
+        Err(WriteNew::Cannot(failure)) => Err(failure),
+    }
+}
+
+pub(crate) fn replace_private(git: &Git, _kept: &Kept, text: &str) -> Result<(), Failure> {
+    write_text_atomic(&private_file(git)?, text)
 }
 
 // A private file that names no branch as its base counts as having no committed base; its

@@ -111,6 +111,15 @@ pub(crate) fn read_changes(text: &str) -> Result<Vec<RecordedChange>, String> {
     Ok(changes)
 }
 
+// The private file has no history: bytes the newest line does not name were not written by
+// ShipIt, so a put keeps them first. Named by their hash, so no copy replaces another.
+pub(crate) fn kept_name(changes: &[RecordedChange], file: &Oid) -> Option<String> {
+    changes
+        .last()
+        .is_none_or(|newest| newest.hash != *file)
+        .then(|| format!("setup-by-hand-{file}.toml"))
+}
+
 pub(crate) fn fields_text(fields: &[String]) -> String {
     if fields.is_empty() {
         "its text only".to_owned()

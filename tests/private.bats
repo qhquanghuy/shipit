@@ -781,7 +781,7 @@ nothing changed: run it again with --delete to delete them" ]
 }
 
 @test "store put setup writes a valid draft as the private setup and records what changed and which slices ran" {
-  local repo draft last before hand fields
+  local repo draft last before hand broken fields
   repo=$(private_repo)
   cd "$repo"
   "$SHIPIT_BIN" init --private >/dev/null
@@ -813,7 +813,8 @@ nothing changed: run it again with --delete to delete them" ]
   { cat "$draft" && printf '# another comment\n'; } >"$draft.2"
   run --separate-stderr "$SHIPIT_BIN" store put setup "$draft.2"
   [ "$status" -eq 0 ]
-  [ "$output" = "wrote .git/shipit/setup.toml (private): its text only" ]
+  [ "$output" = "wrote .git/shipit/setup.toml (private): its text only
+kept the text ShipIt did not write at .git/shipit/setup-by-hand-$hand.toml" ]
   last=$(tail -n 2 .git/shipit/setup-changes.jsonl | head -n 1)
   [ "$(jq -r .by <<<"$last")" = "by hand" ]
   [ "$(jq -r .hash <<<"$last")" = "$hand" ]
@@ -823,6 +824,7 @@ nothing changed: run it again with --delete to delete them" ]
   [ "$(jq -r .hash <<<"$last")" = "$(git hash-object "$draft.2")" ]
 
   printf 'not = [toml\n' >.git/shipit/setup.toml
+  broken=$(git hash-object .git/shipit/setup.toml)
   run --separate-stderr "$SHIPIT_BIN" store put setup "$draft"
   [ "$status" -eq 0 ]
   cmp "$draft" .git/shipit/setup.toml
@@ -830,7 +832,8 @@ nothing changed: run it again with --delete to delete them" ]
   last=$(tail -n 1 .git/shipit/setup-changes.jsonl)
   jq -e '.fields | index("version") and index("gate.base") and index("gate.max_files") and index("gate.recheck") and index("agents.roles")' <<<"$last"
   fields=$(jq -r '.fields | join(", ")' <<<"$last")
-  [ "$output" = "wrote .git/shipit/setup.toml (private): $fields" ]
+  [ "$output" = "wrote .git/shipit/setup.toml (private): $fields
+kept the text ShipIt did not write at .git/shipit/setup-by-hand-$broken.toml" ]
   status_is_clean
 }
 

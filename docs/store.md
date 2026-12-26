@@ -15,6 +15,7 @@ are in one folder inside its git common directory, so every working copy of the 
   setup.toml                                    the private setup: shipit init --private (docs/setup.md, Private setup)
   private-init.json                             the record of what shipit init --private added
   setup-changes.jsonl                           append-only; one line per change of the private setup (docs/setup.md, Changing a private setup)
+  setup-by-hand-<hash>.toml                     text of setup.toml that ShipIt did not write, kept by store put setup before it replaced it
 ```
 
 `shipit deinit --confirm` moves this folder to `<git common dir>/shipit-stopped/`, named `.git/shipit-stopped` in messages; `shipit init --private --restore` moves it back, and `shipit deinit --delete` deletes both (docs/setup.md, Stopping).
@@ -123,7 +124,7 @@ Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command, and S
 | `plan-review` | `--slice` | `plan-review.md` (the plan review that approved the build plan) | as `build-plan` |
 | `informed-review`, `second-opinion`, `review` | `--slice`, `--round` | `reviews/round-<n>/<kind>.md` | refused |
 
-`shipit store put setup <draft>` takes no flag and puts the private setup, which is about the repository: `<git common dir>/shipit/setup.toml`, replaced and recorded in `setup-changes.jsonl`. Its checks, refusals and output are in docs/setup.md, Changing a private setup; the rules below are for the other kinds.
+`shipit store put setup <draft>` takes no flag and puts the private setup, which is about the repository: `<git common dir>/shipit/setup.toml`, replaced and recorded in `setup-changes.jsonl`; text in it that ShipIt did not write is kept first in `setup-by-hand-<hash>.toml`, never replacing an earlier copy. Its checks, refusals and output are in docs/setup.md, Changing a private setup; the rules below are for the other kinds.
 
 Rules:
 
