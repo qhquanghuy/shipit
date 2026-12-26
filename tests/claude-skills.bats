@@ -266,6 +266,14 @@ uncovered_commands() {
   [ "$status" -eq 1 ]
 }
 
+@test "claude skills: a maker can finish or give up a rebase that stops at a conflict" {
+  local rules=$BATS_TEST_TMPDIR/rules end
+  generated_rules >"$rules"
+  for end in --continue --abort; do
+    covered "git -C .shipit/wt/v1/demo rebase $end" "$rules" || { echo "no allow rule for: rebase $end"; return 1; }
+  done
+}
+
 @test "claude skills: a maker's git grep in its worktree has an allow rule" {
   local rules=$BATS_TEST_TMPDIR/rules
   generated_rules >"$rules"
