@@ -1118,17 +1118,8 @@ mod tests {
     }
 
     #[test]
-    fn stop_and_restore_flags() {
+    fn restore_flags() {
         for (words, private) in [
-            (vec!["--private", "--remove"], Private::Remove(Stop::Show)),
-            (
-                vec!["--private", "--remove", "--confirm"],
-                Private::Remove(Stop::Confirm),
-            ),
-            (
-                vec!["--private", "--remove", "--delete"],
-                Private::Remove(Stop::Delete),
-            ),
             (vec!["--private", "--restore"], Private::Restore),
             (
                 vec!["--private", "--fresh", "--base", "main"],
@@ -1142,19 +1133,7 @@ mod tests {
             );
         }
         for (words, message) in [
-            (
-                vec!["--remove"],
-                "--remove, --restore and --fresh need --private",
-            ),
-            (vec!["--confirm"], "--confirm and --delete need --remove"),
-            (
-                vec!["--private", "--remove", "--confirm", "--delete"],
-                "--confirm and --delete cannot be given together",
-            ),
-            (
-                vec!["--private", "--remove", "--test", "x"],
-                "--remove takes only --confirm or --delete",
-            ),
+            (vec!["--restore"], "--restore and --fresh need --private"),
             (
                 vec!["--private", "--restore", "--base", "main"],
                 "--restore takes no other flag",
