@@ -913,3 +913,45 @@ changed by hand after $today, not recorded" ]
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: the setup is committed: its changes are in git log -- .config/shipit.toml" ]
 }
+
+@test "status and the summary show the private setup changes made while a slice ran, and a change by hand" {
+  local repo draft beta
+  repo=$(private_repo)
+  cd "$repo"
+  "$SHIPIT_BIN" init --private >/dev/null
+  add_goal demo
+  make_work slice/demo/beta 1
+  logged_start beta
+  git checkout -q main
+  mkdir -p .shipit/td/s
+  draft=.shipit/td/s/setup.toml
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=40 >"$draft"
+  "$SHIPIT_BIN" store put setup "$draft" >/dev/null
+  st
+  [ "$status" -eq 0 ]
+  beta=$(the_line beta)
+  [[ $beta == *"Changed: private setup changed during the slice: gate.max_files."* ]]
+  [[ $(the_line alpha) != *"private setup"* ]]
+
+  printf '# by hand\n' >>.git/shipit/setup.toml
+  st
+  [ "$status" -eq 0 ]
+  beta=$(the_line beta)
+  [[ $beta == *"private setup changed during the slice: gate.max_files"* ]]
+  [[ $beta == *"private setup changed by hand, not recorded"* ]]
+  st --summary beta
+  [ "$status" -eq 0 ]
+  [[ $output == *"Private setup:
+- private setup changed during the slice: gate.max_files
+- private setup changed by hand, not recorded"* ]]
+  [[ $output != *".git/shipit"* ]]
+
+  setup_with_edits put .git/shipit/setup.toml gate.max_files=41 >"$draft"
+  "$SHIPIT_BIN" store put setup "$draft" >/dev/null
+  st
+  [ "$status" -eq 0 ]
+  beta=$(the_line beta)
+  [[ $beta == *"private setup changed during the slice: gate.max_files;"* ]]
+  [[ $beta == *"private setup changed by hand, not recorded"* ]]
+  [ "$(grep -o 'gate.max_files' <<<"$beta" | wc -l)" -eq 1 ]
+}
