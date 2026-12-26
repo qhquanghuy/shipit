@@ -12,6 +12,8 @@ use crate::pure::setup::SETUP_PATH;
 use crate::pure::text::comma_list;
 
 const MAP_DIR: &str = ".shipit/coverage/";
+// A label in messages, never a path in a tree.
+const PRIVATE_MAP_DIR: &str = ".git/shipit/coverage/";
 
 // A map at `.shipit/coverage/<goal>/<slice>.toml`; any other path is no map.
 pub(crate) fn parse_map_path(path: &str) -> Option<(GoalName, SliceName)> {
@@ -50,7 +52,7 @@ impl MapPlace {
         match self {
             Self::Slice(goal, slice) => map_path(goal, slice),
             Self::Folded(goal) => format!("{MAP_DIR}{goal}.toml"),
-            Self::Private(..) => String::new(),
+            Self::Private(goal, slice) => format!("{PRIVATE_MAP_DIR}{goal}/{slice}.toml"),
         }
     }
 
@@ -63,8 +65,8 @@ impl MapPlace {
     // The key of the coverage record and the name in the `coverage …:` line.
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::Slice(goal, slice) => format!("{goal}/{slice}"),
-            Self::Folded(goal) | Self::Private(goal, _) => goal.to_string(),
+            Self::Slice(goal, slice) | Self::Private(goal, slice) => format!("{goal}/{slice}"),
+            Self::Folded(goal) => goal.to_string(),
         }
     }
 }

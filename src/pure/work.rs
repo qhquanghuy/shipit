@@ -97,8 +97,12 @@ pub(crate) fn hidden_refusal(paths: &[String]) -> String {
     not(test),
     expect(dead_code, reason = "check and coverage use it from commit 4")
 )]
-pub(crate) fn shipit_files(_names: &[Vec<u8>]) -> Vec<String> {
-    Vec::new()
+pub(crate) fn shipit_files(names: &[Vec<u8>]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| name.starts_with(b".shipit/"))
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect()
 }
 
 #[cfg(test)]
