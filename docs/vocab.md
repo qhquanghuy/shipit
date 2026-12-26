@@ -25,7 +25,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | test drive | using the result as its audience would, knowing only goal and done-when; never sees the code | fresh agent in a temp dir with binary, docs, seed data |
 | finding | one problem reported by a review or test drive | |
 | shown, traced, opinion | the proof levels of a finding: shown (a failing test or command; blocks), traced (steps with file and line; blocks if the maker agrees, else an owner question), opinion (never starts a fix round alone) | |
-| fix round | fix findings, then check and review / test drive again; limited | at most 2 per slice |
+| fix round | fix findings, then check and review / test drive again; limited | at most 2 per slice; the build plan review has its own 2 |
 | known issue | a finding left open on purpose, written down with a reason, passed to the owner | listed in the PR body |
 | recheck | every check rerun where the maker has no control, except the runs of each named test at the commit that added it; trusts no receipt and writes none | CI on the PR |
 | ship | the owner's yes that lets work out; only the owner | owner merges; owner says go for tags |
