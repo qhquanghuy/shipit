@@ -93,9 +93,11 @@ fn link_on_the_way(top: &Path, label: &str) -> Option<String> {
 // A base file the tree lacks waits while the take-over's pull request carries it, or once its merge
 // is on `origin/<base>` and not yet in the local base. A link anywhere on the way is refused, as the
 // private map readers do, so nothing is read or written through one. `main` is the main working
-// copy, whose index the take-over stages.
+// copy, whose index the take-over stages: none beside a bare `.git`, where the take-over is
+// refused, so no file is `Unstaged` there.
 fn target_of(
-    main: &Git,
+    git: &Git,
+    main: Option<&Git>,
     top: &Path,
     base: &BranchName,
     (label, text, to): (&str, &str, &CarryTo),
@@ -109,7 +111,9 @@ fn target_of(
     if path_exists(&path) {
         return Ok(if !read_text(&path).is_ok_and(|have| have == text) {
             Target::Differs
-        } else if *to == CarryTo::Base && !main.file_exists(OsStr::new(""), label) {
+        } else if *to == CarryTo::Base
+            && main.is_some_and(|main| !main.file_exists(OsStr::new(""), label))
+        {
             Target::Unstaged
         } else {
             Target::Same
@@ -121,7 +125,7 @@ fn target_of(
         format!("refs/remotes/origin/{base}"),
     ]
     .iter()
-    .any(|rev| main.file_exists(OsStr::new(rev), label));
+    .any(|rev| git.file_exists(OsStr::new(rev), label));
     Ok(if *to == CarryTo::Base && carried {
         Target::Waiting
     } else {
@@ -165,11 +169,11 @@ pub(crate) fn take_over(git: &Git, base: &BranchName, exclude: bool) -> Result<T
     }
     let (running, no_worktree) = running_carries(git, &top, running_now(git, &logs))?;
     found.extend(running);
-    let main = Git::at(&top)?;
+    let main = Git::at(&top).ok();
     let carries = found
         .into_iter()
         .map(|(label, text, to)| {
-            let target = target_of(&main, &top, base, (&label, &text, &to))?;
+            let target = target_of(git, main.as_ref(), &top, base, (&label, &text, &to))?;
             Ok(Carry {
                 label,
                 text,
