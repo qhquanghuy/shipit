@@ -23,7 +23,7 @@ use crate::edge::records::{
     goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
     stored_goals,
 };
-use crate::edge::setup_file::{chosen, has_setup, private_record_file, setup_now};
+use crate::edge::setup_file::{chosen, has_setup, private_record_file, setup_hint, setup_now};
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
     map_paths_at, merge_base, slice_branches, tip_of,
@@ -1117,12 +1117,24 @@ fn every_goal(args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), 
     Ok(())
 }
 
-// A setup that is there but broken stops even --all.
-fn no_setup(git: &Git, args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
-    if args.all && !has_setup(git, OsStr::new(HEAD)) {
-        return every_goal(args, failure, out);
+// A setup that is there but broken stops even --all. One committed elsewhere is named with --all
+// too, in the message plain status stops with, so status always says what to do.
+fn no_setup(
+    git: &Git,
+    args: &Args,
+    failure: Failure,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    if !args.all || has_setup(git, OsStr::new(HEAD)) {
+        return Err(failure);
     }
-    Err(failure)
+    let hinted = matches!(setup_hint(git), Ok(Some(_))).then(|| failure.message.clone());
+    every_goal(args, failure, out)?;
+    if let Some(message) = hinted {
+        writeln!(err, "shipit: {message}").ok();
+    }
+    Ok(())
 }
 
 // --all adds the goals of other repositories under this one's status; --goal shows one goal.
@@ -1153,7 +1165,7 @@ pub(crate) fn run(
     };
     let (head, _table) = match load_setup_table(&git, OsStr::new(HEAD)) {
         Ok(loaded) => loaded,
-        Err(failure) => return no_setup(&git, &args, failure, out),
+        Err(failure) => return no_setup(&git, &args, failure, out, err),
     };
     let (policy, base_ref) = load_policy(&git, head, err)?;
     let repo = Repo::of(&git.common_dir()?);

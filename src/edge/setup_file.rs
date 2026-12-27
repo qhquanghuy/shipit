@@ -135,10 +135,10 @@ pub(crate) fn setup_bytes(git: &Git, rev: &OsStr) -> Option<(Vec<u8>, SetupSourc
 // the ref is read once, and the hint is looked for only when it is missing.
 fn load_committed_hinted(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
     committed_or(git, rev, |label| {
-        if rev != OsStr::new(HEAD) || under_recheck() {
+        if rev != OsStr::new(HEAD) {
             return no_setup(label);
         }
-        match elsewhere(git) {
+        match setup_hint(git) {
             Ok(Some(hint)) => Failure::usage(format!(
                 "no setup file at {label} (see docs/setup.md); {hint}"
             )),
@@ -149,7 +149,11 @@ fn load_committed_hinted(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
 }
 
 // The base is the private file's, else the current branch (a plain adoption merged on origin).
-fn elsewhere(git: &Git) -> Result<Option<String>, Failure> {
+// CI is never told to bring a base up.
+pub(crate) fn setup_hint(git: &Git) -> Result<Option<String>, Failure> {
+    if under_recheck() {
+        return Ok(None);
+    }
     let private = private_file_base(git)?;
     let from_private = private.is_some();
     let Some(base) = private.or_else(|| {
