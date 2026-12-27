@@ -37,11 +37,11 @@ pub(crate) const PACKS_OPTIONAL: [&str; 1] = ["addons"];
 pub(crate) const OWNER_KEYS: [&str; 2] = ["max_lines", "status_update_max_lines"];
 pub(crate) const OWNER_OPTIONAL: [&str; 2] = ["example_max_lines", "decisions"];
 const DEFAULT_EXAMPLE_LINES: u64 = 15;
-const PARALLEL_OPTIONAL: [&str; 2] = ["slices", "agents"];
+pub(crate) const PARALLEL_OPTIONAL: [&str; 2] = ["slices", "agents"];
 // Two agents for each slice: a maker and a reviewer.
 const DEFAULT_SLICES: u64 = 5;
 const DEFAULT_AGENTS: u64 = 10;
-const ROLE_NAMES: [&str; 11] = [
+pub(crate) const ROLE_NAMES: [&str; 11] = [
     "lead",
     "slice_lead",
     "planner",
@@ -123,7 +123,7 @@ impl Cap {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct Lines(u64);
 
@@ -133,7 +133,7 @@ impl From<&Lines> for u64 {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct SliceCap(u64);
 
@@ -143,7 +143,7 @@ impl From<&SliceCap> for u64 {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct AgentCap(u64);
 
@@ -633,7 +633,7 @@ fn parse_owner(value: &Value) -> Parsed<Owner> {
     let status = problems.take(at(object, "status_update_max_lines", path, lines, message));
     // Optional so that a setup written before example blocks existed stays valid.
     let example = problems.take(optional(object, "example_max_lines", |value| {
-        at_least_one(value, &format!("{path}.example_max_lines"), Lines)
+        parse_lines(value, &format!("{path}.example_max_lines"))
     }));
     if let (Some(max), Some(update)) = (&max_lines, &status)
         && update.0 > max.0
@@ -714,6 +714,18 @@ fn at_least_one<T>(value: &Value, path: &str, make: fn(u64) -> T) -> Parsed<T> {
         .ok_or_else(|| vec![Problem::new(path, "must be an integer of at least 1")])
 }
 
+pub(crate) fn parse_lines(value: &Value, path: &str) -> Parsed<Lines> {
+    at_least_one(value, path, Lines)
+}
+
+pub(crate) fn parse_slice_cap(value: &Value, path: &str) -> Parsed<SliceCap> {
+    at_least_one(value, path, SliceCap)
+}
+
+pub(crate) fn parse_agent_cap(value: &Value, path: &str) -> Parsed<AgentCap> {
+    at_least_one(value, path, AgentCap)
+}
+
 // The table and each cap are optional: a setup written before the table existed means the
 // defaults, so the schema grows without a break.
 fn parse_parallel(value: &Value) -> Parsed<Parallel> {
@@ -722,10 +734,10 @@ fn parse_parallel(value: &Value) -> Parsed<Parallel> {
     let mut problems = Problems::default();
     problems.add(shape(path, object, &[], &PARALLEL_OPTIONAL));
     let slices = problems.take(optional(object, "slices", |value| {
-        at_least_one(value, &format!("{path}.slices"), SliceCap)
+        parse_slice_cap(value, &format!("{path}.slices"))
     }));
     let agents = problems.take(optional(object, "agents", |value| {
-        at_least_one(value, &format!("{path}.agents"), AgentCap)
+        parse_agent_cap(value, &format!("{path}.agents"))
     }));
     problems.finish(|| {
         Some(Parallel {

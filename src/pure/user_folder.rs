@@ -6,19 +6,28 @@ use serde_json::{Map, Value};
 
 pub(crate) const NO_USER_FOLDER: &str = "no user folder: HOME is not set";
 
-// XDG_DATA_HOME counts only as an absolute path (the XDG rule); an empty value is unset.
 pub(crate) fn user_folder_path(
     xdg_data_home: Option<&OsStr>,
     home: Option<&OsStr>,
 ) -> Option<PathBuf> {
-    xdg_data_home
-        .map(PathBuf::from)
-        .filter(|data| data.is_absolute())
+    xdg_or_home(xdg_data_home, home, ".local/share").map(|data| data.join("shipit"))
+}
+
+pub(crate) fn settings_file_path(
+    xdg_config_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> Option<PathBuf> {
+    xdg_or_home(xdg_config_home, home, ".config").map(|config| config.join("shipit/user.toml"))
+}
+
+// XDG folders count only as absolute paths (the XDG rule); an empty value is unset.
+fn xdg_or_home(xdg: Option<&OsStr>, home: Option<&OsStr>, under_home: &str) -> Option<PathBuf> {
+    xdg.map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
         .or_else(|| {
             home.filter(|home| !home.is_empty())
-                .map(|home| Path::new(home).join(".local/share"))
+                .map(|home| Path::new(home).join(under_home))
         })
-        .map(|data| data.join("shipit"))
 }
 
 // The sandbox line, for a write in the user folder that failed.
@@ -67,6 +76,24 @@ mod tests {
 
     use super::*;
 
+    // An XDG variable as drawn, and whether it counts: only an absolute path does.
+    fn xdg_value() -> impl Strategy<Value = (Option<String>, bool)> {
+        prop_oneof![
+            Just((None, false)),
+            Just((Some(String::new()), false)),
+            "[a-z]{1,5}(/[a-z]{1,5})?".prop_map(|path| (Some(path), false)),
+            "(/[a-z]{1,5}){1,3}".prop_map(|path| (Some(path), true)),
+        ]
+    }
+
+    fn home_value() -> impl Strategy<Value = Option<String>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(String::new())),
+            "/?[a-z]{1,5}(/[a-z]{1,5})?".prop_map(Some),
+        ]
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -75,17 +102,8 @@ mod tests {
 
         #[test]
         fn the_user_folder_is_xdg_data_home_when_absolute_else_under_home(
-            (xdg, absolute) in prop_oneof![
-                Just((None, false)),
-                Just((Some(String::new()), false)),
-                "[a-z]{1,5}(/[a-z]{1,5})?".prop_map(|path| (Some(path), false)),
-                "(/[a-z]{1,5}){1,3}".prop_map(|path| (Some(path), true)),
-            ],
-            home in prop_oneof![
-                Just(None),
-                Just(Some(String::new())),
-                "/?[a-z]{1,5}(/[a-z]{1,5})?".prop_map(Some),
-            ],
+            (xdg, absolute) in xdg_value(),
+            home in home_value(),
         ) {
             let under_home = home
                 .as_deref()
@@ -100,6 +118,29 @@ mod tests {
                 home.as_deref().map(OsStr::new),
             );
             prop_assert_eq!(found, wanted);
+        }
+
+        #[test]
+        fn the_settings_file_is_under_xdg_config_home_when_absolute_else_under_home(
+            (xdg, absolute) in xdg_value(),
+            home in home_value(),
+        ) {
+            let file = |xdg: Option<&str>, home: Option<&str>| {
+                settings_file_path(xdg.map(OsStr::new), home.map(OsStr::new))
+            };
+            prop_assert_eq!(file(Some("/x"), Some("/h")), Some(PathBuf::from("/x/shipit/user.toml")));
+            prop_assert_eq!(file(Some("rel"), Some("/h")), Some(PathBuf::from("/h/.config/shipit/user.toml")));
+            prop_assert_eq!(file(Some(""), Some("/h")), Some(PathBuf::from("/h/.config/shipit/user.toml")));
+            prop_assert_eq!(file(None, None), None);
+            let under_home = home
+                .as_deref()
+                .filter(|home| !home.is_empty())
+                .map(|home| PathBuf::from(format!("{home}/.config/shipit/user.toml")));
+            let wanted = match &xdg {
+                Some(xdg) if absolute => Some(PathBuf::from(format!("{xdg}/shipit/user.toml"))),
+                Some(_) | None => under_home,
+            };
+            prop_assert_eq!(file(xdg.as_deref(), home.as_deref()), wanted);
         }
 
         #[test]

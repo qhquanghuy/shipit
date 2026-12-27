@@ -19,8 +19,9 @@ use crate::edge::projectfiles::{
 };
 use crate::edge::records::write_text_atomic;
 use crate::edge::setup_file::{
-    append_change, chosen, committed_at, committed_label, load_chosen, load_committed,
-    private_file, private_file_base, private_hash, private_in_use, private_record_file,
+    append_change, chosen, committed_at, committed_elsewhere, committed_label, load_chosen,
+    load_committed, private_file, private_file_base, private_hash, private_in_use,
+    private_record_file,
 };
 use crate::edge::store::write_json_atomic;
 use crate::edge::team_move::{apply as apply_take_over, take_over};
@@ -51,7 +52,7 @@ use crate::pure::red_green::test_command as check_test;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
 use crate::pure::setup_record::{ChangedBy, RecordedChange};
-use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
+use crate::pure::setup_source::{Elsewhere, PRIVATE_LABEL, SetupSource};
 use crate::pure::team_move::{
     SHIPIT_EXCLUDE, adoption_open, base_only, main_only, not_brought_up, run_again_line, team_setup,
 };
@@ -899,16 +900,13 @@ fn run_team(git: &Git, out: &mut dyn Write) -> Result<bool, Failure> {
         let Some(base) = private_file_base(git)? else {
             return Ok(false);
         };
-        let on = |rev: String| committed_at(git, OsStr::new(&rev));
-        let local = on(format!("refs/heads/{base}"));
-        if !local && !on(format!("refs/remotes/origin/{base}")) {
+        let Some(at) = committed_elsewhere(git, &base) else {
             return Ok(false);
-        }
+        };
         in_main_copy(git)?;
-        return Err(Failure::no(if local {
-            base_only(&base)
-        } else {
-            not_brought_up(&base)
+        return Err(Failure::no(match at {
+            Elsewhere::Local => base_only(&base),
+            Elsewhere::Origin => not_brought_up(&base),
         }));
     }
     let Ok(committed) = load_committed(git, OsStr::new(HEAD)) else {

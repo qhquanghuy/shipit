@@ -6,6 +6,7 @@ use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::goal_place::repo_goals;
+use crate::edge::personal::in_use;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::records::{
@@ -261,7 +262,8 @@ pub(crate) fn run(
         .map(|view| view.goal.clone())
         .chain(unknown.into_iter().map(|item| item.goal).chain(away))
         .collect();
-    let cap = u64::from(&policy.agents.parallel.slices);
+    // After the last reader of the team's setup: the cap may be the person's.
+    let cap = u64::from(&in_use(&git, policy)?.agents.parallel.slices);
     let facts = StartFacts {
         view: this,
         waiting: &waiting,

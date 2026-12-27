@@ -19,13 +19,16 @@ test_home() {
   printf '%s\n' "$home"
 }
 
-# No folder can be made under a file: a run outside a test never reaches the real user folder.
+# No folder can be made under a file: a run outside a test never reaches the real user folder
+# or the developer's personal settings.
 export XDG_DATA_HOME=/dev/null/no-user-folder
+export XDG_CONFIG_HOME=/dev/null/no-settings
 # BATS_TEST_TMPDIR is unset while bats gathers test names.
 if [[ -n ${BATS_TEST_TMPDIR:-} ]]; then
   HOME=$(test_home)
   export HOME
   export XDG_DATA_HOME="$BATS_TEST_TMPDIR/xdg-data"
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg-config"
 fi
 export GIT_CONFIG_NOSYSTEM=1
 # A run inside Claude Code must not hand its session to the commands under test.

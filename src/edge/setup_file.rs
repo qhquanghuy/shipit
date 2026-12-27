@@ -25,7 +25,9 @@ use crate::pure::setup::{HEAD, SETUP_PATH, Setup, read_setup, setup_label, toml_
 use crate::pure::setup_record::{
     RECORD_LABEL, RecordedChange, SetupNow, change_line, kept_name, read_changes,
 };
-use crate::pure::setup_source::{PRIVATE_LABEL, SetupFacts, SetupSource, pick};
+use crate::pure::setup_source::{
+    Elsewhere, PRIVATE_LABEL, SetupFacts, SetupSource, elsewhere_hint, pick,
+};
 
 #[derive(Debug)]
 pub(crate) struct Loaded {
@@ -61,7 +63,7 @@ pub(crate) fn load_used(git: &Git, rev: &OsStr) -> Result<(Loaded, SetupUsed), F
 // The private file's bytes come back only when the private setup was loaded.
 fn load_picked(git: &Git, rev: &OsStr) -> Result<(Loaded, Option<Vec<u8>>), Failure> {
     match choose(git)? {
-        (SetupSource::Committed, _) => Ok((load_committed(git, rev)?, None)),
+        (SetupSource::Committed, _) => Ok((load_committed_hinted(git, rev)?, None)),
         (SetupSource::Private, bytes) => {
             let bytes = bytes.ok_or_else(|| no_setup(PRIVATE_LABEL))?;
             let loaded = loaded(PRIVATE_LABEL, &bytes, SetupSource::Private)?;
@@ -128,11 +130,71 @@ pub(crate) fn setup_bytes(git: &Git, rev: &OsStr) -> Option<(Vec<u8>, SetupSourc
     }
 }
 
+// Only here, not in `load_committed`: `shipit recheck`, the rerun of `check` and
+// `setup --changes` call that directly and so never read the private file for a hint. The file at
+// the ref is read once, and the hint is looked for only when it is missing.
+fn load_committed_hinted(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
+    committed_or(git, rev, |label| {
+        if rev != OsStr::new(HEAD) {
+            return no_setup(label);
+        }
+        match setup_hint(git) {
+            Ok(Some(hint)) => Failure::usage(format!(
+                "no setup file at {label} (see docs/setup.md); {hint}"
+            )),
+            Ok(None) => no_setup(label),
+            Err(failure) => failure,
+        }
+    })
+}
+
+// The base is the private file's, else the current branch (a plain adoption merged on origin).
+// CI is never told to bring a base up.
+pub(crate) fn setup_hint(git: &Git) -> Result<Option<String>, Failure> {
+    if under_recheck() {
+        return Ok(None);
+    }
+    let private = private_file_base(git)?;
+    let from_private = private.is_some();
+    let Some(base) = private.or_else(|| {
+        let branch = git.current_branch()?;
+        BranchName::parse(&branch)
+    }) else {
+        return Ok(None);
+    };
+    let Some(at) = committed_elsewhere(git, &base) else {
+        return Ok(None);
+    };
+    let main = git.main_top()?;
+    let main = (from_private && main != git.top()).then_some(main);
+    Ok(Some(elsewhere_hint(&base, at, main.as_deref())))
+}
+
+// Local first: then HEAD is another branch of this repository, and origin does not matter.
+pub(crate) fn committed_elsewhere(git: &Git, base: &BranchName) -> Option<Elsewhere> {
+    let on = |rev: String| committed_at(git, OsStr::new(&rev));
+    if on(format!("refs/heads/{base}")) {
+        Some(Elsewhere::Local)
+    } else if on(format!("refs/remotes/origin/{base}")) {
+        Some(Elsewhere::Origin)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn load_committed(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
+    committed_or(git, rev, no_setup)
+}
+
+fn committed_or(
+    git: &Git,
+    rev: &OsStr,
+    missing: impl FnOnce(&str) -> Failure,
+) -> Result<Loaded, Failure> {
     let label = setup_label(&rev.to_string_lossy());
     let bytes = git
         .show_file(rev, SETUP_PATH)
-        .ok_or_else(|| no_setup(&label))?;
+        .ok_or_else(|| missing(&label))?;
     loaded(&label, &bytes, SetupSource::Committed)
 }
 

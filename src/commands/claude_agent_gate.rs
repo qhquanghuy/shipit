@@ -13,6 +13,7 @@ use crate::edge::goal_place::owned_goal;
 use crate::edge::hook_process::{
     base_names, exists, folder_kind, gate_folder, record_text, run_gate, slice_notes,
 };
+use crate::edge::personal::in_use;
 use crate::edge::setup_file::has_setup;
 use crate::edge::slice_git::load_policy;
 use crate::edge::worktrees::list;
@@ -134,7 +135,7 @@ fn review_gate(git: &Git, input: &HookInput) -> Option<Answer> {
 
 // The cap and each role's models are the base branch's word, as every other limit is: a slice
 // cannot raise its own. The setup is the one in use, committed or private: a setup file that is
-// only in the working tree says nothing yet.
+// only in the working tree says nothing yet. The person's settings come over it.
 fn policy_of(git: &Git) -> Result<Setup, Failure> {
     if !has_setup(git, OsStr::new(HEAD)) && exists(&git.top().join(SETUP_PATH)) {
         return Err(Failure::usage(
@@ -144,7 +145,7 @@ fn policy_of(git: &Git) -> Result<Setup, Failure> {
     let (head, _table) = load_setup_table(git, OsStr::new(HEAD))?;
     let mut ignored = Vec::new();
     let (policy, _base) = load_policy(git, head, &mut ignored)?;
-    Ok(policy)
+    in_use(git, policy)
 }
 
 fn cap_of(git: &Git, group: Group) -> Result<u64, Failure> {
