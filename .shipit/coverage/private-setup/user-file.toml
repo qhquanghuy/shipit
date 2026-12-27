@@ -1,0 +1,7 @@
+[DW10]
+text = "`~/.config/shipit/user.toml` sets your default models, parallel agents and message length, for all projects and, in an optional part, for one project. Your project part wins, then your general part, then the team's settings, also for a model outside the team's list. It works the same when Claude starts in a folder that is no git repository. Any other key is refused by name. A reviewer is never weaker than the writer: it is raised to match."
+tests = []
+
+[DW11]
+text = "The docs say how to try ShipIt privately, move to the team setup, stop, and set personal settings."
+tests = []
