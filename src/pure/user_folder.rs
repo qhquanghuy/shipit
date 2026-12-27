@@ -76,6 +76,24 @@ mod tests {
 
     use super::*;
 
+    // An XDG variable as drawn, and whether it counts: only an absolute path does.
+    fn xdg_value() -> impl Strategy<Value = (Option<String>, bool)> {
+        prop_oneof![
+            Just((None, false)),
+            Just((Some(String::new()), false)),
+            "[a-z]{1,5}(/[a-z]{1,5})?".prop_map(|path| (Some(path), false)),
+            "(/[a-z]{1,5}){1,3}".prop_map(|path| (Some(path), true)),
+        ]
+    }
+
+    fn home_value() -> impl Strategy<Value = Option<String>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(String::new())),
+            "/?[a-z]{1,5}(/[a-z]{1,5})?".prop_map(Some),
+        ]
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
@@ -84,17 +102,8 @@ mod tests {
 
         #[test]
         fn the_user_folder_is_xdg_data_home_when_absolute_else_under_home(
-            (xdg, absolute) in prop_oneof![
-                Just((None, false)),
-                Just((Some(String::new()), false)),
-                "[a-z]{1,5}(/[a-z]{1,5})?".prop_map(|path| (Some(path), false)),
-                "(/[a-z]{1,5}){1,3}".prop_map(|path| (Some(path), true)),
-            ],
-            home in prop_oneof![
-                Just(None),
-                Just(Some(String::new())),
-                "/?[a-z]{1,5}(/[a-z]{1,5})?".prop_map(Some),
-            ],
+            (xdg, absolute) in xdg_value(),
+            home in home_value(),
         ) {
             let under_home = home
                 .as_deref()
@@ -113,17 +122,8 @@ mod tests {
 
         #[test]
         fn the_settings_file_is_under_xdg_config_home_when_absolute_else_under_home(
-            (xdg, absolute) in prop_oneof![
-                Just((None, false)),
-                Just((Some(String::new()), false)),
-                "[a-z]{1,5}(/[a-z]{1,5})?".prop_map(|path| (Some(path), false)),
-                "(/[a-z]{1,5}){1,3}".prop_map(|path| (Some(path), true)),
-            ],
-            home in prop_oneof![
-                Just(None),
-                Just(Some(String::new())),
-                "/?[a-z]{1,5}(/[a-z]{1,5})?".prop_map(Some),
-            ],
+            (xdg, absolute) in xdg_value(),
+            home in home_value(),
         ) {
             let file = |xdg: Option<&str>, home: Option<&str>| {
                 settings_file_path(xdg.map(OsStr::new), home.map(OsStr::new))
