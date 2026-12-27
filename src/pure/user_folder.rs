@@ -6,19 +6,11 @@ use serde_json::{Map, Value};
 
 pub(crate) const NO_USER_FOLDER: &str = "no user folder: HOME is not set";
 
-// XDG_DATA_HOME counts only as an absolute path (the XDG rule); an empty value is unset.
 pub(crate) fn user_folder_path(
     xdg_data_home: Option<&OsStr>,
     home: Option<&OsStr>,
 ) -> Option<PathBuf> {
-    xdg_data_home
-        .map(PathBuf::from)
-        .filter(|data| data.is_absolute())
-        .or_else(|| {
-            home.filter(|home| !home.is_empty())
-                .map(|home| Path::new(home).join(".local/share"))
-        })
-        .map(|data| data.join("shipit"))
+    xdg_or_home(xdg_data_home, home, ".local/share").map(|data| data.join("shipit"))
 }
 
 #[cfg_attr(
@@ -29,10 +21,20 @@ pub(crate) fn user_folder_path(
     )
 )]
 pub(crate) fn settings_file_path(
-    _xdg_config_home: Option<&OsStr>,
-    _home: Option<&OsStr>,
+    xdg_config_home: Option<&OsStr>,
+    home: Option<&OsStr>,
 ) -> Option<PathBuf> {
-    None
+    xdg_or_home(xdg_config_home, home, ".config").map(|config| config.join("shipit/user.toml"))
+}
+
+// XDG folders count only as absolute paths (the XDG rule); an empty value is unset.
+fn xdg_or_home(xdg: Option<&OsStr>, home: Option<&OsStr>, under_home: &str) -> Option<PathBuf> {
+    xdg.map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(|| {
+            home.filter(|home| !home.is_empty())
+                .map(|home| Path::new(home).join(under_home))
+        })
 }
 
 // The sandbox line, for a write in the user folder that failed.

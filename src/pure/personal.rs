@@ -1,16 +1,25 @@
-// Stubs until the next commit; not read outside the tests until the edge applies the file.
-#![expect(
-    dead_code,
-    reason = "the personal settings are read from a later step on"
+// Not read outside the tests until the edge applies the file.
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the personal settings are read from the next step on"
+    )
 )]
 
 use std::path::{Path, PathBuf};
 
-use toml::Table;
+use toml::{Table, Value};
 
-use crate::pure::model_order::Choice;
-use crate::pure::rules::Parsed;
-use crate::pure::setup::{AgentCap, Lines, ROLE_NAMES, Setup, SliceCap};
+use crate::pure::model_order::{Choice, Model, Order, parse_choice};
+use crate::pure::rules::{Parsed, Problem, Problems, object_at, optional, shape};
+use crate::pure::setup::{
+    AgentCap, Lines, PARALLEL_OPTIONAL, ROLE_NAMES, Role, Roles, Setup, SliceCap, parse_agent_cap,
+    parse_lines, parse_slice_cap,
+};
+
+const LAYER_KEYS: [&str; 3] = ["models", "agents", "owner"];
+const TOP_KEYS: [&str; 4] = ["models", "agents", "owner", "project"];
 
 // Made only from the role names of a setup, so a personal model names a role that exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,26 +73,343 @@ pub(crate) struct Applied {
     pub(crate) keys: Vec<String>,
 }
 
-#[expect(clippy::unnecessary_wraps, reason = "a stub until the next commit")]
-pub(crate) fn parse_personal(_table: &Table) -> Parsed<Personal> {
-    Ok(Personal::default())
+// A part of the file: the top, or one project's, which holds no other project.
+fn parse_part(object: &Table, path: &str, keys: &[&str]) -> Parsed<Layer> {
+    let mut problems = Problems::default();
+    problems.add(shape(path, object, &[], keys));
+    let models = problems.take(optional(object, "models", |value| {
+        parse_models_part(value, &format!("{path}.models"))
+    }));
+    let caps = problems.take(optional(object, "agents", |value| {
+        parse_agents_part(value, &format!("{path}.agents"))
+    }));
+    let max_lines = problems.take(optional(object, "owner", |value| {
+        parse_owner_part(value, &format!("{path}.owner"))
+    }));
+    problems.finish(|| {
+        let (slices, agents) = caps?.unwrap_or_default();
+        Some(Layer {
+            models: models?.unwrap_or_default(),
+            slices,
+            agents,
+            max_lines: max_lines?.flatten(),
+        })
+    })
 }
 
-#[expect(clippy::unnecessary_wraps, reason = "a stub until the next commit")]
+// In the order of the setup's roles, whatever the order of the file.
+fn parse_models_part(value: &Value, path: &str) -> Parsed<Vec<(RoleKey, Choice)>> {
+    let object = object_at(value, path)?;
+    let mut problems = Problems::default();
+    problems.add(shape(path, object, &[], &ROLE_NAMES));
+    let models: Vec<Option<(RoleKey, Choice)>> = ROLE_NAMES
+        .into_iter()
+        .filter_map(|name| {
+            let value = object.get(name)?;
+            let choice = parse_choice(value, &format!("{path}.{name}"), "sonnet:medium");
+            Some(problems.take(choice).map(|choice| (RoleKey(name), choice)))
+        })
+        .collect();
+    problems.finish(|| models.into_iter().collect())
+}
+
+fn parse_agents_part(value: &Value, path: &str) -> Parsed<(Option<SliceCap>, Option<AgentCap>)> {
+    let object = object_at(value, path)?;
+    let mut problems = Problems::default();
+    problems.add(shape(path, object, &[], &["parallel"]));
+    let parallel = problems.take(optional(object, "parallel", |value| {
+        let path = format!("{path}.parallel");
+        let object = object_at(value, &path)?;
+        let mut problems = Problems::default();
+        problems.add(shape(&path, object, &[], &PARALLEL_OPTIONAL));
+        let slices = problems.take(optional(object, "slices", |value| {
+            parse_slice_cap(value, &format!("{path}.slices"))
+        }));
+        let agents = problems.take(optional(object, "agents", |value| {
+            parse_agent_cap(value, &format!("{path}.agents"))
+        }));
+        problems.finish(|| Some((slices?, agents?)))
+    }));
+    problems.finish(|| Some(parallel?.unwrap_or_default()))
+}
+
+fn parse_owner_part(value: &Value, path: &str) -> Parsed<Option<Lines>> {
+    let object = object_at(value, path)?;
+    let mut problems = Problems::default();
+    problems.add(shape(path, object, &[], &["max_lines"]));
+    let max_lines = problems.take(optional(object, "max_lines", |value| {
+        parse_lines(value, &format!("{path}.max_lines"))
+    }));
+    problems.finish(|| max_lines)
+}
+
+fn parse_projects(value: &Value) -> Parsed<Vec<ProjectPart>> {
+    let object = object_at(value, ".project")?;
+    let mut problems = Problems::default();
+    let parts: Vec<Option<ProjectPart>> = object
+        .iter()
+        .map(|(name, value)| {
+            let path = format!(".project.\"{name}\"");
+            if !Path::new(name).is_absolute() {
+                problems.push(Problem::new(&path, "must be an absolute path"));
+                return None;
+            }
+            let layer =
+                object_at(value, &path).and_then(|object| parse_part(object, &path, &LAYER_KEYS));
+            Some(ProjectPart {
+                name: name.clone(),
+                path: PathBuf::from(name),
+                layer: problems.take(layer)?,
+            })
+        })
+        .collect();
+    problems.finish(|| parts.into_iter().collect())
+}
+
+pub(crate) fn parse_personal(table: &Table) -> Parsed<Personal> {
+    let mut problems = Problems::default();
+    let general = problems.take(parse_part(table, "", &TOP_KEYS));
+    let projects = problems.take(optional(table, "project", parse_projects));
+    problems.finish(|| {
+        Some(Personal {
+            general: general?,
+            projects: projects?.unwrap_or_default(),
+        })
+    })
+}
+
+fn model_of(layer: &Layer, name: &str) -> Option<(RoleKey, Choice)> {
+    layer
+        .models
+        .iter()
+        .find(|(role, _)| role.as_str() == name)
+        .cloned()
+}
+
+// A role's model is one of agents.order, as a setup reads it (`parse_models`); the skip of a
+// general model is the owner's exception to the order project, general, team.
 pub(crate) fn layer_for(
-    _personal: &Personal,
-    _file: &Path,
-    _project: &Path,
-    _setup: &Setup,
+    personal: &Personal,
+    file: &Path,
+    project: &Path,
+    setup: &Setup,
 ) -> Result<Picked, String> {
-    Ok(Picked::default())
+    let file = file.display();
+    let own = match personal
+        .projects
+        .iter()
+        .filter(|part| part.path == project)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => None,
+        [one] => Some(*one),
+        [first, second, ..] => {
+            return Err(format!(
+                r#"{file}: project."{}" and project."{}" both name this project: keep one"#,
+                first.name, second.name
+            ));
+        }
+    };
+    let known = |choice: &Choice| setup.agents.order.place(choice.model.as_str()).is_some();
+    if let Some(part) = own
+        && let Some((role, choice)) = part.layer.models.iter().find(|(_, choice)| !known(choice))
+    {
+        return Err(format!(
+            r#"{file}: project."{}".models.{} is {choice}, which this project does not know (not in agents.order): set a model it knows"#,
+            part.name,
+            role.as_str()
+        ));
+    }
+    let own = own.map(|part| &part.layer);
+    let general = &personal.general;
+    let mut skipped = Vec::new();
+    let models = ROLE_NAMES
+        .into_iter()
+        .filter_map(|name| {
+            if let Some(found) = own.and_then(|layer| model_of(layer, name)) {
+                return Some(found);
+            }
+            let found = model_of(general, name)?;
+            if known(&found.1) {
+                Some(found)
+            } else {
+                skipped.push(found);
+                None
+            }
+        })
+        .collect();
+    Ok(Picked {
+        layer: Layer {
+            models,
+            slices: own.and_then(|layer| layer.slices).or(general.slices),
+            agents: own.and_then(|layer| layer.agents).or(general.agents),
+            max_lines: own.and_then(|layer| layer.max_lines).or(general.max_lines),
+        },
+        skipped,
+    })
 }
 
-pub(crate) fn apply(setup: Setup, _layer: &Layer) -> Applied {
-    Applied {
-        setup,
-        keys: Vec::new(),
+// Each writer and the reviewers of its work, as the receipts pair them.
+const PAIRS: [(&str, &[&str]); 2] = [
+    ("planner", &["build_plan_reviewer"]),
+    ("maker", &["informed_review", "second_opinion", "tester"]),
+];
+
+// One role's choices; `above` is the risky choice, or the scout's escalate_to: each runs only
+// after the default asked for more, so it is never raised above it but never left below it.
+struct Slot<'a> {
+    key: &'static str,
+    models: &'a mut Vec<Model>,
+    default: &'a mut Choice,
+    above: Option<&'a mut Choice>,
+}
+
+#[derive(PartialEq)]
+struct State {
+    models: Vec<Model>,
+    default: Choice,
+    above: Option<Choice>,
+}
+
+impl State {
+    fn of(slot: &Slot<'_>) -> Self {
+        Self {
+            models: slot.models.clone(),
+            default: slot.default.clone(),
+            above: slot.above.as_deref().cloned(),
+        }
     }
+}
+
+fn plain<'a>(key: &'static str, role: &'a mut Role) -> Slot<'a> {
+    Slot {
+        key,
+        models: &mut role.models,
+        default: &mut role.default,
+        above: role.risky.as_mut(),
+    }
+}
+
+fn slots(roles: &mut Roles) -> [Slot<'_>; 11] {
+    let Roles {
+        lead,
+        slice_lead,
+        planner,
+        build_plan_reviewer,
+        maker,
+        informed_review,
+        second_opinion,
+        reader,
+        tester,
+        scout,
+        model_scout,
+    } = roles;
+    [
+        plain("lead", lead),
+        plain("slice_lead", slice_lead),
+        plain("planner", planner),
+        plain("build_plan_reviewer", build_plan_reviewer),
+        plain("maker", maker),
+        plain("informed_review", informed_review),
+        plain("second_opinion", second_opinion),
+        plain("reader", reader),
+        plain("tester", tester),
+        Slot {
+            key: "scout",
+            models: &mut scout.models,
+            default: &mut scout.default,
+            above: Some(&mut scout.escalate_to),
+        },
+        plain("model_scout", model_scout),
+    ]
+}
+
+// Rank is by model only: the effort stays the choice's own.
+fn raise(choice: &mut Choice, to: &Model, order: &Order) {
+    if order.place(choice.model.as_str()) < order.place(to.as_str()) {
+        choice.model = to.clone();
+    }
+}
+
+// Total: `layer_for` lets only models of agents.order into the layer.
+pub(crate) fn apply(setup: Setup, layer: &Layer) -> Applied {
+    let mut setup = setup;
+    let order = setup.agents.order.clone();
+    let set = |key: &str| model_of(layer, key).is_some();
+    let mut slots = slots(&mut setup.agents.roles);
+    let team: Vec<State> = slots.iter().map(State::of).collect();
+    for slot in &mut slots {
+        if let Some((_, choice)) = model_of(layer, slot.key) {
+            *slot.default = choice;
+            if let Some(above) = slot.above.as_deref_mut() {
+                raise(above, &slot.default.model, &order);
+            }
+        }
+    }
+    for (writer, reviewers) in PAIRS {
+        let Some(model) = slots
+            .iter()
+            .find(|slot| slot.key == writer)
+            .map(|slot| slot.default.model.clone())
+        else {
+            continue;
+        };
+        for slot in slots
+            .iter_mut()
+            .filter(|slot| reviewers.contains(&slot.key) && (set(writer) || set(slot.key)))
+        {
+            raise(slot.default, &model, &order);
+            if let Some(above) = slot.above.as_deref_mut() {
+                raise(above, &model, &order);
+            }
+        }
+    }
+    // A model raised away is not added: only what runs joins the role's list.
+    for slot in &mut slots {
+        let runs = [
+            Some(&slot.default.model),
+            slot.above.as_deref().map(|above| &above.model),
+        ];
+        *slot.models = order
+            .models()
+            .iter()
+            .filter(|model| slot.models.contains(model) || runs.contains(&Some(model)))
+            .cloned()
+            .collect();
+    }
+    let mut keys: Vec<String> = slots
+        .iter()
+        .zip(&team)
+        .filter(|(slot, before)| State::of(slot) != **before)
+        .map(|(slot, _)| format!("agents.roles.{}", slot.key))
+        .collect();
+    let parallel = &mut setup.agents.parallel;
+    if let Some(slices) = layer.slices
+        && slices != parallel.slices
+    {
+        parallel.slices = slices;
+        keys.push("agents.parallel.slices".to_owned());
+    }
+    if let Some(agents) = layer.agents
+        && agents != parallel.agents
+    {
+        parallel.agents = agents;
+        keys.push("agents.parallel.agents".to_owned());
+    }
+    if let Some(lines) = layer.max_lines {
+        let owner = &mut setup.owner;
+        if lines != owner.max_lines {
+            owner.max_lines = lines;
+            keys.push("owner.max_lines".to_owned());
+        }
+        // A status update is never longer than a message (the design).
+        if u64::from(&lines) < u64::from(&owner.status_update_max_lines) {
+            owner.status_update_max_lines = lines;
+            keys.push("owner.status_update_max_lines".to_owned());
+        }
+    }
+    Applied { setup, keys }
 }
 
 #[cfg(test)]
