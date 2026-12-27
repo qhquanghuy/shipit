@@ -23,7 +23,7 @@ pub(crate) const SUMMARY: &str = "Reads the setup file at a ref (default HEAD) a
 pub(crate) const EXITS: [&str; 4] = [
     "the setup, printed",
     "the setup is committed: --changes lists only a private setup's changes",
-    "usage error, a missing or invalid setup file, or a record of changes that cannot be read",
+    "usage error, a missing or invalid setup file, an invalid personal settings file, or a record of changes that cannot be read",
     "",
 ];
 
