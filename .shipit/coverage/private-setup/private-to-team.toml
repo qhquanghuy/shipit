@@ -1,0 +1,18 @@
+[DW8]
+text = "`shipit init` turns a private setup into the committed one; it is refused while a private slice is running. When a teammate commits a setup first, theirs counts, and `shipit status` says how each running slice's map becomes a committed file."
+tests = [
+  "pure::team_move::tests::the_team_setup_is_the_private_one_with_recheck_on",
+  "pure::team_move::tests::a_take_over_writes_each_missing_file_once_and_never_over_one_that_differs",
+  "pure::coverage_map::tests::a_private_fold_is_carried_with_the_committed_second_line",
+  "init moves a private setup to the team setup: .config/shipit.toml without gate.recheck = false, no .shipit/ exclude line, the adoption files and steps, then --ci-job writes the job",
+  "init refuses to move a private setup while a private slice is started and not shipped, naming it, and writes nothing",
+  "init with a private setup refuses --base, --test and --hook-only, and --ci-job until the move, and writes nothing",
+  "when a teammate commits a setup first, theirs counts, status says how each running private slice's map becomes a committed file, and init writes it into the slice's worktree",
+  "after the team setup is merged and the local base holds it, init writes the maps of shipped private slices and completed private goals as committed files and stages them for one plain pull request; before that, and while that pull request is open, it writes nothing",
+]
+
+[DW11]
+text = "The docs say how to try ShipIt privately, move to the team setup, stop, and set personal settings."
+tests = [
+  "docs: adopt.md says how to try ShipIt privately, move to the team setup and stop, each with its command",
+]

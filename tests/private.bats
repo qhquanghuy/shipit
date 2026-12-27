@@ -136,21 +136,92 @@ user_state() {
   init_refused "a private setup already exists at .git/shipit/setup.toml; init never overwrites it"
 }
 
-@test "init: without --private, plain init, --hook-only and --ci-job refuse a private setup and write nothing" {
+@test "init --private: when the base cannot be told, the hint names init --private --base" {
   local repo
   repo=$(private_repo)
   cd "$repo"
+  git branch other
+  run --separate-stderr "$SHIPIT_BIN" init --private
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot tell the base branch; run shipit init --private --base <branch>" ]
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" init --private --fresh
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: cannot tell the base branch; run shipit init --private --fresh --base <branch>" ]
+  status_is_clean
+}
+
+# with_origin: a bare origin beside the current repo, with main pushed.
+with_origin() {
+  git init -q --bare "$PWD-origin.git"
+  git remote add origin "$PWD-origin.git"
+  git push -q --no-verify origin main
+}
+
+@test "init with a private setup refuses --base, --test and --hook-only, and --ci-job until the move, and writes nothing" {
+  local repo flags
+  repo=$(private_repo)
+  cd "$repo"
   "$SHIPIT_BIN" init --private >/dev/null
+  flags="this project's setup is private: shipit init moves it to the team setup with its own base and check, and takes no --base, --test or --hook-only; init writes nothing"
+  refused "$flags" init --base main
+  status_is_clean
+  refused "$flags" init --test x
+  status_is_clean
+  refused "$flags" init --hook-only
+  status_is_clean
+  refused "this project's setup is private, and a private setup is never rechecked in CI: run shipit init to move it to the team setup first; init --ci-job writes nothing" init --ci-job
+  status_is_clean
+}
+
+@test "init moves a private setup to the team setup: .config/shipit.toml without gate.recheck = false, no .shipit/ exclude line, the adoption files and steps, then --ci-job writes the job" {
+  local repo common before
+  repo=$(private_repo)
+  cd "$repo"
+  with_origin
+  "$SHIPIT_BIN" init --private --test 'bash tests/run.sh' >/dev/null
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  before=$(cksum <"$common/shipit/setup.toml")
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [ "$(diff "$common/shipit/setup.toml" .config/shipit.toml | grep -c '^[<>]')" -eq 2 ]
+  diff "$common/shipit/setup.toml" .config/shipit.toml | grep -qxF '> recheck = true  # CI rechecks every pull request (shipit init --ci-job writes the job); false: no CI job'
+  [ "$(grep -cxF '.shipit/' "$common/info/exclude")" -eq 0 ]
+  grep -qxF '.claude/worktrees/' "$common/info/exclude"
+  grep -qF '"Bash(bash tests/run.sh *)"' .claude/settings.json
+  [[ $output == *"wrote .config/shipit.toml from the private setup (base main)"* ]]
+  [[ $output == *"Then add your other checks to check in .config/shipit.toml"* ]]
+  [[ $output == *"removed lines of .git/info/exclude: .shipit/"* ]]
+  [[ $output == *"Next: one adoption pull request on adopt/shipit"* ]]
+  [ "$(git status --porcelain --untracked-files=all)" = "$(printf '?? .claude/settings.json\n?? .config/shipit.toml')" ]
+  [ "$(cksum <"$common/shipit/setup.toml")" = "$before" ]
+  run --separate-stderr "$SHIPIT_BIN" init --ci-job --base main
+  [ "$status" -eq 0 ]
+  [ -f .github/workflows/shipit.yml ]
   run --separate-stderr "$SHIPIT_BIN" init
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: this project's setup is private, and shipit init without --private cannot change it yet" ]
-  run --separate-stderr "$SHIPIT_BIN" init --hook-only
+  [[ $stderr == *"a setup file already exists"* ]]
+
+  repo=$(private_repo)
+  cd "$repo"
+  with_origin
+  "$SHIPIT_BIN" init --private >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" init --no-recheck
+  [ "$status" -eq 0 ]
+  cmp "$(git rev-parse --path-format=absolute --git-common-dir)/shipit/setup.toml" .config/shipit.toml
+  [[ $output != *"shipit init --ci-job"* ]]
+}
+
+@test "init refuses to move a private setup while a private slice is started and not shipped, naming it, and writes nothing" {
+  local before
+  private_suite
+  "$SHIPIT_BIN" start alpha >/dev/null
+  before=$(cksum <"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude")
+  run --separate-stderr "$SHIPIT_BIN" init
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: this project's setup is private, and shipit init without --private cannot change it yet" ]
-  run --separate-stderr "$SHIPIT_BIN" init --ci-job
-  [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: this project's setup is private, and a private setup is never rechecked in CI: init --ci-job writes nothing" ]
-  status_is_clean
+  [ "$stderr" = "shipit: a private slice is started and not shipped (demo/alpha): ship it first, or delete its branch (local and on origin) if it was given up; init writes nothing" ]
+  [ ! -e .config/shipit.toml ]
+  [ "$(cksum <"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude")" = "$before" ]
 }
 
 @test "init --private: a tracked settings.local.json and a tracked hooks file are left as they are and their lines printed" {
@@ -876,6 +947,34 @@ kept the text ShipIt did not write at .git/shipit/setup-by-hand-$broken.toml" ]
   refused "no private setup is in use here: store put setup changes only .git/shipit/setup.toml, and a committed setup changes in a setup-only pull request" store put setup "$BATS_TEST_TMPDIR/draft.toml"
 }
 
+@test "store show setup prints the private setup and copies it to the drafts, and refuses a committed setup" {
+  local repo common top
+  repo=$(private_repo)
+  cd "$repo"
+  top=$PWD
+  "$SHIPIT_BIN" init --private >/dev/null
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  "$SHIPIT_BIN" store show setup | cmp - "$common/shipit/setup.toml"
+  run --separate-stderr "$SHIPIT_BIN" store show setup --copy
+  [ "$status" -eq 0 ]
+  [ "$output" = "copied $top/.shipit/td/setup/store/setup.toml" ]
+  cmp "$common/shipit/setup.toml" .shipit/td/setup/store/setup.toml
+  status_is_clean
+  run --separate-stderr "$SHIPIT_BIN" store put setup .shipit/td/setup/store/setup.toml
+  [ "$status" -eq 0 ]
+  [ "$output" = ".git/shipit/setup.toml already holds this setup: nothing written" ]
+  run --separate-stderr "$SHIPIT_BIN" store show setup --goal x
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: setup takes no --goal, --slice or --round; usage: "* ]]
+  git checkout -q -b team
+  mkdir .config
+  cp "$FIXTURE" .config/shipit.toml
+  git add .config/shipit.toml
+  git commit -q -n -m "a committed setup"
+  refused "no private setup is in use here: store show setup reads only .git/shipit/setup.toml, and a committed setup is .config/shipit.toml" \
+    store show setup
+}
+
 @test "setup --changes lists init --private, each put and a change by hand, and refuses a committed setup" {
   local repo draft today
   repo=$(private_repo)
@@ -1419,6 +1518,199 @@ guarded_project() {
   check_here
   st
   [[ $(the_line beta) == *'(mapped test "shipped one" edited or removed)'* ]]
+}
+
+@test "status --summary after a read error of the private maps or their record names no path in the git folder and calls the record by its name" {
+  local common record
+  guarded_project
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  record="$common/shipit/coverage-changes.jsonl"
+  plan_ready beta
+  "$SHIPIT_BIN" start beta >/dev/null
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  cd .shipit/wt/demo/beta
+  echo 'echo "ok 5 beta one"' >>fake-suite
+  git commit -q -am "an edit of fake-suite"
+  check_here
+  printf 'not json\n' >>"$record"
+  st --summary beta
+  [ "$status" -eq 0 ]
+  [[ $output == *"the record of the owner's map changes could not be read"* ]]
+  [[ $output != *".git/"* ]]
+
+  sed -i '$d' "$record"
+  [ -s "$record" ] || rm "$record"
+  printf 'x = [' >"$common/shipit/coverage/demo/alpha.toml"
+  st --summary beta
+  [ "$status" -eq 0 ]
+  [[ $output == *"the private coverage maps could not be read"* ]]
+  [[ $output != *"the record of the owner's map changes"* ]]
+  [[ $output != *".git/"* ]]
+}
+
+@test "when a teammate commits a setup first, theirs counts, status says how each running private slice's map becomes a committed file, and init writes it into the slice's worktree" {
+  local top common
+  private_suite
+  top=$PWD
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  "$SHIPIT_BIN" start alpha >/dev/null
+  put_slice_map alpha 'DW1 = ["receipt: first"]'
+  mkdir .config
+  sed 's/^\([[:space:]]*recheck[[:space:]]*=[[:space:]]*\)false/\1true/' "$common/shipit/setup.toml" >.config/shipit.toml
+  grep -q '^recheck = true' .config/shipit.toml
+  git add .config/shipit.toml
+  git commit -q -n -m "a teammate's setup"
+  run --separate-stderr "$SHIPIT_BIN" setup
+  [ "$status" -eq 0 ]
+  [[ $output == *'"source":"committed"}' ]]
+  st
+  [ "$status" -eq 0 ]
+  [[ $output == *"started with the private setup, and a setup is committed now: rebase it on main, run shipit init, which writes its map into its worktree as .shipit/coverage/demo/alpha.toml, and commit that file on slice/demo/alpha"* ]]
+
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [[ $output == *"removed lines of .git/info/exclude: .shipit/"* ]]
+  [[ $output == *"wrote .shipit/wt/demo/alpha/.shipit/coverage/demo/alpha.toml: commit it on slice/demo/alpha"* ]]
+  [[ $output != *"staged"* ]]
+  cmp "$common/shipit/coverage/demo/alpha.toml" .shipit/wt/demo/alpha/.shipit/coverage/demo/alpha.toml
+
+  cd .shipit/wt/demo/alpha
+  git rebase -q main
+  git add .shipit/coverage/demo/alpha.toml
+  git commit -q -m "alpha's map"
+  check_here
+  cd "$top"
+  st
+  [ "$status" -eq 0 ]
+  [[ $output != *"started with the private setup, and a setup is committed now"* ]]
+  [[ $output != *"run shipit init on main"* ]]
+  [ -f "$common/shipit/coverage/demo/alpha.toml" ]
+}
+
+@test "after the team setup is merged and the local base holds it, init writes the maps of shipped private slices and completed private goals as committed files and stages them for one plain pull request; before that, and while that pull request is open, it writes nothing" {
+  local top common fold before
+  guarded_project
+  top=$PWD
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  fold="$common/shipit/coverage/old.toml"
+  {
+    printf '%s\n' "# The done-when items of goal old, each with the tests that prove it. shipit complete wrote this file from the slices' coverage maps when the goal was completed."
+    printf '%s\n' "# Kept in the git folder by a private setup, and in no commit: if a test named here was renamed or removed, ask the owner for the test that now proves the item, and put this map with shipit store put coverage-map <draft> --goal old."
+    printf '%s\n' "# The words (goal, done-when, slice) are explained in docs/vocab.md of ShipIt: https://github.com/qhquanghuy/shipit"
+    cat "$fold"
+  } >"$BATS_TEST_TMPDIR/fold"
+  cp "$BATS_TEST_TMPDIR/fold" "$fold"
+  with_origin
+
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [[ $output == *"once the adoption pull request is merged, bring main up (git fetch origin, git switch main, git merge --ff-only origin/main) and run shipit init again: it writes the coverage maps of the private slices and goals as committed files"* ]]
+  git switch -q -c adopt/shipit
+  git add .config/shipit.toml .claude/settings.json
+  git commit -q -n -m "adopt ShipIt"
+  git push -q --no-verify origin adopt/shipit
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the team setup counts here, and shipit init takes over what the private setup left only on the base branch main: git switch main, then shipit init; init writes nothing" ]
+
+  git switch -q main
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: a team setup is committed on adopt/shipit, and not yet on main: once its pull request is merged, run git fetch origin, git switch main and git merge --ff-only origin/main, then shipit init; if that branch is yours and you want to move again, delete it (local and on origin); init writes nothing" ]
+  [ ! -e .config/shipit.toml ]
+
+  git push -q --no-verify origin adopt/shipit:main
+  git fetch -q origin
+  before=$(git status --porcelain --untracked-files=all)
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the team setup is merged on origin/main and not yet on the local main: run git switch main and git merge --ff-only origin/main, then shipit init; init writes nothing" ]
+  cd .shipit/wt/demo/alpha
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the team setup counts here, and shipit init takes over what the private setup left only in the main working copy $top; init writes nothing" ]
+  cd "$top"
+  [ "$(git status --porcelain --untracked-files=all)" = "$before" ]
+
+  git merge -q --ff-only origin/main
+  st
+  [ "$status" -eq 0 ]
+  [[ $output == *"the private setup left files that the team setup takes over: run shipit init on main"* ]]
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [[ $output == *"wrote .shipit/coverage/demo/alpha.toml from the private coverage map"* ]]
+  [[ $output == *"wrote .shipit/coverage/old.toml from the private coverage map"* ]]
+  [[ $output == *"staged 2 coverage files in this working copy; run each of these alone:"* ]]
+  [[ $output == *"git switch -c plain/private-coverage-maps"* ]]
+  cmp "$common/shipit/coverage/demo/alpha.toml" .shipit/coverage/demo/alpha.toml
+  [ "$(sed -n 2p .shipit/coverage/old.toml)" = "# If CI fails on a test named here: it was renamed (write its new name here) or removed (name here the test that now proves the item)." ]
+  [ "$(sed 2d "$fold")" = "$(sed 2d .shipit/coverage/old.toml)" ]
+  [ "$(git diff --cached --name-only)" = "$(printf '%s\n' .shipit/coverage/demo/alpha.toml .shipit/coverage/old.toml)" ]
+
+  git switch -q -c plain/private-coverage-maps
+  git commit -q -n -m "the private coverage maps"
+  git switch -q main
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"a setup file already exists"* ]]
+  [ ! -e .shipit/coverage/demo/alpha.toml ]
+  [ ! -e .shipit/coverage/old.toml ]
+  [ -z "$(git diff --cached --name-only)" ]
+}
+
+@test "init run again after a failed staging stages the coverage files the first run wrote" {
+  local common
+  guarded_project
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir .config
+  sed 's/^\([[:space:]]*recheck[[:space:]]*=[[:space:]]*\)false/\1true/' "$common/shipit/setup.toml" >.config/shipit.toml
+  printf '.shipit/coverage/\n' >.gitignore
+  git add .config/shipit.toml .gitignore
+  git commit -q -n -m "a teammate's setup and an ignore rule"
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"cannot stage the coverage files: git add failed"* ]]
+  git rm -q .gitignore
+  git commit -q -n -m "the rule taken out"
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [[ $output == *"staged 2 coverage files in this working copy; run each of these alone:"* ]]
+  [ "$(git diff --cached --name-only)" = "$(printf '%s\n' .shipit/coverage/demo/alpha.toml .shipit/coverage/old.toml)" ]
+}
+
+@test "init writes no coverage file through a linked .shipit/coverage folder" {
+  local common
+  guarded_project
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  mkdir .config
+  sed 's/^\([[:space:]]*recheck[[:space:]]*=[[:space:]]*\)false/\1true/' "$common/shipit/setup.toml" >.config/shipit.toml
+  git add .config/shipit.toml
+  git commit -q -n -m "a teammate's setup"
+  mkdir "$BATS_TEST_TMPDIR/outside"
+  ln -s "$BATS_TEST_TMPDIR/outside" .shipit/coverage
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ -z "$(find "$BATS_TEST_TMPDIR/outside" -type f)" ]
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: .shipit/coverage is a symbolic link: ShipIt writes no coverage map through a link" ]
+}
+
+@test "init moves a private setup with private maps to the team setup in a working copy beside a bare .git" {
+  local repo proj
+  repo=$(private_repo)
+  proj="$BATS_TEST_TMPDIR/proj"
+  mkdir "$proj"
+  git clone -q --bare "$repo" "$proj/.git"
+  git -C "$proj/.git" config user.name "ShipIt Test"
+  git -C "$proj/.git" config user.email "test@example.invalid"
+  git -C "$proj/.git" config commit.gpgsign false
+  git -C "$proj/.git" worktree add -q "$proj/main" main
+  cd "$proj/main"
+  "$SHIPIT_BIN" init --private >/dev/null
+  old_fold '"old one"'
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [[ $output == *"wrote .config/shipit.toml from the private setup (base main)"* ]]
+  [ -f .config/shipit.toml ]
 }
 
 @test "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file" {

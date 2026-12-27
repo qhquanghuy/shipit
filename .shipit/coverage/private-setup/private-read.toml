@@ -3,7 +3,7 @@ text = "In a git project with no committed setup, `shipit init --private` sets S
 tests = [
   "pure::private_init::tests::exclude_lines_add_each_needed_line_once",
   "init --private: git status shows nothing new after the setup, drafts, a reviewer's worktree and a check",
-  "init: without --private, plain init, --hook-only and --ci-job refuse a private setup and write nothing",
+  "init with a private setup refuses --base, --test and --hook-only, and --ci-job until the move, and writes nothing",
 ]
 
 [DW2]

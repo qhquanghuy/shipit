@@ -188,6 +188,19 @@ copy_docs() {
   if [[ -d $SHIPIT_SRC/skills ]]; then cp -r "$SHIPIT_SRC/skills" "$1/skills"; fi
 }
 
+# part_of <file> <label>: the paragraphs from the bold label to the next bold label or heading.
+part_of() {
+  awk -v label="**$2.**" 'index($0, label) == 1 { on = 1; print; next } on && (/^\*\*[^*]+\*\*/ || /^#/) { exit } on { print }' "$1"
+}
+
+@test "docs: adopt.md says how to try ShipIt privately, move to the team setup and stop, each with its command" {
+  local doc="$SHIPIT_SRC/docs/adopt.md"
+  grep -qxF 'Try ShipIt privately' <<<"$(labels "$doc")"
+  [[ $(part_of "$doc" 'Try it') == *'shipit init --private'* ]]
+  [[ $(part_of "$doc" 'Move to the team setup') == *'shipit init'* ]]
+  [[ $(part_of "$doc" 'Stop') == *'shipit deinit'* ]]
+}
+
 @test "everything the reference docs name exists in the code" {
   run check_docs "$SHIPIT_SRC"
   [ "$output" = "" ]

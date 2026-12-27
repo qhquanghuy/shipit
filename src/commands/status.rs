@@ -5,27 +5,32 @@ use std::io::Write;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::commands::init::shipit_exclude;
 use crate::commands::setup::load_setup_table;
+use crate::edge::check_env::under_recheck;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_place::{RepoGoals, open_goal_lines, repo_goals};
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
+use crate::edge::private_map::read_map_bytes;
 use crate::edge::private_map::{guarded_maps, read_map_record};
 use crate::edge::private_stop::goal_logs;
+use crate::edge::projectfiles::path_exists;
 use crate::edge::records::{
     build_plan_path, completed_here, completed_in_user_folder, coverage_record_path, goal_dir,
     goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
     stored_goals,
 };
-use crate::edge::setup_file::{has_setup, setup_now};
+use crate::edge::setup_file::{chosen, has_setup, private_record_file, setup_now};
 use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
     map_paths_at, merge_base, slice_branches, tip_of,
 };
 use crate::edge::store::{check_receipt_path, read_json, versions};
+use crate::edge::team_move::{has_private_coverage, take_over};
 use crate::edge::worktrees::{here, list as list_worktrees, size};
-use crate::pure::base::BaseRef;
+use crate::pure::base::{BaseRef, BranchName};
 use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::cleanup::held_line;
 use crate::pure::coverage_map::parse_map_file;
@@ -36,20 +41,20 @@ use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::lead_action::{lead_acts, question_path};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
-use crate::pure::map_record::{
-    ChangeKind, MAP_RECORD_LABEL, MapChange, slice_map_lines, tests_during,
-};
+use crate::pure::map_record::{ChangeKind, MapChange, slice_map_lines, tests_during};
 use crate::pure::next_command::command_of;
+use crate::pure::private_stop::Undo;
 use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::review::{
     ReceiptKind, Verdict, check_base, claimed_of, latest_verdict, open_findings, read_receipt,
     stored_findings,
 };
-use crate::pure::risk::{DiffFacts, touched_tests};
+use crate::pure::risk::{DiffFacts, PrivateRead, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::read_runs;
 use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::setup_record::{SetupNow, slice_lines};
+use crate::pure::setup_source::SetupSource;
 use crate::pure::state::{
     Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
     View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
@@ -63,6 +68,7 @@ use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
     Answered, CheckRow, Disputed, Known, Row, SummaryInput, Unfixed, owner_runs, summary_md,
 };
+use crate::pure::team_move::{TakeOver, pending_line, running_line};
 use crate::pure::tests_ran::{is_start_skeleton, kept_lines, map_path, recorded};
 use crate::pure::worktrees::{held_worktrees, place_worktree_lines, removable, removable_line};
 
@@ -155,6 +161,7 @@ fn read_maps(
 struct MappedFacts {
     touched: Vec<String>,
     unreadable_maps: Vec<String>,
+    unreadable_private: Vec<PrivateRead>,
     unread_files: Vec<String>,
 }
 
@@ -186,6 +193,7 @@ fn mapped_touched(
     let mut found = MappedFacts {
         touched: Vec::new(),
         unreadable_maps: Vec::new(),
+        unreadable_private: Vec::new(),
         unread_files: Vec::new(),
     };
     if edited.is_empty() {
@@ -195,6 +203,7 @@ fn mapped_touched(
     let base_tip = base.full();
     let mut mapped = BTreeSet::new();
     let mut unreadable = BTreeSet::new();
+    let mut private = BTreeSet::new();
     read_maps(git, at, &mut mapped, &mut unreadable);
     read_maps(git, OsStr::new(&base_tip), &mut mapped, &mut unreadable);
     if let Some(guard) = guard {
@@ -207,17 +216,18 @@ fn mapped_touched(
                     .flat_map(|(_, map)| map.items.into_values().flat_map(|item| item.tests)),
             ),
             Some(Err(_)) | None => {
-                unreadable.insert(".git/shipit/coverage/".to_owned());
+                private.insert(PrivateRead::Maps);
             }
         }
         match &guard.removed {
             Some(removed) => mapped.extend(removed.iter().cloned()),
             None => {
-                unreadable.insert(MAP_RECORD_LABEL.to_owned());
+                private.insert(PrivateRead::Changes);
             }
         }
     }
     found.unreadable_maps = unreadable.into_iter().collect();
+    found.unreadable_private = private.into_iter().collect();
     if mapped.is_empty() {
         return found;
     }
@@ -265,6 +275,7 @@ fn diff_facts(
         files,
         mapped: found.touched,
         unreadable: found.unreadable_maps,
+        unreadable_private: found.unreadable_private,
         unread_files: found.unread_files,
         given_base,
         other_base,
@@ -464,6 +475,49 @@ fn setup_lines(
         .collect()
 }
 
+// A running slice started with the private setup whose branch does not hold its committed map yet.
+fn map_left_behind(git: &Git, goal: &GoalName, slice: &SliceName) -> bool {
+    read_map_bytes(git, goal, slice).ok().flatten().is_some()
+        && branch_tip(git, &slice_branch(goal, slice))
+            .is_some_and(|tip| !git.file_exists(OsStr::new(tip.as_str()), &map_path(goal, slice)))
+}
+
+// The base's name, with a committed setup while private maps are left in the git folder. Under
+// recheck the committed setup counts and nothing private is read.
+fn private_left<'a>(git: &Git, now: &SetupNow, base_ref: &'a BaseRef) -> Option<&'a str> {
+    let left = matches!(now.used, SetupUsed::Committed)
+        && !under_recheck()
+        && has_private_coverage(git).unwrap_or(false);
+    left.then_some(match base_ref {
+        BaseRef::Local(name) | BaseRef::Origin(name) => name.as_str(),
+    })
+}
+
+// With a committed setup, while what the private setup left is not taken over yet, its line comes
+// first, before the worktree lines. Only with the
+// record of init --private or the private coverage folder, so a plain committed project reads
+// nothing more; nothing here ends status.
+fn with_take_over(git: &Git, base: &BranchName, worktrees: Vec<String>) -> Vec<String> {
+    take_over_line(git, base)
+        .into_iter()
+        .chain(worktrees)
+        .collect()
+}
+
+fn take_over_line(git: &Git, base: &BranchName) -> Option<String> {
+    if under_recheck() || chosen(git).ok()? != SetupSource::Committed {
+        return None;
+    }
+    if !path_exists(&private_record_file(git).ok()?) && !has_private_coverage(git).ok()? {
+        return None;
+    }
+    let exclude = shipit_exclude(git).ok()?;
+    take_over(git, base, matches!(exclude.undo, Undo::Write(_)))
+        .ok()
+        .filter(TakeOver::pending)
+        .map(|_| pending_line(base.as_str()))
+}
+
 // The facts of every element of a goal, read and not judged.
 pub(crate) fn collect(
     git: &Git,
@@ -485,6 +539,7 @@ pub(crate) fn collect(
         .collect();
     let at = (goals, goal);
     let (record, logs) = private_reads(git, now);
+    let left = private_left(git, now, base_ref);
     let mut all = Vec::new();
     for element in &roadmap.elements {
         let name = element_name(element).clone();
@@ -541,12 +596,15 @@ pub(crate) fn collect(
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }))
             && !is_shipped(&entries);
-        let setup = setup_lines(
+        let mut setup = setup_lines(
             repo,
             (now, record.as_ref()),
             (goal, &name),
             (running, work.as_ref()),
         );
+        if let Some(base) = left.filter(|_| running && map_left_behind(git, goal, &name)) {
+            setup.push(running_line(goal, &name, base));
+        }
         all.push(Facts {
             goal: goal.clone(),
             name,
@@ -1174,7 +1232,7 @@ pub(crate) fn run(
     }
     // The worktree lines are the ones to act on, so they sit under the first line; the one cut
     // is made after they are placed.
-    let worktrees = worktree_lines(&git, goals, &shown);
+    let worktrees = with_take_over(&git, &policy.gate.base, worktree_lines(&git, goals, &shown));
     let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
     let away_lines = found.away_lines(args.goal.as_ref());
     let rendered = render(&shown, &others, &away_lines, (started, cap));

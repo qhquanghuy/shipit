@@ -110,9 +110,12 @@ pub(crate) fn chosen(git: &Git) -> Result<SetupSource, Failure> {
     Ok(choose(git)?.0)
 }
 
-pub(crate) fn has_setup(git: &Git, rev: &OsStr) -> bool {
+pub(crate) fn committed_at(git: &Git, rev: &OsStr) -> bool {
     git.file_exists(rev, SETUP_PATH)
-        || chosen(git).is_ok_and(|source| source == SetupSource::Private)
+}
+
+pub(crate) fn has_setup(git: &Git, rev: &OsStr) -> bool {
+    committed_at(git, rev) || chosen(git).is_ok_and(|source| source == SetupSource::Private)
 }
 
 // The text of the setup a reader at this revision uses, and where it came from.
@@ -245,6 +248,15 @@ pub(crate) fn keep_unwritten(
 
 pub(crate) fn replace_private(git: &Git, _kept: &Kept, text: &str) -> Result<(), Failure> {
     write_text_atomic(&private_file(git)?, text)
+}
+
+// The base the private file names, read also while a committed setup counts: it tells where the
+// team setup was merged.
+pub(crate) fn private_file_base(git: &Git) -> Result<Option<BranchName>, Failure> {
+    Ok(fs::read(private_file(git)?)
+        .ok()
+        .as_deref()
+        .and_then(private_base))
 }
 
 // A private file that names no branch as its base counts as having no committed base; its

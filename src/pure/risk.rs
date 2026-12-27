@@ -111,10 +111,28 @@ pub(crate) enum Reason {
     Files { count: u64, light: u64 },
     MappedTests(Vec<String>),
     UnreadableMaps(Vec<String>),
+    UnreadablePrivate(Vec<PrivateRead>),
     UnreadableFiles(Vec<String>),
     BaseGiven(String),
     OtherBase { checked: String, policy: String },
     Raised(String),
+}
+
+// What a private setup reads beside the committed maps; the summary names no path in the git
+// folder, so each is told by what it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PrivateRead {
+    Maps,
+    Changes,
+}
+
+impl PrivateRead {
+    const fn text(self) -> &'static str {
+        match self {
+            Self::Maps => "the private coverage maps could not be read",
+            Self::Changes => "the record of the owner's map changes could not be read",
+        }
+    }
 }
 
 // At most three names, then how many more.
@@ -144,6 +162,11 @@ impl Reason {
                 text.push_str(" could not be read");
                 text
             }
+            Self::UnreadablePrivate(reads) => reads
+                .iter()
+                .map(|read| read.text())
+                .collect::<Vec<_>>()
+                .join(" and "),
             Self::UnreadableFiles(paths) => {
                 let mut text = listed(paths, "changed file", "changed files");
                 text.push_str(" could not be read at the fork");
@@ -211,6 +234,7 @@ impl Serialize for Risk {
                     | Reason::LockFiles(_)
                     | Reason::Files { .. }
                     | Reason::UnreadableMaps(_)
+                    | Reason::UnreadablePrivate(_)
                     | Reason::UnreadableFiles(_)
                     | Reason::BaseGiven(_)
                     | Reason::OtherBase { .. }
@@ -297,6 +321,7 @@ pub(crate) struct DiffFacts {
     pub(crate) files: u64,
     pub(crate) mapped: Vec<String>,
     pub(crate) unreadable: Vec<String>,
+    pub(crate) unreadable_private: Vec<PrivateRead>,
     pub(crate) unread_files: Vec<String>,
     pub(crate) given_base: Option<String>,
     pub(crate) other_base: Option<(String, String)>,
@@ -311,6 +336,9 @@ pub(crate) fn judged(setup: &Setup, diff: &DiffFacts, raised: &[String]) -> Risk
     }
     if !diff.unreadable.is_empty() {
         reasons.push(Reason::UnreadableMaps(diff.unreadable.clone()));
+    }
+    if !diff.unreadable_private.is_empty() {
+        reasons.push(Reason::UnreadablePrivate(diff.unreadable_private.clone()));
     }
     if !diff.unread_files.is_empty() {
         reasons.push(Reason::UnreadableFiles(diff.unread_files.clone()));
@@ -765,6 +793,10 @@ mod tests {
             "coverage map m.toml could not be read"
         );
         assert_eq!(
+            Reason::UnreadablePrivate(vec![PrivateRead::Maps, PrivateRead::Changes]).text(),
+            "the private coverage maps could not be read and the record of the owner's map changes could not be read"
+        );
+        assert_eq!(
             Reason::UnreadableFiles(names(&["a.rs", "b.rs"])).text(),
             "changed files a.rs, b.rs could not be read at the fork"
         );
@@ -979,6 +1011,7 @@ mod tests {
             light in 0_u64..6,
             mapped in proptest::collection::vec("[a-z]{1,4}", 0..=4),
             unreadable in proptest::collection::vec("[a-z]{1,4}", 0..=4),
+            private in proptest::sample::subsequence(vec![PrivateRead::Maps, PrivateRead::Changes], 0..=2),
             unread_files in proptest::collection::vec("[a-z]{1,4}", 0..=4),
             given in any::<bool>(),
             other in any::<bool>(),
@@ -991,6 +1024,7 @@ mod tests {
                 files,
                 mapped: mapped.clone(),
                 unreadable: unreadable.clone(),
+                unreadable_private: private.clone(),
                 unread_files: unread_files.clone(),
                 given_base: given.then(|| "main".to_owned()),
                 other_base: other.then(|| ("side".to_owned(), "main".to_owned())),
@@ -1002,6 +1036,9 @@ mod tests {
             }
             if !unreadable.is_empty() {
                 expected.push(Reason::UnreadableMaps(unreadable));
+            }
+            if !private.is_empty() {
+                expected.push(Reason::UnreadablePrivate(private));
             }
             if !unread_files.is_empty() {
                 expected.push(Reason::UnreadableFiles(unread_files));
