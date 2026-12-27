@@ -20,6 +20,11 @@ load helpers
   done
 }
 
+@test "every test reads its own personal settings folder, never the developer's" {
+  [[ $XDG_CONFIG_HOME == "$BATS_TEST_TMPDIR"/* ]]
+  [ ! -e "$XDG_CONFIG_HOME/shipit/user.toml" ]
+}
+
 @test "make_repo makes a repo on main with identity and a committed valid setup file" {
   local repo
   repo=$(make_repo)
