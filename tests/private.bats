@@ -1587,6 +1587,47 @@ guarded_project() {
   [ -f "$common/shipit/coverage/demo/alpha.toml" ]
 }
 
+@test "when the team setup is on origin and the local base is behind, status and check say how to bring the base up, also in a private slice's worktree" {
+  local top none
+  private_goal
+  top=$(git rev-parse --show-toplevel)
+  with_origin
+  "$SHIPIT_BIN" start alpha >/dev/null
+  git clone -q -b main "$top-origin.git" "$BATS_TEST_TMPDIR/teammate"
+  (
+    cd "$BATS_TEST_TMPDIR/teammate"
+    git config user.name "A Teammate"
+    git config user.email "teammate@example.invalid"
+    mkdir .config
+    fixture_with 'gate.check=[]' >.config/shipit.toml
+    git add .config/shipit.toml
+    git commit -q -n -m "a teammate's setup"
+    git push -q --no-verify origin main
+  )
+  git fetch -q origin
+  none="shipit: no setup file at .config/shipit.toml (see docs/setup.md)"
+  st
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "$none; a setup is committed on origin/main and not yet on the local main: run git switch main and git merge --ff-only origin/main, then shipit status" ]
+  run --separate-stderr "$SHIPIT_BIN" recheck --base main --branch slice/demo/alpha
+  [ "$status" -eq 2 ]
+  [[ "$output$stderr" != *"a setup is committed on"* ]]
+  cd .shipit/wt/demo/alpha
+  run --separate-stderr "$SHIPIT_BIN" check
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "$none; a setup is committed on origin/main and not yet on the local main: run git switch main and git merge --ff-only origin/main in the main working copy $top, then shipit status" ]
+
+  cd "$top"
+  git merge -q --ff-only origin/main
+  cd .shipit/wt/demo/alpha
+  run --separate-stderr "$SHIPIT_BIN" check
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "$none; a setup is committed on main and not on this branch: run shipit status on main in the main working copy $top" ]
+  cd "$top"
+  st
+  [ "$status" -eq 0 ]
+}
+
 @test "after the team setup is merged and the local base holds it, init writes the maps of shipped private slices and completed private goals as committed files and stages them for one plain pull request; before that, and while that pull request is open, it writes nothing" {
   local top common fold before
   guarded_project
