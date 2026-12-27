@@ -21,6 +21,20 @@ pub(crate) fn user_folder_path(
         .map(|data| data.join("shipit"))
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the personal settings are read from the next step on"
+    )
+)]
+pub(crate) fn settings_file_path(
+    _xdg_config_home: Option<&OsStr>,
+    _home: Option<&OsStr>,
+) -> Option<PathBuf> {
+    None
+}
+
 // The sandbox line, for a write in the user folder that failed.
 pub(crate) fn sandbox_hint(folder: &Path) -> String {
     let folder = Value::from(folder.to_string_lossy());
@@ -100,6 +114,38 @@ mod tests {
                 home.as_deref().map(OsStr::new),
             );
             prop_assert_eq!(found, wanted);
+        }
+
+        #[test]
+        fn the_settings_file_is_under_xdg_config_home_when_absolute_else_under_home(
+            (xdg, absolute) in prop_oneof![
+                Just((None, false)),
+                Just((Some(String::new()), false)),
+                "[a-z]{1,5}(/[a-z]{1,5})?".prop_map(|path| (Some(path), false)),
+                "(/[a-z]{1,5}){1,3}".prop_map(|path| (Some(path), true)),
+            ],
+            home in prop_oneof![
+                Just(None),
+                Just(Some(String::new())),
+                "/?[a-z]{1,5}(/[a-z]{1,5})?".prop_map(Some),
+            ],
+        ) {
+            let file = |xdg: Option<&str>, home: Option<&str>| {
+                settings_file_path(xdg.map(OsStr::new), home.map(OsStr::new))
+            };
+            prop_assert_eq!(file(Some("/x"), Some("/h")), Some(PathBuf::from("/x/shipit/user.toml")));
+            prop_assert_eq!(file(Some("rel"), Some("/h")), Some(PathBuf::from("/h/.config/shipit/user.toml")));
+            prop_assert_eq!(file(Some(""), Some("/h")), Some(PathBuf::from("/h/.config/shipit/user.toml")));
+            prop_assert_eq!(file(None, None), None);
+            let under_home = home
+                .as_deref()
+                .filter(|home| !home.is_empty())
+                .map(|home| PathBuf::from(format!("{home}/.config/shipit/user.toml")));
+            let wanted = match &xdg {
+                Some(xdg) if absolute => Some(PathBuf::from(format!("{xdg}/shipit/user.toml"))),
+                Some(_) | None => under_home,
+            };
+            prop_assert_eq!(file(xdg.as_deref(), home.as_deref()), wanted);
         }
 
         #[test]
