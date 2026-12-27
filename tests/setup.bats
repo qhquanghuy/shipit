@@ -78,6 +78,30 @@ in_repo() {
   write_setup "$1"
 }
 
+# adopted_on_origin: a repo whose main holds no setup while another clone pushed one to
+# origin/main, fetched, as the current directory.
+adopted_on_origin() {
+  repo=$(make_repo)
+  cd "$repo"
+  git rm -q .config/shipit.toml
+  git commit -q -m "drop setup"
+  git init -q --bare "$repo-origin.git"
+  git remote add origin "$repo-origin.git"
+  git push -q --no-verify origin main
+  git clone -q -b main "$repo-origin.git" "$BATS_TEST_TMPDIR/other"
+  (
+    cd "$BATS_TEST_TMPDIR/other"
+    git config user.name "Another Clone"
+    git config user.email "other@example.invalid"
+    mkdir .config
+    valid_setup >.config/shipit.toml
+    git add .config/shipit.toml
+    git commit -q -n -m "adopt ShipIt"
+    git push -q --no-verify origin main
+  )
+  git fetch -q origin
+}
+
 @test "setup: a setup in the model-order shape is printed as compact JSON with no notice" {
   in_repo "$(cat "$RANGES")"
   stub_run
@@ -207,25 +231,7 @@ in_repo() {
 
 @test "when the adoption is on origin and the local base is behind, status and check say how to bring the base up" {
   local hint
-  repo=$(make_repo)
-  cd "$repo"
-  git rm -q .config/shipit.toml
-  git commit -q -m "drop setup"
-  git init -q --bare "$repo-origin.git"
-  git remote add origin "$repo-origin.git"
-  git push -q --no-verify origin main
-  git clone -q -b main "$repo-origin.git" "$BATS_TEST_TMPDIR/other"
-  (
-    cd "$BATS_TEST_TMPDIR/other"
-    git config user.name "Another Clone"
-    git config user.email "other@example.invalid"
-    mkdir .config
-    valid_setup >.config/shipit.toml
-    git add .config/shipit.toml
-    git commit -q -n -m "adopt ShipIt"
-    git push -q --no-verify origin main
-  )
-  git fetch -q origin
+  adopted_on_origin
   hint="shipit: no setup file at .config/shipit.toml (see docs/setup.md); a setup is committed on origin/main and not yet on the local main: run git switch main and git merge --ff-only origin/main, then shipit status"
   run --separate-stderr "$SHIPIT_BIN" status
   [ "$status" -eq 2 ]
@@ -233,6 +239,13 @@ in_repo() {
   run --separate-stderr "$SHIPIT_BIN" check
   [ "$status" -eq 2 ]
   [ "$stderr" = "$hint" ]
+}
+
+@test "status --all says how to bring the base up when the setup is on origin and the local base is behind" {
+  adopted_on_origin
+  run --separate-stderr "$SHIPIT_BIN" status --all
+  [ "$status" -eq 0 ]
+  [[ "$output$stderr" == *"a setup is committed on origin/main and not yet on the local main: run git switch main and git merge --ff-only origin/main, then shipit status"* ]]
 }
 
 @test "load_setup <ref> reports text that is not TOML with the ref" {
