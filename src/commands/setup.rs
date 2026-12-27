@@ -19,7 +19,7 @@ use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit setup [ref] | shipit setup --changes";
-pub(crate) const SUMMARY: &str = "Reads the setup file at a ref (default HEAD) and prints it as compact JSON. With --changes, lists the recorded changes of a private setup, oldest first.";
+pub(crate) const SUMMARY: &str = "Reads the setup file at a ref (default HEAD) and prints it as compact JSON; with no ref your personal settings are applied, and the keys they changed are named on stderr (docs/setup.md, Personal settings). With --changes, lists the recorded changes of a private setup, oldest first.";
 pub(crate) const EXITS: [&str; 4] = [
     "the setup, printed",
     "the setup is committed: --changes lists only a private setup's changes",

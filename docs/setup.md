@@ -157,7 +157,7 @@ valid for a tree and nothing else.
 `shipit pack` reads `packs.domain` and `packs.addons` from the setup at `HEAD` and prints the domain pack, then each add-on in the setup's order; a domain pack this binary does not hold is refused with `shipit: this binary has no domain pack <name> (packs.domain); it has: <names>` (exit 2).
 
 The other roles of `agents.roles` and `owner` are validated now and read by later parts of ShipIt (the roles that make and review work, the
-limits on messages to the owner). `agents.parallel.slices` is read by the commands that start slices and report on them, and by the plugin (its cap on slice leads); `agents.parallel.agents` is read by the plugin (its cap on all other agents). Both are read from the base branch's setup. `shipit status` reads `review` and `gate.setup_files` from the base branch's setup to set each slice's review level. Three optional keys have one reader each: `shipit status --summary` reads `gate.recheck` from the base branch's setup, and `shipit complete` reads `owner.decisions` and `metrics.keep` from the setup at `HEAD`.
+limits on messages to the owner). `agents.parallel.slices` is read by the commands that start slices and report on them, and by the plugin (its cap on slice leads); `agents.parallel.agents` is read by the plugin (its cap on all other agents). Both are read from the base branch's setup. The readers of the role defaults, the two caps and the message length (the agent gate, `shipit start`, `shipit status` and `shipit setup`) take your personal settings over it (Personal settings). `shipit status` reads `review` and `gate.setup_files` from the base branch's setup to set each slice's review level. Three optional keys have one reader each: `shipit status --summary` reads `gate.recheck` from the base branch's setup, and `shipit complete` reads `owner.decisions` and `metrics.keep` from the setup at `HEAD`.
 
 ## The 0.1.0 shape
 
@@ -328,6 +328,31 @@ Once a committed setup counts, after the move or a teammate's setup, `deinit` ha
 - `shipit: .git/shipit-stopped/private-init.json cannot be read (<why>): nothing was moved; move that file away to bring the notes back without it`
 
 Usage errors (exit 2): `shipit: --confirm and --delete cannot be given together; <usage>` and `shipit: unknown argument '<arg>'; <usage>` for `deinit`; `shipit: --restore and --fresh need --private; <usage>`, `shipit: --restore takes no other flag; <usage>` and `shipit: --restore and --fresh cannot be given together; <usage>` for `init`.
+
+## Personal settings
+
+**The file.** `~/.config/shipit/user.toml` holds one person's settings for all projects; with `XDG_CONFIG_HOME` set to an absolute path it is `$XDG_CONFIG_HOME/shipit/user.toml`. It is optional and works with a committed and with a private setup. It changes no file of the project, no check and no receipt: the check and CI (`shipit recheck`, `SHIPIT_RECHECK=1`) never read it. A file that is not TOML stops the readers below with `shipit: <path> is not valid TOML: <why>`, exit 2.
+
+**What it can set.** `[models]`, one `<role> = "<model>:<effort>"` for each role of `agents.roles` you want, sets that role's default; `[agents.parallel]` sets `slices` and `agents` (`agents.parallel.slices`, `agents.parallel.agents`); `[owner]` sets `max_lines` (`owner.max_lines`), which also lowers `owner.status_update_max_lines` to it when that is higher. Any other key is refused by name, exit 2: `shipit: <path> is invalid:`, then one line per problem, such as `.gate: unknown key`; a wrong value gets the setup's message. So the file never changes a check, the size cap, the review levels or a role's list of its own.
+A model outside a role's list is used, and the list gains it. A model this project does not know, one not in `agents.order` (a model of `agents.other_vendors` is never a role's model, as in a setup), is the one exception to the order of For one project: from the general part it is skipped and the project's setting is used, and `shipit setup` says `shipit: <path>: models.<role> is <model>, which this project does not know (not in agents.order): skipped, the project's setting is used`; from a project part it is refused, exit 2: `shipit: <path>: project."<project>".models.<role> is <model>, which this project does not know (not in agents.order): set a model it knows`.
+A reviewer is never weaker than its writer: when the file sets the planner, the maker or one of their reviewers (`build_plan_reviewer`; `informed_review`, `second_opinion` and `tester`), a reviewer's default or risky choice whose model ranks below the writer's takes the writer's model with its own effort. In the same way a role's risky choice and the scout's `escalate_to` never rank below the default the file sets: then they take its model with their own effort, so `escalate_to` may name the default's model, which a setup file refuses. A personal `reader` model at or above the maker's is refused by the agent gate at start.
+The agent gate, `shipit start` and `shipit status` read your values. Receipts, `shipit status` and the pull request summary judge a run by the team's setup: a run on your model outside the team's list is recorded as not the setup's role, with the notice. `shipit setup` with no ref prints the setup with your values (with a ref, the setup at that ref as it is), and names on stderr the keys the file changed and where the team's values are: `shipit: <path> sets <keys>; the team's values are in <label>`, `<label>` being `.config/shipit.toml` or `.git/shipit/setup.toml`. A setup-only change is written from the team's file, never from that output.
+
+**For one project.** `[project."<path>".models]`, `[project."<path>".agents.parallel]` and `[project."<path>".owner]` set the same keys for one project, `<path>` being the absolute path of its main working copy (a symbolic link counts as its target). The order is the project part, then the general part, then the team's setup, key by key. The part is picked by the repository the work belongs to: a linked worktree and a subfolder pick its part, and the folder Claude started in does not count, so a session started in a folder that is no git repository works the same. A path that is not absolute is refused with `.project."<path>": must be an absolute path`, and two parts that name one project with `shipit: <path>: project."<a>" and project."<b>" both name this project: keep one`.
+
+```example
+[agents.parallel]
+agents = 6
+
+[owner]
+max_lines = 20
+
+[models]
+maker = "opus:high"
+
+[project."/home/me/work/shop".agents.parallel]
+agents = 2
+```
 
 ## What a local check cannot stop
 

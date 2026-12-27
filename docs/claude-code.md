@@ -100,7 +100,10 @@ hook table it loaded.
   `shipit claude-message-gate` reads the note that `shipit claude-agent-count` writes at the agent's first
   start, as `p-<agent id>` in the session's ledger folder; it stays when the agent stops and when the
   session is resumed. A message that cannot be judged, or whose project folder is gone, is sent (A parent folder).
-- **Agent cap.** A session has two limits, read from the base branch's setup. At most
+- **Agent cap.** A session has two limits, read from the base branch's setup or from your personal
+  settings ([setup.md](setup.md#personal-settings)), so the number of a refusal (`the setup allows <n>`,
+  and `[agents.parallel] slices = <n>` of `shipit start` and `shipit status`) can be yours: `shipit setup`
+  names on stderr the keys your file changed. At most
   `agents.parallel.slices` slice leads (`shipit:slice`) run at once, and at most
   `agents.parallel.agents` agents of any other type, nested ones included. A slice lead waits for the
   agents it starts, so the two never take each other's places. A start in flight counts for 120
@@ -114,7 +117,9 @@ hook table it loaded.
   slice is refused until its prompt has that line. One that has ended does not hold its slice.
 - **Role start.** Every `shipit:` agent starts only on a model of its role's list in the setup
   (`agents.roles.<role>.models`), on the role's risky choice (`risky`), or on the owner's model for
-  one run. The lists are read from the base branch's setup, so a slice cannot widen its own. The
+  one run. The lists are read from the base branch's setup, so a slice cannot widen its own; your
+  personal settings add your default model to a role's list, so the list of the refusal can be yours
+  ([setup.md](setup.md#personal-settings)). The
   model is the `model` of the Agent call; a call with no `model` is off the list. The effort is not
   checked: the label and the record carry it. The refusal names the role, its list and its default.
 
