@@ -201,6 +201,12 @@ part_of() {
   [[ $(part_of "$doc" 'Stop') == *'shipit deinit'* ]]
 }
 
+@test "docs: adopt.md step 4 fetches before it brings the base up" {
+  local step
+  step=$(grep -E '^4\. ' "$SHIPIT_SRC/docs/adopt.md")
+  [[ $step == *'git fetch origin'*'git merge --ff-only origin/<base>'* ]]
+}
+
 @test "docs: setup.md says how to set personal settings: the file, what it can set and the part for one project" {
   local doc="$SHIPIT_SRC/docs/setup.md"
   local place can word
