@@ -41,7 +41,7 @@ fn this_repo(git: &Git) -> Result<GoalRepo, Failure> {
 }
 
 // A symlinked folder is the same repository; a path that is gone compares as written.
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_why| path.to_path_buf())
 }
 

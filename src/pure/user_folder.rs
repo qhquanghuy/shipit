@@ -13,13 +13,6 @@ pub(crate) fn user_folder_path(
     xdg_or_home(xdg_data_home, home, ".local/share").map(|data| data.join("shipit"))
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the personal settings are read from the next step on"
-    )
-)]
 pub(crate) fn settings_file_path(
     xdg_config_home: Option<&OsStr>,
     home: Option<&OsStr>,

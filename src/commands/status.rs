@@ -12,6 +12,7 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_place::{RepoGoals, open_goal_lines, repo_goals};
 use crate::edge::merged_commit::merged_commit;
+use crate::edge::personal::in_use;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::read_map_bytes;
 use crate::edge::private_map::{guarded_maps, read_map_record};
@@ -1133,6 +1134,13 @@ fn elsewhere_lines(found: &RepoGoals, args: &Args) -> Vec<String> {
     }
 }
 
+// After the last reader of the team's setup: the cap and the line limit may be the person's, and
+// the file cannot change gate.base, which the take-over line reads.
+fn cap_in_use(git: &Git, policy: Setup) -> Result<(u64, Setup), Failure> {
+    let policy = in_use(git, policy)?;
+    Ok((u64::from(&policy.agents.parallel.slices), policy))
+}
+
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
@@ -1178,7 +1186,7 @@ pub(crate) fn run(
     let (unknown, away, leftovers) = stray_branches(&git, (&found, &repo), &loaded)?;
     let all_views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let started = started_count(&all_views, unknown.len() + away.len());
-    let cap = u64::from(&policy.agents.parallel.slices);
+    let (cap, policy) = cap_in_use(&git, policy)?;
     // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
     let acts = lead_acts(
         &judged,

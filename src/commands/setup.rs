@@ -4,8 +4,9 @@ use std::io::Write;
 use serde::Serialize;
 
 use crate::edge::git::Git;
+use crate::edge::personal::with_personal;
 use crate::edge::setup_file::{
-    load_chosen, load_committed, read_record, setup_used, unreadable_record,
+    Loaded, load_chosen, load_committed, read_record, setup_used, unreadable_record,
 };
 // Commands import it from here; it lives in the edge because the edge reads it too.
 pub(crate) use crate::edge::setup_file::load_setup_table;
@@ -37,7 +38,7 @@ struct Printed<'a> {
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
-    _err: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let rev = match args {
         [] => OsString::from(HEAD),
@@ -47,10 +48,24 @@ pub(crate) fn run(
         [_, _, ..] => return Err(Failure::usage(USAGE)),
     };
     let git = Git::find()?;
-    let loaded = load_chosen(&git, &rev)?;
+    let Loaded {
+        setup,
+        source,
+        label,
+        ..
+    } = load_chosen(&git, &rev)?;
+    // At a ref the setup is printed as it is there: the person's settings are for the work now.
+    let (setup, lines) = if args.is_empty() {
+        with_personal(&git, setup, &label)?
+    } else {
+        (setup, Vec::new())
+    };
+    for line in lines {
+        writeln!(err, "shipit: {line}").ok();
+    }
     let printed = Printed {
-        setup: &loaded.setup,
-        source: loaded.source,
+        setup: &setup,
+        source,
     };
     let text = serde_json::to_string(&printed)
         .map_err(|why| Failure::usage(format!("cannot print the setup: {why}")))?;

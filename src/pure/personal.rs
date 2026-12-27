@@ -1,12 +1,3 @@
-// Not read outside the tests until the edge applies the file.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the personal settings are read from the next step on"
-    )
-)]
-
 use std::path::{Path, PathBuf};
 
 use toml::{Table, Value};
@@ -17,6 +8,7 @@ use crate::pure::setup::{
     AgentCap, Lines, PARALLEL_OPTIONAL, ROLE_NAMES, Role, Roles, Setup, SliceCap, parse_agent_cap,
     parse_lines, parse_slice_cap,
 };
+use crate::pure::text::comma_list;
 
 const LAYER_KEYS: [&str; 3] = ["models", "agents", "owner"];
 const TOP_KEYS: [&str; 4] = ["models", "agents", "owner", "project"];
@@ -97,17 +89,16 @@ fn parse_part(object: &Table, path: &str, keys: &[&str]) -> Parsed<Layer> {
     })
 }
 
-// In the order of the setup's roles, whatever the order of the file.
 fn parse_models_part(value: &Value, path: &str) -> Parsed<Vec<(RoleKey, Choice)>> {
     let object = object_at(value, path)?;
     let mut problems = Problems::default();
     problems.add(shape(path, object, &[], &ROLE_NAMES));
-    let models: Vec<Option<(RoleKey, Choice)>> = ROLE_NAMES
-        .into_iter()
-        .filter_map(|name| {
-            let value = object.get(name)?;
+    let models: Vec<Option<(RoleKey, Choice)>> = object
+        .iter()
+        .filter_map(|(name, value)| {
+            let role = RoleKey::parse(name)?;
             let choice = parse_choice(value, &format!("{path}.{name}"), "sonnet:medium");
-            Some(problems.take(choice).map(|choice| (RoleKey(name), choice)))
+            Some(problems.take(choice).map(|choice| (role, choice)))
         })
         .collect();
     problems.finish(|| models.into_iter().collect())
@@ -410,6 +401,25 @@ pub(crate) fn apply(setup: Setup, layer: &Layer) -> Applied {
         }
     }
     Applied { setup, keys }
+}
+
+pub(crate) fn skipped_line(file: &Path, role: RoleKey, model: &Choice) -> String {
+    format!(
+        "{}: models.{} is {model}, which this project does not know (not in agents.order): skipped, the project's setting is used",
+        file.display(),
+        role.as_str()
+    )
+}
+
+// So that the lead never writes a personal value into the team's setup.
+pub(crate) fn personal_line(file: &Path, keys: &[String], team: &str) -> Option<String> {
+    (!keys.is_empty()).then(|| {
+        format!(
+            "{} sets {}; the team's values are in {team}",
+            file.display(),
+            comma_list(keys)
+        )
+    })
 }
 
 #[cfg(test)]
