@@ -201,6 +201,19 @@ part_of() {
   [[ $(part_of "$doc" 'Stop') == *'shipit deinit'* ]]
 }
 
+@test "docs: setup.md says how to set personal settings: the file, what it can set and the part for one project" {
+  local doc="$SHIPIT_SRC/docs/setup.md"
+  local place can word
+  grep -qxF 'Personal settings' <<<"$(labels "$doc")"
+  place=$(part_of "$doc" 'The file')
+  [[ $place == *'user.toml'* && $place == *'XDG_CONFIG_HOME'* ]]
+  can=$(part_of "$doc" 'What it can set')
+  for word in agents.parallel.slices agents.parallel.agents owner.max_lines agents.other_vendors escalate_to; do
+    [[ $can == *"$word"* ]] || { echo "What it can set does not name $word"; return 1; }
+  done
+  [[ $(part_of "$doc" 'For one project') == *'[project.'* ]]
+}
+
 @test "everything the reference docs name exists in the code" {
   run check_docs "$SHIPIT_SRC"
   [ "$output" = "" ]
