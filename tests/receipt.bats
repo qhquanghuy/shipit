@@ -516,6 +516,9 @@ write_second_opinion() {
 
 @test "receipt: a review records an author who is not the setup's maker or planner, with a notice, when the reviewer ranks above it" {
   make_slice_repo
+  # The personal settings change no receipt: a role is judged by the team's setup.
+  mkdir -p "$XDG_CONFIG_HOME/shipit"
+  printf '[models]\nmaker = "opus:medium"\nplanner = "sonnet:high"\n' >"$XDG_CONFIG_HOME/shipit/user.toml"
   make_work slice/demo/beta 1
   check_here
   local pid

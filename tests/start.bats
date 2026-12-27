@@ -106,6 +106,23 @@ sh_start() {
   [ "$(jq -c 'select(.event == "started") | .slice' "$(user_folder)/goals/demo/logbook.jsonl")" = '"alpha"' ]
 }
 
+@test "start: the personal settings set the parallel cap that start and status read" {
+  make_slice_repo
+  an_open_gamma
+  plan_ready alpha
+  plan_ready gamma
+  mkdir -p "$XDG_CONFIG_HOME/shipit"
+  printf '[agents.parallel]\nslices = 1\n' >"$XDG_CONFIG_HOME/shipit/user.toml"
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  sh_start gamma
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: 1 slices are started and not shipped, in demo ([agents.parallel] slices = 1): ship one first" ]
+  st
+  [ "$status" -eq 0 ]
+  [[ $(head -n1 <<<"$output") == *"started: 1 of 1" ]]
+}
+
 @test "start: the branches of a completed goal do not count against the cap and give one status line" {
   make_slice_repo
   cap_setup 1
