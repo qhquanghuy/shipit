@@ -20,7 +20,7 @@ With a private setup, a setup-only change is a draft of `shipit store show setup
 Never: change a project file itself (a plain agent makes a small change), merge a branch (the fast-forward of the local base is not one), or tag.
 ## Outcomes
 - **waiting-for-the-owner**: the decision point is written. Next: the owner picks; the act or skill it names runs.
-- **not a ShipIt project**: `shipit setup` exits 2 with `no setup file`. Next: the adoption decision point of step 2.
+- **not a ShipIt project**: `shipit setup` exits 2 with `no setup file` and names no setup committed elsewhere; when it names one, do what it says, not the adoption. Next: the adoption decision point of step 2.
 - **model advice ready**: the advice is written. Next: the owner picks; the lead writes the values in a setup-only change.
 - **tool missing**: `shipit` is not on the PATH. Next: the install lines of `../../docs/claude-code.md`.
 - **a slice was merged**: a pull request was opened or merged. Next: for a slice, its `main lead:` act, with no word from the owner. Any other pull request (adoption, plain) has no `shipit wait`: bring the local base up with `git fetch origin`, `git switch <base>` and `git merge --ff-only origin/<base>`.

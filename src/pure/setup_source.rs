@@ -1,4 +1,8 @@
+use std::path::Path;
+
 use serde::Serialize;
+
+use crate::pure::base::BranchName;
 
 pub(crate) const PRIVATE_LABEL: &str = ".git/shipit/setup.toml";
 
@@ -27,6 +31,28 @@ pub(crate) const fn pick(facts: SetupFacts) -> SetupSource {
         SetupSource::Private
     } else {
         SetupSource::Committed
+    }
+}
+
+// Where a setup is committed while HEAD holds none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Elsewhere {
+    Origin,
+    Local,
+}
+
+// A slice's worktree cannot switch to the base, so outside the main working copy the hint names it.
+pub(crate) fn elsewhere_hint(base: &BranchName, at: Elsewhere, main: Option<&Path>) -> String {
+    let place = main
+        .map(|main| format!(" in the main working copy {}", main.display()))
+        .unwrap_or_default();
+    match at {
+        Elsewhere::Origin => format!(
+            "a setup is committed on origin/{base} and not yet on the local {base}: run git switch {base} and git merge --ff-only origin/{base}{place}, then shipit status"
+        ),
+        Elsewhere::Local => format!(
+            "a setup is committed on {base} and not on this branch: run shipit status on {base}{place}"
+        ),
     }
 }
 
