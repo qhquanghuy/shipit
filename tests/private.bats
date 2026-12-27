@@ -1694,6 +1694,25 @@ guarded_project() {
   [ "$stderr" = "shipit: .shipit/coverage is a symbolic link: ShipIt writes no coverage map through a link" ]
 }
 
+@test "init moves a private setup with private maps to the team setup in a working copy beside a bare .git" {
+  local repo proj
+  repo=$(private_repo)
+  proj="$BATS_TEST_TMPDIR/proj"
+  mkdir "$proj"
+  git clone -q --bare "$repo" "$proj/.git"
+  git -C "$proj/.git" config user.name "ShipIt Test"
+  git -C "$proj/.git" config user.email "test@example.invalid"
+  git -C "$proj/.git" config commit.gpgsign false
+  git -C "$proj/.git" worktree add -q "$proj/main" main
+  cd "$proj/main"
+  "$SHIPIT_BIN" init --private >/dev/null
+  old_fold '"old one"'
+  run --separate-stderr "$SHIPIT_BIN" init
+  [ "$status" -eq 0 ]
+  [[ $output == *"wrote .config/shipit.toml from the private setup (base main)"* ]]
+  [ -f .config/shipit.toml ]
+}
+
 @test "check with a private setup runs the tests of the slice's private map, and refuses a change that commits a ShipIt file" {
   local map
   private_suite
