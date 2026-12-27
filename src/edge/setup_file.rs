@@ -131,18 +131,21 @@ pub(crate) fn setup_bytes(git: &Git, rev: &OsStr) -> Option<(Vec<u8>, SetupSourc
 }
 
 // Only here, not in `load_committed`: `shipit recheck`, the rerun of `check` and
-// `setup --changes` call that directly and so never read the private file for a hint.
+// `setup --changes` call that directly and so never read the private file for a hint. The file at
+// the ref is read once, and the hint is looked for only when it is missing.
 fn load_committed_hinted(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
-    if rev != OsStr::new(HEAD) || under_recheck() || committed_at(git, rev) {
-        return load_committed(git, rev);
-    }
-    match elsewhere(git)? {
-        Some(hint) => Err(Failure::usage(format!(
-            "no setup file at {} (see docs/setup.md); {hint}",
-            setup_label(HEAD)
-        ))),
-        None => load_committed(git, rev),
-    }
+    committed_or(git, rev, |label| {
+        if rev != OsStr::new(HEAD) || under_recheck() {
+            return no_setup(label);
+        }
+        match elsewhere(git) {
+            Ok(Some(hint)) => Failure::usage(format!(
+                "no setup file at {label} (see docs/setup.md); {hint}"
+            )),
+            Ok(None) => no_setup(label),
+            Err(failure) => failure,
+        }
+    })
 }
 
 // The base is the private file's, else the current branch (a plain adoption merged on origin).
@@ -176,10 +179,18 @@ pub(crate) fn committed_elsewhere(git: &Git, base: &BranchName) -> Option<Elsewh
 }
 
 pub(crate) fn load_committed(git: &Git, rev: &OsStr) -> Result<Loaded, Failure> {
+    committed_or(git, rev, no_setup)
+}
+
+fn committed_or(
+    git: &Git,
+    rev: &OsStr,
+    missing: impl FnOnce(&str) -> Failure,
+) -> Result<Loaded, Failure> {
     let label = setup_label(&rev.to_string_lossy());
     let bytes = git
         .show_file(rev, SETUP_PATH)
-        .ok_or_else(|| no_setup(&label))?;
+        .ok_or_else(|| missing(&label))?;
     loaded(&label, &bytes, SetupSource::Committed)
 }
 
