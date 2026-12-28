@@ -123,6 +123,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **The owner may name a model for one run; it is recorded and shown, and a review below its author is still refused.**
   The lead logs the choice before the run starts, the start check allows it for that run, and the pull request shows it.
   - Ruled out: a model outside the role's list that passes unseen.
+- **A model in the general part of `user.toml` that the project does not know is skipped with a notice and the team's setting is used; in the project's own part it is refused.**
+  This is an exception to the general part winning over the team's setting. `shipit setup` prints the notice.
+  - Ruled out: refusing it from the general part too.
+  - Ruled out: accepting it as another vendor's model.
 - **The setup is the authority for the model order and each role's models; the starting setup only gives the starting values.**
   Model names appear only in the starting setup (`data/packs/model/`) and in a project's setup file.
   - Ruled out: models chosen in a skill or by the session. An agent start that named no model inherited the session's model.
@@ -167,6 +171,27 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A change that meets no done-when item goes as a plain pull request on `plain/<name>`: no goal, roadmap or build plan, and one reviewer only when it touches a risky path or a setup file.**
   A change that proves a done-when item is a slice, and anything else is a plain pull request.
   - Ruled out: every change through a slice. A 3-line change went through a planner, a review of the build plan, a maker and three reviewers.
+
+## Private setup
+
+- **`shipit init --private` hides folders named `.shipit` through `.git/info/exclude`, and the move to the team setup takes the line out.**
+  This is the approved design. When a teammate commits a setup first, the take-over of `shipit init` takes the line out.
+  - Ruled out: `.gitignore`.
+- **Stopping removes only the worktrees under `.shipit` and those of ShipIt's own agents, and refuses when one has uncommitted work or a lock.**
+  Work that is not committed may be the only copy.
+  - Replaced: removing every clean worktree under `.claude/worktrees`.
+- **Stopping takes out the exclude line for `.claude/settings.local.json`, although the file can stay with the person's own approvals.**
+  The line was ShipIt's own. The file may hold the person's approvals, so the file stays and `git status` may show it.
+  - Ruled out: keeping the line.
+- **Where the check cannot tell this change's removal of a guarded test from a teammate's, it fails.**
+  This is an accepted exception to "warns when a teammate did": failing is the cautious side.
+  - Ruled out: only warning, as for a teammate's removal.
+- **A skip of a lost-test warning marks it as skipped only for the slices running when it was made; it does not silence it.**
+  The warning comes again at each check, and `shipit status` and the pull request summary of those slices mark it `skipped by the owner`.
+  - Ruled out: the skip holding for later slices.
+- **`shipit status` and the pull request summary show only the private setup changes made while a slice was running; `shipit setup --changes` lists all.**
+  A slice's lines are about what changed under that slice.
+  - Ruled out: showing the newest change at the goal line or at the top.
 
 ## Slices
 
@@ -240,6 +265,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **`shipit complete` cleans up in full and keeps only what is really needed.**
   A completed goal should leave no leftovers. This also deletes the `worktree-agent-<id>` branches of the goal's agents that hold no commit of their own; one with commits of its own is kept and named.
   - Ruled out: deleting an agent branch that has commits of its own.
+- **ShipIt removes no file or work it did not make; when unsure, it keeps it.**
+  ShipIt should not delete a worktree it does not own. A kept leftover can be removed by hand, and a removed file of the owner's may be lost for good.
+  Accepted exceptions: stopping a private setup removes every worktree under `.shipit`, also one added by hand, and files git ignores inside a ShipIt worktree go with it.
+  - Ruled out: removing whatever looks like a leftover.
 
 ## Code
 
@@ -255,6 +284,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Keep a file only if a tool reads it or a test checks it against the code.**
   Prose that restates code drifts and misleads agents.
   - Ruled out: prose that restates code.
+- **A change to the docs goes into an existing docs file, not a new one.**
+  The owner asked for it.
+  - Ruled out: a new docs file.
 
 ## Tool
 
