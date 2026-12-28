@@ -151,3 +151,28 @@ The goals, their roadmaps, build plans, reviews, plan-review receipts and logboo
 5. A goal whose completion stopped halfway also moves its `.git/shipit/metrics/<goal>.toml` to `<user folder>/metrics/`. The records of goals completed before 0.3.1 stay: they keep the name for that repository.
 
 The plan-review receipts move with the goals: a started slice whose plan review cannot be read falls back to planned, and its work would not go on. Receipts are named by the file's hash, so the receipts of two repositories never take one name.
+
+## From 0.3.1 to 0.3.2
+
+After the update, `shipit --version` prints `shipit 0.3.2`. A committed setup needs no change, and a check receipt of 0.3.1 still counts. Move the plugin or the binary, restart every running Claude Code session, and move the pins when you like (step 7 of "From 0.1.0 to 0.2.0").
+
+**One thing to add by hand.** A slice that the roadmap says merges last is now rebased by its maker before its test drive. `shipit init` never changes a permission list you have, so add these rules to `permissions.allow` in `.claude/settings.json`, with your base in place of `main`:
+
+```json
+"Bash(git -C .shipit/wt/* rebase origin/main)",
+"Bash(git -C .shipit/wt/* rebase --continue)",
+"Bash(git -C .shipit/wt/* rebase --abort)"
+```
+
+**What can behave differently:**
+
+- **A reader ranks below the maker.** The agent gate refuses a `shipit:reader` of a slice on a model that does not rank below the slice's highest maker run, as far as the reader list allows ([claude-code.md](claude-code.md#the-gates), Role start). With the starting setup and a `sonnet` maker, the reader starts on its default `haiku`, not on its risky `sonnet`. The refusal names the models left.
+- **The review of a build plan has a limit:** `agents.max_fix_rounds` rounds, counted apart from the fix rounds. Past it, an open must-fix waits as a known issue or becomes a question for you. The skill holds this limit, not the tool.
+- **Test drives.** A slice that merges last waits until the other slices have shipped, then rebases and drives.
+- **Worktrees are kept more often.** `shipit status`, `shipit wait` and `shipit complete` never remove, or offer to remove, a worktree that holds another worktree, and `shipit complete` also keeps a drafts folder that holds one. For `shipit complete`, an untracked file or work inside a submodule counts as a change, whatever your git settings say.
+- **`shipit setup`** prints a last key, `source`: `committed` or `private`.
+
+**What is new.** None of it changes a project that does not use it.
+
+- **A private setup**, to try ShipIt alone: `shipit init --private` changes no tracked file, `shipit init` moves it to the team setup, and `shipit deinit` stops it ([adopt.md](adopt.md#try-shipit-privately)). A committed setup always wins over a private one.
+- **Personal settings** in `~/.config/shipit/user.toml`: your models for the roles, your parallel caps and your message length ([setup.md](setup.md#personal-settings)). No check, receipt or CI reads it. A file of that name that is not valid stops `shipit status`, `shipit start`, `shipit setup` and the agent gate.
