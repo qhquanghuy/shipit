@@ -174,5 +174,5 @@ After the update, `shipit --version` prints `shipit 0.3.2`. A committed setup ne
 
 **What is new.** None of it changes a project that does not use it.
 
-- **A private setup**, to try ShipIt alone: `shipit init --private` changes no tracked file, `shipit init` moves it to the team setup, and `shipit deinit` stops it ([adopt.md](adopt.md#try-shipit-privately)). A committed setup always wins over a private one.
+- **A private setup**, to try ShipIt alone: `shipit init --private` changes no tracked file, `shipit init` moves it to the team setup, and `shipit deinit` stops it ([adopt.md](adopt.md), Try ShipIt privately). A committed setup always wins over a private one.
 - **Personal settings** in `~/.config/shipit/user.toml`: your models for the roles, your parallel caps and your message length ([setup.md](setup.md#personal-settings)). No check, receipt or CI reads it. A file of that name that is not valid stops `shipit status`, `shipit start`, `shipit setup` and the agent gate.
