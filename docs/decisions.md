@@ -267,7 +267,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   - Ruled out: deleting an agent branch that has commits of its own.
 - **ShipIt removes no file or work it did not make; when unsure, it keeps it.**
   ShipIt should not delete a worktree it does not own. A kept leftover can be removed by hand, and a removed file of the owner's may be lost for good.
-  Stopping a private setup removes every worktree under `.shipit`, also one added by hand. Files git ignores inside a ShipIt worktree go with it. (lead's call)
+  Accepted exceptions: stopping a private setup removes every worktree under `.shipit`, also one added by hand, and files git ignores inside a ShipIt worktree go with it.
   - Ruled out: removing whatever looks like a leftover.
 
 ## Code
