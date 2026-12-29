@@ -3,11 +3,13 @@
     reason = "this module compares the canonical paths of the goals' repositories"
 )]
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::edge::git::Git;
+use crate::edge::git_hooks::plan_hook;
 use crate::edge::home::user_folder;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
@@ -15,15 +17,18 @@ use crate::edge::records::{
     hinted, old_goal_names, old_goals_dir, put_new, read_logbook, read_store_text, store_file,
     write_text_atomic,
 };
+use crate::edge::setup_file::load_chosen;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_repo::{
-    GoalRepo, GoalRepos, REPOS_FILE, RepoName, Whereabouts, goal_line, kept_refusal, next_repos,
-    old_goals_refusal, own_refusal, parse_repos, repos_toml, same_repository, unreadable,
-    unrecorded_line, used_refusal,
+    Found, GoalRepo, GoalRepos, REPOS_FILE, Ready, RepoFacts, RepoName, Whereabouts, goal_line,
+    kept_refusal, next_repos, old_goals_refusal, own_refusal, parse_repos, repos_toml,
+    same_repository, unreadable, unrecorded_line, used_refusal,
 };
+use crate::pure::hooks::{GitHook, installed};
 use crate::pure::logbook::Entry;
 use crate::pure::session::project_of;
+use crate::pure::setup::HEAD;
 use crate::pure::user_folder::NO_USER_FOLDER;
 
 // The goals of the user folder, seen from one repository.
@@ -305,6 +310,48 @@ pub(crate) fn each_once(repos: &GoalRepos) -> Result<(), Failure> {
         .map(|(repo, path)| (repo.name.as_str(), path.as_path()))
         .collect();
     same_repository(&named).map_or(Ok(()), |twice| Err(Failure::usage(twice)))
+}
+
+// Each repository as its main working copy is now, read only: the setup every command there
+// reads, and then its git hooks. A path with no working copy to read is as good as gone.
+pub(crate) fn repo_facts(repos: &GoalRepos) -> Result<Vec<RepoFacts>, Failure> {
+    repos
+        .all()
+        .map(|repo| {
+            let main = Git::at(&repo.path).and_then(|git| Git::at(&git.main_top()?));
+            let found = match main {
+                Err(_why) => Found::Gone,
+                Ok(git) => Found::There {
+                    canonical: canonical(git.top()),
+                    setup: ready(&git)?,
+                },
+            };
+            Ok(RepoFacts {
+                name: repo.name.clone(),
+                path: repo.path.clone(),
+                found,
+            })
+        })
+        .collect()
+}
+
+// The inner error is the message of loading the setup.
+fn ready(git: &Git) -> Result<Result<Ready, String>, Failure> {
+    let loaded = match load_chosen(git, OsStr::new(HEAD)) {
+        Ok(loaded) => loaded,
+        Err(why) => return Ok(Err(why.message)),
+    };
+    let hooks = [GitHook::Push, GitHook::Commit]
+        .into_iter()
+        .map(|hook| {
+            let (manager, step) = plan_hook(git, hook)?;
+            Ok((hook, installed(hook, &manager, &step)))
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok(Ok(Ready {
+        source: loaded.source,
+        hooks,
+    }))
 }
 
 // No completed goal of one of these repositories holds the name; `repo` is this repository's.

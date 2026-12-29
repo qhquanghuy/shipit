@@ -351,7 +351,7 @@ delta_repo() {
   (cd "$b" && "$SHIPIT_BIN" init --hook-only >/dev/null)
 
   git -C "$b" rm -q .config/shipit.toml
-  git -C "$b" commit -q -m "no setup"
+  git -C "$b" commit -q --no-verify -m "no setup"
   refused "repository frontend ($b): no setup file at .config/shipit.toml (see docs/setup.md)"
 
   mv "$b" "$b-away"

@@ -145,7 +145,7 @@ Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command, and S
 - After the first start entry (also of a slice that has shipped) every repository stays as it is, with its name, path and place, and new ones can be added at the end. `shipit store repo` sets the path of one that moved.
 - A goal in one repository grows the same way: its first `--repo` is the recorded name, which is its folder's. A folder name that no `--repo` can give (one with a space) keeps a started goal in one repository.
 - A goal over several never becomes a goal in one repository, also before a start.
-- Until a later version runs a goal over several repositories, adding a repository to a goal with running slices stops their commands too.
+- Until a later version runs a goal over several repositories, adding a repository to a goal with running slices stops their commands too. The way back is by hand: take the added `[[repo]]` table out of `repos.toml`, before a roadmap with the key `repo` is stored.
 
 Each of these is decided before the first write, after `shipit: `:
 
@@ -160,6 +160,19 @@ Each of these is decided before the first write, after `shipit: `:
 | 2 | `this repository (<path>) is not in the --repo list: store the goal from one of its repositories` |
 | 2 | `goal "<goal>" is already used (<path>): pick another goal name`, `<path>` being the listed repository that holds the old record |
 | 1 | `goal "<goal>" has started slices: its repositories stay as they are and new ones go at the end; give --repo <name>=<path> for each of these first, in this order: <name>=<path>, <name>=<path>; shipit store repo sets the path of one that moved` |
+
+For a goal over several, `shipit validate roadmap --goal` and `shipit store put roadmap` also read each of its repositories, once the form is valid, and write nothing there. The setup is the one a command in that repository reads at `HEAD` of its main working copy, so a private setup counts. The roadmap is refused while a repository cannot run a slice, with these lines after the other problems:
+
+| Fact | Line |
+|---|---|
+| no git working copy at the path | `repository <name>: no git working copy at <path>; if it moved: shipit store repo <name>=<new path> --goal <goal>` |
+| two names, one repository | `<name> and <other> are one repository (<path>): a goal names a repository once` |
+| no setup, or one that does not load | `repository <name> (<path>): <the message of loading it>` |
+| a hook is missing that `shipit init` can add, with a committed setup | `repository <name> (<path>): no ShipIt <hook> hook in <file>: run shipit init --hook-only there` |
+| any other missing hook, of one line | `repository <name> (<path>): no ShipIt <hook> hook in <file>[ (<reason>)]: add this line yourself, before any line that ends the hook or reads its input (a new file starts with #!/bin/sh and is executable): <line>` |
+| any other missing hook, a lefthook entry | `repository <name> (<path>): no ShipIt <hook> hook in <file>[ (<reason>)]: add this entry yourself, then run lefthook install there:`, then each line of the entry after four spaces |
+
+A hook that only a change of the project could add, or one ShipIt cannot look for, is a warning and no refusal, on stderr after `shipit: ` when the roadmap is valid: `repository <name> (<path>): the ShipIt <hook> hook is not seen in <file>, which ShipIt leaves to the project: see that it runs shipit <hook>`.
 
 `shipit store put setup <draft>` takes no flag and puts the private setup, which is about the repository: `<git common dir>/shipit/setup.toml`, replaced and recorded in `setup-changes.jsonl`; text in it that ShipIt did not write is kept first in `setup-by-hand-<hash>.toml`, never replacing an earlier copy. Its checks, refusals and output are in docs/setup.md, Changing a private setup; the rules below are for the other kinds.
 

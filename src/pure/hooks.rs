@@ -524,10 +524,6 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
 
 // Whether a clone has ShipIt's hook: `Missing` where a person can add it to this clone alone,
 // `ByProject` with the step's path where only a change of the project can.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "validate reads it in the next step")
-)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Installed {
     Yes,
@@ -535,10 +531,6 @@ pub(crate) enum Installed {
     ByProject(String),
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "validate reads it in the next step")
-)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Gap {
     pub(crate) file: String,
@@ -547,10 +539,6 @@ pub(crate) struct Gap {
     pub(crate) add: String,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "validate reads it in the next step")
-)]
 pub(crate) fn installed(hook: GitHook, manager: &Manager, step: &HookStep) -> Installed {
     let (path, reason, shipit_adds, add) = match step {
         HookStep::Nothing(_) => return Installed::Yes,

@@ -69,7 +69,8 @@ in paths start at 0 (`.slice[2].owns[0]`). Roadmap order is the slices, then the
 of its roadmap then names its own with the key `repo`; a goal in one repository leaves the key out, and a proof step has
 none. A name holds letters, digits, `-`, `_` and `.`, and starts with a letter or digit. `shipit validate roadmap --goal`
 and `shipit store put roadmap` hold each name against the goal's list; with `--goal-file` and in `shipit format roadmap`
-only the form of the key is checked. The paths of `owns` and `split_into` are compared inside one repository: two
+only the form of the key is checked. For a goal over several, the two commands then read each repository, and refuse the
+roadmap while one cannot run a slice (docs/store.md, The repositories of a goal). The paths of `owns` and `split_into` are compared inside one repository: two
 parallel slices may own the same path in two repositories, and a part holds a path of the split slice only in the same
 repository. `shipit format roadmap` prints the key only where a slice has it.
 

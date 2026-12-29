@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::pure::goal::GoalName;
-use crate::pure::hooks::{GitHook, Installed};
+use crate::pure::hooks::{Gap, GitHook, Installed};
 use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::quote::{json_string, shell_word_if_needed};
 use crate::pure::roadmap::SliceName;
@@ -166,7 +166,6 @@ pub(crate) enum Whereabouts {
 }
 
 // What a roadmap over several repositories needs of one of them, read from its working copy.
-#[expect(dead_code, reason = "validate reads it in the next commit")]
 #[derive(Debug)]
 pub(crate) struct RepoFacts {
     pub(crate) name: String,
@@ -174,7 +173,6 @@ pub(crate) struct RepoFacts {
     pub(crate) found: Found,
 }
 
-#[expect(dead_code, reason = "validate reads it in the next commit")]
 #[derive(Debug)]
 pub(crate) enum Found {
     Gone,
@@ -185,7 +183,6 @@ pub(crate) enum Found {
     },
 }
 
-#[expect(dead_code, reason = "validate reads it in the next commit")]
 #[derive(Debug)]
 pub(crate) struct Ready {
     pub(crate) source: SetupSource,
@@ -193,22 +190,79 @@ pub(crate) struct Ready {
 }
 
 // The refusals and the warnings of the repositories of a goal.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "validate reads it in the next commit")
-)]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Report {
     pub(crate) problems: Vec<String>,
     pub(crate) warnings: Vec<String>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "validate reads it in the next commit")
-)]
-pub(crate) fn repos_report(_goal: &GoalName, _repos: &[RepoFacts]) -> Report {
-    Report::default()
+pub(crate) fn repos_report(goal: &GoalName, repos: &[RepoFacts]) -> Report {
+    let there: Vec<(&str, &Path)> = repos
+        .iter()
+        .filter_map(|repo| match &repo.found {
+            Found::Gone => None,
+            Found::There { canonical, .. } => Some((repo.name.as_str(), canonical.as_path())),
+        })
+        .collect();
+    let mut report = Report {
+        problems: same_repository(&there).into_iter().collect(),
+        warnings: Vec::new(),
+    };
+    for RepoFacts { name, path, found } in repos {
+        let path = path.display();
+        let repo = format!("repository {name} ({path})");
+        match found {
+            Found::Gone => report.problems.push(format!(
+                "repository {name}: no git working copy at {path}; if it moved: shipit store repo {name}=<new path> --goal {goal}"
+            )),
+            Found::There { setup: Err(why), .. } => report.problems.push(format!("{repo}: {why}")),
+            Found::There { setup: Ok(ready), .. } => {
+                for (hook, installed) in &ready.hooks {
+                    let hook = hook.name();
+                    match installed {
+                        Installed::Yes => {}
+                        Installed::Missing(gap) => report.problems.push(format!(
+                            "{repo}: no ShipIt {hook} hook in {}{}",
+                            gap.file,
+                            how_to_add(ready.source, gap)
+                        )),
+                        Installed::ByProject(file) => report.warnings.push(format!(
+                            "{repo}: the ShipIt {hook} hook is not seen in {file}, which ShipIt leaves to the project: see that it runs shipit {hook}"
+                        )),
+                    }
+                }
+            }
+        }
+    }
+    report
+}
+
+// `init --hook-only` refuses a private setup, so there a person adds the line.
+fn how_to_add(source: SetupSource, gap: &Gap) -> String {
+    let by_init = match source {
+        SetupSource::Committed => gap.shipit_adds,
+        SetupSource::Private => false,
+    };
+    if by_init {
+        return ": run shipit init --hook-only there".to_owned();
+    }
+    let why = gap
+        .reason
+        .as_ref()
+        .map(|why| format!(" ({why})"))
+        .unwrap_or_default();
+    let lines: Vec<&str> = gap.add.lines().collect();
+    if let [line] = lines.as_slice() {
+        return format!(
+            "{why}: add this line yourself, before any line that ends the hook or reads its input (a new file starts with #!/bin/sh and is executable): {line}"
+        );
+    }
+    let mut said = format!("{why}: add this entry yourself, then run lefthook install there:");
+    for line in lines {
+        said.push_str("\n    ");
+        said.push_str(line);
+    }
+    said
 }
 
 // A JSON string is a TOML basic string once U+007F, which JSON leaves raw, is escaped.
@@ -369,7 +423,7 @@ mod tests {
 
     use super::*;
     use crate::pure::hooks::tests::texts;
-    use crate::pure::hooks::{Gap, HookFile, Manager, hook_plan, installed};
+    use crate::pure::hooks::{HookFile, Manager, hook_plan, installed};
 
     const CHARS: &str = "[a-z\"\\\\é \u{1}-\u{1f}\u{7f}]";
 

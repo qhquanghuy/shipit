@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::setup::load_setup_table;
 use crate::commands::status::judge_goals;
-use crate::commands::validate::{Goal, valid_text};
+use crate::commands::validate::{Goal, checked_text, valid_text, warn};
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
@@ -694,7 +694,7 @@ fn run_put(
     }
     let repos = repo_list(&repos)?;
     match put {
-        PutKind::Owner(owned) => put_owned(git, (owned, &repos), draft, &given.goal, out),
+        PutKind::Owner(owned) => put_owned(git, (owned, &repos), draft, &given.goal, (out, err)),
         PutKind::Placed(place) => put_placed(
             git,
             setup,
@@ -712,7 +712,7 @@ fn put_owned(
     (owned, repos): (OwnerFile, &[(RepoName, PathBuf)]),
     draft: &OsStr,
     goal: &GoalName,
-    out: &mut dyn Write,
+    (out, err): (&mut dyn Write, &mut dyn Write),
 ) -> Result<(), Failure> {
     let found = repo_goals(git)?;
     let goals = found.goals();
@@ -733,8 +733,9 @@ fn put_owned(
         OwnerFile::Roadmap => {
             found.own_or_shared(goal)?;
             let name = goal.to_string();
-            let (text, _verdict) =
-                valid_text(git, "roadmap", draft, &Goal::Stored(OsStr::new(&name)))?;
+            let (text, _verdict, warnings) =
+                checked_text(git, "roadmap", draft, &Goal::Stored(OsStr::new(&name)))?;
+            warn(err, &warnings);
             if roadmap_goal(&text).as_ref() != Some(goal) {
                 return Err(Failure::no(format!(
                     "{label} names another goal than \"{goal}\": a roadmap is put under the goal it names"
