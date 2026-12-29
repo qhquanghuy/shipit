@@ -1,12 +1,13 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use toml::Table;
+use toml::{Table, Value};
 
+use crate::pure::complete::{metrics_toml, recorded_issues};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_name, element_named};
-use crate::pure::goal_repo::{GoalRepos, slice_repo};
+use crate::pure::goal_repo::{GoalRepo, GoalRepos, slice_repo, toml_string};
 use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
 use crate::pure::state::waiting_on;
@@ -70,6 +71,24 @@ pub(crate) fn our_pull_request(json: &str) -> Option<String> {
     ours.map(|one| one.url)
 }
 
+// The words of `fold` in the record that are no address.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+const PRIVATE: &str = "private";
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+const NOTHING: &str = "none";
+
 // What the coverage maps of a repository became.
 #[cfg_attr(
     not(test),
@@ -113,6 +132,19 @@ pub(crate) struct Made {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Homes(BTreeMap<SliceName, String>);
 
+impl Homes {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the dry run over several repositories is the first caller"
+        )
+    )]
+    fn is_in(&self, slice: &SliceName, repo: &str) -> bool {
+        self.0.get(slice).is_some_and(|home| home == repo)
+    }
+}
+
 // A slice of a repository the goal does not have is an error, so that nothing of it is ever put in a
 // wrong one.
 #[cfg_attr(
@@ -122,14 +154,37 @@ pub(crate) struct Homes(BTreeMap<SliceName, String>);
         reason = "the dry run over several repositories is the first caller"
     )
 )]
-#[expect(clippy::unnecessary_wraps, reason = "a stub until the next commit")]
-pub(crate) const fn homes(
-    _goal: &GoalName,
-    _repos: &GoalRepos,
-    _roadmap: &Roadmap,
-    _entries: &[Logged],
+pub(crate) fn homes(
+    goal: &GoalName,
+    repos: &GoalRepos,
+    roadmap: &Roadmap,
+    entries: &[Logged],
 ) -> Result<Homes, Vec<String>> {
-    Ok(Homes(BTreeMap::new()))
+    let first = &repos.first().name;
+    let mut found: BTreeMap<SliceName, String> = entries
+        .iter()
+        .map(|logged| (logged.slice.clone(), first.clone()))
+        .collect();
+    let mut lost = Vec::new();
+    for element in &roadmap.elements {
+        let name = element_name(element);
+        let home = match element {
+            Element::Proof(_) => Ok(repos.first()),
+            // Only slices that have shipped are asked for, so each was started.
+            Element::Slice(slice) => slice_repo(goal, repos, (name, slice.repo.as_ref()), true),
+        };
+        match home {
+            Ok(repo) => {
+                found.insert(name.clone(), repo.name.clone());
+            }
+            Err(why) => lost.push(why),
+        }
+    }
+    if lost.is_empty() {
+        Ok(Homes(found))
+    } else {
+        Err(lost)
+    }
 }
 
 #[cfg_attr(
@@ -139,8 +194,12 @@ pub(crate) const fn homes(
         reason = "the dry run over several repositories is the first caller"
     )
 )]
-pub(crate) const fn entries_of(_homes: &Homes, _repo: &str, _entries: &[Logged]) -> Vec<Logged> {
-    Vec::new()
+pub(crate) fn entries_of(homes: &Homes, repo: &str, entries: &[Logged]) -> Vec<Logged> {
+    entries
+        .iter()
+        .filter(|logged| homes.is_in(&logged.slice, repo))
+        .cloned()
+        .collect()
 }
 
 // The first keys are those of a record of one repository, which keep the goal's name taken.
@@ -151,8 +210,61 @@ pub(crate) const fn entries_of(_homes: &Homes, _repo: &str, _entries: &[Logged])
         reason = "a confirmed run over several repositories is the first caller"
     )
 )]
-pub(crate) const fn record_toml(_made: &[Made]) -> String {
-    String::new()
+pub(crate) fn record_toml(made: &[Made]) -> String {
+    let addresses = |issues: &[String]| {
+        let quoted: Vec<String> = issues.iter().map(|issue| toml_string(issue)).collect();
+        quoted.join(", ")
+    };
+    let issues: Vec<String> = made.iter().flat_map(|one| one.issues.clone()).collect();
+    let tables = made.iter().map(|one| {
+        let fold = one.fold.as_ref().map(|fold| {
+            let word = match fold {
+                Fold::Opened(address) => address,
+                Fold::Private => PRIVATE,
+                Fold::Nothing => NOTHING,
+            };
+            format!("fold = {}\n", toml_string(word))
+        });
+        format!(
+            "\n[[complete.repository]]\nname = {}\npath = {}\nissues = [{}]\n{}",
+            toml_string(&one.name),
+            toml_string(&one.path.to_string_lossy()),
+            addresses(&one.issues),
+            fold.unwrap_or_default()
+        )
+    });
+    let first = made.first().map(|one| one.path.as_path());
+    let head = metrics_toml(&issues, first.unwrap_or(Path::new("")));
+    std::iter::once(head).chain(tables).collect()
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+fn made_in(table: &Value) -> Option<Made> {
+    let text = |key: &str| table.get(key)?.as_str().map(str::to_owned);
+    let issues = table.get("issues")?.as_array()?;
+    let fold = match table.get("fold") {
+        None => None,
+        Some(word) => Some(match word.as_str()? {
+            PRIVATE => Fold::Private,
+            NOTHING => Fold::Nothing,
+            address => Fold::Opened(address.to_owned()),
+        }),
+    };
+    Some(Made {
+        name: text("name")?,
+        path: PathBuf::from(text("path")?),
+        issues: issues
+            .iter()
+            .map(|issue| issue.as_str().map(str::to_owned))
+            .collect::<Option<_>>()?,
+        fold,
+    })
 }
 
 // None for a record that is not a half-done completion of this goal. One of a goal that had one
@@ -164,21 +276,38 @@ pub(crate) const fn record_toml(_made: &[Made]) -> String {
         reason = "the dry run over several repositories is the first caller"
     )
 )]
-pub(crate) const fn recorded(_table: &Table, _repos: &GoalRepos) -> Option<Vec<Made>> {
-    None
+pub(crate) fn recorded(table: &Table, repos: &GoalRepos) -> Option<Vec<Made>> {
+    let issues = recorded_issues(table)?;
+    let Some(tables) = table.get("complete")?.get("repository") else {
+        let GoalRepo { name, path } = repos.first().clone();
+        return Some(vec![Made {
+            name,
+            path,
+            issues,
+            fold: None,
+        }]);
+    };
+    let made = tables
+        .as_array()?
+        .iter()
+        .map(made_in)
+        .collect::<Option<Vec<Made>>>()?;
+    let names: BTreeSet<&str> = made.iter().map(|one| one.name.as_str()).collect();
+    let known = names
+        .iter()
+        .all(|name| repos.all().any(|repo| repo.name == *name));
+    (known && names.len() == made.len()).then_some(made)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use proptest::prelude::*;
 
     use super::*;
     use crate::pure::complete::{
         Findings, issue_drafts, metrics_toml, recorded_issues, recorded_repo,
     };
-    use crate::pure::goal_repo::{GoalRepo, RepoName};
+    use crate::pure::goal_repo::RepoName;
     use crate::pure::roadmap::{Proof, Slice};
     use crate::pure::setup::toml_table;
 
