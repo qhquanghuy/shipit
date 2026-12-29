@@ -177,6 +177,51 @@ GH
   PATH="$bin:$PATH"
 }
 
+# fake_gh_across: a gh first on PATH for a goal over several repositories. Each call is one line of
+# $GH_LOG: the folder it runs in, then its words. Each issue and each pull request has an address of
+# its own, and `pr list` answers with the pull request made for that folder and branch, as gh does.
+# The n-th call fails with GH_FAIL_AT=<n>; with GH_KILL_AT=<n> it does its work and kills its caller.
+fake_gh_across() {
+  local bin="$BATS_TEST_TMPDIR/ghbin"
+  mkdir -p "$bin"
+  GH_LOG="$BATS_TEST_TMPDIR/gh.log"
+  export GH_LOG
+  : >"$GH_LOG"
+  : >"$GH_LOG.prs"
+  printf '#!%s\n' "$BASH" >"$bin/gh"
+  cat >>"$bin/gh" <<'GH'
+words="$*"
+printf '%s %s\n' "$(pwd -P)" "${words//$'\n'/ }" >>"$GH_LOG"
+n=$(wc -l <"$GH_LOG")
+if [[ ${GH_FAIL_AT:-} == "$n" ]]; then
+  echo "gh: something went wrong" >&2
+  exit 1
+fi
+kind="$1 $2"
+while [[ $# -gt 0 && $1 != --head ]]; do shift; done
+key="$(pwd -P) ${2:-}"
+case $kind in
+  "issue create") echo "https://example.invalid/issues/$(grep -c '^[^ ]* issue create ' "$GH_LOG")" ;;
+  "pr create")
+    url="https://example.invalid/pull/$(($(wc -l <"$GH_LOG.prs") + 1))"
+    printf '%s %s\n' "$key" "$url" >>"$GH_LOG.prs"
+    echo "$url"
+    ;;
+  "pr list")
+    url=$(grep -F "$key " "$GH_LOG.prs" | tail -n 1 | cut -d' ' -f3)
+    if [[ -n $url ]]; then
+      printf '[{"isCrossRepository":false,"state":"OPEN","url":"%s"}]\n' "$url"
+    else
+      echo '[]'
+    fi
+    ;;
+esac
+[[ ${GH_KILL_AT:-} != "$n" ]] || kill -9 "$PPID"
+GH
+  chmod +x "$bin/gh"
+  PATH="$bin:$PATH"
+}
+
 # logged_start <slice> [rule]: a started line in the goal's logbook; with `rule` as `shipit start`
 # writes it from the author rule on, without it as the older tool wrote it.
 logged_start() {
