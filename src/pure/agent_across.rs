@@ -1,0 +1,172 @@
+#![cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
+
+// What the start of an agent names, and which repository judges it: the session can stand in a
+// parent folder, or in another repository of the same goal.
+
+use crate::pure::goal::GoalName;
+use crate::pure::roadmap::SliceName;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Work {
+    Slice(GoalName, SliceName),
+    Goal(GoalName),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Named<'a> {
+    pub(crate) work: Option<Work>,
+    pub(crate) line: Result<Option<&'a str>, &'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GoalIs {
+    Unknown,
+    One,
+    Several,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum By<'a> {
+    Folder,
+    Slice,
+    // Of the goal's repositories, which can be one.
+    First,
+    Line(&'a str),
+    NoGoal,
+}
+
+pub(crate) const fn repo_line(_prompt: &str) -> Result<Option<&str>, &'static str> {
+    Ok(None)
+}
+
+pub(crate) const fn named<'a>(_prompt: &'a str, _label: &str) -> Named<'a> {
+    Named {
+        work: None,
+        line: Ok(None),
+    }
+}
+
+pub(crate) const fn judged_by<'a>(
+    _named: &Named<'a>,
+    _inside: bool,
+    _goal: GoalIs,
+) -> Result<By<'a>, &'static str> {
+    Ok(By::Folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::pure::branch::parse_slice_branch;
+
+    fn work(goal: &str, slice: &str) -> Work {
+        let goal = GoalName::parse(goal).expect("a goal name");
+        if slice == "roadmap" {
+            Work::Goal(goal)
+        } else {
+            Work::Slice(goal, SliceName::parse(slice).expect("a slice name"))
+        }
+    }
+
+    fn some_work() -> impl Strategy<Value = Work> {
+        (
+            "[ab]{1,2}",
+            prop_oneof![Just("x"), Just("y"), Just("roadmap")],
+        )
+            .prop_map(|(goal, slice)| work(&goal, slice))
+    }
+
+    fn some_line() -> impl Strategy<Value = Result<Option<&'static str>, &'static str>> {
+        prop_oneof![
+            Just(Ok(None)),
+            Just(Ok(Some("../front end"))),
+            Just(Err("the prompt names two repositories")),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_prompt_names_one_repository_or_is_refused(
+            before in "[a-zA-Z ]{0,10}",
+            path in "[a-z./]([a-z ./-]{0,8}[a-z.])?",
+            other in "[a-z./]([a-z ./-]{0,8}[a-z.])?",
+            again in 0_usize..3,
+        ) {
+            prop_assert_eq!(repo_line(&before), Ok(None));
+            let more = format!("shipit-repo:{path}\n{before}\n").repeat(again);
+            let prompt = format!("{before}\n  shipit-repo: {path}  \n{more}");
+            prop_assert_eq!(repo_line(&prompt), Ok(Some(path.as_str())));
+            let prompt = format!("{prompt}shipit-repo: {other}");
+            let both = if path == other {
+                Ok(Some(path.as_str()))
+            } else {
+                Err("the prompt names two repositories")
+            };
+            prop_assert_eq!(repo_line(&prompt), both);
+            let empty = format!("{before}\nshipit-repo: \nshipit-repo: {path}");
+            prop_assert_eq!(repo_line(&empty), Err("the shipit-repo line names no repository"));
+        }
+
+        #[test]
+        fn a_start_is_judged_by_the_first_thing_it_names(
+            branches in proptest::collection::vec(prop_oneof![
+                ("[ab]", "[xy]").prop_map(|(goal, slice)| format!("slice/{goal}/{slice}")),
+                Just("plain/x".to_owned()),
+            ], 0..3),
+            label in proptest::option::of(("[cd]", prop_oneof![Just("x"), Just("roadmap")])),
+            repo in proptest::option::of("[a-z]{1,4}"),
+        ) {
+            let prompt = std::iter::once("Do it.".to_owned())
+                .chain(branches.iter().map(|branch| format!("shipit-branch: {branch}")))
+                .chain(repo.iter().map(|repo| format!("shipit-repo: {repo}")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let written = label.as_ref().map_or_else(
+                || "d".to_owned(),
+                |(goal, slice)| format!("{goal}·{slice}·planner·opus"),
+            );
+            let first = branches.first().filter(|first| branches.iter().all(|other| other == *first));
+            let by_branch = first.and_then(|branch| parse_slice_branch(branch));
+            let wanted = by_branch
+                .map(|(goal, slice)| Work::Slice(goal, slice))
+                .or_else(|| label.as_ref().map(|(goal, slice)| work(goal, slice)));
+            prop_assert_eq!(
+                named(&prompt, &written),
+                Named { work: wanted, line: Ok(repo.as_deref()) }
+            );
+        }
+
+        #[test]
+        fn the_goal_and_the_folder_say_which_repository_judges(
+            work in some_work(),
+            line in some_line(),
+            inside in any::<bool>(),
+        ) {
+            let by = |work: Option<&Work>, inside: bool, goal: GoalIs| {
+                judged_by(&Named { work: work.cloned(), line }, inside, goal)
+            };
+            let of_work = match &work {
+                Work::Slice(..) => By::Slice,
+                Work::Goal(_) => By::First,
+            };
+            prop_assert_eq!(by(Some(&work), inside, GoalIs::Several), line.map(|_| of_work));
+            prop_assert_eq!(by(Some(&work), true, GoalIs::One), Ok(By::Folder));
+            prop_assert_eq!(by(Some(&work), false, GoalIs::One), line.map(|_| By::First));
+            let no_goal = by(None, inside, GoalIs::Unknown);
+            prop_assert_eq!(&no_goal, &line.map(|path| path.map_or(By::Folder, By::Line)));
+            let unknown = by(Some(&work), inside, GoalIs::Unknown);
+            if line == Ok(None) && !inside {
+                prop_assert_eq!(unknown, Ok(By::NoGoal));
+            } else {
+                prop_assert_eq!(unknown, no_goal);
+            }
+        }
+    }
+}
