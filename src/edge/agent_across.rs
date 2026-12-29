@@ -6,7 +6,7 @@ use crate::edge::goal_place::{
     Stand, canonical, goal_git, owned_goal, recorded, repo_goals, repository_at, slice_git,
     user_goals, working_copy,
 };
-use crate::edge::hook_process::exists;
+use crate::edge::hook_process::{exists, shipit_project};
 use crate::edge::places::Goals;
 use crate::edge::records::{goal_names, load_goal};
 use crate::edge::setup_file::has_setup;
@@ -158,8 +158,9 @@ fn find(named: &Named<'_>, cwd: &Path) -> Result<Judged, Failure> {
     {
         return Ok(Judged::Here(goal));
     }
-    let of_goal = !matches!(by, By::Line(_));
-    if of_goal && !has_setup(&git, OsStr::new(HEAD)) && !exists(&git.top().join(SETUP_PATH)) {
+    // A line never takes a start out of the gates of the project that the session is in.
+    let needs_setup = !matches!(by, By::Line(_)) || here.as_ref().is_some_and(shipit_project);
+    if needs_setup && !has_setup(&git, OsStr::new(HEAD)) && !exists(&git.top().join(SETUP_PATH)) {
         return Err(Failure::usage(format!(
             "no ShipIt setup in {}",
             git.top().display()

@@ -96,7 +96,7 @@ hook table it loaded.
   |---|---|---|
   | any folder | a slice of a goal over several repositories | the slice's repository |
   | any folder | the roadmap or a proof step of such a goal | the first repository of the goal |
-  | a repository | a goal in one repository | the folder the session stands in |
+  | a repository | a goal in one repository, whatever a `shipit-repo:` line says | the folder the session stands in |
   | a folder in no repository | a goal in one repository | that repository |
   | any folder | no goal that the store has, and a line `shipit-repo: <path>` | that repository |
   | any folder | no goal and no line | the folder the session stands in |
@@ -108,7 +108,8 @@ hook table it loaded.
   [store.md](store.md#which-goals-a-command-means) (a repository that is gone, a slice that names none):
   - `<store>/goals/<goal>/repos.toml cannot be read: <why>`, or `... is not in the store`: from any folder, for a goal in one repository too, since nothing
     else says which repository its slices are in
-  - `no ShipIt setup in <path>`
+  - `no ShipIt setup in <path>`: the repository of a goal, or, from inside a ShipIt project, the one of a `shipit-repo:`
+    line: a line never takes a start out of the project's gates
   - `no goal named "<goal>" in the store`
   - `the shipit-repo line names no repository`, or `the prompt names two repositories`
   - `the shipit-repo line names <path>, and slice <goal>/<slice> is in <path>`, or `..., and goal <goal> is in <path>`:
@@ -127,7 +128,8 @@ hook table it loaded.
   `shipit:tester` are refused, because they work on a slice; the others start, with no other check. The
   refusal says to run `cd <project folder>` alone in its own Bash call, or to name the slice
   (`shipit-branch: <branch>`) or the repository (`shipit-repo: <path>`) in the prompt, then start the
-  agent again. A start that names one of them is judged by that repository (Which repository judges). An
+  agent again; for a goal in one repository, started from inside a repository, it names the `cd` alone, since
+  only that helps. A start that names one of them is judged by that repository (Which repository judges). An
   ordinary agent starts everywhere.
 - **Messages.** A message wakes an agent in the folder the session is in at that moment, which can be
   another project. So a `SendMessage` to a `shipit:` agent is refused while the session is in another

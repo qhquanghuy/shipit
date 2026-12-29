@@ -355,12 +355,14 @@ pub(crate) enum FolderKind {
 }
 
 // A role that works on a slice needs a project. The others also serve a repository with no setup,
-// where `shipit-review` reviews a change.
+// where `shipit-review` reviews a change. `by_folder`: the folder judges this start whatever its
+// prompt names, as it does for a goal in one repository, so no line of the prompt helps.
 pub(crate) fn outside_refusal(
     agent_type: &str,
     role: GateRole,
     kind: FolderKind,
     cwd: &Path,
+    by_folder: bool,
 ) -> Option<String> {
     let refused = match (kind, role) {
         (FolderKind::NoRepository, _)
@@ -379,9 +381,14 @@ pub(crate) fn outside_refusal(
             | GateRole::ModelScout,
         ) => false,
     };
+    let lines = if by_folder {
+        ""
+    } else {
+        " or name the slice (shipit-branch: <branch>) or the repository (shipit-repo: <path>) in its prompt,"
+    };
     refused.then(|| {
         format!(
-            "ShipIt: {agent_type} cannot start in {}: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, or name the slice (shipit-branch: <branch>) or the repository (shipit-repo: <path>) in its prompt, then start it again.",
+            "ShipIt: {agent_type} cannot start in {}: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call,{lines} then start it again.",
             cwd.display()
         )
     })
@@ -1387,11 +1394,12 @@ mod tests {
                 FolderKind::Repository,
                 FolderKind::Project,
             ]),
+            by_folder in any::<bool>(),
         ) {
             let on_a_slice = ["slice_lead", "planner", "maker", "tester"].contains(&role.key());
             let refused = kind == FolderKind::NoRepository
                 || kind == FolderKind::Repository && on_a_slice;
-            let answer = outside_refusal("shipit:x", role, kind, Path::new("/r"));
+            let answer = outside_refusal("shipit:x", role, kind, Path::new("/r"), by_folder);
             prop_assert_eq!(answer.is_some(), refused);
         }
 

@@ -449,10 +449,11 @@ fn append_start(
 }
 
 // A session can start in a parent folder of its projects, where no other gate judges a role.
-fn outside_answer(input: &HookInput, folder: &Path) -> Option<Answer> {
+fn outside_answer(input: &HookInput, folder: &Path, goal: GoalIs) -> Option<Answer> {
     let agent_type = call_kind(input)?;
     let role = gate_role(agent_type, None)?;
-    outside_refusal(agent_type, role, folder_kind(folder), folder).map(deny)
+    let by_folder = goal == GoalIs::One;
+    outside_refusal(agent_type, role, folder_kind(folder), folder, by_folder).map(deny)
 }
 
 fn judge(input: &HookInput) -> Result<Judged, Answer> {
@@ -466,7 +467,7 @@ fn judge(input: &HookInput) -> Result<Judged, Answer> {
 // The branch of the other repository's main working copy says nothing about this start, so what
 // the folder's gates read from it, the prompt has to name.
 fn answer_there(git: &Git, input: &HookInput) -> Answer {
-    if let Some(answer) = outside_answer(input, git.top()) {
+    if let Some(answer) = outside_answer(input, git.top(), GoalIs::Unknown) {
         return answer;
     }
     if !shipit_project(git) {
@@ -549,7 +550,7 @@ fn answer_here(input: &Result<HookInput, String>, goal: GoalIs) -> Answer {
     if let Some(answer) = input
         .as_ref()
         .ok()
-        .and_then(|input| outside_answer(input, &input.cwd))
+        .and_then(|input| outside_answer(input, &input.cwd, goal))
     {
         return answer;
     }
