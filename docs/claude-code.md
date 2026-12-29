@@ -88,15 +88,49 @@ hook table it loaded.
   worktree starts with no build output, so a reviewer that builds or tests pays for a full build:
   twice at the full level, and again in each fix round.
   `shipit:plan-reviewer` and `shipit:reader` are not gated by the review gate; the role start checks them.
+- **Which repository judges.** The start of a `shipit:` agent is judged by the setup, the personal
+  settings, the receipt and the record of one repository. The slice or the goal is read from the
+  `shipit-branch:` line of the prompt first, then from the label:
+
+  | The session stands in | The start names | Judged by |
+  |---|---|---|
+  | any folder | a slice of a goal over several repositories | the slice's repository |
+  | any folder | the roadmap or a proof step of such a goal | the first repository of the goal |
+  | a repository | a goal in one repository | the folder the session stands in |
+  | a folder in no repository | a goal in one repository | that repository |
+  | any folder | no goal that the store has, and a line `shipit-repo: <path>` | that repository |
+  | any folder | no goal and no line | the folder the session stands in |
+  | a repository | a goal the store does not have, and no line | the folder the session stands in |
+  | a folder in no repository | a goal the store does not have, and no line | refused |
+
+  Nothing falls back to the session's folder or to the first repository. A refusal reads
+  `ShipIt: the agent cannot start: <why>.`, where `<why>` is one of these, or a refusal of
+  [store.md](store.md#which-goals-a-command-means) (a repository that is gone, a slice that names none):
+  - `no ShipIt setup in <path>`
+  - `no goal named "<goal>" in the store`
+  - `the shipit-repo line names no repository`, or `the prompt names two repositories`
+  - `the shipit-repo line names <path>, and slice <goal>/<slice> is in <path>`, or `..., and goal <goal> is in <path>`:
+    the line never moves the work of a goal
+- **A reviewer outside its repository.** Claude Code isolates an agent only in the repository the session
+  stands in. So a `shipit:work-reviewer` of a slice that another repository judges starts without isolation, and its prompt names a
+  new worktree, `<repository>/.claude/worktrees/review/<goal>/<slice>/<name>`. The gate makes it, detached
+  at the commit whose receipt it judged, as its last step, and removes it when the start is refused after that. The
+  refusals, besides those of a reviewer in its repository:
+  - `ShipIt: start shipit:work-reviewer without isolation: this session is not in the slice's repository. Name a new worktree in its prompt, <folder>/<name>: ShipIt makes it at the checked commit (docs/claude-code.md, The gates).`
+  - `ShipIt: <role> cannot start in <folder>: with no slice there is no checked commit to make its worktree at. Run "cd <repository>" alone in its own Bash call, then start it again.`
+  - `the prompt names two review worktrees`, `<path> is there already: give the reviewer a new name` and
+    `cannot make the worktree <path> (git worktree add --detach <path> <commit> failed)`, each after `ShipIt: the agent cannot start: `
 - **Outside a project.** In a folder that is in no git repository every `shipit:` agent is refused. In
   a repository with no ShipIt setup `shipit:slice`, `shipit:planner`, `shipit:maker` and
   `shipit:tester` are refused, because they work on a slice; the others start, with no other check. The
-  refusal says to run `cd <project folder>` alone in its own Bash call, then start the agent again. An
+  refusal says to run `cd <project folder>` alone in its own Bash call, or to name the slice
+  (`shipit-branch: <branch>`) or the repository (`shipit-repo: <path>`) in the prompt, then start the
+  agent again. A start that names one of them is judged by that repository (Which repository judges). An
   ordinary agent starts everywhere.
 - **Messages.** A message wakes an agent in the folder the session is in at that moment, which can be
   another project. So a `SendMessage` to a `shipit:` agent is refused while the session is in another
-  project than the one the agent started in, or in none; a worktree and a subfolder count as their
-  project. The refusal names the project's main working copy and the `cd` to run. The hook
+  project than the one the session stood in when the agent started, or in none; a worktree and a subfolder count as their
+  project. An agent started from a parent folder is continued from that folder, whatever repository it works in. The refusal names the project's main working copy and the `cd` to run. The hook
   `shipit claude-message-gate` reads the note that `shipit claude-agent-count` writes at the agent's first
   start, as `p-<agent id>` in the session's ledger folder; it stays when the agent stops and when the
   session is resumed. A message that cannot be judged, or whose project folder is gone, is sent (A parent folder).
@@ -161,7 +195,8 @@ hook table it loaded.
   line `shipit-branch: <local slice branch>` (Parallel makers). Makers of different slices may start
   in one message. A maker start is refused when:
   - it has isolation (the worktree hook is given only the name `agent-<id>`, never the slice);
-  - its prompt has no `shipit-branch:` line, or does not name the slice's worktree path;
+  - its prompt has no `shipit-branch:` line, or does not name the slice's worktree path: from another folder the
+    path from there (`frontend/.shipit/wt/<goal>/<slice>`) or the absolute one;
   - the line names a base branch or another revision, or a branch that is not `slice/<goal>/<slice>`;
   - the slice's worktree is missing, gone or on another branch, or another working copy holds the slice branch (#74);
   - an earlier maker of the same slice branch is still starting (a start counts for 120 seconds) or
@@ -232,15 +267,21 @@ Start the lead in the project folder with `claude -n "$(shipit session-name <goa
 
 The owner may start Claude Code in a folder that is in no git repository, with the projects below it. ShipIt then works in the project the session has gone to: the lead runs `cd <project folder>` alone in its own Bash call, and after it the gates judge everything as in a session started there. To work in another project, the lead runs the same command for that one.
 
+Work on a goal needs no `cd` there, for a goal in one repository too: each command gets `--goal <goal>`, and each agent names its slice or its goal (The gates, Which repository judges). From inside another repository a goal in one repository still needs the `cd`. So do, from outside their repository, a plain pull request and a reviewer of no slice.
+
 For a goal over several repositories the session stays in the parent folder. Every `shipit` command that takes `--goal` runs there with it and works in the right repository (`shipit pack` too), and `shipit validate` of a form needs none. Only the commands about one folder still need that folder: `shipit check` and the others of the list in [store.md](store.md#which-goals-a-command-means); `shipit status` prints the `cd <worktree> && shipit check` of a slice, and its `worktree:` line names the folder.
 
-An agent whose prompt names no goal gets a line `shipit-repo: <path>`, the repository it works in, relative to the session's folder or absolute. In this version the line tells only the agent; the agent gate reads it from a later version on.
+An agent whose prompt names no goal gets a line `shipit-repo: <path>`, the repository it works in, relative to the session's folder or absolute. The agent gate judges its start by that repository.
 
 Name the skill and the project in the first message, for example `/shipit:shipit Continue the goal in <project folder>`. Without the skill named, the lead explored the folders first (measured). `shipit session-name <goal>` works only inside a project: run it there first and give its output to `claude -n` in the parent folder, or give any name.
 
-1. Copy the `permissions.allow` rules of each project's `.claude/settings.json` into the `.claude/settings.json` of the parent folder, unchanged, and its `permissions.deny` rules too: Claude Code does not read a project's own file in such a session, so a deny rule that is not copied is lost, and nothing says so. In auto mode most commands should run without the allow rules (not measured). `shipit init` writes only the project's file. With a private setup the project's rules are in `.claude/settings.local.json`, and `shipit init --private` prints every rule for the parent's own settings.
+1. Add the permission rules to `permissions.allow` in the `.claude/settings.json` of the parent folder. There are two lists, and a parent folder can need both:
+   - for work with no `cd`: run `shipit init --rules-for <parent folder>` once in each repository, and add the rules it prints ([setup.md](setup.md#the-rules-of-a-session-in-another-folder));
+   - for work after a `cd` (a plain pull request, a reviewer of no slice): the project's own list, unchanged.
 
-   For two projects, one with the check `./test.sh` and one with `npm test` and a deny rule (the other rules of the list are left out here):
+   Copy the deny rules by hand, a `git` one also in its form with `git -C <repository>`. For the second list copy the `permissions.allow` rules of each project's `.claude/settings.json`, and its `permissions.deny` rules too: Claude Code does not read a project's own file in such a session, so a deny rule that is not copied is lost, and nothing says so. In auto mode most commands should run without the allow rules (not measured). `shipit init` writes only the project's file. With a private setup the project's rules are in `.claude/settings.local.json`, and `shipit init --private` prints every rule for the parent's own settings.
+
+   For the second list of two projects, one with the check `./test.sh` and one with `npm test` and a deny rule (the other rules of the list are left out here):
 
    ```json
    {
@@ -275,14 +316,14 @@ Name the skill and the project in the first message, for example `/shipit:shipit
 The makers of the slices of a wave run at the same time: the main lead starts one slice lead for each slice, and each slice lead starts the makers of its own slice, one after the other. A slice has one worktree, at `.shipit/wt/<goal>/<slice>` under the top of the main working copy: `shipit start` makes it. A maker is started without isolation and its prompt names that worktree, because the worktree hook is given only the name `agent-<id>`: it cannot tell which slice a new worktree is for when starts overlap. A git hook checks the commits made in the worktree against the slice branch.
 
 1. The slice lead runs `shipit start` for its slice. Nobody makes another worktree for a slice: git refuses a branch that two worktrees hold, so no other working copy may hold the slice branch (the gate refuses a maker while one does).
-2. The slice lead starts each maker without isolation, with `run_in_background: false` (Nested agents says what comes of it), with the worktree's path `.shipit/wt/<goal>/<slice>` in the prompt (relative to the top of the main working copy, where the slice lead runs) and a prompt line `shipit-branch: slice/<goal>/<slice>`.
+2. The slice lead starts each maker without isolation, with `run_in_background: false` (Nested agents says what comes of it), with the worktree's path `.shipit/wt/<goal>/<slice>` in the prompt (relative to the top of the main working copy, where the slice lead runs; from a folder outside the repository the path from there, as the `worktree:` line of `shipit status` gives it) and a prompt line `shipit-branch: slice/<goal>/<slice>`.
 3. The Bash tool starts each call of a subagent in the folder the main session was in when it started the agent, which is not always the folder the session was started in, and a `cd` of the agent does not hold for its next call (measured headless on Claude Code 2.1.332 and 2.1.347; logs of interactive sessions agree with both). The session must therefore be at the top of the main working copy when an agent starts. The maker runs git as `git -C .shipit/wt/<goal>/<slice> <command>` and any other command as `cd .shipit/wt/<goal>/<slice> && <command>`, both with this relative path, which the permission list allows. It never runs `cd <worktree> && git ...`: Claude Code refuses that itself (issues 96 and 110). Its first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`, which exits 1 off the slice branch and warns on a detached HEAD. The worktree is already on the branch, so there is no `git switch`. On a refusal or a warning the maker reports and stops.
 4. One maker makes all steps of the build plan and commits step by step. When it ends before the last step, a new maker goes on from the first step that is not done. Its last step runs `shipit check` in its worktree.
-5. No worktree is freed between makers: the next maker of the slice, started when the one before has ended, works in the same worktree. `shipit status` names the worktree of each ended agent and of each shipped slice, with its size and the command that removes it.
+5. No worktree is freed between makers: the next maker of the slice, started when the one before has ended, works in the same worktree. The worktree of a reviewer outside its repository (The gates) is freed by the slice lead when the reviewer has ended, also after a start that failed: `git -C <repository> worktree remove <whole path> --force`; it has no branch. `shipit status` names the worktree of each ended agent and of each shipped slice, with its size and the command that removes it.
 
 A slice lead never continues a maker or a reviewer with `SendMessage`: it starts a new one with what it needs.
 
-**The record.** The agent hooks write one append-only file, `<user folder>/shipit-makers.jsonl` (docs/store.md, The user folder), shared by every repository on the machine. Every line is one JSON object that starts with `"repo"`, the git common directory of its repository, and a command reads only its repository's lines. The notice that the hooks are not loaded reads every line of `sessions.jsonl`: a session id is unique on the machine. A line is written whole, under the record's lock, so parallel writers never mix:
+**The record.** The agent hooks write one append-only file, `<user folder>/shipit-makers.jsonl` (docs/store.md, The user folder), shared by every repository on the machine. Every line is one JSON object that starts with `"repo"`, the git common directory of its repository, and a command reads only its repository's lines. The repository is the one that judged the start: for a slice its own, from whatever folder the agent was started. The notice that the hooks are not loaded reads every line of `sessions.jsonl`: a session id is unique on the machine. A line is written whole, under the record's lock, so parallel writers never mix:
 
 | Line | Written by | When |
 |---|---|---|
@@ -305,7 +346,7 @@ In a ShipIt project (a committed or private setup, as `shipit setup` reads it), 
 
 ## The WorktreeCreate hook
 
-`shipit claude-worktree-create` runs on Claude Code's WorktreeCreate event and replaces Claude Code's own worktree making for every isolated agent (the work reviewers), for a session Claude Code starts in a worktree of its own, and for the EnterWorktree tool, with the same path and branch as Claude Code gives. It reads one event from stdin and prints the path of the worktree as the only line of stdout. It decides no tool and refuses nothing: when it prints no path, Claude Code fails that one start. It never hands out a slice's worktree: the event carries a name and no slice, so a maker works in the slice's worktree by its prompt (Parallel makers).
+`shipit claude-worktree-create` runs on Claude Code's WorktreeCreate event and replaces Claude Code's own worktree making for every isolated agent (the work reviewers), for a session Claude Code starts in a worktree of its own, and for the EnterWorktree tool, with the same path and branch as Claude Code gives. It reads one event from stdin and prints the path of the worktree as the only line of stdout. It decides no tool and refuses nothing: when it prints no path, Claude Code fails that one start. It never hands out a slice's worktree: the event carries a name and no slice, so a maker works in the slice's worktree by its prompt (Parallel makers). Nor does it make the worktree of a reviewer outside its repository: that one starts without isolation, and the agent gate makes it (The gates).
 
 The path (Claude Code's own, measured on 2.1.327, not a contract) is `<top>/.claude/worktrees/<name>` on a new branch `worktree-<name>` from `HEAD`, always under the main working copy, so `shipit status` finds it. A name is plain when it is 1 to 200 bytes of segments of letters, digits, `.`, `_` and `-` separated by `/`, no segment empty, `.` or `..`, and none starting with `.`. The same holds outside a ShipIt project and with `CLAUDE_PLUGIN_DATA` unset. A failure goes to stderr with exit 1 and fails that one start; an event with no `name`, or an argument, is a usage failure (exit 2), and so is a `cwd` outside git.
 
@@ -483,6 +524,14 @@ Known, and not caught:
 - a session started outside a ShipIt project that later works inside one: the gates judge the
   folder of each event, a launcher with no `shipit` to run judges the folder the session started in (A
   parent folder);
+- a plain pull request, and a reviewer of no slice, still need the `cd` to their repository;
+- in a parent folder an agent that is no ShipIt role is not judged, though it is counted once the session
+  has a count;
+- the rules of `shipit init --rules-for`, a repository that is not below the parent folder, and the
+  worktree of a reviewer outside its repository were not measured in a live session with the hooks on;
+- an agent gate that hangs blocks the start until Claude Code stops the hook after 120 seconds;
+- a reviewer's worktree whose start failed after the gate made it stays until the lead frees it, and
+  `shipit status` names it only once the slice has shipped;
 - a session run with the bare option skips the plugin's hooks.
 
 For merges, pushes and tags, see Merging, pushing and tags.

@@ -1,11 +1,37 @@
 [DW2]
 text = "Each slice keeps its own checks, review, receipts and pull request in its own repository, and follows that repository's setup: checks, size cap, risky paths, review level, base branch, models and number of agents."
-tests = []
+tests = [
+  "pure::agent_across::tests::a_start_is_judged_by_the_first_thing_it_names",
+  "pure::agent_across::tests::the_goal_and_the_folder_say_which_repository_judges",
+  "agents across: models and the number of agents are those of the slice's repository",
+  "agents across: the person's settings for the slice's repository win from the parent folder",
+  "agents across: a slice whose repository has no setup or is not known is refused",
+  "agents across: goal work follows the first repository, and an agent with no goal the repository its line names",
+]
 
 [DW3]
 text = "The whole goal runs from one session started in a parent folder that is no git repository: the session never moves, and makers, reviewers, push and pull request work in the slice's repository."
-tests = []
+tests = [
+  "pure::agent_across::tests::a_prompt_names_one_repository_or_is_refused",
+  "pure::agent_across::tests::a_folder_is_found_in_a_prompt_by_its_path_from_the_session",
+  "pure::agent_across::tests::the_name_of_a_review_worktree_is_read_whole_from_the_prompt",
+  "pure::worktrees::tests::the_worktree_of_a_reviewer_is_read_back_from_its_path",
+  "pure::worktrees::tests::the_worktree_of_a_reviewer_is_removable_once_its_slice_has_shipped",
+  "pure::init::tests::the_rules_for_another_folder_allow_each_command_moved_there",
+  "agents across: a maker starts when its prompt names the worktree by its path from the session",
+  "agents across: a reviewer gets a new worktree of the slice's repository at the checked commit",
+  "agents across: a reviewer's worktree in the wrong place or already there is refused, and a refused start leaves none",
+  "agents across: the record lines of an agent name the slice's repository",
+  "agents across: a session that stays in the parent folder continues its agents, and one that left is refused",
+  "agents across: the printed rules allow the commands that status gives in a parent folder",
+]
 
 [DW8]
 text = "A goal in one repository works as in 0.3.2: the same commands and flags."
-tests = []
+tests = [
+  "agents across: a goal in one repository starts its agents from a parent folder with no cd",
+  "agent gate: a maker starts only without isolation, once its slice's worktree is ready",
+  "agent gate: a work reviewer starts only with isolation, after its receipt is judged",
+  "agent gate: the owner's note of a goal of one repository admits no start in another repository",
+  "a message to an agent of another project is refused until the session is back",
+]
