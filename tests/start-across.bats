@@ -365,6 +365,23 @@ $beta
   grep -q '^demo: repository frontend (' <<<"$output"
 }
 
+@test "across: the printed removal of a shipped slice's worktree runs from the parent folder and from another repository" {
+  local where line
+  two_repo_goal
+  rm -f "$FRONTEND/.git/hooks/pre-push" "$FRONTEND/.git/hooks/pre-commit"
+  logged_start beta
+  ship_entry beta
+  for where in "$PARENT" "$BACKEND"; do
+    git -C "$FRONTEND" worktree add -q "$FRONTEND/.shipit/wt/demo/beta" -B slice/demo/beta main
+    cd "$where"
+    st --all
+    [ "$status" -eq 0 ]
+    line=$(grep 'slice demo/beta shipped: ' <<<"$output")
+    bash -c "${line#*shipped: }"
+    [ ! -e "$FRONTEND/.shipit/wt/demo/beta" ]
+  done
+}
+
 # goal_in <repository> <name>: a goal in one repository whose slice alpha, with a counting build
 # plan, owns the file that demo's slice beta owns.
 goal_in() {
