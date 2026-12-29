@@ -1197,6 +1197,27 @@ FOLDED
   [[ $output == *"known issue: demo/alpha: second-opinion F1: a problem"* ]]
 }
 
+@test "complete: a goal in one repository, completed from a parent folder, prints the commands left for the repository's folder" {
+  local repo slice
+  mkdir -p "$BATS_TEST_TMPDIR/parent"
+  make_slice_repo
+  fake_gh
+  repo=$(pwd -P)
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$(user_folder)/goals/demo/goal.v1.md"
+  for slice in alpha beta gamma proof; do
+    ship_entry "$slice"
+  done
+  commit_map demo alpha 'DW1 = ["one"]'
+  cd "$BATS_TEST_TMPDIR/parent"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  # No remote: the fold stays staged in the repository, and the commands that are left must run there.
+  [[ $output == *"no pull request is open (the repository has no remote named origin)"* ]]
+  grep -qxF "git -C $repo switch -c plain/demo-coverage" <<<"$output"
+  grep -qxF "git -C $repo push -u origin plain/demo-coverage" <<<"$output"
+  grep -q "^cd $repo && gh pr create --base main --head plain/demo-coverage " <<<"$output"
+}
+
 # two_finished: the goal demo over $BACKEND and $FRONTEND with everything shipped. Each repository has
 # one coverage map on main and one known issue: alpha's receipt k 1 in backend, beta's k 2 in
 # frontend. The git hooks go, since they run the installed shipit.
