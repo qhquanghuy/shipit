@@ -580,30 +580,49 @@ pub(crate) fn up(log: &str, session: &str, entries: &[Entry], now: i64) -> Vec<A
         .collect()
 }
 
-// The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
-// first word after the colon, a trailing full stop dropped. Two different names, or an empty one,
-// are refused in the review gate's own words.
-pub(crate) fn branch_line(prompt: &str) -> Result<Option<&str>, &'static str> {
+// The one value that the lines of a prompt with this mark give, cut out of each line by the caller.
+pub(crate) fn one_named<'a>(
+    prompt: &'a str,
+    mark: &str,
+    cut: impl Fn(&'a str) -> &'a str,
+    (none, two): (&'static str, &'static str),
+) -> Result<Option<&'a str>, &'static str> {
     let mut named: Vec<&str> = Vec::new();
     for line in prompt.lines() {
-        let Some(rest) = line.trim().strip_prefix(BRANCH_LINE) else {
+        let Some(rest) = line.trim().strip_prefix(mark) else {
             continue;
         };
-        let word = rest
-            .split_whitespace()
-            .next()
-            .map(|word| word.trim_end_matches('.'))
-            .filter(|word| !word.is_empty())
-            .ok_or("the shipit-branch line names no branch")?;
-        if !named.contains(&word) {
-            named.push(word);
+        let value = cut(rest);
+        if value.is_empty() {
+            return Err(none);
+        }
+        if !named.contains(&value) {
+            named.push(value);
         }
     }
     match named.as_slice() {
         [] => Ok(None),
-        [branch] => Ok(Some(branch)),
-        [_, _, ..] => Err("the prompt names two branches"),
+        [value] => Ok(Some(value)),
+        [_, _, ..] => Err(two),
     }
+}
+
+// The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
+// first word after the colon, a trailing full stop dropped. Two different names, or an empty one,
+// are refused in the review gate's own words.
+pub(crate) fn branch_line(prompt: &str) -> Result<Option<&str>, &'static str> {
+    one_named(
+        prompt,
+        BRANCH_LINE,
+        |rest| {
+            let word = rest.split_whitespace().next().unwrap_or_default();
+            word.trim_end_matches('.')
+        },
+        (
+            "the shipit-branch line names no branch",
+            "the prompt names two branches",
+        ),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

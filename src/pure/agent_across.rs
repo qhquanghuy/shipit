@@ -3,8 +3,12 @@
 // What the start of an agent names, and which repository judges it: the session can stand in a
 // parent folder, or in another repository of the same goal.
 
+use crate::pure::agent_ledger::{branch_line, one_named};
+use crate::pure::claude_hook::place_of;
 use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
+
+const REPO_LINE: &str = "shipit-repo:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Work {
@@ -35,23 +39,56 @@ pub(crate) enum By<'a> {
     NoGoal,
 }
 
-pub(crate) const fn repo_line(_prompt: &str) -> Result<Option<&str>, &'static str> {
-    Ok(None)
+// The rest of the line, so that a path can hold spaces.
+fn repo_line(prompt: &str) -> Result<Option<&str>, &'static str> {
+    one_named(
+        prompt,
+        REPO_LINE,
+        str::trim,
+        (
+            "the shipit-repo line names no repository",
+            "the prompt names two repositories",
+        ),
+    )
 }
 
-pub(crate) const fn named<'a>(_prompt: &'a str, _label: &str) -> Named<'a> {
+// Two different branch lines count as none here: the gates of the roles that need one refuse them.
+pub(crate) fn named<'a>(prompt: &'a str, label: &str) -> Named<'a> {
+    let place = place_of(branch_line(prompt).ok().flatten(), None, label);
+    let work = place.and_then(|place| {
+        let goal = GoalName::parse(&place.goal)?;
+        // A place whose slice is no slice name is the goal's roadmap.
+        Some(match SliceName::parse(&place.slice) {
+            Some(slice) => Work::Slice(goal, slice),
+            None => Work::Goal(goal),
+        })
+    });
     Named {
-        work: None,
-        line: Ok(None),
+        work,
+        line: repo_line(prompt),
     }
 }
 
-pub(crate) const fn judged_by<'a>(
-    _named: &Named<'a>,
-    _inside: bool,
-    _goal: GoalIs,
+// A goal in one repository is judged by the folder as long as that is a repository, whatever the
+// line says: there nothing changed when goals over several repositories came.
+pub(crate) fn judged_by<'a>(
+    named: &Named<'a>,
+    inside: bool,
+    goal: GoalIs,
 ) -> Result<By<'a>, &'static str> {
-    Ok(By::Folder)
+    match (named.work.as_ref(), goal) {
+        (Some(_), GoalIs::One) if inside => Ok(By::Folder),
+        (Some(_), GoalIs::One) => named.line.map(|_| By::First),
+        (Some(Work::Slice(..)), GoalIs::Several) => named.line.map(|_| By::Slice),
+        (Some(Work::Goal(_)), GoalIs::Several) => named.line.map(|_| By::First),
+        (work, GoalIs::Unknown) | (work @ None, GoalIs::One | GoalIs::Several) => {
+            Ok(match named.line? {
+                Some(path) => By::Line(path),
+                None if inside || work.is_none() => By::Folder,
+                None => By::NoGoal,
+            })
+        }
+    }
 }
 
 #[cfg(test)]
