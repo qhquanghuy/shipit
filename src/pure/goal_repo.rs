@@ -143,6 +143,21 @@ impl GoalRepos {
     }
 }
 
+// The repository of a slice. `started`: the goal's logbook holds a start of it, shipped or not; a
+// slice started before its goal grew names none and is in the first.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "store repo calls it with the code")
+)]
+pub(crate) fn slice_repo<'a>(
+    _goal: &GoalName,
+    repos: &'a GoalRepos,
+    (_slice, _named): (&SliceName, Option<&RepoName>),
+    _started: bool,
+) -> Result<&'a GoalRepo, String> {
+    Ok(repos.first())
+}
+
 // Where a goal's repository is, seen from one folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Whereabouts {
@@ -483,6 +498,41 @@ mod tests {
                 second.name = first.name.clone();
             }
             prop_assert!(parse_repos(&written(&twice)).is_err());
+        }
+
+        // `own`: the one slice of a goal with no roadmap, named after the goal.
+        #[test]
+        fn a_slice_is_in_the_repository_it_names_and_a_started_one_that_names_none_in_the_first(
+            names in proptest::sample::subsequence(vec!["backend", "docs", "frontend", "web"], 1..=4)
+                .prop_shuffle(),
+            named in proptest::option::of(
+                proptest::sample::select(vec!["backend", "docs", "frontend", "web", "other"]),
+            ),
+            own in any::<bool>(),
+            started in any::<bool>(),
+        ) {
+            let entries = names
+                .iter()
+                .map(|name| GoalRepo { name: (*name).to_owned(), path: PathBuf::from(format!("/{name}")) })
+                .collect();
+            let repos = GoalRepos::of(entries).expect("each name once");
+            let goal = GoalName::parse("demo").expect("a goal name");
+            let slice = if own { "demo" } else { "beta" };
+            let listed = names.join(", ");
+            let wanted = match named {
+                Some(name) if names.contains(&name) => Ok(name),
+                Some(name) => Err(format!(
+                    "slice \"{slice}\" is in repository \"{name}\", which goal \"demo\" does not have ({listed}): store a roadmap version that names one of them"
+                )),
+                None if names.len() > 1 && !started => Err(format!(
+                    "slice \"{slice}\" names no repository of goal \"demo\" ({listed}): store a roadmap version that names one"
+                )),
+                None => Ok(*names.first().expect("one repository or more")),
+            };
+            let slice = SliceName::parse(slice).expect("a slice name");
+            let named = named.map(|name| RepoName::parse(name).expect("a repository name"));
+            let found = slice_repo(&goal, &repos, (&slice, named.as_ref()), started);
+            prop_assert_eq!(found.map(|repo| repo.name.as_str()), wanted.as_deref().map_err(Clone::clone));
         }
 
         #[test]
