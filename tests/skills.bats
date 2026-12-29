@@ -15,8 +15,8 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1170
-  skills/shipit-roadmap/SKILL.md:1500
-  skills/shipit-slice/SKILL.md:2175
+  skills/shipit-roadmap/SKILL.md:1555
+  skills/shipit-slice/SKILL.md:2375
   skills/shipit-review/SKILL.md:1960
   skills/shipit-test-drive/SKILL.md:680
   agents/maker.md:765
@@ -25,7 +25,7 @@ WORD_LIMITS=(
   agents/planner.md:335
   agents/reader.md:195
   agents/scout.md:205
-  agents/slice.md:380
+  agents/slice.md:392
   agents/tester.md:150
   agents/work-reviewer.md:600
 )

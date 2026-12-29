@@ -142,10 +142,13 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A question stands on its own: it says what is being built, what happens today and what each choice changes, and names a build-plan step or a done-when id only with what it is.**
   The owner does not read build plans, so a question about "step 3" could not be answered without asking back.
   - Ruled out: the main lead explaining a slice lead's question in its own words. It has not read the build plan and would guess.
-- **The main lead starts one slice lead for each slice of a wave; the slice lead runs the whole slice and ends with one short message. A single slice is a wave of one.**
+- **The main lead starts one slice lead for each slice of a wave, and a new one takes the slice over before the first maker and before each fix round's maker. Each ends with one short message. A single slice is a wave of one.**
+  A slice lead reads its whole history again at each call. Measured on 22 slice leads of this project: about 10.7M tokens each, nearly all re-reads; the context starts near 35-40k and passes 200k in long slices. Simulated on those logs: these two cuts save 32-39% of slice lead tokens, with 2 handovers for each slice. The main lead's own cost of waking at each handover (median context about 160k) is not in that number.
   The reports of planners, makers and reviewers filled the main lead's context: they were 41% of its text in the one goal that was measured. Now they stay with the slice lead. The owner does not pick how slices run.
+  - Ruled out: a third cut, between make and review: it adds only about 1% and wakes the main lead once more.
   - Ruled out: one session per slice, which was too manual, and a choice of ways at the start of a goal, which cost a decision point.
   - Replaced: the lead ran every slice itself and started each maker and reviewer.
+  - Replaced: the slice lead runs the whole slice.
 - **A slice lead asks for foreground agents, waits when one is only launched (with `Poll`, else by ending its turn), and never continues an ended one; only the main lead asks for background agents.**
   An interactive session ignores `run_in_background: false`: the call returns at launch. The result comes back to a `Poll` inside the slice lead's turn, or wakes it after its turn ended (seen, docs/claude-code.md, Nested agents).
   - Ruled out: waiting with sleep or by reading output files, and ending as stopped or blocked while an agent still runs.

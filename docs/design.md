@@ -221,7 +221,7 @@ the packs in use and the limits on messages to the owner. `[agents.parallel]` na
 |---|---|---|---|
 | `shipit` | owner or lead | none | Explains the flow, rules, roles and terms. Routes to the others. |
 | `shipit-roadmap` | lead | goal with done-when | A reviewed roadmap: slices under the cap, their order (`after`), which need a test drive. Stops at a decision point for the owner, then starts a slice lead for each slice of a wave. |
-| `shipit-slice` | slice lead, one per slice | roadmap, one slice | A slice ready to ship: build plan, its review, the work, receipts, known issues. Stops before ship. |
+| `shipit-slice` | slice lead, one at a time per slice | roadmap, one slice | A slice ready to ship: build plan, its review, the work, receipts, known issues. Stops before ship. |
 | `shipit-test-drive` | tester | goal, done-when, the finished result | Findings and a test-drive result. The tester never sees how the work was made. |
 | `shipit-review` | owner, lead, or `shipit-slice` | a pull request or branch; the goal, done-when and build plan when there are any | A review: the reader's teach-back and where it differs from what the change claims, a reading order with the spots to look at first, findings, the correctness, security and performance answers, and the outcome. `shipit-slice` uses it for the informed review and the second opinion. Outside a ShipIt project it still runs and says which checks it skipped (rank, receipt, coverage). |
 
@@ -245,7 +245,7 @@ the next phase only after it validates.
 |---|---|---|
 | scout | report | found, partial, not found |
 | planner | build plan (the lead plans the roadmap) | ready for review, or a decision point for the owner |
-| slice lead | one short message | ready, blocked, stopped |
+| slice lead | one short message | ready, next phase, blocked, stopped |
 | reviewer | review, or a review of a roadmap or a build plan | approve, approve after fixes, rework |
 | tester | test drive | pass, findings |
 | researcher | model advice | ready for the owner |

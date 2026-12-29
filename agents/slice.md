@@ -18,6 +18,7 @@ Write and edit files only with the Write and Edit tools, never with a command.
 
 Your final message has at most 10 lines besides a decision point, and no agent report:
 - **ready**: the pull request, the known issues, the number of inferred claims;
+- **next phase**: the step a new slice lead goes on with, only as `shipit-slice` (Outcomes) says;
 - **blocked**: the decision point, whole; write it to `question.md` first;
 - **stopped**: the command and its message, or: no free place for an agent, or `waits for <slices> to merge`.
 
