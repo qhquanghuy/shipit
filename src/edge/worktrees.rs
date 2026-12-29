@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::edge::git::Git;
 use crate::pure::failure::Failure;
+use crate::pure::receipt::Oid;
 use crate::pure::worktrees::{Listed, MakerPlace, maker_place, parse_list, place_text};
 
 pub(crate) fn list(git: &Git) -> Result<Vec<Listed>, Failure> {
@@ -71,6 +72,37 @@ pub(crate) fn add_agent_worktree(git: &Git, path: &Path, name: &str) -> Result<P
             path.display()
         ))
     })
+}
+
+// Git refuses a folder that is there, so two reviewers never share one.
+pub(crate) fn add_review_worktree(git: &Git, path: &Path, commit: &Oid) -> Result<(), Failure> {
+    git.output(&[
+        OsStr::new("worktree"),
+        OsStr::new("add"),
+        OsStr::new("--detach"),
+        path.as_os_str(),
+        OsStr::new(commit.as_str()),
+    ])
+    .map(|_bytes| ())
+    .map_err(|_why| {
+        Failure::no(format!(
+            "cannot make the worktree {} (git worktree add --detach {} {commit} failed)",
+            path.display(),
+            path.display()
+        ))
+    })
+}
+
+// Only for the worktree that the same start has just made: nothing of anyone is in it. One that
+// git keeps is told by status once its slice has shipped.
+pub(crate) fn drop_review_worktree(git: &Git, path: &Path) {
+    git.output(&[
+        OsStr::new("worktree"),
+        OsStr::new("remove"),
+        OsStr::new("--force"),
+        path.as_os_str(),
+    ])
+    .ok();
 }
 
 // The folder git makes is only ever the slice's own: a branch held elsewhere or a folder on

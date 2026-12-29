@@ -8,6 +8,8 @@ use crate::pure::goal::GoalName;
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 
+const REVIEW: &str = "review";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Listed {
     pub(crate) path: PathBuf,
@@ -150,7 +152,8 @@ pub(crate) struct Removable {
 }
 
 // Only a folder git still has: a prunable entry is for `git worktree prune`. A slice worktree is
-// told by its own branch, so one made under the older folder layout is found too.
+// told by its own branch, so one made under the older folder layout is found too; a reviewer's has
+// no branch and is told by its place.
 pub(crate) fn removable(
     list: &[Listed],
     main_top: &Path,
@@ -172,9 +175,15 @@ pub(crate) fn removable(
                     locked: entry.locked,
                 });
             }
-            let (goal, slice) = parse_slice_branch(entry.branch.as_deref()?)?;
-            (entry.path.starts_with(&slices) && shipped.contains(&(goal.clone(), slice.clone())))
-                .then(|| Removable {
+            let of_slice = match entry.branch.as_deref() {
+                Some(branch) => {
+                    parse_slice_branch(branch).filter(|_| entry.path.starts_with(&slices))
+                }
+                None => review_of_worktree(main_top, &entry.path),
+            };
+            of_slice
+                .filter(|slice| shipped.contains(slice))
+                .map(|(goal, slice)| Removable {
                     path: entry.path.clone(),
                     why: Why::SliceShipped(goal, slice),
                     locked: entry.locked,
@@ -200,22 +209,34 @@ pub(crate) fn held_worktrees(
         .collect()
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
-pub(crate) fn review_worktree(
-    _main_top: &Path,
-    _goal: &GoalName,
-    _slice: &SliceName,
-    _name: &str,
-) -> Result<PathBuf, String> {
-    Err(String::new())
+// Where ShipIt makes the worktrees of a slice's reviewers when the session is not in the slice's
+// repository. The goal and the slice are folders, so that status can tell when they may go.
+pub(crate) fn review_folder(main_top: &Path, goal: &GoalName, slice: &SliceName) -> PathBuf {
+    main_top
+        .join(".claude")
+        .join("worktrees")
+        .join(REVIEW)
+        .join(goal.to_string())
+        .join(slice.to_string())
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
-pub(crate) const fn review_of_worktree(
-    _main_top: &Path,
-    _path: &Path,
-) -> Option<(GoalName, SliceName)> {
-    None
+pub(crate) fn review_worktree(
+    main_top: &Path,
+    goal: &GoalName,
+    slice: &SliceName,
+    name: &str,
+) -> Result<PathBuf, String> {
+    agent_worktree(main_top, &format!("{REVIEW}/{goal}/{slice}/{name}"))
+}
+
+// The inverse of `review_worktree`.
+fn review_of_worktree(main_top: &Path, path: &Path) -> Option<(GoalName, SliceName)> {
+    let name = path.file_name()?.to_str()?;
+    let slice_folder = path.parent()?;
+    let slice = SliceName::parse(slice_folder.file_name()?.to_str()?)?;
+    let goal = GoalName::parse(slice_folder.parent()?.file_name()?.to_str()?)?;
+    let own = review_worktree(main_top, &goal, &slice, name).ok()?;
+    (own == path).then_some((goal, slice))
 }
 
 const UNITS: [(&str, u64); 4] = [

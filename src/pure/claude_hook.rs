@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::pure::agent_ledger::{Admitted, Group, branch_line, safe_id};
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::shown_path;
 use crate::pure::model_order::{Choice, Model, Order};
 use crate::pure::rank::effort_name;
 use crate::pure::roadmap::SliceName;
@@ -222,6 +223,21 @@ pub(crate) const REVIEWER_ISOLATION: &str = "ShipIt: start shipit:work-reviewer 
 // writes would land in the owner's working copy.
 pub(crate) fn reviewer_not_isolated(input: &HookInput) -> bool {
     started_as(input, WORK_REVIEWER) && !isolated(input)
+}
+
+// `folder`: the slice's review folder, as the session names it.
+pub(crate) fn review_place(folder: &str) -> String {
+    format!(
+        "ShipIt: start shipit:work-reviewer without isolation: this session is not in the slice's repository. Name a new worktree in its prompt, {folder}/<name>: ShipIt makes it at the checked commit (docs/claude-code.md, The gates)."
+    )
+}
+
+pub(crate) fn review_of_no_slice(role: &str, cwd: &Path, repository: &Path) -> String {
+    format!(
+        "ShipIt: {role} cannot start in {}: with no slice there is no checked commit to make its worktree at. Run \"cd {}\" alone in its own Bash call, then start it again.",
+        cwd.display(),
+        shown_path(repository, None)
+    )
 }
 
 pub(crate) const MAKER: &str = "shipit:maker";

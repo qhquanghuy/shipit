@@ -119,12 +119,8 @@ pub(crate) fn judged_by<'a>(
     }
 }
 
-const fn is_sign(c: char) -> bool {
-    matches!(c, '-' | '_' | '.')
-}
-
 fn in_name(c: char) -> bool {
-    c.is_alphanumeric() || is_sign(c)
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '.')
 }
 
 // What follows the folder's path at each place where the prompt names it, from the session's
@@ -153,13 +149,27 @@ pub(crate) fn path_in_prompt(prompt: &str, folder: &Path, session: &Path) -> boo
         .any(|rest| !rest.trim_start_matches('.').starts_with(in_name))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
-pub(crate) const fn review_name<'a>(
-    _prompt: &'a str,
-    _parent: &Path,
-    _session: &Path,
+// The name of the worktree that the prompt gives below `parent`; a path inside it names it too.
+// Only the signs of a sentence are dropped at its end: a name is never cut short.
+pub(crate) fn review_name<'a>(
+    prompt: &'a str,
+    parent: &Path,
+    session: &Path,
 ) -> Result<Option<&'a str>, &'static str> {
-    Ok(None)
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '/');
+    let mut names: Vec<&str> = after_path(prompt, parent, session)
+        .into_iter()
+        .filter_map(|rest| rest.strip_prefix('/')?.split(ends).next())
+        .map(|name| name.trim_end_matches(|c| !in_name(c) || c == '.'))
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    match names.as_slice() {
+        [] => Ok(None),
+        [name] => Ok(Some(name)),
+        [_, _, ..] => Err("the prompt names two review worktrees"),
+    }
 }
 
 #[cfg(test)]
