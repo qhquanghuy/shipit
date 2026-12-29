@@ -59,6 +59,29 @@ pub(crate) fn seconds(flag: &str, text: &str, usage: &str) -> Result<u64, Failur
         })
 }
 
+// The looks in a row whose fetch failed with one message.
+#[cfg_attr(not(test), expect(dead_code, reason = "the stub of a failing test"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Failing {
+    message: String,
+    looks: u64,
+}
+
+// What a look's fetch leaves to say: a failure is told once, and counted until it ends.
+#[cfg_attr(not(test), expect(dead_code, reason = "the stub of a failing test"))]
+pub(crate) fn after_fetch(
+    _failing: Option<Failing>,
+    _failure: Option<&str>,
+) -> (Option<Failing>, Vec<String>) {
+    (None, Vec::new())
+}
+
+// Said when the looks end while the fetch still fails.
+#[cfg_attr(not(test), expect(dead_code, reason = "the stub of a failing test"))]
+pub(crate) fn still_failing(_failing: Option<Failing>) -> Option<String> {
+    None
+}
+
 // The local base moves only in the main working copy, when it is clean and on the base: any
 // other state is somebody's work.
 pub(crate) fn fast_forward(base: &str, on: Option<&str>, clean: bool) -> Result<(), String> {
@@ -143,6 +166,41 @@ mod tests {
                     .collect()
             },
         )
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn a_fetch_failure_is_said_once_and_counted_only_when_it_went_on(
+            looks in proptest::collection::vec(
+                proptest::option::of(prop_oneof![Just("one"), Just("two")]),
+                0..12,
+            ),
+        ) {
+            let mut said = Vec::new();
+            let mut failing = None;
+            for look in &looks {
+                let (next, lines) = after_fetch(failing, *look);
+                failing = next;
+                said.extend(lines);
+            }
+            said.extend(still_failing(failing));
+            let mut expected = Vec::new();
+            let runs: Vec<&[Option<&str>]> = looks.chunk_by(|a, b| a == b).collect();
+            for (at, run) in runs.iter().enumerate() {
+                let Some(Some(message)) = run.first() else {
+                    continue;
+                };
+                expected.push((*message).to_owned());
+                if run.len() > 1 {
+                    let worked = runs.get(at + 1).is_some_and(|next| next.first() == Some(&None));
+                    let after = if worked { ", then the fetch worked" } else { "" };
+                    expected.push(format!("{message}: {} looks failed{after}", run.len()));
+                }
+            }
+            prop_assert_eq!(said, expected);
+        }
     }
 
     proptest! {
