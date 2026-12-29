@@ -596,8 +596,9 @@ check_slice_roles() {
   for file in agents/slice.md skills/shipit-slice/SKILL.md "$roadmap"; do
     grep -q '^- \*\*next phase\*\*:' "$root/$file" || { echo "$file: has no **next phase** item"; bad=1; }
   done
-  want='end as **next phase** before the maker'
-  grep -qF "$want" "$root/skills/shipit-slice/SKILL.md" || { echo "skills/shipit-slice/SKILL.md: does not name $want"; bad=1; }
+  for want in 'Then end as **next phase**.' 'end as **next phase** before the maker'; do
+    grep -qF "$want" "$root/skills/shipit-slice/SKILL.md" || { echo "skills/shipit-slice/SKILL.md: does not name $want"; bad=1; }
+  done
   for want in 'shipit:planner' 'shipit:maker' 'shipit:work-reviewer'; do
     if grep -qF "$want" "$root/$roadmap"; then echo "$roadmap: names $want, which a slice lead starts"; bad=1; fi
   done
@@ -641,6 +642,7 @@ check_status_named() {
   broken check_slice_roles skills/shipit-slice/SKILL.md '/^- \*\*next phase\*\*:/d' "skills/shipit-slice/SKILL.md: has no **next phase** item"
   broken check_slice_roles skills/shipit-roadmap/SKILL.md '/^- \*\*next phase\*\*:/d' "skills/shipit-roadmap/SKILL.md: has no **next phase** item"
   broken check_slice_roles skills/shipit-slice/SKILL.md 's/end as \*\*next phase\*\* before the maker/start the maker/' "skills/shipit-slice/SKILL.md: does not name end as **next phase** before the maker"
+  broken check_slice_roles skills/shipit-slice/SKILL.md 's/ Then end as \*\*next phase\*\*\.//' "skills/shipit-slice/SKILL.md: does not name Then end as **next phase**."
 }
 
 @test "skills: the five skills exist, each named by its folder" {
