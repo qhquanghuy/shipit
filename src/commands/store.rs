@@ -536,7 +536,7 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
         shown(&kind, given.slice.as_deref(), given.round.as_deref()).map_err(Failure::usage)?;
     let found = repo_goals(git)?;
     let goal = given.goal;
-    found.own(&goal)?;
+    found.own_or_shared(&goal)?;
     let goals = found.goals();
     let named = |path: PathBuf| {
         path.file_name()
@@ -672,7 +672,7 @@ fn put_owned(
             text
         }
         OwnerFile::Roadmap => {
-            found.own(goal)?;
+            found.own_or_shared(goal)?;
             let name = goal.to_string();
             let (text, _verdict) =
                 valid_text(git, "roadmap", draft, &Goal::Stored(OsStr::new(&name)))?;

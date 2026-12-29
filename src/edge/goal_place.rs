@@ -192,14 +192,37 @@ impl RepoGoals {
         self.away().map(|(goal, _)| goal.clone()).collect()
     }
 
-    // A name with no folder passes: the loader then says the store has no such goal.
-    pub(crate) fn own(&self, goal: &GoalName) -> Result<(), Failure> {
-        let refusal = self
-            .found
+    fn place(&self, goal: &GoalName) -> Option<&Whereabouts> {
+        self.found
             .iter()
             .find(|(name, _)| name == goal)
-            .and_then(|(_, place)| own_refusal(goal, place));
+            .map(|(_, place)| place)
+    }
+
+    // A name with no folder passes: the loader then says the store has no such goal.
+    pub(crate) fn own(&self, goal: &GoalName) -> Result<(), Failure> {
+        let refusal = self.place(goal).and_then(|place| own_refusal(goal, place));
         refusal.map_or(Ok(()), |text| Err(Failure::usage(text)))
+    }
+
+    // `own`, but a goal over several that holds this repository passes: its goal and roadmap are
+    // stored and read here, and no slice of it is judged.
+    pub(crate) fn own_or_shared(&self, goal: &GoalName) -> Result<(), Failure> {
+        if matches!(
+            self.place(goal),
+            Some(Whereabouts::Several { here: true, .. })
+        ) {
+            return Ok(());
+        }
+        self.own(goal)
+    }
+
+    pub(crate) fn several(&self, goal: &GoalName) -> Option<&GoalRepos> {
+        if let Some(Whereabouts::Several { repos, .. }) = self.place(goal) {
+            Some(repos)
+        } else {
+            None
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
-use crate::edge::goal_place::repo_goals;
+use crate::edge::goal_place::{RepoGoals, repo_goals};
 use crate::edge::records::{goal_dir, read_logbook, read_store_text};
 use crate::edge::store::versions;
 use crate::pure::failure::Failure;
@@ -14,9 +14,10 @@ use crate::pure::goal::GoalName;
 use crate::pure::kinds::{kind, kind_names};
 use crate::pure::messages::GOAL_NAME;
 use crate::pure::review::ReceiptKind;
-use crate::pure::roadmap_delta::{entries, refusals};
+use crate::pure::roadmap::repo_problems;
+use crate::pure::roadmap_delta::{entries, in_first, refusals};
 use crate::pure::setup::HEAD;
-use crate::pure::store_path::OwnerFile;
+use crate::pure::store_path::{OwnerFile, roadmap_in};
 use crate::pure::template::{Context, Verdict, validate};
 
 pub(crate) const HIDDEN: bool = false;
@@ -79,7 +80,7 @@ fn goal_text(
             let goal = GoalName::parse(&given)
                 .ok_or_else(|| Failure::usage(format!("--goal \"{given}\": {GOAL_NAME}")))?;
             let found = repo_goals(git)?;
-            found.own(&goal)?;
+            found.own_or_shared(&goal)?;
             (newest_goal(found.goals(), &goal)?, Some(goal))
         }
     };
@@ -95,16 +96,33 @@ pub(crate) fn not_valid(label: &str, name: &str, problems: Vec<String>) -> Failu
     Failure::no(said)
 }
 
-// What a valid draft changes in the newest stored roadmap that the logbook says it may not. With
-// nothing stored there is nothing to compare, but a `split_into` is still held to the logbook.
-fn frozen_problems(
+// A repository named wrongly, then what a valid draft changes in the newest stored roadmap that
+// the logbook says it may not.
+fn stored_problems(
     git: &Git,
     goal: &GoalName,
     label: &str,
     text: &str,
 ) -> Result<Vec<String>, Failure> {
     let found = repo_goals(git)?;
-    found.own(goal)?;
+    found.own_or_shared(goal)?;
+    let repos = found.several(goal);
+    let mut problems: Vec<String> = roadmap_in(text)
+        .iter()
+        .flat_map(|roadmap| repo_problems(roadmap, repos))
+        .map(|problem| problem.to_string())
+        .collect();
+    problems.extend(frozen_problems(&found, goal, (label, text))?);
+    Ok(problems)
+}
+
+// With nothing stored there is nothing to compare, but a `split_into` is still held to the
+// logbook.
+fn frozen_problems(
+    found: &RepoGoals,
+    goal: &GoalName,
+    (label, text): (&str, &str),
+) -> Result<Vec<String>, Failure> {
     let goals = found.goals();
     let stored = match versions(goals, goal, OwnerFile::Roadmap).last() {
         None => Vec::new(),
@@ -114,6 +132,10 @@ fn frozen_problems(
             let kept = read_store_text(goals, &["goals".to_owned(), goal.to_string(), file])?;
             entries(&shown.display().to_string(), &kept).map_err(Failure::usage)?
         }
+    };
+    let stored = match found.several(goal) {
+        Some(repos) => in_first(stored, &repos.first().name),
+        None => stored,
     };
     let draft = match entries(label, text) {
         Ok(draft) => draft,
@@ -146,7 +168,7 @@ pub(crate) fn valid_text(
     match validate(spec, &ctx, &text) {
         Ok(verdict) => {
             if let Some(stored) = &stored_goal {
-                let problems = frozen_problems(git, stored, &label, &text)?;
+                let problems = stored_problems(git, stored, &label, &text)?;
                 if !problems.is_empty() {
                     return Err(not_valid(&label, name, problems));
                 }

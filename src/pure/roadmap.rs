@@ -10,8 +10,9 @@ use crate::pure::goal_repo::{GoalRepos, RepoName};
 use crate::pure::messages::{
     AFTER_ARRAY, AFTER_ITEM, CYCLE, GOAL_NAME, LISTED_TWICE, MEETS_ARRAY, MEETS_ITEM, NO_SLICE,
     NOT_AN_ITEM, NOT_EMPTY, OBJECTS, OBJECTS_NON_EMPTY, OVERLAP, OWNS_ARRAY, OWNS_ITEM, OWNS_NONE,
-    SELF_AFTER, SELF_SPLIT, SLICE_NAME, SPLIT_ARRAY, SPLIT_ITEM, SPLIT_UNHELD, TRUE_OR_FALSE,
-    UNKNOWN_AFTER, UNKNOWN_SPLIT, USED_TWICE, say,
+    REPO_MISSING, REPO_NAME, REPO_ONE, REPO_UNKNOWN, SELF_AFTER, SELF_SPLIT, SLICE_NAME,
+    SPLIT_ARRAY, SPLIT_ITEM, SPLIT_UNHELD, TRUE_OR_FALSE, UNKNOWN_AFTER, UNKNOWN_SPLIT, USED_TWICE,
+    say,
 };
 use crate::pure::repo_path::RepoPath;
 use crate::pure::rules::{
@@ -103,6 +104,13 @@ impl Element {
         match self {
             Self::Slice(slice) => &slice.split_into,
             Self::Proof(_) => &[],
+        }
+    }
+
+    fn repo(&self) -> Option<&RepoName> {
+        match self {
+            Self::Slice(slice) => slice.repo.as_ref(),
+            Self::Proof(_) => None,
         }
     }
 }
@@ -259,6 +267,12 @@ fn parse_slice(
     let mut problems = Problems::default();
     problems.add(shape(&path, object, &SLICE_KEYS, &["split_into", "repo"]));
     let shared = problems.take(parse_shared(object, &path, goal, names));
+    let repo = problems.take(optional(object, "repo", |value| {
+        value
+            .as_str()
+            .and_then(RepoName::parse)
+            .map_or_else(|| fail(&format!("{path}.repo"), REPO_NAME), Ok)
+    }));
     let split = problems.take(optional(object, "split_into", |value| {
         parse_split(
             value,
@@ -280,7 +294,7 @@ fn parse_slice(
         let Shared { name, after, meets } = shared?;
         let slice = Slice {
             name,
-            repo: None,
+            repo: repo?,
             after,
             meets: qualify(goal?, meets),
             owns: owns?,
@@ -348,15 +362,26 @@ fn tables<T>(
     problems.finish(|| found.into_iter().collect())
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "validate holds a roadmap against it in the next commit"
-    )
-)]
-pub(crate) fn repo_problems(_roadmap: &Roadmap, _repos: Option<&GoalRepos>) -> Vec<Problem> {
-    Vec::new()
+// Each slice names a repository of the goal exactly when there are several; `None` is a goal in
+// one repository, whose name follows its folder, so the key is refused there.
+pub(crate) fn repo_problems(roadmap: &Roadmap, repos: Option<&GoalRepos>) -> Vec<Problem> {
+    slices_of(roadmap)
+        .enumerate()
+        .filter_map(|(index, slice)| {
+            let why = match (&slice.repo, repos) {
+                (None, None) => return None,
+                (Some(_), None) => REPO_ONE.to_owned(),
+                (None, Some(repos)) => say(REPO_MISSING, &[("names", &repos.names())]),
+                (Some(name), Some(repos)) => {
+                    if repos.all().any(|repo| repo.name == name.to_string()) {
+                        return None;
+                    }
+                    say(REPO_UNKNOWN, &[("name", name), ("names", &repos.names())])
+                }
+            };
+            Some(Problem::new(format!(".slice[{index}].repo"), why))
+        })
+        .collect()
 }
 
 // The rules that need the whole roadmap run when every element is valid on its own.
@@ -628,6 +653,7 @@ fn rivals(owners: &BTreeMap<&str, Vec<usize>>, owned: &RepoPath) -> BTreeSet<usi
         .collect()
 }
 
+// Paths are compared inside one repository.
 // The message names the first earlier slice, so the later one is the one to change.
 // A slice that names its parts leaves its paths to them, so it takes no part in the check.
 fn overlap_problems(roadmap: &Roadmap, adjacent: &[Vec<usize>]) -> Vec<Problem> {
@@ -653,14 +679,17 @@ fn overlap_problems(roadmap: &Roadmap, adjacent: &[Vec<usize>]) -> Vec<Problem> 
         known: BTreeMap::new(),
     };
     let mut problems = Vec::new();
-    for (later, (path, _)) in labelled.iter().enumerate() {
+    for (later, (path, element)) in labelled.iter().enumerate() {
         let owned_here = owned_all.get(later).copied().unwrap_or_default();
         for (index, owned) in owned_here.iter().enumerate() {
             let rival = rivals(&owners, owned)
                 .into_iter()
                 .filter(|earlier| *earlier < later)
-                .find(|earlier| !reach.ordered(*earlier, later))
-                .and_then(|earlier| roadmap.elements.get(earlier));
+                .filter_map(|earlier| Some((earlier, roadmap.elements.get(earlier)?)))
+                .find(|(earlier, other)| {
+                    other.repo() == element.repo() && !reach.ordered(*earlier, later)
+                })
+                .map(|(_, other)| other);
             if let Some(other) = rival {
                 problems.push(Problem::new(
                     format!("{path}.owns[{index}]"),
@@ -695,12 +724,13 @@ fn split_problems(roadmap: &Roadmap) -> Vec<Problem> {
     problems
 }
 
-// The overlap check skips a split slice, so its paths are safe only while its parts own them.
+// The overlap check skips a split slice, so its paths are safe only while its parts own them, in
+// its own repository.
 fn unheld_problems(roadmap: &Roadmap) -> Vec<Problem> {
     let mut problems = Vec::new();
     for (index, slice) in slices_of(roadmap).enumerate() {
         let held: BTreeSet<&str> = slices_of(roadmap)
-            .filter(|other| slice.split_into.contains(&other.name))
+            .filter(|other| slice.split_into.contains(&other.name) && other.repo == slice.repo)
             .flat_map(|other| &other.owns)
             .map(RepoPath::as_str)
             .collect();

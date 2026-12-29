@@ -5,14 +5,15 @@ use toml::{Table, Value};
 use crate::pure::block::toml_block;
 use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::messages::{
-    ENTRIES_APART, ENTRY_REMOVED, ENTRY_SHIPPED, ENTRY_SPLIT_ONLY, FILE_PROBLEM, NO_BLOCK,
-    NOT_TOML, SPLIT_REFUSED, say,
+    ENTRIES_APART, ENTRY_REMOVED, ENTRY_REPO, ENTRY_SHIPPED, ENTRY_SPLIT_ONLY, FILE_PROBLEM,
+    NO_BLOCK, NOT_TOML, SPLIT_REFUSED, say,
 };
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
 
 const SLICES: &str = "## Slices";
 const SPLIT: &str = "split_into";
+const REPO: &str = "repo";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryKind {
@@ -55,6 +56,7 @@ pub(crate) enum Frozen {
 pub(crate) enum Change {
     Changed,
     Removed,
+    Repo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +89,7 @@ impl fmt::Display for Refusal {
                     (Change::Removed, Frozen::Started | Frozen::Shipped) => ENTRY_REMOVED,
                     (Change::Changed, Frozen::Shipped) => ENTRY_SHIPPED,
                     (Change::Changed, Frozen::Started) => ENTRY_SPLIT_ONLY,
+                    (Change::Repo, Frozen::Started | Frozen::Shipped) => ENTRY_REPO,
                 };
                 say(
                     template,
@@ -227,15 +230,32 @@ fn names_a_stored(list: &Value, stored: &[RoadmapEntry]) -> bool {
     })
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "validate reads the stored entries through it in the next commit"
-    )
-)]
-pub(crate) fn in_first(stored: Vec<RoadmapEntry>, _first: &str) -> Vec<RoadmapEntry> {
+// A goal that grew keeps its old repository as the first one, so a stored slice that names none
+// was started there.
+pub(crate) fn in_first(stored: Vec<RoadmapEntry>, first: &str) -> Vec<RoadmapEntry> {
     stored
+        .into_iter()
+        .map(|mut entry| {
+            match entry.kind {
+                EntryKind::Slice => {
+                    entry
+                        .table
+                        .entry(REPO)
+                        .or_insert_with(|| Value::String(first.to_owned()));
+                }
+                EntryKind::Proof => {}
+            }
+            entry
+        })
+        .collect()
+}
+
+// A started slice whose repository is another one, or is left out.
+fn moved(stored: &RoadmapEntry, draft: &RoadmapEntry) -> bool {
+    stored
+        .table
+        .get(REPO)
+        .is_some_and(|was| draft.table.get(REPO) != Some(was))
 }
 
 // Frozen entries first, in the stored order, then the split rule in the draft's order.
@@ -255,6 +275,7 @@ pub(crate) fn refusals(
             Some(new) if new == old || (state == Frozen::Started && only_gains_split(old, new)) => {
                 None
             }
+            Some(new) if state == Frozen::Started && moved(old, new) => Some(Change::Repo),
             Some(_) => Some(Change::Changed),
         };
         if let Some(change) = change {
@@ -707,7 +728,7 @@ mod tests {
             assert_eq!(said(&refusals(&stored, &draft, &alpha_started())), moved);
         }
         let draft = placed(Some("frontend"), "");
-        assert!(refusals(&stored, &draft, &[]).is_empty());
+        assert_eq!(said(&refusals(&stored, &draft, &[])), Vec::<String>::new());
         assert_eq!(
             said(&refusals(&stored, &draft, &alpha_shipped())),
             ["slice alpha has shipped: its entry cannot change"]
@@ -720,7 +741,10 @@ mod tests {
         let same = placed(Some("backend"), "");
         let other = placed(Some("frontend"), "");
         for book in [alpha_started(), alpha_shipped()] {
-            assert!(refusals(&stored(), &same, &book).is_empty());
+            assert_eq!(
+                said(&refusals(&stored(), &same, &book)),
+                Vec::<String>::new()
+            );
         }
         for draft in [other, placed(None, "")] {
             assert_eq!(
@@ -742,7 +766,10 @@ mod tests {
                 note: "done".to_owned(),
             },
         )];
-        assert!(refusals(&stored(), &same, &gate_shipped).is_empty());
+        assert_eq!(
+            said(&refusals(&stored(), &same, &gate_shipped)),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
