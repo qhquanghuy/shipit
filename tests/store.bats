@@ -722,28 +722,33 @@ path = \"$c\""
   [ "$(cat "$dir/repos.toml")" = "$three" ]
 }
 
-@test "store repo: a repos.toml that cannot be read is kept, and status and the refusal say the way out" {
+@test "store repo: a repos.toml that cannot be read is replaced as in 0.3.2, and a copy is kept" {
   make_slice_repo
-  local a file line
+  local a file old
   a=$(pwd -P)
   file="$(user_folder)/goals/demo/repos.toml"
+  old="$BATS_TEST_TMPDIR/old-repos.toml"
   printf 'not toml [\n' >"$file"
+  cp "$file" "$old"
   st
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'cannot be read' <<<"$output")" = 1 ]
-  line=$(grep 'cannot be read' <<<"$output")
-  [[ $line == "demo: $file cannot be read: "*"; correct it by hand (its form is in docs/store.md), or, for a goal in one repository, remove it and run shipit store repo <path> --goal demo" ]]
-  run --separate-stderr "$SHIPIT_BIN" store repo "$a" --goal demo
-  [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: $line" ]
+  grep -qxF "demo: no repository recorded; shipit store repo <path> --goal demo" <<<"$output"
   put goal "$SHIPIT_SRC/tests/fixtures/goal.md" --goal demo
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: $line" ]
-  [ "$(cat "$file")" = 'not toml [' ]
-  rm "$file"
+  [[ $stderr == "shipit: $file cannot be read: "* ]]
+  # One entry of a list that cannot be read cannot be changed.
+  run --separate-stderr "$SHIPIT_BIN" store repo "backend=$a" --goal demo
+  [ "$status" -eq 2 ]
+  cmp "$file" "$old"
+  [ ! -e "$file.bak" ]
   run --separate-stderr "$SHIPIT_BIN" store repo "$a" --goal demo
   [ "$status" -eq 0 ]
-  [ "$output" = "goal demo: repository $(basename "$a") at $a" ]
+  [ "$output" = "goal demo: repository $(basename "$a") at $a
+kept the old file at $file.bak" ]
+  cmp "$file.bak" "$old"
+  [ "$(cat "$file")" = "[[repo]]
+name = \"$(basename "$a")\"
+path = \"$a\"" ]
 }
 
 @test "store repo: in a goal over several repositories one entry changes and every other stays" {
