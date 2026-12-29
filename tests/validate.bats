@@ -276,3 +276,46 @@ delta_repo() {
   [ "${#stderr_lines[@]}" -eq 2 ]
   [[ "${stderr_lines[1]}" == "  slice gamma cannot gain"* ]]
 }
+
+@test "validate: a roadmap over several repositories is refused by slice until each names its own, then stored" {
+  local a b c name repo g dir
+  make_slice_repo
+  c=$(pwd -P)
+  name=$(basename "$c")
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  for repo in "$a" "$b" "$c"; do
+    (cd "$repo" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  done
+  g="$SHIPIT_SRC/tests/fixtures/goal.md"
+  dir="$(user_folder)/goals/over"
+  cd "$a"
+  "$SHIPIT_BIN" store put goal "$g" --goal over --repo "backend=$a" --repo "frontend=$b" >/dev/null
+  write_roadmap bad.md
+  sed -i -e 's/^goal = "demo"/goal = "over"/' -e '/^name = "beta"$/a repo = "docs"' -e '/^name = "gamma"$/a repo = "backend"' bad.md
+  local want="shipit: bad.md is not a valid roadmap:
+  .slice[0].repo: must name the repository of the slice: backend, frontend
+  .slice[1].repo: the goal has no repository \"docs\": backend, frontend"
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap bad.md --goal over
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$want" ]
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap bad.md --goal over
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$want" ]
+  [ ! -e "$dir/roadmap.v1.md" ]
+  sed -e '/^name = "alpha"$/a repo = "backend"' -e 's/^repo = "docs"/repo = "frontend"/' bad.md >"$b/good.md"
+  cd "$b"
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap good.md --goal over
+  [ "$status" -eq 0 ]
+  [ "$output" = "stored $dir/roadmap.v1.md" ]
+  "$SHIPIT_BIN" store show roadmap --goal over | cmp - good.md
+  cd "$c"
+  cp "$g" "$(user_folder)/goals/demo/goal.v1.md"
+  logged_start alpha
+  "$SHIPIT_BIN" store put goal "$g" --goal demo --repo "$name=$c" --repo "frontend=$b" >/dev/null
+  write_roadmap grown.md
+  sed -i -e "/^name = \"alpha\"$/a repo = \"$name\"" -e '/^name = "beta"$/a repo = "frontend"' -e '/^name = "gamma"$/a repo = "frontend"' grown.md
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap grown.md --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "stored $(user_folder)/goals/demo/roadmap.v2.md" ]
+}
