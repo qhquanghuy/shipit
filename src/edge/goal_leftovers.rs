@@ -244,7 +244,7 @@ pub(crate) fn goal_agents(
     run_agents: &[String],
 ) -> Vec<String> {
     let lines = read_text(&makers_path(goals)).unwrap_or_default();
-    let mut agents: Vec<String> = trim_records(&lines, "", goal, common)
+    let mut agents: Vec<String> = trim_records(&lines, "", goal, common, None)
         .agents
         .into_iter()
         .collect();
@@ -658,7 +658,7 @@ fn record_plan(goals: &Goals, common: &Path, goal: &GoalName) -> Vec<(PathBuf, R
     else {
         return Vec::new();
     };
-    let trimmed = trim_records(&maker_lines, &session_lines, goal, common);
+    let trimmed = trim_records(&maker_lines, &session_lines, goal, common, None);
     [(makers, trimmed.makers), (sessions, trimmed.sessions)]
         .into_iter()
         .filter(|(_, rewrite)| rewrite.removed > 0)
@@ -669,9 +669,12 @@ fn record_plan(goals: &Goals, common: &Path, goal: &GoalName) -> Vec<(PathBuf, R
 // to them, and a line appended since the first read must not be lost. No other code takes both
 // locks, and they are taken only when a line must go.
 fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, repo: &Path, out: &mut dyn Write) {
-    let unlocked = record_of(makers)
-        .zip(record_of(sessions))
-        .map(|(maker_lines, session_lines)| trim_records(&maker_lines, &session_lines, goal, repo));
+    let unlocked =
+        record_of(makers)
+            .zip(record_of(sessions))
+            .map(|(maker_lines, session_lines)| {
+                trim_records(&maker_lines, &session_lines, goal, repo, None)
+            });
     if unlocked.is_some_and(|trimmed| trimmed.makers.removed == 0 && trimmed.sessions.removed == 0)
     {
         return;
@@ -688,7 +691,7 @@ fn trim_files(makers: &Path, sessions: &Path, goal: &GoalName, repo: &Path, out:
     let Some(session_lines) = record_of(sessions) else {
         return kept(sessions, out);
     };
-    let trimmed = trim_records(&maker_lines, &session_lines, goal, repo);
+    let trimmed = trim_records(&maker_lines, &session_lines, goal, repo, None);
     records(goal, makers, &trimmed.makers, out);
     records(goal, sessions, &trimmed.sessions, out);
 }

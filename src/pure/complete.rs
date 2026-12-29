@@ -666,7 +666,13 @@ fn rewrite(text: &str, belongs: impl Fn(&str) -> bool) -> Rewrite {
 // A line that is not a record of `repo` is not the goal's, so it stays. A session goes only when
 // every goal it names is this one: a session that also worked for another goal is still that
 // goal's cost.
-pub(crate) fn trim_records(makers: &str, sessions: &str, goal: &GoalName, repo: &Path) -> Trimmed {
+pub(crate) fn trim_records(
+    makers: &str,
+    sessions: &str,
+    goal: &GoalName,
+    repo: &Path,
+    _current: Option<&str>,
+) -> Trimmed {
     let name = goal.to_string();
     let records: Vec<MakerRecord> = makers
         .lines()
@@ -1746,13 +1752,15 @@ mod tests {
         #[test]
         fn the_maker_record_loses_only_the_lines_of_the_goal_and_a_session_only_when_no_other_goal_is_in_it(
             entries in proptest::collection::vec((0..3_usize, 0..3_usize), 0..8),
+            running in proptest::option::of(0..3_usize),
         ) {
+            let current = running.map(|session| format!("s{session}"));
             let goals = ["demo", "other", "third"];
             let (text, agents) = maker_lines(&entries, &goals);
             let foreign = format!("not a record\n{}", r#"{"event":"unknown"}"#);
             let repo = Path::new("/a/.git");
             let log = format!("{foreign}\n{}", tag_all(repo, &text));
-            let trimmed = trim_records(&log, &tag_all(repo, &session_lines()), &goal(), repo);
+            let trimmed = trim_records(&log, &tag_all(repo, &session_lines()), &goal(), repo, current.as_deref());
             let (others, _) = maker_lines(
                 &entries.iter().enumerate().filter(|(_, (which, _))| *which != 0).map(|(_, e)| *e).collect::<Vec<_>>(),
                 &goals,
@@ -1765,6 +1773,7 @@ mod tests {
                 .filter(|session| {
                     entries.iter().any(|(_, on)| on == session)
                         && entries.iter().filter(|(_, on)| on == session).all(|(which, _)| *which == 0)
+                        && running != Some(*session)
                 })
                 .collect();
             prop_assert_eq!(trimmed.sessions.removed, alone.len());
@@ -1790,8 +1799,9 @@ mod tests {
                 &interleaved(&their_sessions, &sessions),
                 &goal(),
                 a,
+                None,
             );
-            let alone = trim_records(&makers, &sessions, &goal(), a);
+            let alone = trim_records(&makers, &sessions, &goal(), a, None);
             prop_assert_eq!(trimmed.agents, alone.agents);
             for (both, ours, theirs) in [
                 (trimmed.makers, alone.makers, their_makers),
