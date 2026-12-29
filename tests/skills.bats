@@ -15,7 +15,7 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1170
-  skills/shipit-roadmap/SKILL.md:1555
+  skills/shipit-roadmap/SKILL.md:1560
   skills/shipit-slice/SKILL.md:2375
   skills/shipit-review/SKILL.md:1960
   skills/shipit-test-drive/SKILL.md:680
@@ -585,7 +585,7 @@ check_slice_roles() {
   local root=$1 file roadmap=skills/shipit-roadmap/SKILL.md want bad=0
   five_skills "$root" || return 1
   for file in agents/slice.md skills/shipit-slice/SKILL.md; do
-    for want in 'shipit:planner' 'run_in_background: false' 'only says the agent was launched' 'waiting on <agents>'; do
+    for want in 'shipit:planner' 'run_in_background: false' 'only says the agent was launched' 'Poll' 'waiting on <agents>'; do
       grep -qF "$want" "$root/$file" || { echo "$file: does not name $want"; bad=1; }
     done
     if grep -qF 'run_in_background: true' "$root/$file"; then echo "$file: starts an agent in the background"; bad=1; fi
@@ -632,6 +632,7 @@ check_status_named() {
   broken check_slice_roles skills/shipit-slice/SKILL.md 's/run_in_background: false/run_in_background: true/' "skills/shipit-slice/SKILL.md: starts an agent in the background"
   broken check_slice_roles agents/slice.md 's/waiting on <agents>/done/g' "agents/slice.md: does not name waiting on <agents>"
   broken check_slice_roles agents/slice.md 's/ When it only says the agent was launched,.*Wait again while a result is missing\.//' "agents/slice.md: does not name"
+  broken check_slice_roles agents/slice.md 's/with your `Poll` tool, inside your turn; without one, /by /' "agents/slice.md: does not name Poll"
   broken check_slice_roles skills/shipit-roadmap/SKILL.md 's/agents\.roles\.slice_lead/agents.roles.planner/g' "skills/shipit-roadmap/SKILL.md: does not name agents.roles.slice_lead"
   appended check_slice_roles skills/shipit-roadmap/SKILL.md 'Start `shipit:maker`.' "skills/shipit-roadmap/SKILL.md: names shipit:maker, which a slice lead starts"
   broken check_slice_roles agents/slice.md 's/next phase/later/g' "agents/slice.md: does not name **next phase**"
