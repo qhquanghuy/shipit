@@ -256,7 +256,13 @@ pub(crate) fn live_calls(entries: &[Entry], now: i64) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn admit(entries: &[Entry], group: Group, now: i64, cap: u64) -> Result<(), String> {
+pub(crate) fn admit(
+    entries: &[Entry],
+    group: Group,
+    now: i64,
+    cap: u64,
+    _whose: Option<&Path>,
+) -> Result<(), String> {
     let running = live(entries.iter().filter(|entry| entry.group() == group), now);
     if u64::try_from(running).is_ok_and(|running| running < cap) {
         return Ok(());
@@ -744,7 +750,7 @@ mod tests {
             caps in (1_usize..6, 1_usize..6),
         ) {
             for (group, cap) in [(Group::SliceLead, caps.0), (Group::Other, caps.1)] {
-                let admitted = admit(&entries, group, now, u64::try_from(cap).expect("a small cap"));
+                let admitted = admit(&entries, group, now, u64::try_from(cap).expect("a small cap"), None);
                 prop_assert_eq!(admitted.is_ok(), live_of(&entries, group, now) < cap);
             }
         }
@@ -1385,12 +1391,25 @@ mod tests {
             })
         };
         assert_eq!(
-            admit(&two(Group::Other), Group::Other, 5, 2),
+            admit(&two(Group::Other), Group::Other, 5, 2, None),
             Err("ShipIt: 2 agents are already running in this session; the setup allows 2 ([agents.parallel] agents). Wait for one to finish, then start it again.".to_owned())
         );
         assert_eq!(
-            admit(&two(Group::SliceLead), Group::SliceLead, 5, 2),
+            admit(&two(Group::SliceLead), Group::SliceLead, 5, 2, None),
             Err("ShipIt: 2 slice leads are already running in this session; the setup allows 2 ([agents.parallel] slices). Wait for one to finish, then start it again.".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_cap_message_names_the_repository_whose_limit_it_is() {
+        let entries = [Entry::Running {
+            group: Group::Other,
+            agent_id: "a".to_owned(),
+            at: 0,
+        }];
+        assert_eq!(
+            admit(&entries, Group::Other, 5, 1, Some(Path::new("/w/front end"))),
+            Err("ShipIt: 1 agents are already running in this session; the setup allows 1 ([agents.parallel] agents of the repository /w/front end). Wait for one to finish, then start it again.".to_owned())
         );
     }
 
