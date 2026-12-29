@@ -522,6 +522,39 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
     }
 }
 
+// Whether a clone has ShipIt's hook: `Missing` where a person can add it to this clone alone,
+// `ByProject` with the step's path where only a change of the project can.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "validate reads it in the next step")
+)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Installed {
+    Yes,
+    Missing(Gap),
+    ByProject(String),
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "validate reads it in the next step")
+)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Gap {
+    pub(crate) file: String,
+    pub(crate) reason: Option<String>,
+    pub(crate) shipit_adds: bool,
+    pub(crate) add: String,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "validate reads it in the next step")
+)]
+pub(crate) fn installed(_hook: GitHook, _manager: &Manager, _step: &HookStep) -> Installed {
+    Installed::Yes
+}
+
 // Whether the step leaves a change in a file of the project, which the adoption pull request
 // cannot hold: a hook file to commit or to change, or a `.gitignore` line to add. A hook file in
 // the git folder is no project file.
@@ -804,6 +837,52 @@ pub(crate) mod tests {
                 Manager::Plain { .. } => false,
             };
             prop_assert_eq!(changes_a_project_file(&manager, &step), expected);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_hook_is_missing_or_left_to_the_project_until_its_line_is_there(
+            manager in manager_strategy(),
+            hook in any_hook(),
+        ) {
+            let step = hook_plan(hook, &manager, &texts(hook));
+            let got = installed(hook, &manager, &step);
+            if matches!(step, HookStep::Write { .. } | HookStep::Append { .. }) {
+                prop_assert_ne!(&got, &Installed::Yes);
+                let after = applied(&manager, &step);
+                let again = hook_plan(hook, &after, &texts(hook));
+                prop_assert_eq!(installed(hook, &after, &again), Installed::Yes);
+            }
+            let unread = matches!(manager, Manager::Lefthook { other_local: true, .. });
+            let left = !matches!(step, HookStep::Nothing(_))
+                && (unread || changes_a_project_file(&manager, &step));
+            prop_assert_eq!(matches!(got, Installed::ByProject(_)), left);
+            if let Installed::Missing(gap) = &got {
+                prop_assert!(already_installed(hook, &gap.add), "{}", gap.add);
+            }
+            let found = |manager: &Manager| installed(hook, manager, &hook_plan(hook, manager, &texts(hook)));
+            let file = format!("/r/.git/hooks/{}", hook.name());
+            let none = Manager::Plain { file: file.clone(), inside_project: true, hook: HookFile::Missing };
+            prop_assert_eq!(found(&none), Installed::Missing(Gap {
+                file,
+                reason: None,
+                shipit_adds: true,
+                add: hook.guarded_line().to_owned(),
+            }));
+            let file = format!(".husky/{}", hook.name());
+            let husky = Manager::HooksPath {
+                file: file.clone(),
+                inside_project: true,
+                tracked: true,
+                hook: HookFile::Present(SAFE.to_owned()),
+            };
+            prop_assert_eq!(found(&husky), Installed::ByProject(file));
         }
     }
 
