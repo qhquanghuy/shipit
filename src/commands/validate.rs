@@ -2,11 +2,10 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
-use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
-use crate::edge::goal_place::{RepoGoals, repo_facts, repo_goals};
+use crate::edge::goal_place::{RepoGoals, repo_facts, repo_goals, stand};
 use crate::edge::records::{goal_dir, read_logbook, read_store_text};
 use crate::edge::store::versions;
 use crate::pure::failure::Failure;
@@ -17,7 +16,6 @@ use crate::pure::messages::GOAL_NAME;
 use crate::pure::review::ReceiptKind;
 use crate::pure::roadmap::repo_problems;
 use crate::pure::roadmap_delta::{entries, in_first, refusals};
-use crate::pure::setup::HEAD;
 use crate::pure::store_path::{OwnerFile, roadmap_in};
 use crate::pure::template::{Context, Verdict, validate};
 
@@ -218,14 +216,14 @@ pub(crate) fn run(
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     // The setup comes first: a command that needs one stops without it whatever the arguments.
-    let git = Git::find()?;
-    load_setup_table(&git, OsStr::new(HEAD))?;
+    let stand = stand(args)?;
+    stand.gate()?;
     let [name, file, flags @ ..] = args else {
         return Err(Failure::usage(USAGE));
     };
     let goal = goal_flag(flags)?.unwrap_or(Goal::Nothing);
     let name = name.to_string_lossy();
-    let (_text, verdict, warnings) = checked_text(&git, &name, file, &goal)?;
+    let (_text, verdict, warnings) = checked_text(stand.git(), &name, file, &goal)?;
     warn(err, &warnings);
     valid_line(out, &name, &verdict);
     if let Some(receipt) = ReceiptKind::parse(&name) {

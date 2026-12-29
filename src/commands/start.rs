@@ -215,7 +215,7 @@ pub(crate) fn run(
     let found = repo_goals(&git)?;
     let (goals, names) = (found.goals(), found.names());
     let goal = which_goal(flag_goal.as_ref(), git.current_branch().as_deref(), &names)?;
-    found.own(&goal)?;
+    found.own_single(&goal)?;
     let loaded = load_goals(goals, &names)?;
     let (_, roadmap) = loaded
         .iter()

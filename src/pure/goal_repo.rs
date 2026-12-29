@@ -176,7 +176,7 @@ pub(crate) enum Whereabouts {
     Elsewhere(GoalRepo),
     Missing(GoalRepo),
     Unrecorded,
-    // A goal over several is run by no command yet; `here` when one of them is this repository.
+    // `here` when one of them is this repository.
     Several { repos: GoalRepos, here: bool },
     // No slice runs: it may belong to a repository that this one repos.toml, at the path, lost.
     Unlisted(PathBuf),
@@ -213,6 +213,13 @@ pub(crate) struct Report {
     pub(crate) warnings: Vec<String>,
 }
 
+pub(crate) fn no_copy_line(goal: &GoalName, name: &str, path: &Path) -> String {
+    format!(
+        "repository {name}: no git working copy at {}; if it moved: shipit store repo {name}=<new path> --goal {goal}",
+        path.display()
+    )
+}
+
 pub(crate) fn repos_report(goal: &GoalName, repos: &[RepoFacts]) -> Report {
     let there: Vec<(&str, &Path)> = repos
         .iter()
@@ -226,14 +233,15 @@ pub(crate) fn repos_report(goal: &GoalName, repos: &[RepoFacts]) -> Report {
         warnings: Vec::new(),
     };
     for RepoFacts { name, path, found } in repos {
-        let path = path.display();
-        let repo = format!("repository {name} ({path})");
+        let repo = format!("repository {name} ({})", path.display());
         match found {
-            Found::Gone => report.problems.push(format!(
-                "repository {name}: no git working copy at {path}; if it moved: shipit store repo {name}=<new path> --goal {goal}"
-            )),
-            Found::There { setup: Err(why), .. } => report.problems.push(format!("{repo}: {why}")),
-            Found::There { setup: Ok(ready), .. } => {
+            Found::Gone => report.problems.push(no_copy_line(goal, name, path)),
+            Found::There {
+                setup: Err(why), ..
+            } => report.problems.push(format!("{repo}: {why}")),
+            Found::There {
+                setup: Ok(ready), ..
+            } => {
                 for (hook, installed) in &ready.hooks {
                     let hook = hook.name();
                     match installed {
@@ -336,7 +344,7 @@ fn cd(path: &Path) -> String {
     format!("cd {}", shell_word_if_needed(&path.to_string_lossy()))
 }
 
-// The line of a goal that no command here may run.
+// The line of a goal that is not shown in full here.
 pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> {
     match place {
         Whereabouts::Here => None,
@@ -350,7 +358,7 @@ pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> 
         )),
         Whereabouts::Unrecorded => Some(unrecorded_line(goal)),
         Whereabouts::Several { repos, here: _ } => Some(format!(
-            "{goal} in {}: waits for a later version of ShipIt, which runs a goal over several repositories",
+            "{goal} in {}: shipit status --goal {goal}",
             repos.names()
         )),
         Whereabouts::Unlisted(file) => Some(format!(
@@ -364,21 +372,22 @@ pub(crate) fn unrecorded_line(goal: &GoalName) -> String {
     format!("{goal}: no repository recorded; shipit store repo <path> --goal {goal}")
 }
 
-// Why a command in this repository may not take the goal; None when it may.
+pub(crate) fn runs_no_slice(goal: &GoalName, repos: &GoalRepos) -> String {
+    format!(
+        "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
+        repos.names()
+    )
+}
+
+// Why a command in this repository may not take the goal; None when it may: a goal over several is
+// taken anywhere, and the command goes to the repository it needs.
 pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String> {
-    let elsewhere = |repo: &GoalRepo| {
-        format!(
+    match place {
+        Whereabouts::Several { .. } => None,
+        Whereabouts::Elsewhere(repo) => Some(format!(
             "goal \"{goal}\" is a goal of {}: run ShipIt there ({})",
             repo.path.display(),
             cd(&repo.path)
-        )
-    };
-    match place {
-        Whereabouts::Elsewhere(repo) => Some(elsewhere(repo)),
-        Whereabouts::Several { repos, here: false } => Some(elsewhere(repos.first())),
-        Whereabouts::Several { repos, here: true } => Some(format!(
-            "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
-            repos.names()
         )),
         Whereabouts::Here
         | Whereabouts::Missing(_)

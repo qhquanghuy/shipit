@@ -103,7 +103,15 @@ path = "/home/u/Projects/shipit"
 
 `path` is the repository's main working copy, the same for every worktree, and `name` its folder. A goal over several repositories has one `[[repo]]` table per repository, a blank line between two, in the order they were given; the first is the repository of the goal's own work. A file with no entry, or with one name twice, is not readable. Two paths are the same repository when they are the same after symbolic links are resolved.
 
-This version of ShipIt stores the roadmap of a goal over several repositories and runs none of its slices. In each of its repositories `--goal`, or the goal of a slice branch, is refused, exit 2: `goal "<goal>" is over several repositories (<a>, <b>): this version of ShipIt stores and checks its roadmap, and runs none of its slices`. From any other repository it is refused as a goal of the first one. Wherever `shipit status` names the goal it is one line: `<goal> in <a>, <b>: waits for a later version of ShipIt, which runs a goal over several repositories`. In one of its repositories that line is printed with no `--all`, its slice branches there are no unknown goal and still count as started, and a path that is gone changes nothing of it.
+A command that names a goal over several repositories with `--goal` runs from any folder: one of them, a parent folder with no git repository, or another repository. It works in the main working copy of the repository it needs, or in the folder's own when that is it. The goal's own work (the goal, the roadmap, the roadmap's plan review, a proof step) is in the first repository; the work of a slice is in the slice's: the one its `repo` names in the newest roadmap. A slice that was started before its goal grew has none, and is in the first. The refusals, exit 2:
+
+- `repository <name>: no git working copy at <path>; if it moved: shipit store repo <name>=<new path> --goal <goal>`
+- `slice "<slice>" is in repository "<name>", which goal "<goal>" does not have (<a>, <b>): store a roadmap version that names one of them`
+- `slice "<slice>" names no repository of goal "<goal>" (<a>, <b>): store a roadmap version that names one`
+- `no slice named "<slice>" in the roadmap of goal "<goal>"`
+- `goal "<goal>" is over several repositories (<a>, <b>): this version of ShipIt stores and checks its roadmap, and runs none of its slices` (`shipit complete` and `shipit start`)
+
+Outside any git repository a command with `--goal` stands in the first repository of the goal whose working copy is there, for a goal in one repository too, and a name that no goal has is refused: `no goal named "<goal>" in the store`. With no `--goal` it keeps the error `not inside a git repository; go to the project folder first: ...`.
 
 Inside a repository a command means the goals whose `repos.toml` names it. `--goal`, or the goal of a `slice/<goal>/<slice>` branch, that is the goal of another repository is refused, exit 2:
 

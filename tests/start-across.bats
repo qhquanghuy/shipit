@@ -32,12 +32,23 @@ draft_roadmap() {
   } >"$1"
 }
 
+# draft_plan <file>: a valid build plan of beta.
+draft_plan() {
+  {
+    printf '## Form\n\n```toml\nkind = "build-plan"\noutcome = "ready-for-review"\ninput = "slice beta of goal demo"\n```\n'
+    printf '\n## %s\nnone\n' Goal Architecture 'Global constraints'
+    printf '\n## Done-when coverage\nBeta meets DW2.\n\n```toml\nDW2 = ["beta works"]\n```\n'
+    printf '\n## Steps\n1. Make it.\n'
+    printf '\n## %s\nnone\n' 'Review focus' 'Needs from other slices' 'Decisions for the owner'
+  } >"$1"
+}
+
 @test "across: a goal over two repositories is stored, planned and read from a parent folder" {
-  local dir plan
+  local dir
   two_repo_goal
   dir="$(user_folder)/goals/demo"
-  plan="$SHIPIT_SRC/tests/fixtures/build-plan.md"
   draft_roadmap road.md
+  draft_plan plan.md
   rm -r "$dir"
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" goal.md
   passes store put goal goal.md --goal demo --repo backend=backend --repo "frontend=$FRONTEND"
@@ -45,7 +56,7 @@ draft_roadmap() {
   passes validate roadmap road.md --goal demo
   passes store put roadmap road.md --goal demo
   [ "$output" = "stored $dir/roadmap.v1.md" ]
-  passes store put build-plan "$plan" --goal demo --slice beta
+  passes store put build-plan plan.md --goal demo --slice beta
   [ "$output" = "stored $dir/slices/beta/build-plan.md" ]
   passes store show build-plan --slice beta --goal demo --copy
   [ "$output" = "copied $FRONTEND/.shipit/td/beta/store/build-plan.md" ]
@@ -54,7 +65,7 @@ draft_roadmap() {
   # A repository that the goal does not name works for it too, and is left as it is.
   cd "$(make_repo)"
   passes store show build-plan --slice beta --goal demo
-  "$SHIPIT_BIN" store show build-plan --slice beta --goal demo | cmp - "$plan"
+  "$SHIPIT_BIN" store show build-plan --slice beta --goal demo | cmp - "$PARENT/plan.md"
   passes store show build-plan --slice beta --goal demo --copy
   [ "$output" = "copied $FRONTEND/.shipit/td/beta/store/build-plan.md" ]
   [ ! -e .shipit ]

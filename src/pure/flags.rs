@@ -53,12 +53,10 @@ pub(crate) fn goal_flag(
 
 // The goal a command names, read before its arguments are parsed: only where no repository gives
 // the order of the errors.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the commands call it with the code")
-)]
-pub(crate) fn goal_in(_args: &[OsString]) -> Option<GoalName> {
-    None
+pub(crate) fn goal_in(args: &[OsString]) -> Option<GoalName> {
+    let mut rest = args.iter().skip_while(|arg| *arg != OsStr::new("--goal"));
+    rest.next()?;
+    GoalName::parse(rest.next()?.to_str()?)
 }
 
 pub(crate) fn worker_flag(flag: &str, text: Option<&str>, usage: &str) -> Result<Worker, Failure> {

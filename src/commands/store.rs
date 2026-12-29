@@ -11,8 +11,8 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
 use crate::edge::goal_place::{
-    claim, claim_repos, each_once, given_repos, recorded, repo_goals, repository_at, set_repo,
-    set_repos, user_goals,
+    RepoGoals, Stand, claim, claim_repos, each_once, given_repos, goal_git, recorded, repo_goals,
+    repository_at, set_repo, set_repos, slice_git, stand, user_goals,
 };
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::{
@@ -33,7 +33,7 @@ use crate::pure::baseline::setup_changes;
 use crate::pure::branch::slice_branch;
 use crate::pure::coverage_map::CoverageMap;
 use crate::pure::failure::Failure;
-use crate::pure::flags::{goal_flag, once, take_value, unknown_argument};
+use crate::pure::flags::{goal_flag, goal_in, once, take_value, unknown_argument};
 use crate::pure::goal::{GoalName, goal_items};
 use crate::pure::goal_pick::element_named;
 use crate::pure::goal_repo::{
@@ -45,7 +45,7 @@ use crate::pure::messages::{NOT_TOML, NOT_UTF8, say};
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::rules::invalid;
-use crate::pure::setup::{HEAD, Setup, read_setup, toml_table};
+use crate::pure::setup::{HEAD, read_setup, toml_table};
 use crate::pure::setup_record::{ChangedBy, RecordedChange, fields_text};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 use crate::pure::state::State;
@@ -118,18 +118,37 @@ pub(crate) fn run(
             put_setup(&Git::find()?, args.get(2..).unwrap_or_default(), out)
         }
         (Some("put"), Some("coverage-map")) => {
-            put_map(&Git::find()?, args.get(2..).unwrap_or_default(), out)
+            put_map(stand(args)?, args.get(2..).unwrap_or_default(), out)
         }
         (Some("show"), Some("setup")) => {
             show_setup(&Git::find()?, args.get(2..).unwrap_or_default(), out)
         }
         (Some("show"), Some("coverage-map")) => {
-            show_map(&Git::find()?, args.get(2..).unwrap_or_default(), out)
+            show_map(stand(args)?, args.get(2..).unwrap_or_default(), out)
         }
         (Some("repo"), _) => run_repo(args, out),
-        (Some("show"), _) => run_show(&Git::find()?, args, out),
-        (Some(_) | None, _) => run_put(&Git::find()?, args, out, err),
+        (Some("show"), _) => run_show(stand(args)?, args, out),
+        (Some(_) | None, _) => run_put(stand_to_put(args)?, args, out, err),
     }
+}
+
+// A new goal has no list in the store yet, so outside a repository its --repo list stands in.
+fn stand_to_put(args: &[OsString]) -> Result<Stand, Failure> {
+    let outside = match Git::find() {
+        Ok(git) => return Ok(Stand::Inside(git)),
+        Err(failure) => failure,
+    };
+    let stored = || {
+        goal_in(args)
+            .is_some_and(|goal| user_goals().is_ok_and(|goals| goal_names(&goals).contains(&goal)))
+    };
+    if args.get(1).is_none_or(|kind| kind != OsStr::new("goal")) || stored() {
+        return stand(args);
+    }
+    let (_rest, values) = take_repos(args)?;
+    let repos = repo_list(&values)?;
+    let (_name, path) = repos.first().ok_or(outside)?;
+    repository_at(path).map(Stand::Outside)
 }
 
 // Every fact is read and every refusal decided before the first write. The file is written
@@ -217,13 +236,13 @@ fn put_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fa
     Ok(())
 }
 
-// The map of a slice with --slice, the goal's fold without, and whether to copy; a committed
-// setup is refused: its maps are committed files.
+// The map of a slice with --slice, the goal's fold without, whether to copy, and the repository
+// that keeps the map; a committed setup is refused: its maps are committed files.
 fn map_target(
-    git: &Git,
+    stand: Stand,
     flags: &[OsString],
     with_copy: bool,
-) -> Result<(PrivateMap, bool), Failure> {
+) -> Result<(Git, PrivateMap, bool), Failure> {
     let given = parse_flags(flags, with_copy)?;
     if given.round.is_some() {
         return Err(Failure::usage(format!(
@@ -242,8 +261,16 @@ fn map_target(
         ),
         None => PrivateMap::Fold(goal),
     };
-    match (chosen(git)?, &map) {
-        (SetupSource::Private, _) => Ok((map, given.copy)),
+    // The refusals of a goal in one repository come after that of a committed setup.
+    let git = match (&map, repo_goals(stand.git()).ok()) {
+        (PrivateMap::Slice(goal, slice), Some(found)) if found.several(goal).is_some() => {
+            let roadmap = load_goal(found.goals(), goal)?;
+            slice_git(stand, &found, (goal, &roadmap), slice)?
+        }
+        (PrivateMap::Slice(..) | PrivateMap::Fold(_), _) => stand.into_git(),
+    };
+    match (chosen(&git)?, &map) {
+        (SetupSource::Private, _) => Ok((git, map, given.copy)),
         (SetupSource::Committed, PrivateMap::Slice(goal, slice)) => Err(Failure::no(format!(
             "the setup is committed: the coverage map of {goal}/{slice} is .shipit/coverage/{goal}/{slice}.toml in the slice's commits"
         ))),
@@ -264,7 +291,7 @@ enum MapInput<'a> {
 // choices, so they are recorded; a running slice's own map is not, its receipt holds the map's
 // hash. The fold needs no goal in the user folder, and a put never makes one. Every refusal is
 // decided before the write.
-fn put_map(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
+fn put_map(stand: Stand, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
     let (input, flags) = match args {
         [first, rest @ ..] if first.to_str() == Some("--skip") => (
             MapInput::Skip(take_value("--skip", rest.first(), USAGE)?),
@@ -273,7 +300,8 @@ fn put_map(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fail
         [draft, flags @ ..] => (MapInput::Draft(draft), flags),
         [] => return Err(Failure::usage(USAGE)),
     };
-    let (map, _copy) = map_target(git, flags, false)?;
+    let (git, map, _copy) = map_target(stand, flags, false)?;
+    let git = &git;
     let guarded = match &map {
         PrivateMap::Slice(goal, slice) => {
             let found = repo_goals(git)?;
@@ -436,8 +464,9 @@ fn show_setup(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), F
     Ok(())
 }
 
-fn show_map(git: &Git, flags: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
-    let (map, copy) = map_target(git, flags, true)?;
+fn show_map(stand: Stand, flags: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
+    let (git, map, copy) = map_target(stand, flags, true)?;
+    let git = &git;
     let place = map.place();
     let label = place.path();
     let folder = match &map {
@@ -588,7 +617,23 @@ fn set_one(
     Ok(repo)
 }
 
-fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
+// A copy goes to the repository of what it copies.
+fn copy_git(
+    stand: Stand,
+    found: &RepoGoals,
+    goal: &GoalName,
+    shown: &Shown,
+) -> Result<Git, Failure> {
+    match (shown, found.several(goal)) {
+        (Shown::Placed(place), Some(_)) => {
+            let roadmap = load_goal(found.goals(), goal)?;
+            slice_git(stand, found, (goal, &roadmap), place.slice())
+        }
+        (Shown::Goal | Shown::Roadmap | Shown::Placed(_), _) => goal_git(stand, found, goal),
+    }
+}
+
+fn run_show(stand: Stand, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
     let [_verb, kind, flags @ ..] = args else {
         return Err(Failure::usage(USAGE));
     };
@@ -596,7 +641,7 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
     let kind = kind.to_string_lossy();
     let shown =
         shown(&kind, given.slice.as_deref(), given.round.as_deref()).map_err(Failure::usage)?;
-    let found = repo_goals(git)?;
+    let found = repo_goals(stand.git())?;
     let goal = given.goal;
     found.own_or_shared(&goal)?;
     let goals = found.goals();
@@ -631,6 +676,7 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
             copy_name,
         ]
         .into();
+        let git = copy_git(stand, &found, &goal, &shown)?;
         let path = copy_text(git.top(), &at, &text)?;
         writeln!(out, "copied {}", path.display()).ok();
     } else {
@@ -679,12 +725,12 @@ fn repo_list(values: &[&str]) -> Result<Vec<(RepoName, PathBuf)>, Failure> {
 }
 
 fn run_put(
-    git: &Git,
+    stand: Stand,
     args: &[OsString],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let (setup, _table) = load_setup_table(git, OsStr::new(HEAD))?;
+    stand.gate()?;
     let (args, repos) = take_repos(args)?;
     let (kind, draft, given) = parse_put(&args)?;
     let kind = kind.to_string_lossy();
@@ -697,10 +743,9 @@ fn run_put(
     }
     let repos = repo_list(&repos)?;
     match put {
-        PutKind::Owner(owned) => put_owned(git, (owned, &repos), draft, &given.goal, (out, err)),
+        PutKind::Owner(owned) => put_owned(stand, (owned, &repos), draft, &given.goal, (out, err)),
         PutKind::Placed(place) => put_placed(
-            git,
-            setup,
+            stand,
             (&*kind, draft.as_os_str()),
             (given.goal, place),
             (out, err),
@@ -711,15 +756,20 @@ fn run_put(
 // The file is written first: a failed hash or append leaves a version that status then shows
 // as not recorded, which is the truth.
 fn put_owned(
-    git: &Git,
+    stand: Stand,
     (owned, repos): (OwnerFile, &[(RepoName, PathBuf)]),
     draft: &OsStr,
     goal: &GoalName,
     (out, err): (&mut dyn Write, &mut dyn Write),
 ) -> Result<(), Failure> {
-    let found = repo_goals(git)?;
+    let found = repo_goals(stand.git())?;
     let goals = found.goals();
     let label = draft.to_string_lossy();
+    let git = match owned {
+        OwnerFile::Goal => stand.into_git(),
+        OwnerFile::Roadmap => goal_git(stand, &found, goal)?,
+    };
+    let git = &git;
     let text = match owned {
         OwnerFile::Goal => {
             let text = read_text(Path::new(draft))?;
@@ -766,14 +816,12 @@ fn put_owned(
 }
 
 fn put_placed(
-    git: &Git,
-    setup: Setup,
+    stand: Stand,
     (kind, draft): (&str, &OsStr),
     (goal, place): (GoalName, Place),
     (out, err): (&mut dyn Write, &mut dyn Write),
 ) -> Result<(), Failure> {
-    let repo = Repo::of(&git.common_dir()?);
-    let found = repo_goals(git)?;
+    let found = repo_goals(stand.git())?;
     found.own(&goal)?;
     let goals = found.goals();
     let roadmap = load_goal(goals, &goal)?;
@@ -791,6 +839,7 @@ fn put_placed(
             )));
         }
     }
+    let git = &slice_git(stand, &found, (&goal, &roadmap), slice)?;
     let (text, _verdict) = valid_text(git, kind, draft, &Goal::Nothing)?;
     let parts: Vec<String> = ["goals".to_owned(), goal.to_string()]
         .into_iter()
@@ -798,6 +847,8 @@ fn put_placed(
         .collect();
     let path = store_file(goals, &parts);
     let how = if place.replaceable() && exists(&path) {
+        let repo = Repo::of(&git.common_dir()?);
+        let (setup, _table) = load_setup_table(git, OsStr::new(HEAD))?;
         let (policy, base_ref) = load_policy(git, setup, err)?;
         let loaded = [(goal.clone(), roadmap)];
         let judged = judge_goals(git, (goals, &repo), (&policy, &base_ref), &loaded)?;
