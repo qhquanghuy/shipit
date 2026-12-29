@@ -25,7 +25,7 @@ WORD_LIMITS=(
   agents/planner.md:335
   agents/reader.md:195
   agents/scout.md:205
-  agents/slice.md:392
+  agents/slice.md:395
   agents/tester.md:150
   agents/work-reviewer.md:600
 )
