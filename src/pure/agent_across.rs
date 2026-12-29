@@ -2,6 +2,7 @@
 // parent folder, or in another repository of the same goal.
 
 use std::fmt;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -118,6 +119,11 @@ pub(crate) fn judged_by<'a>(
     }
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
+pub(crate) const fn path_in_prompt(_prompt: &str, _folder: &Path, _session: &Path) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -231,6 +237,39 @@ mod tests {
             } else {
                 prop_assert_eq!(unknown, no_goal);
             }
+        }
+
+        #[test]
+        fn a_folder_is_found_in_a_prompt_by_its_path_from_the_session(
+            session in "/[a-z]{1,3}( [a-z]{1,3})?",
+            repo in "[a-z]{1,3}( [a-z]{1,3})?",
+            before in prop_oneof![Just(""), Just("./"), Just("cd "), Just("\""), Just("Work in\n")],
+            after in prop_oneof![Just(""), Just("."), Just(". Go on."), Just("/src"), Just("\""), Just(" && x")],
+            longer in prop_oneof![Just("-2"), Just("2"), Just("_b"), Just(".old"), Just("é")],
+            above in prop_oneof![Just("old/"), Just("../"), Just("x"), Just("-"), Just("/")],
+        ) {
+            let session = Path::new(&session);
+            let relative = format!("{repo}/.shipit/wt/demo/beta");
+            let folder = session.join(&relative);
+            let absolute = folder.display().to_string();
+            let found = |prompt: &str| path_in_prompt(prompt, &folder, session);
+            for path in [&relative, &absolute] {
+                let before = if *path == absolute { before.trim_end_matches("./") } else { before };
+                let named = format!("{before}{path}{after}");
+                prop_assert!(found(&named), "{named}");
+                let other = format!("{before}{path}{longer}{after}");
+                prop_assert!(!found(&other), "{other}");
+                let both = format!("{other} {named}");
+                prop_assert!(found(&both), "{both}");
+            }
+            let other = format!("{above}{relative}{after}");
+            prop_assert!(!found(&other), "{other}");
+            let elsewhere = Path::new("/elsewhere");
+            let named = format!("{before}{relative}{after}");
+            prop_assert!(!path_in_prompt(&named, &folder, elsewhere), "{named}");
+            // `./` before an absolute path leads to another folder.
+            let named = format!("{before}{absolute}{after}");
+            prop_assert_eq!(path_in_prompt(&named, &folder, elsewhere), before != "./");
         }
     }
 }
