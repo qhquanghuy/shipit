@@ -6,7 +6,8 @@ use toml::{Table, Value};
 
 use crate::pure::base::BranchName;
 use crate::pure::complete::{
-    IssueDraft, PullRequest, counted_titles, decisions_text, maps_noun, metrics_toml,
+    IssueDraft, PullRequest, counted_titles, coverage_body, coverage_branch, coverage_commands,
+    coverage_state, coverage_title, decisions_text, folded_into, maps_noun, metrics_toml,
     recorded_issues,
 };
 use crate::pure::goal::GoalName;
@@ -167,13 +168,6 @@ pub(crate) fn entries_of(homes: &Homes, repo: &str, entries: &[Logged]) -> Vec<L
 }
 
 // The first keys are those of a record of one repository, which keep the goal's name taken.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a confirmed run over several repositories is the first caller"
-    )
-)]
 pub(crate) fn record_toml(made: &[Made]) -> String {
     let addresses = |issues: &[String]| {
         let quoted: Vec<String> = issues.iter().map(|issue| toml_string(issue)).collect();
@@ -306,7 +300,7 @@ pub(crate) fn dry_run_head(goal: &GoalName, repos: &GoalRepos, record: &Record) 
     )
 }
 
-fn repo_label(repo: &GoalRepo) -> String {
+pub(crate) fn repo_label(repo: &GoalRepo) -> String {
     format!("repository {} ({})", repo.name, repo.path.display())
 }
 
@@ -376,13 +370,6 @@ pub(crate) fn dry_run_owner(parts: &[Part<'_>]) -> String {
 }
 
 // The coverage branch of a repository, against its base branch. `Other`: ShipIt did not make it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a confirmed run over several repositories is the first caller"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Branch {
     Missing,
@@ -391,13 +378,6 @@ pub(crate) enum Branch {
     Other,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a confirmed run over several repositories is the first caller"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToFold {
     Nothing,
@@ -407,13 +387,6 @@ pub(crate) enum ToFold {
 
 // What is left of the fold of a repository. `reset`: the empty branch goes first. `Push`: the branch
 // holds the fold and only its pull request is missing.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a confirmed run over several repositories is the first caller"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Work {
     Done,
@@ -424,26 +397,25 @@ pub(crate) enum Work {
     Blocked,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a confirmed run over several repositories is the first caller"
-    )
-)]
-pub(crate) const fn work_left(_done: Option<&Fold>, _to_fold: ToFold) -> Work {
-    Work::Blocked
+pub(crate) const fn work_left(done: Option<&Fold>, to_fold: ToFold) -> Work {
+    match (done, to_fold) {
+        (Some(_), _) => Work::Done,
+        (None, ToFold::Nothing) => Work::Nothing,
+        (None, ToFold::Private) => Work::Private,
+        (None, ToFold::Committed(Branch::Missing)) => Work::Stage { reset: false },
+        (None, ToFold::Committed(Branch::Empty)) => Work::Stage { reset: true },
+        (None, ToFold::Committed(Branch::HoldsTheFold)) => Work::Push,
+        (None, ToFold::Committed(Branch::Other)) => Work::Blocked,
+    }
 }
 
 // `Created` holds every issue of the repository, and after `FoldEnd::Before` only the new ones.
-#[expect(dead_code, reason = "finished_text reads it in the next commit")]
 pub(crate) enum Issues<'a> {
     Created(&'a [String]),
     Printed(usize),
 }
 
 // `Before`: the record had it as done. `folder`: where the commands that are left run.
-#[expect(dead_code, reason = "finished_text reads it in the next commit")]
 pub(crate) enum FoldEnd<'a> {
     Before(&'a Fold),
     Nothing,
@@ -458,47 +430,108 @@ pub(crate) enum FoldEnd<'a> {
     },
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a confirmed run over several repositories is the first caller"
-    )
-)]
-pub(crate) const fn finished_text(
-    _goal: &GoalName,
-    _repo: &GoalRepo,
-    _issues: &Issues<'_>,
-    _fold: &FoldEnd<'_>,
+pub(crate) fn finished_text(
+    goal: &GoalName,
+    repo: &GoalRepo,
+    issues: &Issues<'_>,
+    fold: &FoldEnd<'_>,
 ) -> String {
-    String::new()
+    let (count, made) = match issues {
+        Issues::Created(urls) => (
+            urls.len(),
+            format!("{} issues created ({})", urls.len(), comma_list(*urls)),
+        ),
+        Issues::Printed(count) => (*count, format!("{count} known issues printed above")),
+    };
+    let done = match fold {
+        FoldEnd::Before(fold) if count == 0 => before_text(goal, fold),
+        FoldEnd::Before(fold) => format!("{}; {made}", before_text(goal, fold)),
+        FoldEnd::Nothing => format!("{made}; {NO_MAP}"),
+        FoldEnd::Private { maps } => {
+            format!("{made}; {}", folded_into(goal, *maps, PRIVATE_FOLDS))
+        }
+        FoldEnd::Committed {
+            maps,
+            base,
+            folder,
+            pull_request,
+        } => {
+            let folded = folded_into(goal, *maps, FOLDS);
+            let branch = coverage_branch(goal);
+            match pull_request {
+                PullRequest::Opened(address) => {
+                    format!("{made}; {folded} and committed on {branch}: pull request {address}")
+                }
+                PullRequest::Left { why, next } => {
+                    let urls: &[String] = match issues {
+                        Issues::Created(urls) => urls,
+                        Issues::Printed(_) => &[],
+                    };
+                    let title = coverage_title(goal, *maps);
+                    let body = coverage_body(goal, *maps, urls);
+                    let left: Vec<String> =
+                        coverage_commands(&branch, base.as_str(), *next, &title, &body)
+                            .iter()
+                            .map(|command| in_folder(folder, command))
+                            .collect();
+                    format!(
+                        "{made}; {folded}, {}, and no pull request is open ({why}); run each of these alone:\n{}",
+                        coverage_state(goal, *next),
+                        left.join("\n")
+                    )
+                }
+            }
+        }
+    };
+    format!("{}: {done}", repo_label(repo))
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a confirmed run over several repositories is the first caller"
+fn in_folder(folder: &str, command: &str) -> String {
+    command.strip_prefix("git ").map_or_else(
+        || format!("cd {folder} && {command}"),
+        |rest| format!("git -C {folder} {rest}"),
     )
-)]
-pub(crate) const fn end_text(_goal: &GoalName, _repos: &GoalRepos, _record: &Record) -> String {
-    String::new()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a confirmed run over several repositories is the first caller"
+pub(crate) fn end_text(goal: &GoalName, repos: &GoalRepos, record: &Record) -> String {
+    let end = match record {
+        Record::Kept => format!("metrics/{goal}.toml kept, goals/{goal}/ deleted"),
+        Record::KeptFor(names) => format!(
+            "metrics/{goal}.toml kept (metrics.keep is not false in {}), goals/{goal}/ deleted",
+            comma_list(names)
+        ),
+        Record::Deleted => format!("goals/{goal}/ and metrics/{goal}.toml deleted"),
+    };
+    format!(
+        "goal {goal} completed over several repositories ({}): {end}",
+        repos.names()
     )
-)]
-pub(crate) const fn stopped_text(
-    _goal: &GoalName,
-    _repo: &GoalRepo,
-    _why: &str,
-    _done: &[&str],
-) -> String {
-    String::new()
+}
+
+pub(crate) fn stopped_text(goal: &GoalName, repo: &GoalRepo, why: &str, done: &[&str]) -> String {
+    let done = if done.is_empty() {
+        "none".to_owned()
+    } else {
+        comma_list(done)
+    };
+    format!(
+        "{}: {why}; done: {done}; run shipit complete {goal} --confirm again, and it goes on from here",
+        repo_label(repo)
+    )
+}
+
+pub(crate) fn not_ready_text(goal: &GoalName, problems: &[String]) -> String {
+    format!(
+        "goal {goal} is not ready in every repository; this run changed nothing:\n{}",
+        problems.join("\n")
+    )
+}
+
+pub(crate) fn blocked_text(goal: &GoalName) -> String {
+    let branch = coverage_branch(goal);
+    format!(
+        "the branch {branch} is there and is not this fold: rename it (git branch -m {branch} <new name>)"
+    )
 }
 
 #[cfg(test)]

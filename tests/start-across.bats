@@ -120,17 +120,6 @@ draft_plan() {
   [ ! -e .shipit ]
 }
 
-@test "across: complete refuses a goal over several repositories and changes nothing" {
-  local before
-  two_repo_goal
-  cd "$BACKEND"
-  before=$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")
-  ship complete demo --confirm
-  [ "$status" -eq 2 ]
-  [ "$stderr" = 'shipit: goal "demo" is over several repositories (backend, frontend): this version of ShipIt stores and checks its roadmap, and runs none of its slices' ]
-  [ "$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")" = "$before" ]
-}
-
 @test "across: receipts and the logbook follow the setup of the slice's repository" {
   local book
   two_repo_goal "$(other_setup)"

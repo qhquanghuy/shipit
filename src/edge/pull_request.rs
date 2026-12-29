@@ -52,6 +52,52 @@ pub(crate) fn of_branch(git: &Git, branch: &str) -> Option<String> {
     our_pull_request(&listed.ok()?)
 }
 
+fn left(why: &str, next: Step) -> PullRequest {
+    PullRequest::Left {
+        why: why.to_owned(),
+        next,
+    }
+}
+
+fn cannot_open(git: &Git) -> Option<&'static str> {
+    if gh(git, &["auth", "status"]).is_err() {
+        return Some("gh is not on the PATH or not logged in");
+    }
+    (!git_ok(git, &["remote", "get-url", "origin"]))
+        .then_some("the repository has no remote named origin")
+}
+
+// `there` finds a pull request that a stopped run has already opened.
+fn publish(
+    git: &Git,
+    (branch, base): (&str, &BranchName),
+    (title, body): (&str, &str),
+    there: impl FnOnce() -> Option<String>,
+) -> PullRequest {
+    if !git_ok(git, &["push", "-u", "origin", branch]) {
+        return left("git push failed", Step::Push);
+    }
+    if let Some(address) = there() {
+        return PullRequest::Opened(address);
+    }
+    gh(
+        git,
+        &[
+            "pr",
+            "create",
+            "--base",
+            base.as_str(),
+            "--head",
+            branch,
+            "--title",
+            title,
+            "--body",
+            body,
+        ],
+    )
+    .map_or_else(|why| left(&why, Step::Pr), PullRequest::Opened)
+}
+
 // The only place that runs gh for a pull request. The fold is already staged; gh and the remote are
 // checked before the branch is made, so a machine without them keeps the staged fold as it is.
 pub(crate) fn open(
@@ -61,15 +107,8 @@ pub(crate) fn open(
     title: &str,
     body: &str,
 ) -> PullRequest {
-    let left = |why: &str, next: Step| PullRequest::Left {
-        why: why.to_owned(),
-        next,
-    };
-    if gh(git, &["auth", "status"]).is_err() {
-        return left("gh is not on the PATH or not logged in", Step::Branch);
-    }
-    if !git_ok(git, &["remote", "get-url", "origin"]) {
-        return left("the repository has no remote named origin", Step::Branch);
+    if let Some(why) = cannot_open(git) {
+        return left(why, Step::Branch);
     }
     let branch = coverage_branch(goal);
     if !git_ok(git, &["switch", "-c", &branch]) {
@@ -78,34 +117,26 @@ pub(crate) fn open(
     if !git_ok(git, &["commit", "-m", title]) {
         return left("git commit failed", Step::Commit);
     }
-    let pushed = git_ok(git, &["push", "-u", "origin", &branch]);
-    let opened = if pushed {
-        gh(
-            git,
-            &[
-                "pr",
-                "create",
-                "--base",
-                base.as_str(),
-                "--head",
-                &branch,
-                "--title",
-                title,
-                "--body",
-                body,
-            ],
-        )
-        .map_or_else(
-            |why| PullRequest::Left {
-                why,
-                next: Step::Pr,
-            },
-            PullRequest::Opened,
-        )
-    } else {
-        left("git push failed", Step::Push)
-    };
+    let opened = publish(git, (&branch, base), (title, body), || None);
     // The working copy goes back to the base; a failed switch leaves it on the branch.
     git_ok(git, &["switch", base.as_str()]);
     opened
+}
+
+// From a coverage branch that holds the fold: a stopped run made it, and the working copy is on the
+// base branch and stays there.
+pub(crate) fn go_on(
+    git: &Git,
+    goal: &GoalName,
+    base: &BranchName,
+    title: &str,
+    body: &str,
+) -> PullRequest {
+    if let Some(why) = cannot_open(git) {
+        return left(why, Step::Push);
+    }
+    let branch = coverage_branch(goal);
+    publish(git, (&branch, base), (title, body), || {
+        of_branch(git, &branch)
+    })
 }

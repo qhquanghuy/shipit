@@ -601,7 +601,7 @@ fn done_line(goal: &GoalName, made: &str, keep: bool) -> String {
     }
 }
 
-fn folded_into(goal: &GoalName, maps_folded: usize, fold_dir: &str) -> String {
+pub(crate) fn folded_into(goal: &GoalName, maps_folded: usize, fold_dir: &str) -> String {
     format!(
         "{} folded into {fold_dir}/{goal}.toml",
         maps_noun(maps_folded)
