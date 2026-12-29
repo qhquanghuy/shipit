@@ -44,7 +44,8 @@ The main lead starts one `shipit:slice` for each slice of the wave; a single sli
 Start it with `run_in_background: true`, on the default of `agents.roles.slice_lead`, labelled `<goal>·<slice>·slice_lead·<model>:<effort>`, with the goal, slice and line `shipit-branch: slice/<goal>/<slice>` in the prompt.
 
 Its last message, read before the `main lead:` line (status does not see a stop), says how it ended:
-- **waiting on <agents>**: not ended. In this session, start no other; `SendMessage` it, whole, its agents' results you get. In a new or resumed one, start a new `shipit:slice`.
+- **waiting on <agents>**: not ended. In this session start no other; when a result of its agents reaches you, pass it on to it, whole, with `SendMessage`. In a new or resumed session, start a new `shipit:slice`.
+- **next phase**: at once, start a new `shipit:slice` for the same slice, with the same label and prompt. No word from the owner, no `SendMessage` to the old one, no status line. If the gate says the old one still runs, wait for its end and start again.
 - **ready**: run `shipit wait <slice>` in the background and give the owner one status line.
 - **blocked**: give the question to the owner unchanged. Send the answer to the same slice lead with `SendMessage`; in a new session, start a new `shipit:slice` with it. When the owner asks back, the slice lead rewrites the question: never guess.
 - **stopped**: settle the cause (get the missing tool, wait for a free place; for `waits for <slices> to merge`, wait until those slices have shipped), then continue it with `SendMessage`. Over the cap: split the slice in a new roadmap version and start a new slice lead for each part.

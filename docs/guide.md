@@ -23,7 +23,7 @@ goal → roadmap → build plan → make → check → reviews (and a test drive
 |---|---|---|
 | where are we, what next, model advice | `shipit` | you or the lead |
 | goal into a roadmap you approve | `shipit-roadmap` | the lead |
-| one slice, from build plan to pull request | `shipit-slice` | a slice lead, one for each slice |
+| one slice, from build plan to pull request | `shipit-slice` | a slice lead, one at a time for each slice |
 | using the result as its audience would | `shipit-test-drive` | the tester |
 | review of any pull request or branch | `shipit-review` | you, the lead, or `shipit-slice` |
 
@@ -65,7 +65,7 @@ A change that meets no done-when item of a goal goes as a plain pull request on 
 
 ## Slices and sessions
 
-Start the lead in the project folder with `claude -n "$(shipit session-name <goal>)"`; to start in a folder above your projects, see docs/claude-code.md, A parent folder. This session is the main lead. It starts one slice lead for each slice of a wave, and they run at the same time; a single slice is a wave of one (docs/claude-code.md, How slices run). A slice lead starts the planner, the makers and the reviewers of its slice, and tells the main lead only: ready, blocked with a question for you, or stopped (before that it may say that it is waiting on its agents). You talk only to the main lead, and you answer decision points and nothing else.
+Start the lead in the project folder with `claude -n "$(shipit session-name <goal>)"`; to start in a folder above your projects, see docs/claude-code.md, A parent folder. This session is the main lead. It starts one slice lead for each slice of a wave, and they run at the same time; a single slice is a wave of one (docs/claude-code.md, How slices run). A slice lead starts the planner, the makers and the reviewers of its slice, and tells the main lead only: ready, next phase (a fresh slice lead takes over the slice before the work starts and before each fix round; you do nothing), blocked with a question for you, or stopped (before that it may say that it is waiting on its agents). You talk only to the main lead, and you answer decision points and nothing else.
 
 At adoption, at the start of each goal, and whenever you ask, a `shipit:model-scout` reads current models and prices on the web and gives advice with sources. You pick; the lead writes your pick into the setup as a setup-only pull request.
 
