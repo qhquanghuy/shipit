@@ -1,0 +1,7 @@
+[DW1]
+text = "One goal with one roadmap and one approval holds slices in several repositories, and each slice names its repository. ShipIt refuses, with a clear message: a repository the goal does not have, a slice with no repository when there are several, two names for one repository, a repository with no ShipIt setup (committed or private), a clone with no ShipIt git hooks (a warning where a tracked hook file owns them), and a changed repository for a started slice."
+tests = []
+
+[DW8]
+text = "A goal in one repository works as in 0.3.2: the same commands and flags."
+tests = []
