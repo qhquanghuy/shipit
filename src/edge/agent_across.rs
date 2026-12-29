@@ -3,17 +3,17 @@ use std::path::Path;
 
 use crate::edge::git::Git;
 use crate::edge::goal_place::{
-    Stand, canonical, goal_git, owned_goal, recorded, repo_goals, repository_at, slice_git,
-    user_goals, working_copy,
+    Stand, canonical, goal_git, recorded, repo_goals, repository_at, slice_git, user_goals,
+    working_copy,
 };
 use crate::edge::hook_process::{exists, shipit_project};
-use crate::edge::places::Goals;
-use crate::edge::records::{goal_names, load_goal};
+use crate::edge::records::{goal_dir, goal_names, load_goal};
 use crate::edge::setup_file::has_setup;
 use crate::pure::agent_across::{By, GoalIs, Named, Work, judged_by};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_repo::{GoalRepos, REPOS_FILE, Whereabouts, goal_line, no_copy_line};
+use crate::pure::roadmap::repo_problems;
 use crate::pure::setup::{HEAD, SETUP_PATH};
 
 // Which repository judges an agent of a role: the session's folder, with what the store says of the
@@ -23,35 +23,40 @@ pub(crate) enum Judged {
     There(Git),
 }
 
-// The goal that the start names, when the store has it. With no user folder there is no store, and
-// in a repository the gates of the folder then give the first message.
-fn stored(work: &Work, inside: bool) -> Result<Option<(Goals, GoalRepos)>, Failure> {
+// In the words of the goal commands.
+fn refused(goal: &GoalName, place: &Whereabouts) -> Failure {
+    Failure::usage(goal_line(goal, place).unwrap_or_default())
+}
+
+// The repositories of the goal that the start names, when the store has it. With no user folder
+// there is no store, and in a repository the gates of the folder then give the first message.
+fn stored(goal: &GoalName, inside: bool) -> Result<Option<GoalRepos>, Failure> {
     let goals = match user_goals() {
         Ok(goals) => goals,
         Err(_why) if inside => return Ok(None),
         Err(why) => return Err(why),
     };
-    if !goal_names(&goals).contains(work.goal()) {
+    if !goal_names(&goals).contains(goal) {
         return Ok(None);
     }
-    let repos = recorded(&goals, work.goal())?;
-    Ok(Some((goals, repos)))
+    let repos = recorded(&goals, goal)?;
+    // A slice can belong to a repository that a list of one lost, so no folder may judge it.
+    let lost = !repos.is_several()
+        && load_goal(&goals, goal).is_ok_and(|roadmap| !repo_problems(&roadmap, None).is_empty());
+    if lost {
+        let file = goal_dir(&goals, goal).join(REPOS_FILE);
+        return Err(refused(goal, &Whereabouts::Unlisted(file)));
+    }
+    Ok(Some(repos))
 }
 
 fn main_copy(path: &Path) -> Result<Git, Failure> {
     Git::at(&repository_at(path)?.main_top()?)
 }
 
-// `owned_goal` refuses a goal whose repos.toml lost the repositories that its roadmap names.
-fn only_repository(work: &Work, goals: &Goals, repos: &GoalRepos) -> Result<Git, Failure> {
-    let (goal, repo) = (work.goal(), repos.first());
-    let refused = |place: &Whereabouts| Failure::usage(goal_line(goal, place).unwrap_or_default());
-    let git = working_copy(repo).ok_or_else(|| refused(&Whereabouts::Missing(repo.clone())))?;
-    if owned_goal(&git, goal.clone())?.is_none() {
-        let file = goals.dir().join("goals").join(goal.to_string());
-        return Err(refused(&Whereabouts::Unlisted(file.join(REPOS_FILE))));
-    }
-    Ok(git)
+fn only_repository(goal: &GoalName, repos: &GoalRepos) -> Result<Git, Failure> {
+    let repo = repos.first();
+    working_copy(repo).ok_or_else(|| refused(goal, &Whereabouts::Missing(repo.clone())))
 }
 
 fn one_of_several(work: &Work, repos: &GoalRepos, here: Option<Git>) -> Result<Git, Failure> {
@@ -116,7 +121,7 @@ pub(crate) fn judged_then(
 
 // Outside the table of `judged_by` nothing falls back to the session's folder, and never to the
 // first repository: a start judged by the setup of another repository would show no error. So a goal
-// whose list of repositories cannot be read is refused from any folder.
+// whose list of repositories cannot be read, or lost one, is refused from any folder.
 pub(crate) fn judged(named: &Named<'_>, cwd: &Path) -> Result<Judged, String> {
     find(named, cwd).map_err(|failure| failure.message)
 }
@@ -124,21 +129,21 @@ pub(crate) fn judged(named: &Named<'_>, cwd: &Path) -> Result<Judged, String> {
 fn find(named: &Named<'_>, cwd: &Path) -> Result<Judged, Failure> {
     let here = Git::at(cwd).ok();
     let work = named.work.as_ref();
-    let found = work.map_or(Ok(None), |work| stored(work, here.is_some()))?;
+    let found = work.map_or(Ok(None), |work| stored(work.goal(), here.is_some()))?;
     let goal = match &found {
         None => GoalIs::Unknown,
-        Some((_, repos)) if repos.is_several() => GoalIs::Several,
+        Some(repos) if repos.is_several() => GoalIs::Several,
         Some(_) => GoalIs::One,
     };
     let by = judged_by(named, here.is_some(), goal).map_err(Failure::usage)?;
     let git = match (by, work, &found) {
         (By::Folder, _, _) => return Ok(Judged::Here(goal)),
         (By::Line(path), _, _) => main_copy(&cwd.join(path))?,
-        (By::First | By::Slice, Some(work), Some((goals, repos))) => {
+        (By::First | By::Slice, Some(work), Some(repos)) => {
             let git = if repos.is_several() {
                 one_of_several(work, repos, Git::at(cwd).ok())?
             } else {
-                only_repository(work, goals, repos)?
+                only_repository(work.goal(), repos)?
             };
             same_as_line(named.line.unwrap_or_default(), cwd, work, &git)?;
             git

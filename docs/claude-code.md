@@ -108,6 +108,8 @@ hook table it loaded.
   [store.md](store.md#which-goals-a-command-means) (a repository that is gone, a slice that names none):
   - `<store>/goals/<goal>/repos.toml cannot be read: <why>`, or `... is not in the store`: from any folder, for a goal in one repository too, since nothing
     else says which repository its slices are in
+  - `<goal>: its roadmap names the repository of a slice, and <file> lists one repository: ...` (the whole line is in store.md):
+    from any folder too, since a slice can belong to a repository that the list lost
   - `no ShipIt setup in <path>`: the repository of a goal, or, from inside a ShipIt project, the one of a `shipit-repo:`
     line: a line never takes a start out of the project's gates
   - `no goal named "<goal>" in the store`
