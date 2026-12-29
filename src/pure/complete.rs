@@ -13,7 +13,7 @@ use crate::pure::goal_repo::toml_string;
 use crate::pure::logbook::{
     Decision, Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
 };
-use crate::pure::quote::shell_word;
+use crate::pure::quote::{shell_word, shell_word_if_needed};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
@@ -581,9 +581,7 @@ pub(crate) fn coverage_text(
             format!("{fold} and committed on {branch}: pull request {url}")
         }
         PullRequest::Left { why, next } => {
-            let title = coverage_title(goal, maps);
-            let body = coverage_body(goal, maps, urls);
-            let commands: Vec<String> = coverage_commands(&branch, base, *next, &title, &body)
+            let commands: Vec<String> = fold_commands(goal, (maps, urls), base, *next)
                 .into_iter()
                 .map(|command| match folder {
                     None => command,
@@ -835,7 +833,39 @@ pub(crate) fn coverage_body(goal: &GoalName, maps: usize, issues: &[String]) -> 
     )
 }
 
-// The commands that do what is left, each to run alone.
+// The commit of a fold, the same words when shipit runs it and when it prints it. Only the paths of
+// the fold: what else the owner has staged stays out of the pull request. `:/` counts from the top of
+// the working copy, whatever folder the command runs in.
+pub(crate) fn fold_commit(goal: &GoalName, title: &str) -> [String; 6] {
+    [
+        "commit".to_owned(),
+        "-m".to_owned(),
+        title.to_owned(),
+        "--".to_owned(),
+        format!(":/.shipit/coverage/{goal}.toml"),
+        format!(":/.shipit/coverage/{goal}/"),
+    ]
+}
+
+fn fold_commands(
+    goal: &GoalName,
+    (maps, urls): (usize, &[String]),
+    base: &str,
+    from: Step,
+) -> Vec<String> {
+    let title = coverage_title(goal, maps);
+    let body = coverage_body(goal, maps, urls);
+    let words = fold_commit(goal, &title).map(|word| shell_word_if_needed(&word));
+    let commit = format!("git {}", words.join(" "));
+    commands_from(
+        from,
+        (&coverage_branch(goal), base),
+        commit,
+        (&title, &body),
+    )
+}
+
+// For the files `shipit init` took over, of any number of goals.
 pub(crate) fn coverage_commands(
     branch: &str,
     base: &str,
@@ -843,9 +873,20 @@ pub(crate) fn coverage_commands(
     title: &str,
     body: &str,
 ) -> Vec<String> {
+    let commit = format!("git commit -m {}", shell_word(title));
+    commands_from(from, (branch, base), commit, (title, body))
+}
+
+// The commands that do what is left, each to run alone.
+fn commands_from(
+    from: Step,
+    (branch, base): (&str, &str),
+    commit: String,
+    (title, body): (&str, &str),
+) -> Vec<String> {
     let all = [
         (Step::Branch, format!("git switch -c {branch}")),
-        (Step::Commit, format!("git commit -m {}", shell_word(title))),
+        (Step::Commit, commit),
         (Step::Push, format!("git push -u origin {branch}")),
         (
             Step::Pr,

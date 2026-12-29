@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use crate::edge::git::Git;
 use crate::edge::run::run_words;
 use crate::pure::base::BranchName;
-use crate::pure::complete::{PullRequest, Step, coverage_branch};
+use crate::pure::complete::{PullRequest, Step, coverage_branch, fold_commit};
 use crate::pure::goal::GoalName;
 use crate::pure::ship_across::our_pull_request;
 
@@ -114,7 +114,8 @@ pub(crate) fn open(
     if !git_ok(git, &["switch", "-c", &branch]) {
         return left(&format!("git switch -c {branch} failed"), Step::Branch);
     }
-    if !git_ok(git, &["commit", "-m", title]) {
+    let commit = fold_commit(goal, title);
+    if !git_ok(git, &commit.each_ref().map(String::as_str)) {
         return left("git commit failed", Step::Commit);
     }
     let opened = publish(git, (&branch, base), (title, body), || None);
