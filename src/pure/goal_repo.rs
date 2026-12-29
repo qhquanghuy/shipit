@@ -1,3 +1,4 @@
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::pure::goal::GoalName;
@@ -14,6 +15,61 @@ pub(crate) const REPOS_FILE: &str = "repos.toml";
 pub(crate) struct GoalRepo {
     pub(crate) name: String,
     pub(crate) path: PathBuf,
+}
+
+// A name given with --repo or in a roadmap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RepoName(String);
+
+impl RepoName {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let other = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        (text.starts_with(|c: char| c.is_ascii_alphanumeric()) && text.chars().all(other))
+            .then(|| Self(text.to_owned()))
+    }
+}
+
+impl fmt::Display for RepoName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "store put goal --repo reads it in the next commit"
+    )
+)]
+pub(crate) fn repo_flag(text: &str) -> Option<(RepoName, PathBuf)> {
+    RepoName::parse(text).and(None)
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "store put goal --repo reads it in the next commit"
+    )
+)]
+pub(crate) fn same_repository(_repos: &[(&str, &Path)]) -> Option<String> {
+    None
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "store put goal --repo reads it in the next commit"
+    )
+)]
+pub(crate) fn next_repos(
+    _old: &GoalRepos,
+    _given: &GoalRepos,
+    _started: bool,
+) -> Option<GoalRepos> {
+    None
 }
 
 // The repositories of a goal: one or more, each name once. The first is the one of the goal's own
@@ -289,6 +345,76 @@ mod tests {
                 second.name = first.name.clone();
             }
             prop_assert!(parse_repos(&written(&twice)).is_err());
+        }
+
+        #[test]
+        fn a_repo_flag_is_a_repository_name_and_the_path_after_the_first_equals_sign(
+            name in "[a-zA-Z0-9][a-zA-Z0-9._-]{0,6}",
+            path in "/[a-z =/]{0,8}",
+        ) {
+            let got = repo_flag(&format!("{name}={path}")).map(|(name, path)| (name.to_string(), path));
+            prop_assert_eq!(got, Some((name, PathBuf::from(path))));
+            for bad in ["=/r", "backend", "backend=", "-x=/r", "my repo=/r"] {
+                prop_assert_eq!(repo_flag(bad), None, "{}", bad);
+            }
+        }
+
+        #[test]
+        fn two_names_for_one_repository_are_found_wherever_they_stand(
+            drawn in proptest::collection::vec(0..4_usize, 1..5),
+        ) {
+            let named: Vec<(String, PathBuf)> = drawn
+                .iter()
+                .enumerate()
+                .map(|(at, path)| (format!("r{at}"), PathBuf::from(format!("/p{path}"))))
+                .collect();
+            let entries: Vec<(&str, &Path)> = named
+                .iter()
+                .map(|(name, path)| (name.as_str(), path.as_path()))
+                .collect();
+            let expected = drawn.iter().enumerate().find_map(|(at, path)| {
+                let other = drawn.iter().skip(at + 1).position(|other| other == path)? + at + 1;
+                Some(format!(
+                    "r{at} and r{other} are one repository (/p{path}): a goal names a repository once"
+                ))
+            });
+            prop_assert_eq!(same_repository(&entries), expected);
+        }
+
+        #[test]
+        fn after_a_start_a_list_only_grows_at_its_end(
+            count in 2..5_usize,
+            change in 0..8_u8,
+            at in 0..5_usize,
+            started in any::<bool>(),
+        ) {
+            let repo = |name: &str| GoalRepo {
+                name: name.to_owned(),
+                path: PathBuf::from(format!("/{name}")),
+            };
+            let old: Vec<GoalRepo> = (0..count).map(|at| repo(&format!("r{at}"))).collect();
+            let at = at % count;
+            let mut given = old.clone();
+            match change {
+                0 => {}
+                1 => given.push(repo("new")),
+                2 => given.extend([repo("new"), repo("more")]),
+                3 => given.insert(at, repo("new")),
+                4 => {
+                    given.remove(at);
+                }
+                5 => given.iter_mut().skip(at).take(1).for_each(|entry| entry.name = "other".to_owned()),
+                6 => given.iter_mut().skip(at).take(1).for_each(|entry| entry.path = PathBuf::from("/moved")),
+                _ => given.swap(0, count - 1),
+            }
+            let listed = |entries: &[GoalRepo]| GoalRepos::of(entries.to_vec()).expect("each name once");
+            let expected = (!started || change <= 2).then(|| listed(&given));
+            prop_assert_eq!(next_repos(&listed(&old), &listed(&given), started), expected);
+            let one = listed(&[repo("backend")]);
+            let added = listed(&[repo("backend"), repo("frontend")]);
+            let before = listed(&[repo("frontend"), repo("backend")]);
+            prop_assert_eq!(next_repos(&one, &added, true), Some(added.clone()));
+            prop_assert_eq!(next_repos(&one, &before, true), None);
         }
 
         #[test]
