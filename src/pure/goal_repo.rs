@@ -245,6 +245,34 @@ mod tests {
         }
 
         #[test]
+        fn several_repositories_read_back_in_their_order_and_a_name_twice_is_refused(
+            drawn in proptest::collection::vec(repo_strategy(), 2..=4),
+        ) {
+            // The drawn names have no digit, so the index keeps each one once.
+            let entries: Vec<GoalRepo> = drawn
+                .into_iter()
+                .enumerate()
+                .map(|(at, repo)| GoalRepo { name: format!("{}{at}", repo.name), ..repo })
+                .collect();
+            let written = |entries: &[GoalRepo]| {
+                entries
+                    .iter()
+                    .filter_map(|repo| repos_toml(&GoalRepos::one(repo.clone())))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let repos = GoalRepos::of(entries.clone()).expect("each name once");
+            prop_assert_eq!(repos_toml(&repos), Some(written(&entries)));
+            let read = parse_repos(&written(&entries)).map(|read| read.all().cloned().collect::<Vec<_>>());
+            prop_assert_eq!(read, Ok(entries.clone()));
+            let mut twice = entries;
+            if let [first, second, ..] = twice.as_mut_slice() {
+                second.name = first.name.clone();
+            }
+            prop_assert!(parse_repos(&written(&twice)).is_err());
+        }
+
+        #[test]
         fn only_slices_started_and_not_shipped_need_their_branch(
             drawn in proptest::collection::vec((0..4_usize, 0..3_u8), 0..12),
         ) {
