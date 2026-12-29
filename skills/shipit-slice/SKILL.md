@@ -55,4 +55,4 @@ Never: merge, tag, push another branch, change the setup, ask the owner, or revi
 ## Agent starts
 Every agent starts with `run_in_background: false`, on its role's default (`agents.roles.<role>.default`), or on its `risky` choice where the setup has one and the slice is risky. The description of the Agent call is its label `<goal>·<slice>·<role>·<model>:<effort>`. When the agent gate refuses a model, start on the default, or end as **blocked** once: the owner adds the model in a setup-only change or names one for this run (never try other models one by one); for a named model, log `shipit log <slice> note --text "owner model: <role> <model>:<effort>"` first.
 
-A call that only says the agent was launched: end your turn with `waiting on <agents>` (`../../agents/slice.md`).
+A call that only says the agent was launched: wait with `Poll`, else `waiting on <agents>` (`../../agents/slice.md`).

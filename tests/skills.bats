@@ -578,13 +578,13 @@ check_setup_read() {
 }
 
 # check_slice_roles: the main lead starts slice leads in the background and no other agent of a slice; a slice lead starts
-# the planner and every other agent of its slice with run_in_background: false, and waits by ending its turn when a call
-# only launched one (an interactive session ignores the false).
+# the planner and every other agent of its slice with run_in_background: false, and waits when a call only launched one,
+# with Poll or by ending its turn (an interactive session ignores the false).
 check_slice_roles() {
   local root=$1 file roadmap=skills/shipit-roadmap/SKILL.md want bad=0
   five_skills "$root" || return 1
   for file in agents/slice.md skills/shipit-slice/SKILL.md; do
-    for want in 'shipit:planner' 'run_in_background: false' 'waiting on <agents>'; do
+    for want in 'shipit:planner' 'run_in_background: false' 'only says the agent was launched' 'waiting on <agents>'; do
       grep -qF "$want" "$root/$file" || { echo "$file: does not name $want"; bad=1; }
     done
     if grep -qF 'run_in_background: true' "$root/$file"; then echo "$file: starts an agent in the background"; bad=1; fi
@@ -627,7 +627,7 @@ check_status_named() {
   broken check_slice_roles agents/slice.md 's/shipit:planner/planner/g' "agents/slice.md: does not name shipit:planner"
   broken check_slice_roles skills/shipit-slice/SKILL.md 's/run_in_background: false/run_in_background: true/' "skills/shipit-slice/SKILL.md: starts an agent in the background"
   broken check_slice_roles agents/slice.md 's/waiting on <agents>/done/g' "agents/slice.md: does not name waiting on <agents>"
-  broken check_slice_roles agents/slice.md 's/ When it only says the agent was launched, end your turn.*same way again\.//' "agents/slice.md: does not name"
+  broken check_slice_roles agents/slice.md 's/ When it only says the agent was launched,.*Wait again while a result is missing\.//' "agents/slice.md: does not name"
   broken check_slice_roles skills/shipit-roadmap/SKILL.md 's/agents\.roles\.slice_lead/agents.roles.planner/g' "skills/shipit-roadmap/SKILL.md: does not name agents.roles.slice_lead"
   appended check_slice_roles skills/shipit-roadmap/SKILL.md 'Start `shipit:maker`.' "skills/shipit-roadmap/SKILL.md: names shipit:maker, which a slice lead starts"
 }
