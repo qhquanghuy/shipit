@@ -751,6 +751,39 @@ name = \"$(basename "$a")\"
 path = \"$a\"" ]
 }
 
+@test "store repo: a goal set to one repository runs no slice while its roadmap names a repository" {
+  make_slice_repo
+  local a dir line before
+  a=$(pwd -P)
+  dir="$(user_folder)/goals/demo"
+  line="demo: its roadmap names the repository of a slice, and $dir/repos.toml lists one repository: put the list of several back there, or store a roadmap without the key repo (docs/store.md, Store repo)"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$dir/goal.v1.md"
+  plan_ready alpha
+  sed -i '/^name = "beta"$/a repo = "frontend"' "$dir/roadmap.v1.md"
+  printf 'not toml [\n' >"$dir/repos.toml"
+  run --separate-stderr "$SHIPIT_BIN" store repo "$a" --goal demo
+  [ "$status" -eq 0 ]
+  before=$(cat "$dir/logbook.jsonl")
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: $line" ]
+  [ "$(cat "$dir/logbook.jsonl")" = "$before" ]
+  [ ! -e .shipit/wt/demo/alpha ]
+  [ -z "$(git branch --list 'slice/*')" ]
+  git branch slice/demo/alpha
+  st
+  [ "$status" -eq 0 ]
+  [ "$(grep -cxF "$line" <<<"$output")" -eq 1 ]
+  [ "$(grep -cE 'demo/(alpha|beta|gamma|proof)|unknown goal' <<<"$output")" -eq 0 ]
+  grep -qF 'started: 1 of' <<<"$output"
+  draft_roadmap r.md
+  put roadmap r.md --goal demo
+  [ "$status" -eq 0 ]
+  st
+  [ "$status" -eq 0 ]
+  the_line alpha
+}
+
 @test "store repo: in a goal over several repositories one entry changes and every other stays" {
   local a b moved other dir road want
   make_slice_repo
