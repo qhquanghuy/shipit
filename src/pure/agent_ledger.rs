@@ -256,8 +256,8 @@ pub(crate) fn live_calls(entries: &[Entry], now: i64) -> Vec<String> {
         .collect()
 }
 
-// `whose`: the repository of the limit, where the session's agents can be of several: the count is of
-// them all.
+// The count is of all the session's agents, which can work in several repositories, so the refusal
+// then says whose limit it is.
 pub(crate) fn admit(
     entries: &[Entry],
     group: Group,

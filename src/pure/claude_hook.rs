@@ -355,8 +355,8 @@ pub(crate) enum FolderKind {
 }
 
 // A role that works on a slice needs a project. The others also serve a repository with no setup,
-// where `shipit-review` reviews a change. `by_folder`: the folder judges this start whatever its
-// prompt names, as it does for a goal in one repository, so no line of the prompt helps.
+// where `shipit-review` reviews a change. The folder judges a goal in one repository whatever the
+// prompt names, so no line of the prompt helps there and the refusal tells of none.
 pub(crate) fn outside_refusal(
     agent_type: &str,
     role: GateRole,

@@ -294,9 +294,7 @@ fn maker_gate(
             let place = named_branch(git, branch, &base_names(git))
                 .and_then(|_full| parse_slice_branch(branch))
                 .ok_or_else(|| deny(not_a_slice_branch(branch)))?;
-            let top = git
-                .main_top()
-                .map_err(|failure| deny(cannot_start(failure.message)))?;
+            let top = main_top(git)?;
             let slice_path = slice_worktree(&top, &place.0, &place.1);
             // From another folder the short path would lead nowhere.
             let (named, path) = match from {
@@ -330,6 +328,11 @@ fn maker_gate(
 
 fn cannot_start(why: impl std::fmt::Display) -> String {
     format!("ShipIt: the agent cannot start: {why}.")
+}
+
+fn main_top(git: &Git) -> Result<PathBuf, Answer> {
+    git.main_top()
+        .map_err(|failure| deny(cannot_start(failure.message)))
 }
 
 // The proof of an admitted start. It is read later as proof, so a line that cannot be written
@@ -485,8 +488,8 @@ fn answer_there(git: &Git, input: &HookInput) -> Answer {
         return answer;
     }
     let session = canonical(&input.cwd);
-    match review_tree(git, input, &session) {
-        Ok(tree) => start_answer(git, input, Some(&session), tree.as_ref(), true),
+    match review_tree(git, input, &session).and_then(|tree| Ok((tree, main_top(git)?))) {
+        Ok((tree, top)) => start_answer(git, input, Some(&session), tree.as_ref(), Some(&top)),
         Err(answer) => answer,
     }
 }
@@ -520,7 +523,7 @@ fn review_tree(git: &Git, input: &HookInput, session: &Path) -> Result<Option<Re
     ) else {
         return Err(deny(not_a_slice_branch(branch)));
     };
-    let top = git.main_top().map_err(|failure| refused(failure.message))?;
+    let top = main_top(git)?;
     let folder = review_folder(&top, &goal, &slice);
     let name = review_name(prompt, &folder, session).map_err(|why| refused(why.to_owned()))?;
     let Some(name) = name.filter(|_| !isolated(input)) else {
@@ -572,18 +575,20 @@ fn answer_here(input: &Result<HookInput, String>, goal: GoalIs) -> Answer {
     if !agent_call(input) {
         return Answer::Pass;
     }
-    start_answer(&git, input, None, None, goal == GoalIs::Several)
+    // Whose limit it is goes without saying for a goal in the one repository the session is in.
+    let whose = (goal == GoalIs::Several).then(|| main_top(&git));
+    match whose.transpose() {
+        Ok(whose) => start_answer(&git, input, None, None, whose.as_deref()),
+        Err(answer) => answer,
+    }
 }
 
-// `from`: the session's folder, when it is not in the repository that judges the start. `name_limit`:
-// the refusal of a full limit names that repository. For a goal in the one repository the session is
-// in, that goes without saying.
 fn start_answer(
     git: &Git,
     input: &HookInput,
     from: Option<&Path>,
     tree: Option<&ReviewTree>,
-    name_limit: bool,
+    whose: Option<&Path>,
 ) -> Answer {
     let start = match role_gate(git, input, from) {
         Ok(start) => start,
@@ -596,23 +601,13 @@ fn start_answer(
         Ok(branch) => branch,
         Err(answer) => return answer,
     };
-    let whose = match name_limit.then(|| git.main_top()).transpose() {
-        Ok(whose) => whose,
-        Err(failure) => return deny(cannot_start(failure.message)),
-    };
     // Before the ledger's lock is taken: a long checkout must not hold up the other starts.
     if let Some(tree) = tree
         && let Err(failure) = add_review_worktree(git, &tree.path, &tree.commit)
     {
         return deny(cannot_start(failure.message));
     }
-    match admit_start(
-        git,
-        input,
-        start.as_ref(),
-        recorded.as_deref(),
-        whose.as_deref(),
-    ) {
+    match admit_start(git, input, start.as_ref(), recorded.as_deref(), whose) {
         Ok(()) => start
             .and_then(|start| start.told)
             .map_or(Answer::Pass, Answer::Warn),
