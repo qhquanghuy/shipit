@@ -1,8 +1,11 @@
+use serde::Deserialize;
+
 use crate::pure::goal::GoalName;
-use crate::pure::goal_pick::element_named;
+use crate::pure::goal_pick::{element_name, element_named};
 use crate::pure::goal_repo::{GoalRepos, slice_repo};
 use crate::pure::logbook::{Entry, Logged, is_shipped_by};
-use crate::pure::roadmap::{Element, Roadmap, SliceName};
+use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
+use crate::pure::state::waiting_on;
 
 fn was_started(entries: &[Logged], slice: &SliceName) -> bool {
     entries
@@ -31,22 +34,36 @@ pub(crate) fn holds_a_place(
 }
 
 // What a slice waits for, in roadmap order: a split slice stands for its parts.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the summary calls it in the next commit")
-)]
-pub(crate) fn comes_after<'a>(_roadmap: &'a Roadmap, _slice: &SliceName) -> Vec<&'a Element> {
-    Vec::new()
+pub(crate) fn comes_after<'a>(roadmap: &'a Roadmap, slice: &SliceName) -> Vec<&'a Element> {
+    let after = match element_named(roadmap, slice) {
+        None => return Vec::new(),
+        Some(Element::Slice(found)) => &found.after,
+        Some(Element::Proof(found)) => &found.after,
+    };
+    let splits = splits(roadmap);
+    let before = waiting_on(slice, after, (&[], &splits));
+    let elements = roadmap.elements.iter();
+    elements
+        .filter(|element| before.contains(&element_name(element)))
+        .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedPullRequest {
+    url: String,
+    state: String,
+    is_cross_repository: bool,
 }
 
 // The address of the first pull request in the list of `gh pr list --json` that is ours. Anyone can
 // open one from a fork with the same branch name.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the summary calls it in the next commit")
-)]
-pub(crate) const fn our_pull_request(_json: &str) -> Option<String> {
-    None
+pub(crate) fn our_pull_request(json: &str) -> Option<String> {
+    let listed: Vec<ListedPullRequest> = serde_json::from_str(json).ok()?;
+    let ours = listed
+        .into_iter()
+        .find(|one| matches!(one.state.as_str(), "OPEN" | "MERGED") && !one.is_cross_repository);
+    ours.map(|one| one.url)
 }
 
 #[cfg(test)]
@@ -56,7 +73,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::goal_pick::element_name;
     use crate::pure::goal_repo::{GoalRepo, RepoName};
     use crate::pure::roadmap::{Proof, Slice};
 

@@ -73,6 +73,8 @@ pub(crate) struct Unfixed {
 pub(crate) struct SummaryInput {
     pub(crate) name: SliceName,
     pub(crate) state: String,
+    // None for a goal in one repository.
+    pub(crate) across: Option<Across>,
     pub(crate) map_path: String,
     pub(crate) done_when: Vec<(QualifiedDoneWhen, Confirmation)>,
     pub(crate) item_texts: BTreeMap<QualifiedDoneWhen, String>,
@@ -90,7 +92,6 @@ pub(crate) struct SummaryInput {
 }
 
 // What the summary says of a goal over several repositories.
-#[expect(dead_code, reason = "across_text reads it in the next commit")]
 #[derive(Debug)]
 pub(crate) struct Across {
     pub(crate) goal: GoalName,
@@ -101,7 +102,6 @@ pub(crate) struct Across {
 
 // What the slice comes after: a proof step has no pull request. `repo` is None for a slice whose
 // repository is not known, `address` for a pull request that was not found.
-#[expect(dead_code, reason = "across_text reads it in the next commit")]
 #[derive(Debug)]
 pub(crate) enum Before {
     Slice {
@@ -113,12 +113,43 @@ pub(crate) enum Before {
     Proof(SliceName),
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the summary calls it in the next commit")
-)]
-const fn across_text(_across: &Across) -> String {
-    String::new()
+impl Before {
+    fn text(&self) -> String {
+        match self {
+            Self::Slice {
+                slice,
+                repo,
+                branch,
+                address,
+            } => {
+                let home = repo.as_ref().map(|repo| format!(" in {repo}"));
+                let found = match address {
+                    Some(address) => address.clone(),
+                    None => format!("pull request not found (branch {branch})"),
+                };
+                format!("{slice}{}, {found}", home.unwrap_or_default())
+            }
+            Self::Proof(name) => format!("proof step {name}"),
+        }
+    }
+}
+
+fn across_text(across: &Across) -> String {
+    let before: Vec<String> = across.after.iter().map(Before::text).collect();
+    let before = if before.is_empty() {
+        "nothing".to_owned()
+    } else {
+        before.join("; ")
+    };
+    let first = format!(
+        "Goal {}, over several repositories ({}). This pull request is in {}.",
+        across.goal, across.repos, across.here
+    );
+    format!(
+        "{}\n{}\n\n",
+        plain(&first),
+        plain(&format!("Comes after: {before}"))
+    )
 }
 
 // The owner's models for one run: the notes of the slice's logbook, in logbook order.
@@ -320,6 +351,9 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
         input.name,
         plain(&input.state)
     );
+    if let Some(across) = &input.across {
+        out.push_str(&across_text(across));
+    }
     if input.done_when.is_empty() {
         writeln!(out, "Done-when ({}): no done-when item", input.map_path).ok();
     } else {
@@ -476,6 +510,7 @@ mod tests {
         SummaryInput {
             name: slice("beta"),
             state: "ready to ship".to_owned(),
+            across: None,
             map_path: ".shipit/coverage/v1/beta.toml".to_owned(),
             done_when: vec![
                 (id("v1:DW1"), Confirmation::Tests(3)),

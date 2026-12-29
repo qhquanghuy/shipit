@@ -12,6 +12,7 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_place::{
     RepoGoals, Stand, StoredGoal, canonical, open_goals, repo_goals, slice_git, stand, user_goals,
+    working_copy,
 };
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
@@ -19,6 +20,7 @@ use crate::edge::private_map::read_map_bytes;
 use crate::edge::private_map::{guarded_maps, read_map_record};
 use crate::edge::private_stop::goal_logs;
 use crate::edge::projectfiles::path_exists;
+use crate::edge::pull_request::of_branch;
 use crate::edge::records::{
     build_plan_path, completed_here, completed_in_user_folder, coverage_record_path, goal_dir,
     goal_text_of, load_goal, load_goals, newest_roadmap, read_history, read_logbook, receipt_doc,
@@ -59,7 +61,7 @@ use crate::pure::run_record::read_runs;
 use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::setup_record::{SetupNow, slice_lines};
 use crate::pure::setup_source::SetupSource;
-use crate::pure::ship_across::holds_a_place;
+use crate::pure::ship_across::{comes_after, holds_a_place};
 use crate::pure::state::{
     Check, Counts, Facts, Folder, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview,
     SlicePlace, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render,
@@ -71,7 +73,8 @@ use crate::pure::status_read::{
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
 use crate::pure::summary::{
-    Answered, CheckRow, Disputed, Known, Row, SummaryInput, Unfixed, owner_runs, summary_md,
+    Across, Answered, Before, CheckRow, Disputed, Known, Row, SummaryInput, Unfixed, owner_runs,
+    summary_md,
 };
 use crate::pure::team_move::{TakeOver, pending_line, running_line};
 use crate::pure::tests_ran::{is_start_skeleton, kept_lines, map_path, recorded};
@@ -1127,9 +1130,48 @@ fn unfixed(fact: &Facts) -> Vec<Unfixed> {
     found
 }
 
+// The goal and the pull requests before this one, asked from `gh` each time: a merge or a new one
+// leaves no trace here. Nothing is asked for a goal in one repository.
+fn across_of(
+    (goal, repos, roadmap): (&GoalName, &GoalRepos, &Roadmap),
+    facts: &[Facts],
+    fact: &Facts,
+) -> Option<Across> {
+    let here = fact.place.repo.clone()?;
+    let before = |element: &Element| match element {
+        Element::Proof(proof) => Before::Proof(proof.name.clone()),
+        Element::Slice(slice) => {
+            let home = facts.iter().find(|other| other.name == slice.name);
+            let repo = home.and_then(|home| home.place.repo.clone());
+            let branch = slice_branch(goal, &slice.name);
+            let address = repos
+                .all()
+                .find(|listed| Some(&listed.name) == repo.as_ref())
+                .and_then(working_copy)
+                .and_then(|git| of_branch(&git, &branch));
+            Before::Slice {
+                slice: slice.name.clone(),
+                repo,
+                branch,
+                address,
+            }
+        }
+    };
+    Some(Across {
+        goal: goal.clone(),
+        repos: repos.names(),
+        here,
+        after: comes_after(roadmap, &fact.name)
+            .into_iter()
+            .map(before)
+            .collect(),
+    })
+}
+
 fn summary_for(
     (goals, repo): (&Goals, &Repo),
     (goal, fact, judged, flags): (&GoalName, &Facts, &View, &[String]),
+    across: Option<Across>,
     (rechecked, private): (bool, bool),
 ) -> String {
     let reading = Reading { goals, repo, fact };
@@ -1148,6 +1190,7 @@ fn summary_for(
     summary_md(&SummaryInput {
         name: fact.name.clone(),
         state,
+        across,
         // The summary goes into the pull request, which names no private path.
         map_path: if private {
             "private coverage map".to_owned()
@@ -1248,6 +1291,7 @@ fn summary_command(
         summary_for(
             (goals, &site.repo),
             (&goal, fact, &judged, &found.flags),
+            across_of((&goal, repos, roadmap), &found.facts, fact),
             (
                 site.policy.gate.recheck,
                 matches!(site.now.used, SetupUsed::Private { .. })

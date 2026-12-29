@@ -5,6 +5,7 @@ use crate::edge::run::run_words;
 use crate::pure::base::BranchName;
 use crate::pure::complete::{PullRequest, Step, coverage_branch};
 use crate::pure::goal::GoalName;
+use crate::pure::ship_across::our_pull_request;
 
 fn gh(git: &Git, args: &[&str]) -> Result<String, String> {
     let words: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
@@ -31,6 +32,24 @@ fn gh(git: &Git, args: &[&str]) -> Result<String, String> {
 fn git_ok(git: &Git, args: &[&str]) -> bool {
     let words: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
     git.output(&words).is_ok()
+}
+
+// The pull request of a branch of this repository; None also with no `gh`, login or network.
+pub(crate) fn of_branch(git: &Git, branch: &str) -> Option<String> {
+    let listed = gh(
+        git,
+        &[
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--json",
+            "url,state,isCrossRepository",
+        ],
+    );
+    our_pull_request(&listed.ok()?)
 }
 
 // The only place that runs gh for a pull request. The fold is already staged; gh and the remote are

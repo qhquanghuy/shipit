@@ -277,6 +277,16 @@ No line names a private path, since the summary goes into the pull request. A sh
 
 The limits: a stored line typed into the logbook by hand cannot be told from one the tool wrote, and a slice started without `shipit start` has no start to compare with. A version copied by hand before the start is not recorded, so the span since start can begin at an older version and show that copy's changes as changes since start.
 
+The summary of a slice of a goal over several repositories names, right after its first line, the goal and what the slice comes after:
+
+```
+Goal demo, over several repositories (backend, frontend). This pull request is in frontend.
+Comes after: alpha in backend, https://example.invalid/pull/7
+
+```
+
+These are the names in the slice's `after` in the newest roadmap, in roadmap order, each once and joined by `; `; a split slice stands for its parts, and with none the line is `Comes after: nothing`. A proof step is `proof step <name>`. The address is asked from `gh` each time, in the working copy of that slice's repository: the first pull request of the branch `slice/<goal>/<slice>` that is open or merged and not from a fork. When none is found, or `gh`, its login, the network or the repository is not there, it is `<slice> in <repository>, pull request not found (branch slice/<goal>/<slice>)`; a slice with no known repository is `<slice>, pull request not found (branch slice/<goal>/<slice>)`. The summary never fails for it. For a goal in one repository there is no such paragraph and no `gh` runs.
+
 ## Store show
 
 `shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy]` prints a store file on stdout,
