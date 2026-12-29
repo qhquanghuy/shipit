@@ -488,17 +488,16 @@ fn run_repo(args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
             "no goal named \"{goal}\" in the store"
         )));
     }
-    let listed = recorded(&goals, &goal)
-        .map_err(Failure::usage)?
-        .filter(GoalRepos::is_several);
-    let repo = match &listed {
+    // A file that cannot be read is no list: the path replaces it, as 0.3.2 did.
+    let listed = recorded(&goals, &goal).ok().filter(GoalRepos::is_several);
+    let (repo, kept) = match &listed {
         None => {
             let path = Path::new(given_path);
             let git = repository_at(path)?;
             holds_branches(&git, path, &goal, &started_slices(&goals, &goal)?)?;
             set_repo(&goals, &goal, &git)?
         }
-        Some(repos) => set_one(&goals, &goal, repos, given_path)?,
+        Some(repos) => (set_one(&goals, &goal, repos, given_path)?, None),
     };
     writeln!(
         out,
@@ -507,6 +506,9 @@ fn run_repo(args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
         repo.path.display()
     )
     .ok();
+    if let Some(kept) = kept {
+        writeln!(out, "kept the old file at {}", kept.display()).ok();
+    }
     Ok(())
 }
 
@@ -735,12 +737,12 @@ fn put_owned(
             let name = goal.to_string();
             let (text, _verdict, warnings) =
                 checked_text(git, "roadmap", draft, &Goal::Stored(OsStr::new(&name)))?;
-            warn(err, &warnings);
             if roadmap_goal(&text).as_ref() != Some(goal) {
                 return Err(Failure::no(format!(
                     "{label} names another goal than \"{goal}\": a roadmap is put under the goal it names"
                 )));
             }
+            warn(err, &warnings);
             text
         }
     };

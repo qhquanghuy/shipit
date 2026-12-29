@@ -522,15 +522,12 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
     }
 }
 
-// Whether a clone has ShipIt's hook: `Missing` where a person can add it to this clone alone,
-// `ByProject` with the step's path where only a change of the project can.
+// Whether a clone has ShipIt's hook: `Unsynced` where lefthook has the entry and git runs no hook
+// of lefthook's, `Missing` where a person can add it to this clone alone, `ByProject` with the
+// step's path where a tracked hook file owns it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Installed {
     Yes,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "fix round 1: built in the next commit")
-    )]
     Unsynced(String),
     Missing(Gap),
     ByProject(String),
@@ -544,13 +541,19 @@ pub(crate) struct Gap {
     pub(crate) add: String,
 }
 
+// `runs` is the hook git runs, with its path.
 pub(crate) fn installed(
     hook: GitHook,
     manager: &Manager,
     step: &HookStep,
-    _runs: &(String, HookFile),
+    (run_file, runs): &(String, HookFile),
 ) -> Installed {
+    // git runs a lefthook entry only through the hook that `lefthook install` wrote.
+    let unsynced = matches!(manager, Manager::Lefthook { .. })
+        && !matches!(runs, HookFile::Present(text)
+            if text.contains("lefthook") || already_installed(hook, text));
     let (path, reason, shipit_adds, add) = match step {
+        HookStep::Nothing(_) if unsynced => return Installed::Unsynced(run_file.clone()),
         HookStep::Nothing(_) => return Installed::Yes,
         HookStep::Write { path, text } => {
             let add = match manager {
@@ -562,16 +565,7 @@ pub(crate) fn installed(
         HookStep::Append { path, line } => (path, None, true, line.clone()),
         HookStep::Print { path, reason, text } => (path, Some(reason.clone()), false, text.clone()),
     };
-    // With another lefthook-local file the plan reads none of them, so no line added there would
-    // ever be seen.
-    let unread = matches!(
-        manager,
-        Manager::Lefthook {
-            other_local: true,
-            ..
-        }
-    );
-    if unread || changes_a_project_file(manager, step) {
+    if !unsynced && owned_by_tracked_file(manager, step) {
         return Installed::ByProject(path.clone());
     }
     Installed::Missing(Gap {
@@ -580,6 +574,20 @@ pub(crate) fn installed(
         shipit_adds,
         add,
     })
+}
+
+// A hook is left to the project only where a tracked hook file owns it. lefthook's config does
+// where no local entry of ShipIt's would be seen (another local file, or a main file with no local
+// pair), and the pre-commit config, which is never read, always: both are taken as tracked.
+fn owned_by_tracked_file(manager: &Manager, step: &HookStep) -> bool {
+    match manager {
+        Manager::HooksPath { tracked, .. } => *tracked,
+        Manager::Lefthook {
+            main, other_local, ..
+        } => *other_local || matches!(step, HookStep::Print { path, .. } if path == main),
+        Manager::PreCommit => true,
+        Manager::Plain { .. } => false,
+    }
 }
 
 // Whether the step leaves a change in a file of the project, which the adoption pull request

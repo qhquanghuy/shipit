@@ -5,7 +5,6 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::edge::git::Git;
@@ -14,8 +13,8 @@ use crate::edge::home::user_folder;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     WriteNew, completed_here, completed_in_user_folder, exists, goal_has_history, goal_names,
-    hinted, old_goal_names, old_goals_dir, put_new, read_logbook, read_store_text, store_file,
-    write_text_atomic,
+    hinted, keep_beside, old_goal_names, old_goals_dir, put_new, read_logbook, read_store_text,
+    store_file, write_text_atomic,
 };
 use crate::edge::setup_file::load_chosen;
 use crate::pure::failure::Failure;
@@ -23,7 +22,7 @@ use crate::pure::goal::GoalName;
 use crate::pure::goal_repo::{
     Found, GoalRepo, GoalRepos, REPOS_FILE, Ready, RepoFacts, RepoName, Whereabouts, goal_line,
     kept_refusal, next_repos, old_goals_refusal, own_refusal, parse_repos, repos_toml,
-    same_repository, unreadable, unrecorded_line, used_refusal,
+    same_repository, unrecorded_line, used_refusal,
 };
 use crate::pure::hooks::{GitHook, installed};
 use crate::pure::logbook::Entry;
@@ -58,26 +57,19 @@ fn repos_parts(goal: &GoalName) -> [String; 3] {
     ["goals".to_owned(), goal.to_string(), REPOS_FILE.to_owned()]
 }
 
-// The list of a goal's repos.toml, None only when no file is there: a file that cannot be read
-// stops the command that would replace it.
-pub(crate) fn recorded(goals: &Goals, goal: &GoalName) -> Result<Option<GoalRepos>, String> {
+// The list of a goal's repos.toml; a file that is not there or cannot be read is an error.
+pub(crate) fn recorded(goals: &Goals, goal: &GoalName) -> Result<GoalRepos, Failure> {
     let parts = repos_parts(goal);
-    let file = store_file(goals, &parts);
-    if fs::symlink_metadata(&file).is_err_and(|why| why.kind() == ErrorKind::NotFound) {
-        return Ok(None);
-    }
-    read_store_text(goals, &parts)
-        .map_err(|failure| failure.message)
-        .and_then(|text| parse_repos(&text))
-        .map(Some)
-        .map_err(|why| unreadable(goal, &file, &why))
+    let text = read_store_text(goals, &parts)?;
+    parse_repos(&text).map_err(|why| {
+        let path = store_file(goals, &parts);
+        Failure::usage(format!("{} cannot be read: {why}", path.display()))
+    })
 }
 
 fn place_of(goals: &Goals, goal: &GoalName, here: Option<&Path>) -> Whereabouts {
-    let repos = match recorded(goals, goal) {
-        Ok(Some(repos)) => repos,
-        Ok(None) => return Whereabouts::Unrecorded,
-        Err(line) => return Whereabouts::Unreadable(line),
+    let Ok(repos) = recorded(goals, goal) else {
+        return Whereabouts::Unrecorded;
     };
     if repos.is_several() {
         let here = repos
@@ -165,7 +157,6 @@ impl RepoGoals {
                 place,
                 Whereabouts::Missing(_)
                     | Whereabouts::Unrecorded
-                    | Whereabouts::Unreadable(_)
                     | Whereabouts::Several { here: true, .. }
             )
         })
@@ -259,9 +250,7 @@ pub(crate) fn owned_goal(git: &Git, goal: GoalName) -> Result<Option<OwnedGoal>,
 
 // The goal's repos.toml names this repository (a later version of the same goal), or another.
 fn judge_owner(found: &RepoGoals, goal: &GoalName) -> Result<GoalRepos, Failure> {
-    let owner = recorded(&found.goals, goal)
-        .map_err(Failure::usage)?
-        .ok_or_else(|| Failure::usage(unrecorded_line(goal)))?;
+    let owner = recorded(&found.goals, goal)?;
     let here = canonical(&found.here.path);
     if owner.all().any(|repo| canonical(&repo.path) == here) {
         Ok(owner)
@@ -318,10 +307,14 @@ pub(crate) fn repo_facts(repos: &GoalRepos) -> Result<Vec<RepoFacts>, Failure> {
     repos
         .all()
         .map(|repo| {
-            let main = Git::at(&repo.path).and_then(|git| Git::at(&git.main_top()?));
+            // `Git::at` climbs: a plain folder inside another repository is no working copy.
+            let main = Git::at(&repo.path)
+                .ok()
+                .filter(|git| canonical(git.top()) == canonical(&repo.path))
+                .and_then(|git| Git::at(&git.main_top().ok()?).ok());
             let found = match main {
-                Err(_why) => Found::Gone,
-                Ok(git) => Found::There {
+                None => Found::Gone,
+                Some(git) => Found::There {
                     canonical: canonical(git.top()),
                     setup: ready(&git)?,
                 },
@@ -452,11 +445,21 @@ pub(crate) fn set_repos(goals: &Goals, goal: &GoalName, repos: &GoalRepos) -> Re
     write_text_atomic(&file, &file_text(repos)?).map_err(hinted(goals))
 }
 
-// The main working copy of the repository becomes the goal's.
-pub(crate) fn set_repo(goals: &Goals, goal: &GoalName, git: &Git) -> Result<GoalRepo, Failure> {
+// The main working copy of the repository becomes the goal's. A file that cannot be read may
+// have listed several repositories, so it is kept beside the new one, at the path returned.
+pub(crate) fn set_repo(
+    goals: &Goals,
+    goal: &GoalName,
+    git: &Git,
+) -> Result<(GoalRepo, Option<PathBuf>), Failure> {
     let repo = this_repo(git)?;
+    let kept = if recorded(goals, goal).is_ok() {
+        None
+    } else {
+        keep_beside(&store_file(goals, &repos_parts(goal))).map_err(hinted(goals))?
+    };
     set_repos(goals, goal, &GoalRepos::one(repo.clone()))?;
-    Ok(repo)
+    Ok((repo, kept))
 }
 
 #[cfg(test)]

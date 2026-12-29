@@ -73,15 +73,6 @@ pub(crate) fn kept_refusal(goal: &GoalName, old: &GoalRepos) -> String {
     )
 }
 
-// A repos.toml that is there and cannot be read: a TOML error has several lines, one is kept.
-pub(crate) fn unreadable(goal: &GoalName, file: &Path, why: &str) -> String {
-    format!(
-        "{goal}: {} cannot be read: {}; correct it by hand (its form is in docs/store.md), or, for a goal in one repository, remove it and run shipit store repo <path> --goal {goal}",
-        file.display(),
-        why.lines().next().unwrap_or_default()
-    )
-}
-
 // The repositories of a goal: one or more, each name once. The first is the one of the goal's own
 // work.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,8 +152,6 @@ pub(crate) enum Whereabouts {
     Unrecorded,
     // A goal over several is run by no command yet; `here` when one of them is this repository.
     Several { repos: GoalRepos, here: bool },
-    // The line of a repos.toml that cannot be read.
-    Unreadable(String),
 }
 
 // What a roadmap over several repositories needs of one of them, read from its working copy.
@@ -220,7 +209,10 @@ pub(crate) fn repos_report(goal: &GoalName, repos: &[RepoFacts]) -> Report {
                 for (hook, installed) in &ready.hooks {
                     let hook = hook.name();
                     match installed {
-                        Installed::Yes | Installed::Unsynced(_) => {}
+                        Installed::Yes => {}
+                        Installed::Unsynced(file) => report.problems.push(format!(
+                            "{repo}: no ShipIt {hook} hook in {file}: run lefthook install there"
+                        )),
                         Installed::Missing(gap) => report.problems.push(format!(
                             "{repo}: no ShipIt {hook} hook in {}{}",
                             gap.file,
@@ -329,7 +321,6 @@ pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> 
             repo.path.display()
         )),
         Whereabouts::Unrecorded => Some(unrecorded_line(goal)),
-        Whereabouts::Unreadable(line) => Some(line.clone()),
         Whereabouts::Several { repos, here: _ } => Some(format!(
             "{goal} in {}: waits for a later version of ShipIt, which runs a goal over several repositories",
             repos.names()
@@ -357,10 +348,9 @@ pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String
             "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
             repos.names()
         )),
-        Whereabouts::Here
-        | Whereabouts::Missing(_)
-        | Whereabouts::Unrecorded
-        | Whereabouts::Unreadable(_) => goal_line(goal, place),
+        Whereabouts::Here | Whereabouts::Missing(_) | Whereabouts::Unrecorded => {
+            goal_line(goal, place)
+        }
     }
 }
 

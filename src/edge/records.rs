@@ -592,6 +592,21 @@ fn write_temporary(
     Ok(temporary)
 }
 
+// What is at `path` stays beside it as `<name>.bak`, over an earlier copy, before `path` is
+// replaced: a hard link holds the old bytes and mode and reads none. None when nothing is there.
+pub(crate) fn keep_beside(path: &Path) -> Result<Option<PathBuf>, Failure> {
+    if fs::symlink_metadata(path).is_err_and(|why| why.kind() == ErrorKind::NotFound) {
+        return Ok(None);
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bak");
+    let kept = PathBuf::from(name);
+    fs::remove_file(&kept).ok();
+    fs::hard_link(path, &kept)
+        .map_err(|_why| cannot_write_in(path.parent().unwrap_or(Path::new("."))))?;
+    Ok(Some(kept))
+}
+
 // A reader sees the old text or the whole new text, and a file that is replaced keeps its mode:
 // a file its owner made private stays private.
 pub(crate) fn write_text_atomic(path: &Path, text: &str) -> Result<(), Failure> {

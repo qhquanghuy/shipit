@@ -243,6 +243,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Once a slice of a goal has started, the goal's repositories stay as they are, and new ones can be added at the end.**
   A started slice keeps its repository, and a goal that turns out to need one more repository can still get it. `shipit store repo` sets the path of one that moved.
   - Ruled out: removing or renaming a repository of a started goal; a list that cannot change at all after the first start.
+- **`shipit store repo <path>` replaces a `repos.toml` it cannot read, as 0.3.2 did, and first keeps it as `repos.toml.bak`.**
+  A goal in one repository behaves as before: one command repairs the file, and the other commands say what 0.3.2 said. A hand edit can break a file that lists several repositories, and the copy gets the list back.
+  - Ruled out: keeping the file and refusing until it is corrected by hand or removed; replacing it with no copy.
 - **Plain `shipit status` in a ShipIt repository shows that repository's goals; `shipit status --all` lists all open goals from any folder.**
   The default is the repository the owner is in. In a git repository with no ShipIt setup, plain `shipit status` still stops.
   - Ruled out: plain `shipit status` inside a ShipIt repository listing the open goals of another repository that is still there.

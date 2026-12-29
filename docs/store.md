@@ -33,6 +33,7 @@ The goals, their records and the plan-review receipts are about a goal, which ca
 ```
 <user folder>/
   goals/<goal>/repos.toml                      the goal's repositories (Which goals a command means)
+  goals/<goal>/repos.toml.bak                  a repos.toml that could not be read, as it was before store repo replaced it
   goals/<goal>/goal.vN.md                      one folder per named goal; a changed goal is a new version
   goals/<goal>/roadmap.vN.md                   the goal's roadmap, versioned the same way
   goals/<goal>/logbook.jsonl                   append-only; one per goal, each entry names its slice, but a stored entry, which records a put goal or roadmap version
@@ -110,7 +111,7 @@ Inside a repository a command means the goals whose `repos.toml` names it. `--go
 - `<goal> in <name>: missing, <path> is gone; if it moved: shipit store repo <new path> --goal <goal>`
 - `<goal>: no repository recorded; shipit store repo <path> --goal <goal>`
 
-A `repos.toml` that is there and cannot be read has one text wherever ShipIt meets it (the line of `shipit status`, a refused command, `shipit store put goal` and `shipit store repo`), and no command replaces the file: `<goal>: <file> cannot be read: <why>; correct it by hand (its form is in docs/store.md), or, for a goal in one repository, remove it and run shipit store repo <path> --goal <goal>`, where `<why>` is the first line of the reason. Removing the file of a goal over several is no way out: `shipit store repo` would record one repository, under its folder's name.
+A `repos.toml` that cannot be read records no repository: `shipit status` and a command that needs the goal print the `no repository recorded` line above, as for a missing file. `shipit store put goal` stops on it, and `shipit store repo <path>` replaces it, keeping the old file (Store repo).
 
 A goal named by no folder goes on to `no goal named "<goal>" in the store`, as before. `shipit status` without `--goal` also prints the line of each goal whose repository is gone or not recorded, under the other lines, and only that line speaks for such a goal: it is never shown as not started, its slice branches are no unknown goal and still count as started, and status does not say that the store has no goal.
 
@@ -118,7 +119,7 @@ Outside any repository `shipit status` (and `shipit status --all`) lists every g
 
 `shipit status --all` lists the open goals from any folder. In a git repository with no setup it prints the same lines as outside one, where plain `shipit status` stops as before (`no setup file at .config/shipit.toml (see docs/setup.md)`); when a setup is committed elsewhere it also prints, on stderr, plain `shipit status`'s message with what to do ([setup.md](setup.md#loading)). In a ShipIt repository it prints the repository's status in full, with no line cut, then one line `<goal> in <name>: cd <path>` for each open goal of another repository; the line of a goal whose repository is gone or not recorded is in the status already and is not repeated. With `--goal` or `--json`, `--all` adds no line of another repository; with `--goal` it still lifts the line cut, as before.
 
-**A name is used once on the machine.** `shipit store put goal` claims the name before it writes the version: it makes `goals/<goal>/` and hard-links `repos.toml` to its place, which fails when the name is taken, so of two sessions that store one name at the same moment exactly one has it. A later version from the same repository (of a goal over several, from one of its repositories) is stored. The refusal, exit 2: `goal "<goal>" is already used (<repository>): pick another goal name`, where `<repository>` is the path the goal's `repos.toml`, its completion record or its `used/<goal>` mark names, or the record or mark itself when it names none. A goal completed in a repository before 0.3.1 (its `metrics/<goal>.toml` or `used/<goal>` in `<git common dir>/shipit`) keeps the name for that repository. A `repos.toml` that cannot be read stops the put with the text above; a repository path that is not UTF-8: `the path <path> is not UTF-8`; both exit 2. A goal folder with no `repos.toml` that holds no other file (a crash between the folder and the file) is taken by the next put; one that holds files (its `repos.toml` was lost, or moved by docs/upgrade.md before `shipit store repo`) is refused, exit 2: `<goal>: no repository recorded; shipit store repo <path> --goal <goal>`.
+**A name is used once on the machine.** `shipit store put goal` claims the name before it writes the version: it makes `goals/<goal>/` and hard-links `repos.toml` to its place, which fails when the name is taken, so of two sessions that store one name at the same moment exactly one has it. A later version from the same repository (of a goal over several, from one of its repositories) is stored. The refusal, exit 2: `goal "<goal>" is already used (<repository>): pick another goal name`, where `<repository>` is the path the goal's `repos.toml`, its completion record or its `used/<goal>` mark names, or the record or mark itself when it names none. A goal completed in a repository before 0.3.1 (its `metrics/<goal>.toml` or `used/<goal>` in `<git common dir>/shipit`) keeps the name for that repository. A `repos.toml` that cannot be read stops the put: `<path> cannot be read: <why>`; a repository path that is not UTF-8: `the path <path> is not UTF-8`; both exit 2. A goal folder with no `repos.toml` that holds no other file (a crash between the folder and the file) is taken by the next put; one that holds files (its `repos.toml` was lost, or moved by docs/upgrade.md before `shipit store repo`) is refused, exit 2: `<goal>: no repository recorded; shipit store repo <path> --goal <goal>`.
 
 The bats tests give each test its own `XDG_DATA_HOME` (tests/helpers.bash), so no test touches the real user folder.
 
@@ -144,7 +145,7 @@ Claude's sandbox may refuse it, while `Bash(shipit *)` allows the command, and S
 - While the logbook has no start entry, another list replaces the old one, so a wrong or forgotten repository can be put right before work starts.
 - After the first start entry (also of a slice that has shipped) every repository stays as it is, with its name, path and place, and new ones can be added at the end. `shipit store repo` sets the path of one that moved.
 - A goal in one repository grows the same way: its first `--repo` is the recorded name, which is its folder's. A folder name that no `--repo` can give (one with a space) keeps a started goal in one repository.
-- A goal over several never becomes a goal in one repository, also before a start.
+- A goal over several never becomes a goal in one repository, also before a start; only a `repos.toml` that cannot be read is replaced with one entry (Store repo).
 - Until a later version runs a goal over several repositories, adding a repository to a goal with running slices stops their commands too. The way back is by hand: take the added `[[repo]]` table out of `repos.toml`, before a roadmap with the key `repo` is stored.
 
 Each of these is decided before the first write, after `shipit: `:
@@ -171,8 +172,9 @@ For a goal over several, `shipit validate roadmap --goal` and `shipit store put 
 | a hook is missing that `shipit init` can add, with a committed setup | `repository <name> (<path>): no ShipIt <hook> hook in <file>: run shipit init --hook-only there` |
 | any other missing hook, of one line | `repository <name> (<path>): no ShipIt <hook> hook in <file>[ (<reason>)]: add this line yourself, before any line that ends the hook or reads its input (a new file starts with #!/bin/sh and is executable): <line>` |
 | any other missing hook, a lefthook entry | `repository <name> (<path>): no ShipIt <hook> hook in <file>[ (<reason>)]: add this entry yourself, then run lefthook install there:`, then each line of the entry after four spaces |
+| the lefthook entry is there, and git runs no hook of lefthook's | `repository <name> (<path>): no ShipIt <hook> hook in <file>: run lefthook install there` |
 
-A hook that only a change of the project could add, or one ShipIt cannot look for, is a warning and no refusal, on stderr after `shipit: ` when the roadmap is valid: `repository <name> (<path>): the ShipIt <hook> hook is not seen in <file>, which ShipIt leaves to the project: see that it runs shipit <hook>`.
+A missing hook is a warning, and no refusal, only where a tracked hook file owns it: a hook file under `core.hooksPath` that git tracks; lefthook's config where a local entry of ShipIt's would not be seen (a second local file, or a main file other than `lefthook.yml` and `.lefthook.yml`); the pre-commit framework's `.pre-commit-config.yaml`, which ShipIt never reads. The two configs are taken as tracked. Every other clone without the hook is refused, also where `core.hooksPath` leads into the project or the git folder and no tracked hook file is there. With lefthook, the hook git runs must also be one that `lefthook install` wrote, or one that runs ShipIt itself; with husky, `.husky/<hook>` is read and husky's own files under `.husky/_` are not. A hook file that holds ShipIt's line counts, committed or not: commit a new one, so that a slice's worktree has it. The warning is on stderr after `shipit: ` when the roadmap is valid: `repository <name> (<path>): the ShipIt <hook> hook is not seen in <file>, which ShipIt leaves to the project: see that it runs shipit <hook>`.
 
 `shipit store put setup <draft>` takes no flag and puts the private setup, which is about the repository: `<git common dir>/shipit/setup.toml`, replaced and recorded in `setup-changes.jsonl`; text in it that ShipIt did not write is kept first in `setup-by-hand-<hash>.toml`, never replacing an earlier copy. Its checks, refusals and output are in docs/setup.md, Changing a private setup; the rules below are for the other kinds.
 
@@ -287,7 +289,9 @@ The refusals, each after `shipit: `:
 
 ## Store repo
 
-`shipit store repo [<name>=]<path> --goal <name>` sets the repository of a goal, for one that moved or has none recorded. It runs from any folder and reads no setup. In a goal in one repository, or with none recorded, the argument is the path, whole, also when it holds a `=`. It replaces `goals/<goal>/repos.toml` whole with the main working copy of the repository at `<path>` (also when `<path>` is a linked worktree) and its folder name, and prints `goal <goal>: repository <name> at <path>`.
+`shipit store repo [<name>=]<path> --goal <name>` sets the repository of a goal, for one that moved or has none recorded. It runs from any folder and reads no setup. In a goal in one repository, with none recorded or with a `repos.toml` that cannot be read, the argument is the path, whole, also when it holds a `=`. It replaces `goals/<goal>/repos.toml` whole with the main working copy of the repository at `<path>` (also when `<path>` is a linked worktree) and its folder name, and prints `goal <goal>: repository <name> at <path>`.
+
+A `repos.toml` that cannot be read is replaced too, by that one entry. The command first keeps the old file as `goals/<goal>/repos.toml.bak`, over an earlier copy, and also prints `kept the old file at <file>`. Where the old file listed several repositories, correct the copy and put it back as `repos.toml`.
 
 The repository must hold the branch of every slice the logbook shows as started and not shipped, as `refs/heads/slice/<goal>/<slice>` or `refs/remotes/origin/slice/<goal>/<slice>`. A shipped slice needs none: its branch is deleted after the merge. In a goal over several, `<name>=<path>` changes the path of that entry alone, and the repository must hold the branches of the slices whose `repo` is `<name>`; the first one also those of the slices with no `repo` (a goal that grew after a start). A goal with no started slice is set with no branch.
 
@@ -299,7 +303,6 @@ The repository must hold the branch of every slice the logbook shows as started 
 | 2 | `<path> is not a git repository` | `<path>` is in no git repository |
 | 2 | `goal "<goal>" is over several repositories (<names>): shipit store repo <name>=<path> --goal <goal>` | the goal is over several, and the argument is a bare path or names no repository of it |
 | 2 | `<name> and <other> are one repository (<path>): a goal names a repository once` | the path is that of another entry |
-| 2 | the text of a `repos.toml` that cannot be read (Which goals a command means) | the file is kept |
 
 A write that fails names the sandbox line, as every write in the user folder does.
 
