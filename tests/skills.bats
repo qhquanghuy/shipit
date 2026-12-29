@@ -594,8 +594,10 @@ check_slice_roles() {
     grep -qF "$want" "$root/$roadmap" || { echo "$roadmap: does not name $want"; bad=1; }
   done
   for file in agents/slice.md skills/shipit-slice/SKILL.md "$roadmap"; do
-    grep -qF '**next phase**' "$root/$file" || { echo "$file: does not name **next phase**"; bad=1; }
+    grep -q '^- \*\*next phase\*\*:' "$root/$file" || { echo "$file: has no **next phase** item"; bad=1; }
   done
+  want='end as **next phase** before the maker'
+  grep -qF "$want" "$root/skills/shipit-slice/SKILL.md" || { echo "skills/shipit-slice/SKILL.md: does not name $want"; bad=1; }
   for want in 'shipit:planner' 'shipit:maker' 'shipit:work-reviewer'; do
     if grep -qF "$want" "$root/$roadmap"; then echo "$roadmap: names $want, which a slice lead starts"; bad=1; fi
   done
@@ -635,9 +637,10 @@ check_status_named() {
   broken check_slice_roles agents/slice.md 's/with your `Poll` tool, inside your turn; without one, /by /' "agents/slice.md: does not name Poll"
   broken check_slice_roles skills/shipit-roadmap/SKILL.md 's/agents\.roles\.slice_lead/agents.roles.planner/g' "skills/shipit-roadmap/SKILL.md: does not name agents.roles.slice_lead"
   appended check_slice_roles skills/shipit-roadmap/SKILL.md 'Start `shipit:maker`.' "skills/shipit-roadmap/SKILL.md: names shipit:maker, which a slice lead starts"
-  broken check_slice_roles agents/slice.md 's/next phase/later/g' "agents/slice.md: does not name **next phase**"
-  broken check_slice_roles skills/shipit-slice/SKILL.md 's/next phase/later/g' "skills/shipit-slice/SKILL.md: does not name **next phase**"
-  broken check_slice_roles skills/shipit-roadmap/SKILL.md 's/next phase/later/g' "skills/shipit-roadmap/SKILL.md: does not name **next phase**"
+  broken check_slice_roles agents/slice.md '/^- \*\*next phase\*\*:/d' "agents/slice.md: has no **next phase** item"
+  broken check_slice_roles skills/shipit-slice/SKILL.md '/^- \*\*next phase\*\*:/d' "skills/shipit-slice/SKILL.md: has no **next phase** item"
+  broken check_slice_roles skills/shipit-roadmap/SKILL.md '/^- \*\*next phase\*\*:/d' "skills/shipit-roadmap/SKILL.md: has no **next phase** item"
+  broken check_slice_roles skills/shipit-slice/SKILL.md 's/end as \*\*next phase\*\* before the maker/start the maker/' "skills/shipit-slice/SKILL.md: does not name end as **next phase** before the maker"
 }
 
 @test "skills: the five skills exist, each named by its folder" {
