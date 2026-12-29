@@ -194,6 +194,9 @@ slices = 1"
   printf 'not toml [[\n' >"$(user_folder)/goals/demo/repos.toml"
   denied 'repos.toml cannot be read' p1 "$PARENT" planner 'Plan it.' "$(as 'demo·beta·planner·opus' opus)"
   denied 'repos.toml cannot be read' p1 "$BACKEND" planner 'Plan it.' "$(as 'demo·beta·planner·opus' opus)"
+  rm "$(user_folder)/goals/demo/repos.toml"
+  denied 'the agent cannot start: demo: no repository recorded; shipit store repo <path> --goal demo.' \
+    p1 "$BACKEND" planner 'Plan it.' "$(as 'demo·beta·planner·opus' opus)"
   [ ! -e "$(user_folder)/shipit-makers.jsonl" ]
 }
 
