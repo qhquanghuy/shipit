@@ -312,6 +312,23 @@ agents = 1"
   [ ! -e "$FRONTEND/$folder/r2" ]
 }
 
+@test "agents across: a reviewer's worktree whose checkout fails after git made it is removed, and its name is free again" {
+  local path=.claude/worktrees/review/demo/beta/r1 hook before
+  two_repo_goal
+  checked_beta
+  before=$(git -C "$FRONTEND" worktree list)
+  hook=$(common "$FRONTEND")/hooks/post-checkout
+  printf '#!/bin/sh\nexit 1\n' >"$hook"
+  chmod +x "$hook"
+  denied "cannot make the worktree $FRONTEND/$path (git worktree add --detach $FRONTEND/$path " \
+    r1 "$PARENT" work-reviewer $'shipit-branch: slice/demo/beta\n'"Review it in frontend/$path." "$(as d opus)"
+  [ "$(git -C "$FRONTEND" worktree list)" = "$before" ]
+  [ ! -e "$FRONTEND/$path" ]
+  rm "$hook"
+  reviewer r1 "Review it in frontend/$path."
+  [ "$(decision)" != deny ]
+}
+
 @test "agents across: the record lines of an agent name the slice's repository" {
   local path=frontend/.shipit/wt/demo/beta prompt repo
   prompt=$'shipit-branch: slice/demo/beta\nWork in '"$path."
