@@ -63,6 +63,23 @@ maker() {
   start "$1" "$2" maker $'shipit-branch: slice/demo/beta\nWork in '"$3." "${4:-$(as d sonnet)}"
 }
 
+# reviewer <call> <prompt text> [<json-object>]: the gate on a work reviewer of beta, from $PARENT.
+reviewer() {
+  start "$1" "$PARENT" work-reviewer $'shipit-branch: slice/demo/beta\n'"$2" "${3:-$(as d opus)}"
+}
+
+# checked_beta: beta with one commit of work in its worktree in frontend, and a check receipt.
+checked_beta() {
+  worktree_of "$FRONTEND" demo beta
+  (
+    cd "$FRONTEND/.shipit/wt/demo/beta"
+    printf 'work\n' >work
+    git add work
+    git commit -q -m work
+    "$SHIPIT_BIN" check >/dev/null
+  )
+}
+
 # common <repository>: its git folder, as the records name it.
 common() {
   git -C "$1" rev-parse --path-format=absolute --git-common-dir
@@ -188,4 +205,59 @@ $(common "$BACKEND") a4" ]
     maker "m4$n" "${folder%%:*}" "${folder#*:}"
     [ "$(decision)" != deny ]
   done
+}
+
+@test "agents across: a reviewer gets a new worktree of the slice's repository at the checked commit" {
+  local path=.claude/worktrees/review/demo/beta/r1-informed backend
+  two_repo_goal
+  backend=$(git -C "$BACKEND" worktree list)
+  worktree_of "$FRONTEND" demo beta
+  reviewer r1 "Review it in frontend/$path."
+  [ "$(decision)" = deny ]
+  [[ $(reason) == 'ShipIt: shipit:work-reviewer needs a check receipt: '* ]]
+  [ ! -e "$FRONTEND/.claude" ]
+  git -C "$FRONTEND" worktree remove .shipit/wt/demo/beta
+  git -C "$FRONTEND" branch -q -D slice/demo/beta
+  checked_beta
+  reviewer r1 "Review it in frontend/$path."
+  [ "$(decision)" != deny ]
+  [ "$(git -C "$FRONTEND/$path" rev-parse HEAD)" = "$(git -C "$FRONTEND" rev-parse slice/demo/beta)" ]
+  run git -C "$FRONTEND/$path" symbolic-ref -q HEAD
+  [ "$status" -ne 0 ]
+  [ "$(git -C "$BACKEND" worktree list)" = "$backend" ]
+  [ "$(records admitted)" = "$(common "$FRONTEND") r1" ]
+}
+
+@test "agents across: a reviewer's worktree in the wrong place or already there is refused, and a refused start leaves none" {
+  local wanted before folder=.claude/worktrees/review/demo/beta
+  two_repo_goal "$(fixture_with 'gate.check=[]')
+[agents.parallel]
+agents = 1"
+  checked_beta
+  before=$(git -C "$FRONTEND" worktree list)
+  wanted="ShipIt: start shipit:work-reviewer without isolation: this session is not in the slice's repository. Name a new worktree in its prompt, frontend/$folder/<name>: ShipIt makes it at the checked commit (docs/claude-code.md, The gates)."
+  reviewer r1 "Review it in frontend/$folder/r1." "$(as d opus | jq -c '. + {isolation: "worktree"}')"
+  [ "$(reason)" = "$wanted" ]
+  reviewer r1 'Review it.'
+  [ "$(reason)" = "$wanted" ]
+  reviewer r1 "Review it in backend/$folder/r1."
+  [ "$(reason)" = "$wanted" ]
+  reviewer r1 "Review it in frontend/$folder/r1+x."
+  [ "$(reason)" = 'ShipIt: the agent cannot start: the worktree name "review/demo/beta/r1+x" is not a plain name.' ]
+  reviewer r1 "Review it in frontend/$folder/r1, not in frontend/$folder/r2."
+  [ "$(reason)" = 'ShipIt: the agent cannot start: the prompt names two review worktrees.' ]
+  denied 'name the slice: add a line' r1 "$PARENT" work-reviewer 'Review it.' "$(as 'demo·beta·informed_review·opus' opus)"
+  start r1 "$PARENT" work-reviewer 'shipit-repo: frontend' "$(as d opus)"
+  [ "$(reason)" = "ShipIt: shipit:work-reviewer cannot start in $PARENT: with no slice there is no checked commit to make its worktree at. Run \"cd $FRONTEND\" alone in its own Bash call, then start it again." ]
+  [ "$(git -C "$FRONTEND" worktree list)" = "$before" ]
+  reviewer r1 "Review it in frontend/$folder/r1."
+  [ "$(decision)" != deny ]
+  before=$(git -C "$FRONTEND" worktree list)
+  reviewer r2 "Review it in frontend/$folder/r1."
+  [ "$(reason)" = "ShipIt: the agent cannot start: $FRONTEND/$folder/r1 is there already: give the reviewer a new name." ]
+  reviewer r2 "Review it in frontend/$folder/r2."
+  [ "$(decision)" = deny ]
+  [[ $(reason) == *'the setup allows 1'* ]]
+  [ "$(git -C "$FRONTEND" worktree list)" = "$before" ]
+  [ ! -e "$FRONTEND/$folder/r2" ]
 }
