@@ -30,6 +30,25 @@ pub(crate) fn holds_a_place(
     }
 }
 
+// What a slice waits for, in roadmap order: a split slice stands for its parts.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the summary calls it in the next commit")
+)]
+pub(crate) fn comes_after<'a>(_roadmap: &'a Roadmap, _slice: &SliceName) -> Vec<&'a Element> {
+    Vec::new()
+}
+
+// The address of the first pull request in the list of `gh pr list --json` that is ours. Anyone can
+// open one from a fork with the same branch name.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the summary calls it in the next commit")
+)]
+pub(crate) const fn our_pull_request(_json: &str) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -37,6 +56,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::goal_pick::element_name;
     use crate::pure::goal_repo::{GoalRepo, RepoName};
     use crate::pure::roadmap::{Proof, Slice};
 
@@ -92,15 +112,19 @@ mod tests {
         })
     }
 
+    fn proof(name: &str, after: Vec<SliceName>) -> Element {
+        Element::Proof(Proof {
+            name: slice(name),
+            after,
+            meets: Vec::new(),
+            how: "seen".to_owned(),
+        })
+    }
+
     fn element(at: usize, drawn: &Drawn) -> Element {
         let name = slice(NAMES[at]);
         match drawn.kind {
-            Kind::Proof => Element::Proof(Proof {
-                name,
-                after: Vec::new(),
-                meets: Vec::new(),
-                how: "seen".to_owned(),
-            }),
+            Kind::Proof => proof(NAMES[at], Vec::new()),
             Kind::Whole | Kind::Split => Element::Slice(Slice {
                 name,
                 repo: drawn
@@ -188,6 +212,90 @@ mod tests {
                 ),
                 expected
             );
+        }
+
+        #[test]
+        fn a_slice_comes_after_proof_steps_and_the_parts_of_a_split_slice_each_named_once(
+            drawn in proptest::collection::vec(
+                (
+                    proptest::bool::weighted(0.25),
+                    proptest::collection::btree_set(0..5_usize, 0..4),
+                    proptest::collection::btree_set(0..5_usize, 0..3),
+                ),
+                5,
+            ),
+            own in 0..5_usize,
+        ) {
+            // A slice is split only into later slices, so no split is a loop.
+            let is_proof = |at: usize| at != own && drawn[at].0;
+            let parts = |at: usize| -> Vec<usize> {
+                let split = drawn[at].2.iter().copied();
+                split.filter(|part| *part > at && !is_proof(at) && !is_proof(*part)).collect()
+            };
+            let after = |at: usize| -> Vec<usize> {
+                drawn[at].1.iter().copied().filter(|other| *other != at).collect()
+            };
+            let names = |all: Vec<usize>| all.into_iter().map(|at| slice(NAMES[at])).collect();
+            let elements = (0..5)
+                .map(|at| {
+                    if is_proof(at) {
+                        return proof(NAMES[at], names(after(at)));
+                    }
+                    Element::Slice(Slice {
+                        name: slice(NAMES[at]),
+                        repo: None,
+                        after: names(after(at)),
+                        meets: Vec::new(),
+                        owns: Vec::new(),
+                        test_drive: false,
+                        split_into: names(parts(at)),
+                    })
+                })
+                .collect();
+            let roadmap = Roadmap { goal: goal(), elements };
+            // From the last to the first: what each name stands for, itself or all below its parts.
+            let mut below: Vec<Vec<usize>> = vec![Vec::new(); 5];
+            for at in (0..5).rev() {
+                below[at] = parts(at).into_iter().flat_map(|part| {
+                    std::iter::once(part).chain(below[part].clone())
+                }).collect();
+            }
+            let expected: Vec<&str> = (0..5)
+                .filter(|at| parts(*at).is_empty())
+                .filter(|at| {
+                    after(own).into_iter().any(|before| {
+                        // A part does not come after the slice it is a part of.
+                        (before == *at || below[before].contains(at)) && !below[before].contains(&own)
+                    })
+                })
+                .map(|at| NAMES[at])
+                .collect();
+            let found: Vec<String> = comes_after(&roadmap, &slice(NAMES[own]))
+                .into_iter()
+                .map(|element| element_name(element).to_string())
+                .collect();
+            prop_assert_eq!(found, expected);
+        }
+
+        #[test]
+        fn only_an_open_or_merged_pull_request_that_is_no_fork_is_taken(
+            listed in proptest::collection::vec((0..4_usize, proptest::bool::weighted(0.4)), 0..5),
+            broken in "[a-z\\[{ ]{0,8}",
+        ) {
+            let states = ["OPEN", "MERGED", "CLOSED", "DRAFT"];
+            let address = |at: usize| format!("https://example.invalid/pull/{at}");
+            let json: Vec<serde_json::Value> = listed
+                .iter()
+                .enumerate()
+                .map(|(at, (state, fork))| {
+                    serde_json::json!({
+                        "url": address(at), "state": states[*state], "isCrossRepository": fork
+                    })
+                })
+                .collect();
+            let expected = listed.iter().position(|(state, fork)| *state < 2 && !fork).map(address);
+            prop_assert_eq!(our_pull_request(&serde_json::Value::from(json).to_string()), expected);
+            prop_assert_eq!(our_pull_request(&broken), None);
         }
     }
 }
