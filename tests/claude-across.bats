@@ -135,6 +135,22 @@ agents = 1"
   done
 }
 
+@test "agents across: a start over the limit is told whose limit it is, and one of a goal in the session's one repository is not" {
+  local full='ShipIt: 1 slice leads are already running in this session; the setup allows 1 ([agents.parallel] slices' folder
+  local wait='). Wait for one to finish, then start it again.'
+  two_repo_goal "$(fixture_with 'gate.check=[]')
+[agents.parallel]
+slices = 1"
+  (cd "$FRONTEND" && add_goal solo)
+  # The count is of the session, so a slice lead of backend fills the limit of frontend.
+  starts l1 "$PARENT" slice 'Run it.' "$(as 'demo·alpha·slice_lead·sonnet' sonnet)"
+  for folder in "$PARENT" "$FRONTEND"; do
+    denied "$full of the repository $FRONTEND$wait" l2 "$folder" slice 'Run it.' "$(as 'demo·beta·slice_lead·sonnet' sonnet)"
+  done
+  denied "$full of the repository $FRONTEND$wait" l2 "$PARENT" slice 'Run it.' "$(as 'solo·alpha·slice_lead·sonnet' sonnet)"
+  denied "$full$wait" l2 "$FRONTEND" slice 'Run it.' "$(as 'solo·alpha·slice_lead·sonnet' sonnet)"
+}
+
 @test "agents across: the person's settings for the slice's repository win from the parent folder" {
   two_repo_goal
   mkdir -p "$XDG_CONFIG_HOME/shipit"
