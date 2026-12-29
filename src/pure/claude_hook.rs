@@ -365,7 +365,7 @@ pub(crate) fn outside_refusal(
     };
     refused.then(|| {
         format!(
-            "ShipIt: {agent_type} cannot start in {}: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, then start it again.",
+            "ShipIt: {agent_type} cannot start in {}: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, or name the slice (shipit-branch: <branch>) or the repository (shipit-repo: <path>) in its prompt, then start it again.",
             cwd.display()
         )
     })

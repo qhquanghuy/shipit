@@ -1,0 +1,143 @@
+use std::ffi::OsStr;
+use std::path::Path;
+
+use crate::edge::git::Git;
+use crate::edge::goal_place::{
+    Stand, canonical, goal_git, owned_goal, recorded, repo_goals, repository_at, slice_git,
+    user_goals, working_copy,
+};
+use crate::edge::hook_process::exists;
+use crate::edge::places::Goals;
+use crate::edge::records::{goal_names, load_goal};
+use crate::edge::setup_file::has_setup;
+use crate::pure::agent_across::{By, GoalIs, Named, Work, judged_by};
+use crate::pure::failure::Failure;
+use crate::pure::goal_repo::{GoalRepos, REPOS_FILE, Whereabouts, goal_line, no_copy_line};
+use crate::pure::setup::{HEAD, SETUP_PATH};
+
+// Which repository judges an agent of a role: the session's folder, or another one.
+pub(crate) enum Judged {
+    Here,
+    There(Git),
+}
+
+// The goal that the start names, when the store has it.
+fn stored(work: &Work) -> Result<Option<(Goals, GoalRepos)>, Failure> {
+    let goals = user_goals()?;
+    if !goal_names(&goals).contains(work.goal()) {
+        return Ok(None);
+    }
+    let repos = recorded(&goals, work.goal())?;
+    Ok(Some((goals, repos)))
+}
+
+fn main_copy(path: &Path) -> Result<Git, Failure> {
+    Git::at(&repository_at(path)?.main_top()?)
+}
+
+// `owned_goal` refuses a goal whose repos.toml lost the repositories that its roadmap names.
+fn only_repository(work: &Work, goals: &Goals, repos: &GoalRepos) -> Result<Git, Failure> {
+    let (goal, repo) = (work.goal(), repos.first());
+    let refused = |place: &Whereabouts| Failure::usage(goal_line(goal, place).unwrap_or_default());
+    let git = working_copy(repo).ok_or_else(|| refused(&Whereabouts::Missing(repo.clone())))?;
+    if owned_goal(&git, goal.clone())?.is_none() {
+        let file = goals.dir().join("goals").join(goal.to_string());
+        return Err(refused(&Whereabouts::Unlisted(file.join(REPOS_FILE))));
+    }
+    Ok(git)
+}
+
+fn one_of_several(work: &Work, repos: &GoalRepos, here: Option<Git>) -> Result<Git, Failure> {
+    let stand = match here {
+        Some(git) => Stand::Inside(git),
+        None => Stand::Outside(repos.all().find_map(working_copy).ok_or_else(|| {
+            let first = repos.first();
+            Failure::usage(no_copy_line(work.goal(), &first.name, &first.path))
+        })?),
+    };
+    let found = repo_goals(stand.git())?;
+    match work {
+        Work::Goal(goal) => goal_git(stand, &found, goal),
+        Work::Slice(goal, slice) => {
+            let roadmap = load_goal(found.goals(), goal)?;
+            slice_git(stand, &found, (goal, &roadmap), slice)
+        }
+    }
+}
+
+// The line of the prompt never moves the work of a goal: it may only repeat its repository.
+fn same_as_line(line: Option<&str>, cwd: &Path, work: &Work, git: &Git) -> Result<(), Failure> {
+    let Some(path) = line else {
+        return Ok(());
+    };
+    let (named, own) = (main_copy(&cwd.join(path))?.main_top()?, git.main_top()?);
+    if canonical(&named) == canonical(&own) {
+        return Ok(());
+    }
+    Err(Failure::usage(format!(
+        "the shipit-repo line names {}, and {work} is in {}",
+        named.display(),
+        own.display()
+    )))
+}
+
+fn same_repository(git: &Git, other: &Git) -> Result<bool, Failure> {
+    Ok(canonical(&git.common_dir()?) == canonical(&other.common_dir()?))
+}
+
+// Nothing falls back to the session's folder or to the first repository: a start judged by the
+// setup of another repository would show no error.
+pub(crate) fn judged(named: &Named<'_>, cwd: &Path) -> Result<Judged, String> {
+    find(named, cwd).map_err(|failure| failure.message)
+}
+
+fn find(named: &Named<'_>, cwd: &Path) -> Result<Judged, Failure> {
+    let here = Git::at(cwd).ok();
+    let found = match named.work.as_ref().map_or(Ok(None), stored) {
+        Ok(found) => found,
+        // The gates of the folder give the first message, as they do without this goal.
+        Err(_why) if here.is_some() => return Ok(Judged::Here),
+        Err(why) => return Err(why),
+    };
+    let goal = match &found {
+        None => GoalIs::Unknown,
+        Some((_, repos)) if repos.is_several() => GoalIs::Several,
+        Some(_) => GoalIs::One,
+    };
+    let by = judged_by(named, here.is_some(), goal).map_err(Failure::usage)?;
+    let git = match (by, named.work.as_ref(), &found) {
+        (By::Folder, _, _) => return Ok(Judged::Here),
+        (By::Line(path), _, _) => main_copy(&cwd.join(path))?,
+        (By::First | By::Slice, Some(work), Some((goals, repos))) => {
+            let git = if repos.is_several() {
+                one_of_several(work, repos, Git::at(cwd).ok())?
+            } else {
+                only_repository(work, goals, repos)?
+            };
+            same_as_line(named.line.unwrap_or_default(), cwd, work, &git)?;
+            git
+        }
+        (By::NoGoal, Some(work), _) => {
+            return Err(Failure::usage(format!(
+                "no goal named \"{}\" in the store",
+                work.goal()
+            )));
+        }
+        (By::First | By::Slice | By::NoGoal, _, _) => {
+            return Err(Failure::usage("the start names no goal"));
+        }
+    };
+    if let Some(here) = &here
+        && same_repository(here, &git)?
+    {
+        return Ok(Judged::Here);
+    }
+    let of_goal = !matches!(by, By::Line(_));
+    if of_goal && !has_setup(&git, OsStr::new(HEAD)) && !exists(&git.top().join(SETUP_PATH)) {
+        return Err(Failure::usage(format!(
+            "no ShipIt setup in {}",
+            git.top().display()
+        )));
+    }
+    Ok(Judged::There(git))
+}

@@ -1,10 +1,12 @@
-#![cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
-
 // What the start of an agent names, and which repository judges it: the session can stand in a
 // parent folder, or in another repository of the same goal.
 
+use std::fmt;
+
+use serde_json::Value;
+
 use crate::pure::agent_ledger::{branch_line, one_named};
-use crate::pure::claude_hook::place_of;
+use crate::pure::claude_hook::{HookInput, place_of};
 use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
 
@@ -14,6 +16,23 @@ const REPO_LINE: &str = "shipit-repo:";
 pub(crate) enum Work {
     Slice(GoalName, SliceName),
     Goal(GoalName),
+}
+
+impl Work {
+    pub(crate) const fn goal(&self) -> &GoalName {
+        match self {
+            Self::Slice(goal, _) | Self::Goal(goal) => goal,
+        }
+    }
+}
+
+impl fmt::Display for Work {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Slice(goal, slice) => write!(f, "slice {goal}/{slice}"),
+            Self::Goal(goal) => write!(f, "goal {goal}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +72,7 @@ fn repo_line(prompt: &str) -> Result<Option<&str>, &'static str> {
 }
 
 // Two different branch lines count as none here: the gates of the roles that need one refuse them.
-pub(crate) fn named<'a>(prompt: &'a str, label: &str) -> Named<'a> {
+fn named<'a>(prompt: &'a str, label: &str) -> Named<'a> {
     let place = place_of(branch_line(prompt).ok().flatten(), None, label);
     let work = place.and_then(|place| {
         let goal = GoalName::parse(&place.goal)?;
@@ -67,6 +86,14 @@ pub(crate) fn named<'a>(prompt: &'a str, label: &str) -> Named<'a> {
         work,
         line: repo_line(prompt),
     }
+}
+
+pub(crate) fn named_by(input: &HookInput) -> Named<'_> {
+    let text = |key: &str| {
+        let value = input.tool_input.as_ref().and_then(|value| value.get(key));
+        value.and_then(Value::as_str).unwrap_or_default()
+    };
+    named(text("prompt"), text("description"))
 }
 
 // A goal in one repository is judged by the folder as long as that is a repository, whatever the

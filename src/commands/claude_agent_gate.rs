@@ -6,17 +6,20 @@ use serde_json::Value;
 
 use crate::commands::setup::load_setup_table;
 use crate::commands::verify::verify_at;
+use crate::edge::agent_across::{Judged, judged};
 use crate::edge::agent_store::{Ledger, RecordLock, append_record, lock_makers};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::goal_place::owned_goal;
 use crate::edge::hook_process::{
-    base_names, exists, folder_kind, gate_folder, record_text, run_gate, slice_notes,
+    base_names, exists, folder_kind, gate_folder, record_text, run_gate, shipit_project,
+    slice_notes,
 };
 use crate::edge::personal::in_use;
 use crate::edge::setup_file::has_setup;
 use crate::edge::slice_git::load_policy;
 use crate::edge::worktrees::list;
+use crate::pure::agent_across::named_by;
 use crate::pure::agent_ledger::{
     Admitted, Change, Entry, Group, MakerRecord, admit, admitted, branch_line, live_calls,
     live_maker_branches, record_line, running_maker_branches, seconds, up,
@@ -193,7 +196,11 @@ fn note_left(git: &Git, place: &Place, role: GateRole, model: &str) -> Result<bo
 // owner's model for one run, as the base setup and the slice's logbook say; the call's effort is
 // never checked. An agent that is no role is not judged here. The call is never changed: a wrong
 // description is only told.
-fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
+fn role_gate(
+    git: &Git,
+    input: &HookInput,
+    session_branch: Option<&str>,
+) -> Result<Option<Start>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
     };
@@ -211,7 +218,7 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
     let line = branch_line(text("prompt").unwrap_or_default())
         .ok()
         .flatten();
-    let place = place_of(line, git.current_branch().as_deref(), description);
+    let place = place_of(line, session_branch, description);
     let list = match (role, place.as_ref()) {
         (GateRole::Reader, Some(place)) => {
             let record = record_text(git).map_err(|why| deny(cannot_start(why)))?;
@@ -426,14 +433,63 @@ fn append_start(
 }
 
 // A session can start in a parent folder of its projects, where no other gate judges a role.
-fn outside_answer(input: &HookInput) -> Option<Answer> {
+fn outside_answer(input: &HookInput, folder: &Path) -> Option<Answer> {
     let agent_type = call_kind(input)?;
     let role = gate_role(agent_type, None)?;
-    outside_refusal(agent_type, role, folder_kind(&input.cwd), &input.cwd).map(deny)
+    outside_refusal(agent_type, role, folder_kind(folder), folder).map(deny)
+}
+
+// The repository that judges the start of a role when it is not the one of the session's folder.
+fn elsewhere(input: &HookInput) -> Result<Option<Git>, Answer> {
+    let role = call_kind(input).and_then(|kind| gate_role(kind, None));
+    if role.is_none() {
+        return Ok(None);
+    }
+    match judged(&named_by(input), &input.cwd) {
+        Ok(Judged::Here) => Ok(None),
+        Ok(Judged::There(git)) => Ok(Some(git)),
+        Err(why) => Err(deny(cannot_start(why))),
+    }
+}
+
+// The branch of the other repository's main working copy says nothing about this start, so what
+// the folder's gates read from it, the prompt has to name.
+fn answer_there(git: &Git, input: &HookInput) -> Answer {
+    if let Some(answer) = outside_answer(input, git.top()) {
+        return answer;
+    }
+    if !shipit_project(git) {
+        return Answer::Pass;
+    }
+    if let Target::Gated { role, branch: None } | Target::LineOnSlice(role) = review_target(input) {
+        return deny(name_the_slice(&role));
+    }
+    if let Some(answer) = review_gate(git, input) {
+        return answer;
+    }
+    if reviewer_not_isolated(input) {
+        return deny(REVIEWER_ISOLATION.to_owned());
+    }
+    start_answer(git, input, None)
 }
 
 fn decide(input: &Result<HookInput, String>) -> Answer {
-    if let Some(answer) = input.as_ref().ok().and_then(outside_answer) {
+    let there = match input.as_ref().map_or(Ok(None), elsewhere) {
+        Ok(there) => there,
+        Err(answer) => return answer,
+    };
+    match (there, input) {
+        (Some(git), Ok(input)) => answer_there(&git, input),
+        (_, input) => answer_here(input),
+    }
+}
+
+fn answer_here(input: &Result<HookInput, String>) -> Answer {
+    if let Some(answer) = input
+        .as_ref()
+        .ok()
+        .and_then(|input| outside_answer(input, &input.cwd))
+    {
         return answer;
     }
     let Some(git) = gate_folder(input) else {
@@ -454,18 +510,22 @@ fn decide(input: &Result<HookInput, String>) -> Answer {
     if !agent_call(input) {
         return Answer::Pass;
     }
-    let start = match role_gate(&git, input) {
+    start_answer(&git, input, git.current_branch().as_deref())
+}
+
+fn start_answer(git: &Git, input: &HookInput, session_branch: Option<&str>) -> Answer {
+    let start = match role_gate(git, input, session_branch) {
         Ok(start) => start,
         Err(answer) => return answer,
     };
     let recorded = match start
         .as_ref()
-        .map_or(Ok(None), |start| maker_gate(&git, input, start.role))
+        .map_or(Ok(None), |start| maker_gate(git, input, start.role))
     {
         Ok(branch) => branch,
         Err(answer) => return answer,
     };
-    match admit_start(&git, input, start.as_ref(), recorded.as_deref()) {
+    match admit_start(git, input, start.as_ref(), recorded.as_deref()) {
         Ok(()) => start
             .and_then(|start| start.told)
             .map_or(Answer::Pass, Answer::Warn),

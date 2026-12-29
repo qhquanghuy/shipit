@@ -7,6 +7,7 @@ bin/shipit
 scripts/shipit-build
 scripts/shipit-plugin
 src/commands/claude_*.rs
+src/edge/agent_across.rs
 src/edge/agent_store.rs
 src/edge/hook_process.rs
 src/pure/agent_across.rs
