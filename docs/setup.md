@@ -356,13 +356,13 @@ agents = 2
 
 ## The rules of a session in another folder
 
-A session reads only the settings of the folder it started in, and from there each command names the repository. `shipit init --rules-for <folder>`, run in a repository, prints the rules that a session started in `<folder>` needs for this repository, one per line, and writes nothing: add them to `permissions.allow` of that folder's settings ([claude-code.md](claude-code.md#a-parent-folder)). The base and the test command come from the setup in use. It is the list init writes, seen from that folder: `git -C <repository>` in every `git` rule, and the repository before each `.shipit/` path, relative to `<folder>` when it is below it and else absolute. The rules for a reviewer's worktree in `.claude/worktrees/review` come with it. For the repository's own folder it is the list unchanged.
+A session reads only the settings of the folder it started in, and from there each command names the repository. `shipit init --rules-for <folder>`, run in a repository, prints the rules that a session started in `<folder>` needs for this repository, one per line, and writes nothing: add them to `permissions.allow` of that folder's settings ([claude-code.md](claude-code.md#a-parent-folder)). The base and the test command come from the setup in use. It is the list init writes, seen from that folder: `git -C <repository>` in every `git` rule, and the repository before each `.shipit/` path, relative to `<folder>` when it is below it and else absolute. The rule for the drafts folder `.shipit/td/` comes twice: also unchanged, for the session's own. The rules for a reviewer's worktree in `.claude/worktrees/review` come with it. They do not make that worktree read-only: a `*` in them stands for any text, as in the rules for `.shipit/wt/`. For the repository's own folder it is the list unchanged.
 
 Refusals (exit 2, nothing on stdout):
 - `shipit: --rules-for needs a folder; <usage>`
 - `shipit: --rules-for takes no other flag; <usage>`
 - `shipit: --rules-for needs a folder that is there: <path>`
-- `shipit: the path <path> cannot stand in a permission rule`: the repository's path holds a sign that is not a letter from a to z, a digit, `/`, `.`, `_` or `-`; a rule for it could be wider than it reads
+- `shipit: the path <path> cannot stand in a permission rule`: the repository's path holds a sign that is not a letter of the English alphabet, a digit, `/`, `.`, `_` or `-`; a rule for it could be wider than it reads
 - with no setup in use, the message of Loading.
 
 ## What a local check cannot stop

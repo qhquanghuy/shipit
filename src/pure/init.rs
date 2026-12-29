@@ -146,6 +146,8 @@ const ALLOW_TO_BASE: &[&str] = &[
     "Bash(git switch --detach *)",
 ];
 
+const DRAFTS: &str = "Bash(mkdir -p .shipit/td/*)";
+
 const ALLOW_FROM_ADD: &[&str] = &[
     "Bash(git add *)",
     "Bash(git commit *)",
@@ -155,7 +157,7 @@ const ALLOW_FROM_ADD: &[&str] = &[
     "Bash(gh pr create *)",
     "Bash(gh pr view *)",
     "Bash(gh pr diff *)",
-    "Bash(mkdir -p .shipit/td/*)",
+    DRAFTS,
     "Bash(mkdir -p .shipit/drive/*)",
     "Bash(.shipit/drive/*)",
 ];
@@ -205,7 +207,8 @@ const REVIEW_COMMANDS: &[&str] = &[
 ];
 
 // The list as a session in another folder needs it: each rule that names a place of the repository
-// or runs git there names the repository too. A path that the shell reads otherwise is refused: a
+// or runs git there names the repository too. Of the drafts folders the session has its own, beside
+// the one of the repository, which holds the question to the owner. A path that the shell reads otherwise is refused: a
 // rule for it could be wider than it reads.
 pub(crate) fn rules_from(
     rules: &[String],
@@ -230,7 +233,7 @@ pub(crate) fn rules_from(
     Ok(rules
         .iter()
         .map(|rule| rule_from(rule, &repo, &whole))
-        .chain([format!("Bash(cd {review})")])
+        .chain([DRAFTS.to_owned(), format!("Bash(cd {review})")])
         .chain(of_review)
         .collect())
 }
