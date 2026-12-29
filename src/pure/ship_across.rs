@@ -109,7 +109,7 @@ pub(crate) struct Made {
 pub(crate) struct Homes(BTreeMap<SliceName, String>);
 
 impl Homes {
-    fn is_in(&self, slice: &SliceName, repo: &str) -> bool {
+    pub(crate) fn is_in(&self, slice: &SliceName, repo: &str) -> bool {
         self.0.get(slice).is_some_and(|home| home == repo)
     }
 }

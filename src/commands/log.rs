@@ -1,6 +1,8 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
+use toml::Table;
+
 use crate::commands::setup::load_setup_table;
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
@@ -23,14 +25,16 @@ use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, once, unknown_argument, worker_flag};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_named, which_goal};
+use crate::pure::goal_repo::GoalRepos;
 use crate::pure::log_rules::{
     Case, Decided, Event, Merge, Seen, already_named_by, decide, needs_receipt, newest_review,
 };
 use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
 use crate::pure::receipt::Oid;
 use crate::pure::review::{ReceiptKind, Verdict, counts, read_receipt, stored_findings, tool};
-use crate::pure::roadmap::SliceName;
+use crate::pure::roadmap::{Roadmap, SliceName};
 use crate::pure::setup::{HEAD, Setup, toml_table};
+use crate::pure::ship_across::{entries_of, homes, recorded};
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
@@ -100,12 +104,16 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
 
 // A file that is no completion, or one whose first issue failed, made none: a rerun then opens
 // every issue anew, so nothing it reads can be skipped.
-fn issues_made(goals: &Goals, goal: &GoalName) -> usize {
+fn issues_made<T: Default>(
+    goals: &Goals,
+    goal: &GoalName,
+    read: impl FnOnce(&Table) -> Option<T>,
+) -> T {
     read_text(&metrics_path(goals, goal))
         .ok()
         .and_then(|text| toml_table(text.as_bytes()).ok())
-        .and_then(|table| recorded_issues(&table))
-        .map_or(0, |issues| issues.len())
+        .and_then(|table| read(&table))
+        .unwrap_or_default()
 }
 
 fn required(value: Option<String>, flag: &str, event: &str) -> Result<String, Failure> {
@@ -487,16 +495,13 @@ fn matches_by_patch_id(git: &Git, commit: &Oid, key: &str) -> Result<bool, Failu
 }
 
 // A rerun of `shipit complete --confirm` goes on by the count of issues it made, so what groups the
-// issues stays as the failed run read it.
+// issues stays as the failed run read it. Over several repositories each has its own count, and with
+// an unknown one nobody can tell which issues are whose.
 fn refuse_to_change_made_issues(
     (goals, repo): (&Goals, &Repo),
-    goal: &GoalName,
+    (goal, roadmap, repos): (&GoalName, &Roadmap, Option<&GoalRepos>),
     (entries, slice, entry): (&[Logged], &SliceName, &Entry),
 ) -> Result<(), Failure> {
-    let made = issues_made(goals, goal);
-    if made == 0 {
-        return Ok(());
-    }
     let after: Vec<Logged> = entries
         .iter()
         .cloned()
@@ -505,8 +510,30 @@ fn refuse_to_change_made_issues(
             entry: entry.clone(),
         }])
         .collect();
+    let (made, before, after) = match repos {
+        None => {
+            let made = issues_made(goals, goal, recorded_issues);
+            (made.len(), entries.to_vec(), after)
+        }
+        Some(repos) => {
+            let made = issues_made(goals, goal, |table| recorded(table, repos));
+            if made.iter().all(|one| one.issues.is_empty()) {
+                return Ok(());
+            }
+            let homes = homes(goal, repos, roadmap, &after)
+                .map_err(|lost| Failure::usage(lost.join("\n")))?;
+            let Some(own) = made.iter().find(|one| homes.is_in(slice, &one.name)) else {
+                return Ok(());
+            };
+            let of_it = |all: &[Logged]| entries_of(&homes, &own.name, all);
+            (own.issues.len(), of_it(entries), of_it(&after))
+        }
+    };
+    if made == 0 {
+        return Ok(());
+    }
     let findings = receipt_findings(goals, repo, &after);
-    if keeps_made_issues(goal, (entries, &after), &findings, made) {
+    if keeps_made_issues(goal, (&before, &after), &findings, made) {
         return Ok(());
     }
     Err(Failure::no(format!(
@@ -575,7 +602,8 @@ pub(crate) fn run(
             shipped_merge(at, (&slice, &entries), merge)?
         }
     };
-    refuse_to_change_made_issues((goals, &repo), &goal, (&entries, &slice, &entry))?;
+    let of = (&goal, &roadmap, found.several(&goal));
+    refuse_to_change_made_issues((goals, &repo), of, (&entries, &slice, &entry))?;
     let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
     append_logbook(goals, &goal, &text)?;
     writeln!(out, "logged {name} for {slice}").ok();
