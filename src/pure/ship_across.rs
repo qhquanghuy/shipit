@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use toml::{Table, Value};
 
+use crate::pure::base::BranchName;
 use crate::pure::complete::{
-    IssueDraft, counted_titles, decisions_text, maps_noun, metrics_toml, recorded_issues,
+    IssueDraft, PullRequest, counted_titles, decisions_text, maps_noun, metrics_toml,
+    recorded_issues,
 };
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_name, element_named};
@@ -373,13 +375,139 @@ pub(crate) fn dry_run_owner(parts: &[Part<'_>]) -> String {
     format!("Owner: {check}confirm, then run it again with --confirm.")
 }
 
+// The coverage branch of a repository, against its base branch. `Other`: ShipIt did not make it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a confirmed run over several repositories is the first caller"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Branch {
+    Missing,
+    Empty,
+    HoldsTheFold,
+    Other,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a confirmed run over several repositories is the first caller"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToFold {
+    Nothing,
+    Private,
+    Committed(Branch),
+}
+
+// What is left of the fold of a repository. `reset`: the empty branch goes first. `Push`: the branch
+// holds the fold and only its pull request is missing.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a confirmed run over several repositories is the first caller"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Work {
+    Done,
+    Nothing,
+    Private,
+    Stage { reset: bool },
+    Push,
+    Blocked,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a confirmed run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn work_left(_done: Option<&Fold>, _to_fold: ToFold) -> Work {
+    Work::Blocked
+}
+
+// `Created` holds every issue of the repository, and after `FoldEnd::Before` only the new ones.
+#[expect(dead_code, reason = "finished_text reads it in the next commit")]
+pub(crate) enum Issues<'a> {
+    Created(&'a [String]),
+    Printed(usize),
+}
+
+// `Before`: the record had it as done. `folder`: where the commands that are left run.
+#[expect(dead_code, reason = "finished_text reads it in the next commit")]
+pub(crate) enum FoldEnd<'a> {
+    Before(&'a Fold),
+    Nothing,
+    Private {
+        maps: usize,
+    },
+    Committed {
+        maps: usize,
+        base: &'a BranchName,
+        folder: &'a str,
+        pull_request: &'a PullRequest,
+    },
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a confirmed run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn finished_text(
+    _goal: &GoalName,
+    _repo: &GoalRepo,
+    _issues: &Issues<'_>,
+    _fold: &FoldEnd<'_>,
+) -> String {
+    String::new()
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a confirmed run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn end_text(_goal: &GoalName, _repos: &GoalRepos, _record: &Record) -> String {
+    String::new()
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a confirmed run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn stopped_text(
+    _goal: &GoalName,
+    _repo: &GoalRepo,
+    _why: &str,
+    _done: &[&str],
+) -> String {
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
     use crate::pure::complete::{
-        Findings, issue_drafts, metrics_toml, recorded_issues, recorded_repo,
+        Findings, Step, issue_drafts, metrics_toml, recorded_issues, recorded_repo,
     };
     use crate::pure::goal_repo::RepoName;
     use crate::pure::roadmap::{Proof, Slice};
@@ -895,5 +1023,110 @@ mod tests {
             ]),
             "Owner: check that each owner decision is in docs/decisions.md of backend and in docs/decisions.md of frontend, then confirm, then run it again with --confirm."
         );
+    }
+
+    #[test]
+    fn a_rerun_does_what_the_record_and_the_branch_leave_and_nothing_twice() {
+        let left = [
+            (ToFold::Nothing, Work::Nothing),
+            (ToFold::Private, Work::Private),
+            (
+                ToFold::Committed(Branch::Missing),
+                Work::Stage { reset: false },
+            ),
+            (
+                ToFold::Committed(Branch::Empty),
+                Work::Stage { reset: true },
+            ),
+            (ToFold::Committed(Branch::HoldsTheFold), Work::Push),
+            (ToFold::Committed(Branch::Other), Work::Blocked),
+        ];
+        let address = Fold::Opened("https://example.invalid/pull/2".to_owned());
+        for (to_fold, work) in left {
+            assert_eq!(work_left(None, to_fold), work, "{to_fold:?}");
+            for done in [&address, &Fold::Private, &Fold::Nothing] {
+                assert_eq!(work_left(Some(done), to_fold), Work::Done, "{to_fold:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_confirmed_run_says_each_text_of_the_contract() {
+        let (goal, repos) = (goal(), two());
+        let base = BranchName::parse("main").expect("a branch name");
+        let issue = ["https://example.invalid/issues/1".to_owned()];
+        let opened = PullRequest::Opened("https://example.invalid/pull/2".to_owned());
+        let left = PullRequest::Left {
+            why: "git push failed".to_owned(),
+            next: Step::Push,
+        };
+        let address = Fold::Opened("https://example.invalid/pull/2".to_owned());
+        let committed = |pull_request| FoldEnd::Committed {
+            maps: 1,
+            base: &base,
+            folder: "backend",
+            pull_request,
+        };
+        for (issues, fold, end) in [
+            (
+                Issues::Created(&issue),
+                committed(&opened),
+                "1 issues created (https://example.invalid/issues/1); 1 coverage map folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://example.invalid/pull/2",
+            ),
+            (
+                Issues::Created(&issue),
+                committed(&left),
+                "1 issues created (https://example.invalid/issues/1); 1 coverage map folded into .shipit/coverage/demo.toml, committed on plain/demo-coverage, and no pull request is open (git push failed); run each of these alone:\ngit -C backend push -u origin plain/demo-coverage\ncd backend && gh pr create --base main --head plain/demo-coverage --title 'Coverage demo: the 1 slice maps folded into .shipit/coverage/demo.toml (shipit complete demo)' --body 'shipit complete demo folded the 1 slice maps of goal demo into .shipit/coverage/demo.toml and removed them; GitHub issues made: https://example.invalid/issues/1.'",
+            ),
+            (
+                Issues::Printed(0),
+                FoldEnd::Private { maps: 2 },
+                "0 known issues printed above; 2 coverage maps folded into .git/shipit/coverage/demo.toml",
+            ),
+            (
+                Issues::Created(&issue),
+                FoldEnd::Nothing,
+                "1 issues created (https://example.invalid/issues/1); no coverage map to fold",
+            ),
+            (
+                Issues::Created(&[]),
+                FoldEnd::Before(&address),
+                "done before: pull request https://example.invalid/pull/2",
+            ),
+            (
+                Issues::Created(&issue),
+                FoldEnd::Before(&Fold::Nothing),
+                "done before: no coverage map to fold; 1 issues created (https://example.invalid/issues/1)",
+            ),
+            (
+                Issues::Printed(1),
+                FoldEnd::Before(&Fold::Private),
+                "done before: folded into .git/shipit/coverage/demo.toml; 1 known issues printed above",
+            ),
+        ] {
+            assert_eq!(
+                finished_text(&goal, repos.first(), &issues, &fold),
+                format!("repository backend (/p/backend): {end}")
+            );
+        }
+        let first = "goal demo completed over several repositories (backend, frontend): ";
+        for (record, end) in [
+            (Record::Kept, "metrics/demo.toml kept, goals/demo/ deleted"),
+            (
+                Record::KeptFor(vec!["frontend".to_owned()]),
+                "metrics/demo.toml kept (metrics.keep is not false in frontend), goals/demo/ deleted",
+            ),
+            (Record::Deleted, "goals/demo/ and metrics/demo.toml deleted"),
+        ] {
+            assert_eq!(end_text(&goal, &repos, &record), format!("{first}{end}"));
+        }
+        for (done, names) in [(vec![], "none"), (vec!["backend"], "backend")] {
+            assert_eq!(
+                stopped_text(&goal, repos.first(), "it broke", &done),
+                format!(
+                    "repository backend (/p/backend): it broke; done: {names}; run shipit complete demo --confirm again, and it goes on from here"
+                )
+            );
+        }
     }
 }
