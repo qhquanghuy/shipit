@@ -202,6 +202,8 @@ slices = 1"
   two_repo_goal "$(fixture_with 'gate.check=[]' 'agents.roles.planner.models=["sonnet"]' 'agents.roles.planner.default="sonnet:high"')"
   printf 'not toml [[\n' >"$(user_folder)/goals/demo/repos.toml"
   "$SHIPIT_BIN" store repo backend --goal demo >/dev/null
+  # The repository that the list lost judges no slice of the other one either.
+  denied 'lists one repository' p1 "$FRONTEND" planner 'Plan it.' "$(as 'demo·alpha·planner·sonnet' sonnet)"
   for folder in "$PARENT" "$BACKEND"; do
     denied 'lists one repository' p1 "$folder" planner 'Plan it.' "$(as 'demo·beta·planner·opus' opus)"
   done
