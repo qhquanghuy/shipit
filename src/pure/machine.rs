@@ -102,6 +102,13 @@ pub(crate) fn first_problem(message: &str) -> String {
     }
 }
 
+// pmd is told only where a check needs it and this PATH lacks it. It is not run through the
+// prefix, which may take minutes: the command that answers is given instead.
+#[cfg_attr(not(test), expect(dead_code, reason = "the stub of a failing test"))]
+pub(crate) fn pmd_line(_checks: &[&str], _prefix: &[&str], _on_path: bool) -> Option<String> {
+    None
+}
+
 fn agent_config_text(writability: Writability) -> &'static str {
     match writability {
         Writability::Writable => "writable",
@@ -223,6 +230,33 @@ mod tests {
                 prop_assert_eq!(own, 1, "{}", tool);
             }
             prop_assert_eq!(lines.len(), 3 + TOOLS.len() + 2);
+        }
+
+        #[test]
+        fn pmd_is_told_only_when_a_check_needs_it_and_the_path_lacks_it(
+            others in proptest::collection::vec("[a-z]{1,8}( [a-z]{1,8})?", 0..3),
+            clones in any::<bool>(),
+            prefix in proptest::collection::vec("[a-z-]{1,8}", 0..3),
+            on_path in any::<bool>(),
+        ) {
+            let mut checks: Vec<&str> = others.iter().map(String::as_str).collect();
+            if clones {
+                checks.push("shipit measure clones");
+            }
+            let words: Vec<&str> = prefix.iter().map(String::as_str).collect();
+            let line = pmd_line(&checks, &words, on_path);
+            prop_assert_eq!(line.is_some(), clones && !on_path);
+            if let Some(line) = line {
+                let want = if words.is_empty() {
+                    "  pmd missing (gate.check runs shipit measure clones, which needs it)".to_owned()
+                } else {
+                    format!(
+                        "  pmd not on this PATH (gate.check runs shipit measure clones through gate.environment.prefix; see: {} pmd --version)",
+                        words.join(" ")
+                    )
+                };
+                prop_assert_eq!(line, want);
+            }
         }
 
         #[test]
