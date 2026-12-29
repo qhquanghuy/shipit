@@ -173,6 +173,14 @@ agents = 1"
   [ ! -e "$(user_folder)/shipit-makers.jsonl" ]
 }
 
+@test "agents across: a goal whose list of repositories cannot be read is refused inside a repository too" {
+  two_repo_goal "$(fixture_with 'gate.check=[]' 'agents.roles.planner.models=["sonnet"]' 'agents.roles.planner.default="sonnet:high"')"
+  printf 'not toml [[\n' >"$(user_folder)/goals/demo/repos.toml"
+  denied 'repos.toml cannot be read' p1 "$PARENT" planner 'Plan it.' "$(as 'demo·beta·planner·opus' opus)"
+  denied 'repos.toml cannot be read' p1 "$BACKEND" planner 'Plan it.' "$(as 'demo·beta·planner·opus' opus)"
+  [ ! -e "$(user_folder)/shipit-makers.jsonl" ]
+}
+
 @test "agents across: goal work follows the first repository, and an agent with no goal the repository its line names" {
   local roadmap
   roadmap=$(as 'demo·roadmap·build_plan_reviewer·fable' fable)
