@@ -152,6 +152,8 @@ pub(crate) enum Whereabouts {
     Unrecorded,
     // A goal over several is run by no command yet; `here` when one of them is this repository.
     Several { repos: GoalRepos, here: bool },
+    // No slice runs: it may belong to a repository that this one repos.toml, at the path, lost.
+    Unlisted(PathBuf),
 }
 
 // What a roadmap over several repositories needs of one of them, read from its working copy.
@@ -308,7 +310,7 @@ fn cd(path: &Path) -> String {
     format!("cd {}", shell_word_if_needed(&path.to_string_lossy()))
 }
 
-// The line of a goal whose repository is not this folder.
+// The line of a goal that no command here may run.
 pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> {
     match place {
         Whereabouts::Here => None,
@@ -324,6 +326,10 @@ pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> 
         Whereabouts::Several { repos, here: _ } => Some(format!(
             "{goal} in {}: waits for a later version of ShipIt, which runs a goal over several repositories",
             repos.names()
+        )),
+        Whereabouts::Unlisted(file) => Some(format!(
+            "{goal}: its roadmap names the repository of a slice, and {} lists one repository: put the list of several back there, or store a roadmap without the key repo (docs/store.md, Store repo)",
+            file.display()
         )),
     }
 }
@@ -348,9 +354,10 @@ pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String
             "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
             repos.names()
         )),
-        Whereabouts::Here | Whereabouts::Missing(_) | Whereabouts::Unrecorded => {
-            goal_line(goal, place)
-        }
+        Whereabouts::Here
+        | Whereabouts::Missing(_)
+        | Whereabouts::Unrecorded
+        | Whereabouts::Unlisted(_) => goal_line(goal, place),
     }
 }
 

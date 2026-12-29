@@ -17,6 +17,7 @@ tests = [
   "pure::roadmap_delta::tests::a_started_slice_cannot_change_its_repository",
   "pure::roadmap_delta::tests::a_stored_slice_that_names_no_repository_is_in_the_first_one",
   "validate: a roadmap over several repositories is refused by slice until each names its own, then stored",
+  "store repo: a goal set to one repository runs no slice while its roadmap names a repository",
   "pure::hooks::tests::a_hook_is_missing_or_left_to_the_project_until_its_line_is_there",
   "pure::goal_repo::tests::each_fault_of_a_repository_is_one_line_and_a_hook_of_the_project_only_warns",
   "validate: a repository that is gone, named twice, without a setup or without the hooks is refused by name",

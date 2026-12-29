@@ -13,8 +13,8 @@ use crate::edge::home::user_folder;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     WriteNew, completed_here, completed_in_user_folder, exists, goal_has_history, goal_names,
-    hinted, keep_beside, old_goal_names, old_goals_dir, put_new, read_logbook, read_store_text,
-    store_file, write_text_atomic,
+    hinted, keep_beside, load_goal, old_goal_names, old_goals_dir, put_new, read_logbook,
+    read_store_text, store_file, write_text_atomic,
 };
 use crate::edge::setup_file::load_chosen;
 use crate::pure::failure::Failure;
@@ -26,6 +26,7 @@ use crate::pure::goal_repo::{
 };
 use crate::pure::hooks::{GitHook, installed};
 use crate::pure::logbook::Entry;
+use crate::pure::roadmap::repo_problems;
 use crate::pure::session::project_of;
 use crate::pure::setup::HEAD;
 use crate::pure::user_folder::NO_USER_FOLDER;
@@ -80,9 +81,17 @@ fn place_of(goals: &Goals, goal: &GoalName, here: Option<&Path>) -> Whereabouts 
     let repo = repos.first().clone();
     match fs::canonicalize(&repo.path) {
         Err(_why) => Whereabouts::Missing(repo),
-        Ok(path) if Some(path.as_path()) == here => Whereabouts::Here,
-        Ok(_path) => Whereabouts::Elsewhere(repo),
+        Ok(path) if Some(path.as_path()) != here => Whereabouts::Elsewhere(repo),
+        Ok(_path) if names_repositories(goals, goal) => {
+            Whereabouts::Unlisted(store_file(goals, &repos_parts(goal)))
+        }
+        Ok(_path) => Whereabouts::Here,
     }
+}
+
+// A roadmap that cannot be read names none: the command that needs it says why.
+fn names_repositories(goals: &Goals, goal: &GoalName) -> bool {
+    load_goal(goals, goal).is_ok_and(|roadmap| !repo_problems(&roadmap, None).is_empty())
 }
 
 fn places(goals: &Goals, here: Option<&Path>) -> Vec<(GoalName, Whereabouts)> {
@@ -158,6 +167,7 @@ impl RepoGoals {
                 Whereabouts::Missing(_)
                     | Whereabouts::Unrecorded
                     | Whereabouts::Several { here: true, .. }
+                    | Whereabouts::Unlisted(_)
             )
         })
     }
@@ -201,12 +211,12 @@ impl RepoGoals {
         refusal.map_or(Ok(()), |text| Err(Failure::usage(text)))
     }
 
-    // `own`, but a goal over several that holds this repository passes: its goal and roadmap are
-    // stored and read here, and no slice of it is judged.
+    // `own`, but an unlisted goal and a goal over several that holds this repository pass: their
+    // goal and roadmap are stored and read here, and no slice of them is judged.
     pub(crate) fn own_or_shared(&self, goal: &GoalName) -> Result<(), Failure> {
         if matches!(
             self.place(goal),
-            Some(Whereabouts::Several { here: true, .. })
+            Some(Whereabouts::Several { here: true, .. } | Whereabouts::Unlisted(_))
         ) {
             return Ok(());
         }
