@@ -83,9 +83,9 @@ impl<'a> Sites<'a> {
         }
     }
 
-    pub(crate) fn with(stood: Option<&'a Site>, lists: &[&GoalRepos], err: &mut dyn Write) -> Self {
+    pub(crate) fn with(stood: Option<&'a Site>, lists: &[GoalRepos], err: &mut dyn Write) -> Self {
         let mut others: Vec<(PathBuf, At)> = Vec::new();
-        for repo in lists.iter().flat_map(|repos| repos.all()) {
+        for repo in lists.iter().flat_map(GoalRepos::all) {
             let top = canonical(&repo.path);
             let known = stood.is_some_and(|site| site.top == top)
                 || others.iter().any(|(other, _)| *other == top);

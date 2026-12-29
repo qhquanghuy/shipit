@@ -11,7 +11,7 @@ use crate::edge::check_env::under_recheck;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_place::{
-    RepoGoals, Stand, StoredGoal, open_goals, repo_goals, slice_git, stand, user_goals,
+    RepoGoals, Stand, StoredGoal, canonical, open_goals, repo_goals, slice_git, stand, user_goals,
 };
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::places::{Goals, Repo};
@@ -61,8 +61,8 @@ use crate::pure::setup_record::{SetupNow, slice_lines};
 use crate::pure::setup_source::SetupSource;
 use crate::pure::state::{
     Check, Counts, Facts, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview, SlicePlace,
-    State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review,
-    sort_branches, started_count, view,
+    State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render, render_with,
+    roadmap_review, several_header, sort_branches, started_count, view, views_in,
 };
 use crate::pure::status_read::{
     base_notes, commits_made, counts_of, current_key, merge_is_looked_for, shipped_names, short,
@@ -1501,10 +1501,14 @@ fn show(
         .map(|(goal, _, _)| goal.clone())
         .filter(is_shown)
         .collect();
-    let sites = {
-        let lists: Vec<&GoalRepos> = wanted.iter().map(|(_, repos, _)| repos).collect();
-        Sites::with(stood.as_ref(), &lists, err)
-    };
+    let lists: Vec<GoalRepos> = wanted.iter().map(|(_, repos, _)| repos.clone()).collect();
+    let shown_repos: Vec<&GoalRepos> = wanted
+        .iter()
+        .zip(&lists)
+        .filter(|((goal, _, _), _)| is_shown(goal))
+        .map(|(_, repos)| repos)
+        .collect();
+    let sites = Sites::with(stood.as_ref(), &lists, err);
     let seen = look(&sites, &goals, wanted)?;
     let faults: Vec<String> = seen
         .faults
@@ -1524,29 +1528,18 @@ fn show(
     };
     // The repository stood in, or outside any the first of the goals'.
     let main = sites.first();
-    let cap = main.map_or(0, Site::cap);
-    let started = main.map_or(0, |main| {
-        let views: Vec<&View> = seen
-            .views
-            .iter()
-            .flat_map(|goal| goal.views.iter())
-            .filter(|view| view.place.top == main.top)
-            .collect();
-        let strays = seen.strays.iter().filter(|stray| stray.top == main.top);
-        started_count(
-            &views,
-            strays.map(|stray| stray.unknown.len() + stray.away).sum(),
-        )
-    });
+    let counts: Vec<(u64, u64)> = sites
+        .iter()
+        .map(|site| count_at(site, &seen.views, &seen.strays))
+        .collect();
+    let main_count = counts.first().copied().unwrap_or((0, 0));
+    let free = sites
+        .iter()
+        .zip(&counts)
+        .map(|(site, (started, cap))| (site.top.clone(), cap.saturating_sub(*started)))
+        .collect();
     // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
-    let acts = lead_acts(
-        &seen.views,
-        &asked_of(&seen.views),
-        &main
-            .map(|main| (main.top.clone(), cap.saturating_sub(started)))
-            .into_iter()
-            .collect(),
-    );
+    let acts = lead_acts(&seen.views, &asked_of(&seen.views), &free);
     let judged: Vec<GoalView> = seen
         .views
         .into_iter()
@@ -1564,7 +1557,7 @@ fn show(
         for line in faults {
             writeln!(err, "shipit: {line}").ok();
         }
-        return write_json(out, &shown, (started, cap), &seen.strays);
+        return write_json(out, &shown, main_count, &seen.strays);
     }
     // The worktree lines are the ones to act on, so they sit under the first line; the one cut
     // is made after they are placed.
@@ -1573,10 +1566,56 @@ fn show(
         .filter(|_| !args.all)
         .map(|main| u64::from(&main.policy.owner.status_update_max_lines));
     let away: Vec<String> = faults.into_iter().chain(away).collect();
-    let rendered = render(&shown, &others, &away, (started, cap));
+    let rendered = if shown_repos.iter().any(|repos| repos.is_several()) {
+        let started = named_counts(&sites, &counts, (stands, &shown_repos));
+        render_with(&shown, &others, &away, |open| {
+            several_header(open, &started)
+        })
+    } else {
+        render(&shown, &others, &away, main_count)
+    };
     write_lines(out, place_worktree_lines(rendered, worktrees, limit));
     write_lines(out, after);
     Ok(())
+}
+
+// How many slices are started in one repository, and its cap.
+fn count_at(site: &Site, goals: &[GoalView], strays: &[Stray]) -> (u64, u64) {
+    let views: Vec<&View> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
+    let strays = strays.iter().filter(|stray| stray.top == site.top);
+    let beside = strays.map(|stray| stray.unknown.len() + stray.away).sum();
+    (
+        started_count(&views_in(&views, &site.top), beside),
+        site.cap(),
+    )
+}
+
+// The repository stood in and each one of the goals shown, by the name the goals give it; one that
+// no goal shown names goes by its folder.
+fn named_counts(
+    sites: &[Site],
+    counts: &[(u64, u64)],
+    (stands, shown): (bool, &[&GoalRepos]),
+) -> Vec<(String, u64, u64)> {
+    let by_goal: Vec<(PathBuf, String)> = shown
+        .iter()
+        .flat_map(|repos| repos.all())
+        .map(|repo| (canonical(&repo.path), repo.name.clone()))
+        .collect();
+    sites
+        .iter()
+        .zip(counts)
+        .enumerate()
+        .filter_map(|(index, (site, (started, cap)))| {
+            let name = by_goal.iter().find(|(top, _)| *top == site.top);
+            let folder = || {
+                let own = site.top.file_name().filter(|_| stands && index == 0);
+                own.map(|name| plain(&name.to_string_lossy()))
+            };
+            let name = name.map(|(_, name)| name.clone()).or_else(folder)?;
+            Some((name, *started, *cap))
+        })
+        .collect()
 }
 
 // The lines on what is left behind: the take-over of the repository stood in, then the worktrees of

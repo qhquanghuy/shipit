@@ -148,14 +148,25 @@ fn roadmap_act(goal: &GoalView) -> Option<LeadAct> {
     }
 }
 
-// The acts of one goal and how many of the free places they take. A started slice holds its
-// place already; a goal whose roadmap has no counting approval starts no new slice.
-fn goal_acts(goal: &GoalView, asked: &[Asked], free: usize) -> (Vec<LeadAct>, usize) {
+// One place of the slice's repository, while it has one; a repository with no entry has none.
+fn take_place(free: &mut BTreeMap<PathBuf, u64>, view: &View) -> bool {
+    match free.get_mut(&view.place.top) {
+        Some(left) if *left > 0 => {
+            *left -= 1;
+            true
+        }
+        Some(_) | None => false,
+    }
+}
+
+// The acts of one goal, which take their places from `free`. A started slice holds its place
+// already; a goal whose roadmap has no counting approval starts no new slice.
+fn goal_acts(goal: &GoalView, asked: &[Asked], free: &mut BTreeMap<PathBuf, u64>) -> Vec<LeadAct> {
     if goal.unfinished.is_empty() {
-        return (Vec::new(), 0);
+        return Vec::new();
     }
     let roadmap = roadmap_act(goal);
-    let places = if roadmap.is_some() { 0 } else { free };
+    let starts = roadmap.is_none();
     let mut acts: Vec<LeadAct> = roadmap.into_iter().collect();
     let mut leads: Vec<&View> = Vec::new();
     for view in &goal.views {
@@ -168,8 +179,10 @@ fn goal_acts(goal: &GoalView, asked: &[Asked], free: usize) -> (Vec<LeadAct>, us
     let (started, new): (Vec<&View>, Vec<&View>) = leads.into_iter().partition(|view| view.started);
     let (planned, bare): (Vec<&View>, Vec<&View>) =
         new.into_iter().partition(|view| view.lead.planned);
-    let new: Vec<&View> = planned.into_iter().chain(bare).take(places).collect();
-    let taken = new.len();
+    let new = planned
+        .into_iter()
+        .chain(bare)
+        .filter(|view| starts && take_place(free, view));
     let names: Vec<SliceName> = started
         .into_iter()
         .chain(new)
@@ -179,23 +192,20 @@ fn goal_acts(goal: &GoalView, asked: &[Asked], free: usize) -> (Vec<LeadAct>, us
         acts.push(LeadAct::SliceLeads(names));
     }
     acts.sort_by_key(LeadAct::place);
-    (acts, taken)
+    acts
 }
 
-// The acts of each goal, in the order given: the free places go to the first goals first.
+// The acts of each goal, in the order given: the free places of a repository go to the first goals
+// first.
 pub(crate) fn lead_acts(
     goals: &[GoalView],
     asked: &[Asked],
     free: &BTreeMap<PathBuf, u64>,
 ) -> Vec<Vec<LeadAct>> {
-    let first = free.values().next().copied().unwrap_or(0);
-    let free = usize::try_from(first).unwrap_or(usize::MAX);
     goals
         .iter()
-        .scan(free, |left, goal| {
-            let (acts, taken) = goal_acts(goal, asked, *left);
-            *left = left.saturating_sub(taken);
-            Some(acts)
+        .scan(free.clone(), |left, goal| {
+            Some(goal_acts(goal, asked, left))
         })
         .collect()
 }

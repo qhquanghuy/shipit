@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Serialize, Serializer};
 
@@ -1274,12 +1274,39 @@ pub(crate) fn started_count(views: &[&View], unknown: usize) -> u64 {
     u64::try_from(started).unwrap_or(u64::MAX)
 }
 
+// The views of one repository: a slice counts only where it runs.
+pub(crate) fn views_in<'a>(views: &[&'a View], top: &Path) -> Vec<&'a View> {
+    let here = views.iter().filter(|view| view.place.top == top);
+    here.copied().collect()
+}
+
+fn findings_text(open: Counts) -> String {
+    format!(
+        "open findings: must fix {}, must answer {}, nice to fix {}",
+        open.must_fix, open.must_answer, open.nice_to_fix
+    )
+}
+
 pub(crate) fn header(open: Counts, started: u64, cap: u64) -> String {
     let over = if started > cap { ", over the cap" } else { "" };
     format!(
-        "open findings: must fix {}, must answer {}, nice to fix {} · started: {started} of {cap}{over}",
-        open.must_fix, open.must_answer, open.nice_to_fix
+        "{} · started: {started} of {cap}{over}",
+        findings_text(open)
     )
+}
+
+// Each repository by its name, how many slices are started there, and its cap; none when no
+// repository of the goals can be read.
+pub(crate) fn several_header(open: Counts, started: &[(String, u64, u64)]) -> String {
+    let counts = comma_list(started.iter().map(|(name, count, cap)| {
+        let over = if count > cap { " (over the cap)" } else { "" };
+        format!("{name} {count} of {cap}{over}")
+    }));
+    if started.is_empty() {
+        findings_text(open)
+    } else {
+        format!("{} · started: {counts}", findings_text(open))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -1583,10 +1610,19 @@ pub(crate) fn render(
     away: &[String],
     (started, cap): (u64, u64),
 ) -> Vec<String> {
+    render_with(shown, others, away, |open| header(open, started, cap))
+}
+
+pub(crate) fn render_with(
+    shown: &[&GoalView],
+    others: &[String],
+    away: &[String],
+    head: impl FnOnce(Counts) -> String,
+) -> Vec<String> {
     let open = shown
         .iter()
         .fold(Counts::default(), |all, goal| all.sum(goal.open()));
-    let mut lines = vec![header(open, started, cap)];
+    let mut lines = vec![head(open)];
     if shown.is_empty() && away.is_empty() {
         lines.push(NO_GOAL.to_owned());
     }
