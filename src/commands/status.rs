@@ -57,9 +57,9 @@ use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::setup_record::{SetupNow, slice_lines};
 use crate::pure::setup_source::SetupSource;
 use crate::pure::state::{
-    Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
-    View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
-    started_count, view,
+    Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, SlicePlace,
+    State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review,
+    sort_branches, started_count, view,
 };
 use crate::pure::status_read::{
     base_notes, commits_made, counts_of, current_key, merge_is_looked_for, shipped_names, short,
@@ -609,6 +609,7 @@ pub(crate) fn collect(
         all.push(Facts {
             goal: goal.clone(),
             name,
+            place: SlicePlace::default(),
             kind,
             after,
             meets,

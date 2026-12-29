@@ -188,7 +188,7 @@ mod tests {
     use super::*;
     use crate::pure::finding::Outcome;
     use crate::pure::review::Claimed;
-    use crate::pure::state::{Facts, Open, Policy, started_count, view};
+    use crate::pure::state::{Facts, Open, Policy, SlicePlace, started_count, view};
     use crate::pure::testing::setup_with;
 
     const DECIDE: &str = "decide: one slice or a roadmap (shipit-roadmap, step 3); for one slice, start or continue its slice lead (shipit:slice), if none runs";
@@ -296,6 +296,7 @@ mod tests {
         let facts = Facts {
             goal: goal(),
             name: slice(index),
+            place: SlicePlace::default(),
             kind,
             after: Vec::new(),
             meets: Vec::new(),

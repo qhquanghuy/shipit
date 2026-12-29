@@ -220,10 +220,28 @@ pub(crate) struct Work {
     pub(crate) stale: Option<Stale>,
 }
 
+// Two paths as shell words, as they are read in the folder status runs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Folder {
+    pub(crate) worktree: String,
+    pub(crate) top: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SlicePlace {
+    // The repository's name, only when the goal has several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) repo: Option<String>,
+    // None where status stands in that repository.
+    #[serde(skip)]
+    pub(crate) folder: Option<Folder>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Facts {
     pub(crate) goal: GoalName,
     pub(crate) name: SliceName,
+    pub(crate) place: SlicePlace,
     pub(crate) kind: Kind,
     pub(crate) after: Vec<SliceName>,
     pub(crate) meets: Vec<QualifiedDoneWhen>,
@@ -246,6 +264,8 @@ pub(crate) struct Facts {
 pub(crate) struct View {
     pub(crate) goal: GoalName,
     pub(crate) name: SliceName,
+    #[serde(flatten)]
+    pub(crate) place: SlicePlace,
     pub(crate) state: State,
     pub(crate) next: Next,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1011,6 +1031,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
     View {
         goal: facts.goal.clone(),
         name: facts.name.clone(),
+        place: facts.place.clone(),
         state,
         next,
         parts: Vec::new(),
@@ -1053,6 +1074,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
     View {
         goal: facts.goal.clone(),
         name: facts.name.clone(),
+        place: facts.place.clone(),
         state: State::Split,
         next: split_next(facts),
         parts: facts.parts.clone(),
@@ -1676,6 +1698,7 @@ mod tests {
         Facts {
             goal: goal(),
             name: name("beta"),
+            place: SlicePlace::default(),
             kind: Kind::Slice {
                 test_drive: given.test_drive,
             },
@@ -2257,6 +2280,7 @@ mod tests {
                     .map(|started| View {
                         goal: goal(),
                         name: name("beta"),
+                        place: SlicePlace::default(),
                         state: State::Planned,
                         next: Next(Vec::new()),
                         parts: Vec::new(),
@@ -2318,6 +2342,7 @@ mod tests {
             let view = View {
                 goal: goal(),
                 name: name("beta"),
+                place: SlicePlace::default(),
                 state,
                 next: Next(Vec::new()),
                 parts,
@@ -3303,6 +3328,64 @@ mod tests {
                 prop_assert!(!line.contains("Claims:"), "{line}");
                 prop_assert_eq!(head, "goal demo: roadmap reviewed".to_owned());
             }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_slice_line_names_a_repository_exactly_when_the_goal_has_several(
+            given in given(),
+            several in any::<bool>(),
+            away in any::<bool>(),
+            merged in any::<bool>(),
+        ) {
+            let lines = |place: SlicePlace| {
+                let mut facts = facts(&given);
+                facts.place = place;
+                let mut seen = judged(&facts, &[]);
+                seen.merged = (merged && seen.started).then(|| "1a2b".to_owned());
+                seen.command = seen.started.then(|| "the command".to_owned());
+                let mut lines = Vec::new();
+                goal_lines(
+                    &GoalView {
+                        goal: goal(),
+                        roadmap: RoadmapReview::Missing,
+                        flags: Vec::new(),
+                        views: vec![seen],
+                        unfinished: vec![Open::NotShipped(name("beta"))],
+                        acts: Vec::new(),
+                    },
+                    &mut lines,
+                );
+                lines
+            };
+            let placed = lines(SlicePlace {
+                repo: several.then(|| "frontend".to_owned()),
+                folder: away.then(|| Folder {
+                    worktree: "frontend/wt".to_owned(),
+                    top: "frontend".to_owned(),
+                }),
+            });
+            let mut wanted: Vec<String> = lines(SlicePlace::default())
+                .into_iter()
+                .map(|line| {
+                    let named = ["demo/beta", "shipped (demo): beta"]
+                        .into_iter()
+                        .find(|start| several && line.starts_with(start));
+                    named.map_or(line.clone(), |start| {
+                        line.replacen(start, &format!("{start} (frontend)"), 1)
+                    })
+                })
+                .collect();
+            if away && given.made && !given.shipped && !merged {
+                wanted.insert(2, "  worktree: frontend/wt".to_owned());
+            }
+            prop_assert_eq!(placed, wanted);
         }
     }
 

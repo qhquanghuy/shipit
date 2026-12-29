@@ -3,7 +3,7 @@ use crate::pure::receipt::Oid;
 use crate::pure::review::ReceiptKind;
 use crate::pure::risk::Level;
 use crate::pure::roadmap::SliceName;
-use crate::pure::state::{Facts, Kind, Policy, State, View, waiting_on};
+use crate::pure::state::{Facts, Folder, Kind, Policy, State, View, waiting_on};
 
 // What the command of the next step is decided from: the view's state and the facts it was made
 // from, so the line and the view cannot disagree.
@@ -29,6 +29,9 @@ pub(crate) struct Step<'a> {
     pub(crate) pushed: bool,
     // The first review of this version that no receipt stands for.
     pub(crate) owed: Option<ReceiptKind>,
+    // None where the command runs in the folder status stands in.
+    #[expect(dead_code, reason = "the check and the push read it with the code")]
+    pub(crate) folder: Option<&'a Folder>,
 }
 
 // The first review that has no receipt: the second opinion is asked at the full level only, the
@@ -121,6 +124,7 @@ pub(crate) fn command_of(
         started: work.is_some(),
         pushed: work.is_some_and(|work| work.pushed),
         owed: first_owed(&held, (full, view.test_drive)),
+        folder: facts.place.folder.as_ref(),
     })
 }
 
@@ -175,6 +179,15 @@ mod tests {
     }
 
     fn command(
+        step: (Kind, State),
+        before: (bool, bool, bool),
+        work: (bool, bool, Option<ReceiptKind>),
+    ) -> Option<String> {
+        command_in(None, step, before, work)
+    }
+
+    fn command_in(
+        folder: Option<&Folder>,
         (kind, state): (Kind, State),
         (merged, waiting, plan_unreviewed): (bool, bool, bool),
         (started, pushed, owed): (bool, bool, Option<ReceiptKind>),
@@ -192,11 +205,34 @@ mod tests {
             started,
             pushed,
             owed,
+            folder,
         })
     }
 
     proptest! {
         #![proptest_config(config())]
+
+        #[test]
+        fn a_command_for_another_folder_names_it_and_every_other_command_is_unchanged(
+            kind in kind(),
+            state in state(),
+            before in any::<(bool, bool, bool)>(),
+            (started, pushed, owed) in (any::<bool>(), any::<bool>(), owed()),
+        ) {
+            let folder = Folder {
+                worktree: "frontend/.shipit/wt/demo/alpha".to_owned(),
+                top: "frontend".to_owned(),
+            };
+            let work = (started, pushed, owed);
+            let wanted = command((kind, state), before, work).map(|here| match here.as_str() {
+                "shipit check" => "cd frontend/.shipit/wt/demo/alpha && shipit check".to_owned(),
+                "git push -u origin slice/demo/alpha" => {
+                    "git -C frontend push -u origin slice/demo/alpha".to_owned()
+                }
+                _ => here,
+            });
+            prop_assert_eq!(command_in(Some(&folder), (kind, state), before, work), wanted);
+        }
 
         #[test]
         fn a_merged_slice_names_the_log_of_its_merge_whatever_its_state(
