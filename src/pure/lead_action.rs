@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
 
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::roadmap::SliceName;
@@ -181,8 +183,13 @@ fn goal_acts(goal: &GoalView, asked: &[Asked], free: usize) -> (Vec<LeadAct>, us
 }
 
 // The acts of each goal, in the order given: the free places go to the first goals first.
-pub(crate) fn lead_acts(goals: &[GoalView], asked: &[Asked], free: u64) -> Vec<Vec<LeadAct>> {
-    let free = usize::try_from(free).unwrap_or(usize::MAX);
+pub(crate) fn lead_acts(
+    goals: &[GoalView],
+    asked: &[Asked],
+    free: &BTreeMap<PathBuf, u64>,
+) -> Vec<Vec<LeadAct>> {
+    let first = free.values().next().copied().unwrap_or(0);
+    let free = usize::try_from(first).unwrap_or(usize::MAX);
     goals
         .iter()
         .scan(free, |left, goal| {
@@ -377,6 +384,11 @@ mod tests {
             .collect()
     }
 
+    // The free places of the one repository of these goals.
+    fn places(free: u64) -> BTreeMap<PathBuf, u64> {
+        BTreeMap::from([(SlicePlace::default().top, free)])
+    }
+
     fn reviewed() -> RoadmapReview {
         RoadmapReview::Reviewed(Claimed::default())
     }
@@ -474,7 +486,7 @@ mod tests {
             if finished {
                 wanted.clear();
             }
-            let acts = lead_acts(&[shown], &asked(slices), 9);
+            let acts = lead_acts(&[shown], &asked(slices), &places(9));
             prop_assert_eq!(acts.iter().map(|acts| texts(acts)).collect::<Vec<_>>(), [wanted]);
         }
 
@@ -508,7 +520,7 @@ mod tests {
                 .collect();
             let views: Vec<&View> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
             let free = cap.saturating_sub(started_count(&views, unknown));
-            let given = lead_acts(&goals, &[], free);
+            let given = lead_acts(&goals, &[], &places(free));
             prop_assert_eq!(given.len(), goals.len());
             let mut left = usize::try_from(free).expect("a small number");
             for (goal, acts) in goals.iter().zip(&given) {
@@ -534,6 +546,71 @@ mod tests {
         }
 
         #[test]
+        fn free_places_are_counted_in_each_repository_alone(
+            drawn in proptest::collection::vec(
+                proptest::collection::vec((0..3_usize, any::<bool>()), 0..5), 1..4,
+            ),
+            free in proptest::array::uniform2(0..4_u64),
+            other in 0..4_u64,
+        ) {
+            // The third repository has no entry.
+            let tops = ["/backend", "/frontend", "/gone"].map(PathBuf::from);
+            let goals: Vec<GoalView> = drawn
+                .iter()
+                .map(|slices| {
+                    let given: Vec<Given> = slices
+                        .iter()
+                        .map(|(_, planned)| Given {
+                            state: State::Planned,
+                            proof: false,
+                            waits: false,
+                            started: false,
+                            planned: *planned,
+                            merged: false,
+                            asked: false,
+                            pushed: false,
+                            unnamed: false,
+                        })
+                        .collect();
+                    let mut goal = goal_of(reviewed(), &given);
+                    for (view, (repo, _)) in goal.views.iter_mut().zip(slices) {
+                        view.place.top = tops[*repo].clone();
+                    }
+                    goal
+                })
+                .collect();
+            let named = |free: [u64; 2]| -> [Vec<(usize, SliceName)>; 3] {
+                let free = tops.iter().cloned().zip(free).collect();
+                let acts = lead_acts(&goals, &[], &free);
+                tops.each_ref().map(|top| {
+                    goals
+                        .iter()
+                        .zip(&acts)
+                        .enumerate()
+                        .flat_map(|(index, (goal, acts))| {
+                            goal.views
+                                .iter()
+                                .filter(|view| view.place.top == *top)
+                                .filter(|view| acts.iter().any(|act| {
+                                    matches!(act, LeadAct::SliceLeads(names) if names.contains(&view.name))
+                                }))
+                                .map(move |view| (index, view.name.clone()))
+                        })
+                        .collect()
+                })
+            };
+            let count = |repo: usize| {
+                drawn.iter().flatten().filter(|(at, _)| *at == repo).count() as u64
+            };
+            let [back, front, gone] = named(free);
+            prop_assert_eq!(back.len() as u64, count(0).min(free[0]));
+            prop_assert_eq!(front.len() as u64, count(1).min(free[1]));
+            prop_assert!(gone.is_empty());
+            let [same, _, _] = named([free[0], other]);
+            prop_assert_eq!(same, back);
+        }
+
+        #[test]
         fn without_an_approved_roadmap_no_unstarted_slice_is_named(
             slices in proptest::collection::vec(given(), 1..5),
             next in proptest::collection::vec(given(), 1..5),
@@ -554,15 +631,15 @@ mod tests {
             free in 0..5_u64,
         ) {
             let asked = asked(&slices);
-            let full = lead_acts(&[goal_of(reviewed(), &slices)], &asked, 0);
-            let alone = lead_acts(&[goal_of(reviewed(), &next)], &asked, free);
+            let full = lead_acts(&[goal_of(reviewed(), &slices)], &asked, &places(0));
+            let alone = lead_acts(&[goal_of(reviewed(), &next)], &asked, &places(free));
             let goals = [goal_of(roadmap, &slices), goal_of(reviewed(), &next)];
             let wanted: Vec<Vec<String>> = full
                 .iter()
                 .map(|acts| std::iter::once(said.to_owned()).chain(texts(acts)).collect())
                 .chain(alone.iter().map(|acts| texts(acts)))
                 .collect();
-            let given = lead_acts(&goals, &asked, free);
+            let given = lead_acts(&goals, &asked, &places(free));
             prop_assert_eq!(given.iter().map(|acts| texts(acts)).collect::<Vec<_>>(), wanted);
         }
     }

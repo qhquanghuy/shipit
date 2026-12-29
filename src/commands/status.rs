@@ -1542,7 +1542,10 @@ fn show(
     let acts = lead_acts(
         &seen.views,
         &asked_of(&seen.views),
-        cap.saturating_sub(started),
+        &main
+            .map(|main| (main.top.clone(), cap.saturating_sub(started)))
+            .into_iter()
+            .collect(),
     );
     let judged: Vec<GoalView> = seen
         .views
