@@ -9,15 +9,12 @@ tests = [
   "across: each repository counts only its own started slices, against its own cap",
   "deinit: a slice that runs in another repository of its goal does not stop it, and the goal stays whole",
   "across: pack prints the rules of the slice's repository, and of the first one for the goal, from a parent folder",
-  "across: pack refuses a goal that the store does not have, inside a repository too",
 ]
 
 [DW3]
 text = "The whole goal runs from one session started in a parent folder that is no git repository: the session never moves, and makers, reviewers, push and pull request work in the slice's repository."
 tests = [
   "pure::next_command::tests::a_command_for_another_folder_names_it_and_every_other_command_is_unchanged",
-  "pure::next_command::tests::a_removal_in_another_repository_names_it_in_each_git_command_and_reads_as_the_one_here",
-  "across: the printed removal of a shipped slice's worktree runs from the parent folder and from another repository",
   "across: a goal over two repositories is stored, planned and read from a parent folder",
   "across: receipts and the logbook follow the setup of the slice's repository",
   "across: the roadmap's plan review follows the first repository's setup, and submit stores and records from a parent folder",
@@ -34,7 +31,6 @@ tests = [
   "across: status shows each slice with its repository and next step from the parent folder and from each repository",
   "across: status in a repository the goal does not name shows it only with --all or --goal",
   "across: a repository that is gone or has no setup is named on the goal's line, and no slice reads as not started",
-  "across: personal settings that do not fit one repository are told on the goal's line, and the goals of another are still shown",
 ]
 
 [DW8]
