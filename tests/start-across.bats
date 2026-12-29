@@ -350,3 +350,52 @@ $beta
   lacks '^demo/beta'
   grep -q '^demo/alpha (backend): planned\.' <<<"$output"
 }
+
+# goal_in <repository> <name>: a goal in one repository whose slice alpha, with a counting build
+# plan, owns the file that demo's slice beta owns.
+goal_in() {
+  (cd "$1" && add_goal "$2")
+  sed -i 's|^owns = \["src/alpha.rs", "docs/alpha/"\]$|owns = ["src/beta.rs"]|;/^name = "beta"$/,/^owns/s|src/beta.rs|src/other.rs|' \
+    "$(user_folder)/goals/$2/roadmap.v1.md"
+  plan_ready alpha "$2"
+}
+
+# with_cap <n>: a setup that lets <n> slices run at once.
+with_cap() {
+  fixture_with 'gate.check=[]'
+  printf '\n[agents.parallel]\nslices = %s\n' "$1"
+}
+
+@test "across: each repository counts only its own started slices, against its own cap" {
+  two_repo_goal "$(with_cap 1)"
+  no_hooks "$BACKEND"
+  (cd "$BACKEND" && write_setup "$(with_cap 1)")
+  worktree_of "$FRONTEND" beta main
+  logged_start beta
+  goal_in "$BACKEND" back
+  goal_in "$FRONTEND" front
+  # started_in <folder> <counts>: the first line of status there ends with these counts.
+  started_in() {
+    cd "$1"
+    passes status
+    [[ ${lines[0]} == "open findings: "*" · started: $2" ]] || {
+      echo "in $1: ${lines[0]}"
+      return 1
+    }
+  }
+  started_in "$PARENT" 'backend 0 of 1, frontend 1 of 1'
+  started_in "$FRONTEND" 'frontend 1 of 1, backend 0 of 1'
+  ship start alpha --goal front
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'shipit: 1 slices are started and not shipped, in demo ([agents.parallel] slices = 1): ship one first' ]
+  cd "$BACKEND"
+  passes start alpha --goal back
+  git -C "$FRONTEND" branch slice/demo/gamma main
+  started_in "$PARENT" 'backend 1 of 1, frontend 2 of 1 (over the cap)'
+  git -C "$FRONTEND" branch -q -D slice/demo/gamma
+  cd "$FRONTEND"
+  write_setup "$(with_cap 2)"
+  ship start alpha --goal front
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'shipit: front/alpha and demo/beta own overlapping paths (src/beta.rs): wait for demo/beta to ship' ]
+}
