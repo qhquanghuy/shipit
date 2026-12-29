@@ -205,7 +205,7 @@ One person can try ShipIt in a project with no committed setup. `shipit init --p
 **What `init --private` writes.** Every fact is read before the first write. Then, in this order:
 1. the record `<git common dir>/shipit/private-init.json` (docs/store.md): the rules, hook files and exclude lines it adds, so that stopping takes away only those;
 2. the setup, with `gate.recheck = false`: `wrote .git/shipit/setup.toml (private, base <base>)`;
-3. the permission rules, into `.claude/settings.local.json`: `wrote .claude/settings.local.json` for a new file; `added <n> rules to .claude/settings.local.json` for an untracked file, whose keys may come back sorted and whose every key and value is kept; for a tracked file, a `.claude` that leads outside the project, a file or a `.claude` that is a link, or a file that is not a JSON object or whose `permissions.allow` is not a list, `not added to .claude/settings.local.json (<reason>); add these rules to permissions.allow yourself:`. Then `a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):`, and under both lines every rule, one indented rule per line. The list is the one plain init writes, with its `adopt/*` rules: the move to the team setup makes its adoption branch with them (Moving to the team setup);
+3. the permission rules, into `.claude/settings.local.json`: `wrote .claude/settings.local.json` for a new file; `added <n> rules to .claude/settings.local.json` for an untracked file, whose keys may come back sorted and whose every key and value is kept; for a tracked file, a `.claude` that leads outside the project, a file or a `.claude` that is a link, or a file that is not a JSON object or whose `permissions.allow` is not a list, `not added to .claude/settings.local.json (<reason>); add these rules to permissions.allow yourself:`. Then `a session started in a parent folder reads only that folder's settings: add these rules to its permissions.allow (docs/claude-code.md):`, and under both lines every rule, one indented rule per line. The list is the one plain init writes, with its `adopt/*` rules: the move to the team setup makes its adoption branch with them (Moving to the team setup). It serves a session that goes to the project with `cd`; for work with no `cd` see The rules of a session in another folder;
 4. the pre-push and pre-commit hooks, only in places git status does not show: `.git/hooks`, or an untracked `lefthook-local.yml` that gets an exclude line. A hook that would change a tracked or shown file is printed with `it is tracked, and a private setup changes no tracked file` or `a private setup writes no file that git status shows`;
 5. the lines `.shipit/`, `.claude/worktrees/`, `.claude/settings.local.json` (when it is not tracked) and the lefthook-local name, appended to `.git/info/exclude`: `added to .git/info/exclude: <line>`.
 
@@ -353,6 +353,17 @@ maker = "opus:high"
 [project."/home/me/work/shop".agents.parallel]
 agents = 2
 ```
+
+## The rules of a session in another folder
+
+A session reads only the settings of the folder it started in, and from there each command names the repository. `shipit init --rules-for <folder>`, run in a repository, prints the rules that a session started in `<folder>` needs for this repository, one per line, and writes nothing: add them to `permissions.allow` of that folder's settings ([claude-code.md](claude-code.md#a-parent-folder)). The base and the test command come from the setup in use. It is the list init writes, seen from that folder: `git -C <repository>` in every `git` rule, and the repository before each `.shipit/` path, relative to `<folder>` when it is below it and else absolute. The rules for a reviewer's worktree in `.claude/worktrees/review` come with it. For the repository's own folder it is the list unchanged.
+
+Refusals (exit 2, nothing on stdout):
+- `shipit: --rules-for needs a folder; <usage>`
+- `shipit: --rules-for takes no other flag; <usage>`
+- `shipit: --rules-for needs a folder that is there: <path>`
+- `shipit: the path <path> cannot stand in a permission rule`: the repository's path holds a sign that is not a letter from a to z, a digit, `/`, `.`, `_` or `-`; a rule for it could be wider than it reads
+- with no setup in use, the message of Loading.
 
 ## What a local check cannot stop
 

@@ -4,6 +4,7 @@ use serde_json::json;
 
 use crate::pure::base::BranchName;
 use crate::pure::failure::Failure;
+use crate::pure::goal_repo::shown_path;
 use crate::pure::hooks::GitHook;
 use crate::pure::machine::ToolState;
 use crate::pure::packs::Addon;
@@ -188,13 +189,69 @@ pub(crate) fn permission_list(base: &BranchName, test: Option<&str>) -> String {
     format!("{:#}\n", json!({ "permissions": { "allow": rules } }))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
-pub(crate) const fn rules_from(
-    _rules: &[String],
-    _repo: &Path,
-    _session: &Path,
+// The reviewer of a repository that the session is not in works in the worktree ShipIt made for it;
+// the switch is for the two runs of a bug fix.
+const REVIEW_COMMANDS: &[&str] = &[
+    "status",
+    "status *",
+    "diff",
+    "diff *",
+    "log",
+    "log *",
+    "show",
+    "show *",
+    "grep *",
+    "switch --detach *",
+];
+
+// The list as a session in another folder needs it: each rule that names a place of the repository
+// or runs git there names the repository too. A path that the shell reads otherwise is refused: a
+// rule for it could be wider than it reads.
+pub(crate) fn rules_from(
+    rules: &[String],
+    repo: &Path,
+    session: &Path,
 ) -> Result<Vec<String>, String> {
-    Ok(Vec::new())
+    if repo == session {
+        return Ok(rules.to_vec());
+    }
+    let whole = shown_path(repo, None);
+    if Path::new(&whole) != repo {
+        return Err(format!(
+            "the path {} cannot stand in a permission rule",
+            repo.display()
+        ));
+    }
+    let repo = shown_path(repo, Some(session));
+    let review = format!("{repo}/.claude/worktrees/review/*");
+    let of_review = REVIEW_COMMANDS
+        .iter()
+        .map(|command| format!("Bash(git -C {review} {command})"));
+    Ok(rules
+        .iter()
+        .map(|rule| rule_from(rule, &repo, &whole))
+        .chain([format!("Bash(cd {review})")])
+        .chain(of_review)
+        .collect())
+}
+
+fn rule_from(rule: &str, repo: &str, whole: &str) -> String {
+    const REMOVE: &str = "Bash(git worktree remove ";
+    if let Some(path) = rule.strip_prefix(REMOVE) {
+        // With `-C` a relative path counts from the repository, so status prints the whole one.
+        return format!("Bash(git -C {repo} worktree remove {whole}/{path}");
+    }
+    for head in ["Bash(cd ", "Bash(git -C ", "Bash(mkdir -p ", "Bash("] {
+        if let Some(path) = rule.strip_prefix(head)
+            && path.starts_with(".shipit/")
+        {
+            return format!("{head}{repo}/{path}");
+        }
+    }
+    rule.strip_prefix("Bash(git ").map_or_else(
+        || rule.to_owned(),
+        |command| format!("Bash(git -C {repo} {command}"),
+    )
 }
 
 pub(crate) const RECHECK_ON: &str = "recheck = true  # CI rechecks every pull request (shipit init --ci-job writes the job); false: no CI job";
