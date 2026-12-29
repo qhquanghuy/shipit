@@ -640,6 +640,8 @@ mod tests {
                 None,
                 format!("cd {r}/.claude/worktrees/review/demo/beta/r1"),
             ),
+            // The session's own drafts folder; the slice's repository has one too.
+            same("mkdir -p .shipit/td/beta"),
         ];
         rows.extend(test.map(|test| same(&format!("{test} --one"))));
         let switch = format!("switch {base}");
