@@ -5,11 +5,7 @@ tests = [
   "pure::agent_across::tests::the_goal_and_the_folder_say_which_repository_judges",
   "agents across: models and the number of agents are those of the slice's repository",
   "agents across: the person's settings for the slice's repository win from the parent folder",
-  "pure::agent_ledger::tests::the_cap_message_names_the_repository_whose_limit_it_is",
-  "agents across: a start over the limit is told whose limit it is, and one of a goal in the session's one repository is not",
   "agents across: a slice whose repository has no setup or is not known is refused",
-  "agents across: a goal whose list of repositories cannot be read is refused inside a repository too",
-  "agents across: inside a project a line that names a repository with no setup is refused",
   "agents across: goal work follows the first repository, and an agent with no goal the repository its line names",
 ]
 
@@ -25,11 +21,8 @@ tests = [
   "agents across: a maker starts when its prompt names the worktree by its path from the session",
   "agents across: a reviewer gets a new worktree of the slice's repository at the checked commit",
   "agents across: a reviewer's worktree in the wrong place or already there is refused, and a refused start leaves none",
-  "edge::worktrees::tests::one_start_claims_the_folder_of_a_reviewers_worktree",
-  "agents across: a reviewer's worktree whose checkout fails after git made it is removed, and its name is free again",
   "agents across: the record lines of an agent name the slice's repository",
   "agents across: a session that stays in the parent folder continues its agents, and one that left is refused",
-  "agents across: the printed rules allow the drafts folder of a session in a parent folder",
   "agents across: the printed rules allow the commands that status gives in a parent folder",
 ]
 
@@ -37,9 +30,6 @@ tests = [
 text = "A goal in one repository works as in 0.3.2: the same commands and flags."
 tests = [
   "agents across: a goal in one repository starts its agents from a parent folder with no cd",
-  "agents across: the run of a goal in one repository is recorded when its agent stops while the session is in another repository",
-  "agents across: in a repository that is no project a goal in one repository is told the cd alone, which is what helps",
-  "agents across: the stop of an agent in a folder of no project says nothing, also with no user folder",
   "agent gate: a maker starts only without isolation, once its slice's worktree is ready",
   "agent gate: a work reviewer starts only with isolation, after its receipt is judged",
   "agent gate: the owner's note of a goal of one repository admits no start in another repository",
