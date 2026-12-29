@@ -1,4 +1,8 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use serde::Deserialize;
+use toml::Table;
 
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_name, element_named};
@@ -66,15 +70,117 @@ pub(crate) fn our_pull_request(json: &str) -> Option<String> {
     ours.map(|one| one.url)
 }
 
+// What the coverage maps of a repository became.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fold {
+    Opened(String),
+    Private,
+    Nothing,
+}
+
+// What a completion over several repositories did in one of them. No `fold` until its part is done.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Made {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+    pub(crate) issues: Vec<String>,
+    pub(crate) fold: Option<Fold>,
+}
+
+// The name of the repository of each name of the roadmap and the logbook. A proof step, and a slice
+// the roadmap no longer has, are in the first.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Homes(BTreeMap<SliceName, String>);
+
+// A slice of a repository the goal does not have is an error, so that nothing of it is ever put in a
+// wrong one.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+#[expect(clippy::unnecessary_wraps, reason = "a stub until the next commit")]
+pub(crate) const fn homes(
+    _goal: &GoalName,
+    _repos: &GoalRepos,
+    _roadmap: &Roadmap,
+    _entries: &[Logged],
+) -> Result<Homes, Vec<String>> {
+    Ok(Homes(BTreeMap::new()))
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn entries_of(_homes: &Homes, _repo: &str, _entries: &[Logged]) -> Vec<Logged> {
+    Vec::new()
+}
+
+// The first keys are those of a record of one repository, which keep the goal's name taken.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a confirmed run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn record_toml(_made: &[Made]) -> String {
+    String::new()
+}
+
+// None for a record that is not a half-done completion of this goal. One of a goal that had one
+// repository then gives its issues to the first.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn recorded(_table: &Table, _repos: &GoalRepos) -> Option<Vec<Made>> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::collections::BTreeSet;
 
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::complete::{
+        Findings, issue_drafts, metrics_toml, recorded_issues, recorded_repo,
+    };
     use crate::pure::goal_repo::{GoalRepo, RepoName};
     use crate::pure::roadmap::{Proof, Slice};
+    use crate::pure::setup::toml_table;
 
     const NAMES: [&str; 5] = ["s0", "s1", "s2", "s3", "s4"];
 
@@ -312,6 +418,133 @@ mod tests {
             let expected = listed.iter().position(|(state, fork)| *state < 2 && !fork).map(address);
             prop_assert_eq!(our_pull_request(&serde_json::Value::from(json).to_string()), expected);
             prop_assert_eq!(our_pull_request(&broken), None);
+        }
+
+        #[test]
+        fn every_draft_is_in_exactly_one_repository_and_no_other_repository_changes_it(
+            all in proptest::collection::vec(drawn(), 1..5),
+            issues in proptest::collection::vec((0..5_usize, 1..9_u8), 0..8),
+            extra in (0..5_usize, 1..9_u8),
+        ) {
+            // The same known issue logged twice is one.
+            let mut seen = BTreeSet::new();
+            let issues: Vec<(usize, u8)> =
+                issues.into_iter().filter(|one| seen.insert(*one)).collect();
+            let issue = |(at, finding): &(usize, u8)| Logged {
+                slice: slice(NAMES[*at]),
+                entry: Entry::KnownIssue {
+                    kind: "informed-review".to_owned(),
+                    key: "c".repeat(40),
+                    finding: format!("F{finding}"),
+                    reason: "later".to_owned(),
+                    by: "opus:high".to_owned(),
+                },
+            };
+            let title = |(at, finding): &(usize, u8)| {
+                format!(
+                    "demo/{}: informed-review F{finding}: (the receipt is not in the store)",
+                    NAMES[*at]
+                )
+            };
+            let titles = |entries: &[Logged]| -> Vec<String> {
+                let (drafts, _, _) = issue_drafts(&goal(), entries, &Findings::new());
+                drafts.into_iter().map(|draft| draft.title).collect()
+            };
+            let home = |at: usize| match all.get(at) {
+                Some(Drawn { kind: Kind::Whole | Kind::Split, repo: Some(repo), .. }) => *repo,
+                Some(_) | None => 0,
+            };
+            let roadmap = roadmap(&all);
+            let mut entries = logbook(&all);
+            entries.extend(issues.iter().map(issue));
+            let lost: Vec<String> = (0..all.len())
+                .filter(|at| home(*at) == 3)
+                .map(|at| {
+                    format!(
+                        "slice \"{}\" is in repository \"r3\", which goal \"demo\" does not have (r0, r1, r2): store a roadmap version that names one of them",
+                        NAMES[at]
+                    )
+                })
+                .collect();
+            let found = homes(&goal(), &repos(3), &roadmap, &entries);
+            if !lost.is_empty() {
+                prop_assert_eq!(found, Err(lost));
+                return Ok(());
+            }
+            let found = found.expect("the repository of each slice");
+            let mut together = Vec::new();
+            let mut more = entries.clone();
+            more.push(issue(&extra));
+            let after = homes(&goal(), &repos(3), &roadmap, &more).expect("the same repositories");
+            for repo in 0..3 {
+                let name = format!("r{repo}");
+                let own = titles(&entries_of(&found, &name, &entries));
+                let expected: Vec<String> =
+                    issues.iter().filter(|(at, _)| home(*at) == repo).map(title).collect();
+                prop_assert_eq!(&own, &expected);
+                if home(extra.0) != repo {
+                    prop_assert_eq!(&titles(&entries_of(&after, &name, &more)), &own);
+                }
+                together.extend(own);
+            }
+            let mut whole = titles(&entries);
+            whole.sort();
+            together.sort();
+            prop_assert_eq!(together, whole);
+        }
+
+        #[test]
+        fn the_record_of_several_reads_back_and_keeps_the_name_for_the_first(
+            drawn in proptest::collection::vec(
+                (
+                    "[a-z \"\\\\']{1,8}",
+                    proptest::collection::vec("[a-z0-9/]{1,8}", 0..3),
+                    0..4_usize,
+                ),
+                1..4,
+            ),
+        ) {
+            let made: Vec<Made> = drawn
+                .iter()
+                .enumerate()
+                .map(|(at, (path, issues, fold))| Made {
+                    name: format!("r{at}"),
+                    path: PathBuf::from(format!("/{path}")),
+                    issues: issues
+                        .iter()
+                        .map(|issue| format!("https://example.invalid/{issue}"))
+                        .collect(),
+                    fold: match fold {
+                        0 => None,
+                        1 => Some(Fold::Private),
+                        2 => Some(Fold::Nothing),
+                        _ => Some(Fold::Opened(format!("https://example.invalid/pull/{at}"))),
+                    },
+                })
+                .collect();
+            let read = |text: &str| toml_table(text.as_bytes()).expect("a TOML record");
+            let text = record_toml(&made);
+            let table = read(&text);
+            let issues: Vec<String> = made.iter().flat_map(|one| one.issues.clone()).collect();
+            let first = made.first().expect("one repository");
+            prop_assert_eq!(recorded_issues(&table), Some(issues.clone()));
+            prop_assert_eq!(recorded_repo(&text), Some(first.path.clone()));
+            prop_assert_eq!(recorded(&table, &repos(3)), Some(made.clone()));
+            // A name twice, or one the goal does not have.
+            let twice: Vec<Made> = made.iter().chain([first]).cloned().collect();
+            prop_assert_eq!(recorded(&read(&record_toml(&twice)), &repos(3)), None);
+            let last = Made { name: "r3".to_owned(), ..first.clone() };
+            let unknown: Vec<Made> = made.iter().cloned().chain([last]).collect();
+            prop_assert_eq!(recorded(&read(&record_toml(&unknown)), &repos(3)), None);
+            // The record of the goal while it had one repository.
+            let one = metrics_toml(&issues, &first.path);
+            let to_first = Made {
+                name: "r0".to_owned(),
+                path: PathBuf::from("/r0"),
+                issues,
+                fold: None,
+            };
+            prop_assert_eq!(recorded(&read(&one), &repos(3)), Some(vec![to_first]));
         }
     }
 }

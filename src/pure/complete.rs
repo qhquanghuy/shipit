@@ -178,7 +178,7 @@ fn is_fixed(members: &[&Known<'_>], fixed: &NotesOf<'_, FixedNote>) -> bool {
 
 // One draft for each group of the goal's known issues that no fix closed, and how many known
 // issues went into another's draft or were fixed.
-fn issue_drafts(
+pub(crate) fn issue_drafts(
     goal: &GoalName,
     entries: &[Logged],
     findings: &Findings,
