@@ -111,6 +111,8 @@ A command that names a goal over several repositories with `--goal` runs from an
 - `no slice named "<slice>" in the roadmap of goal "<goal>"`
 - `goal "<goal>" is over several repositories (<a>, <b>): this version of ShipIt stores and checks its roadmap, and runs none of its slices` (`shipit complete` and `shipit start`)
 
+`shipit check` is about the folder it runs in: on the branch of a slice of another repository its coverage fails with `slice "<slice>" of goal "<goal>" is in repository <name> (<path>), not in this one`, after the words on the goal that cannot be read; where the slice was not started here, the notice that only the committed map is checked stays.
+
 Outside any git repository a command with `--goal` stands in the first repository of the goal whose working copy is there, for a goal in one repository too, and a name that no goal has is refused: `no goal named "<goal>" in the store`. With no `--goal` it keeps the error `not inside a git repository; go to the project folder first: ...`.
 
 Inside a repository a command means the goals whose `repos.toml` names it. `--goal`, or the goal of a `slice/<goal>/<slice>` branch, that is the goal of another repository is refused, exit 2:

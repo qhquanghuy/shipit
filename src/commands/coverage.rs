@@ -120,7 +120,13 @@ fn local_check(
     let found = repo_goals(git)?;
     let repo = Repo::of(&git.common_dir()?);
     let goals = found.goals();
-    let read = found.own(goal).and_then(|()| load_goal(goals, goal));
+    let read = found
+        .own(goal)
+        .and_then(|()| load_goal(goals, goal))
+        .and_then(|roadmap| {
+            found.slice_here((goal, &roadmap), slice)?;
+            Ok(roadmap)
+        });
     let roadmap = match read {
         Ok(roadmap) => roadmap,
         Err(failure) if exists(&started_mark(&repo, goal, slice)) => {

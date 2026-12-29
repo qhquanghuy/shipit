@@ -323,6 +323,27 @@ impl RepoGoals {
         })
     }
 
+    // A check judges the folder it runs in, so it never goes to the slice's repository.
+    pub(crate) fn slice_here(
+        &self,
+        (goal, roadmap): (&GoalName, &Roadmap),
+        slice: &SliceName,
+    ) -> Result<(), Failure> {
+        if element_named(roadmap, slice).is_none() {
+            return Ok(());
+        }
+        match self.repo_of((goal, roadmap), slice)? {
+            Some(repo) if canonical(&repo.path) != canonical(&self.here.path) => {
+                Err(Failure::usage(format!(
+                    "slice \"{slice}\" of goal \"{goal}\" is in repository {} ({}), not in this one",
+                    repo.name,
+                    repo.path.display()
+                )))
+            }
+            Some(_) | None => Ok(()),
+        }
+    }
+
     // None in a goal of one repository, where nothing is to be found out.
     fn repo_of(
         &self,

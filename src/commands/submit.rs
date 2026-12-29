@@ -2,13 +2,11 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
 use crate::commands::receipt;
-use crate::commands::setup::load_setup_table;
 use crate::commands::store;
 use crate::commands::validate::{Goal, valid_line, valid_text};
-use crate::edge::git::Git;
+use crate::edge::goal_place::stand;
 use crate::pure::failure::Failure;
 use crate::pure::kinds::kind as form_kind;
-use crate::pure::setup::HEAD;
 use crate::pure::submit::plan;
 
 pub(crate) const HIDDEN: bool = false;
@@ -33,8 +31,8 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    load_setup_table(&git, OsStr::new(HEAD))?;
+    let stand = stand(args)?;
+    stand.gate()?;
     let [kind, draft, flags @ ..] = args else {
         return Err(Failure::usage(USAGE));
     };
@@ -47,7 +45,7 @@ pub(crate) fn run(
             Some(name) if kind == "roadmap" => Goal::Stored(OsStr::new(name)),
             Some(_) | None => Goal::Nothing,
         };
-        let (_text, verdict) = valid_text(&git, &kind, draft, &goal)?;
+        let (_text, verdict) = valid_text(stand.git(), &kind, draft, &goal)?;
         valid_line(out, &kind, &verdict);
     }
     if let Some(flags) = plan.put {

@@ -3,7 +3,7 @@ use std::io::Write;
 
 use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
-use crate::edge::goal_place::repo_goals;
+use crate::edge::goal_place::{repo_goals, slice_git, stand};
 use crate::edge::merged_commit::merged_commit;
 use crate::edge::records::{load_goal, read_logbook};
 use crate::edge::slice_end::{fast_forward_base, fetch_base, pause, remove_slice};
@@ -103,15 +103,14 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let stand = stand(args)?;
+    stand.gate()?;
     let args = parse_args(args)?;
-    let (_policy, base_ref) = load_policy(&git, head, err)?;
-    let found = repo_goals(&git)?;
+    let found = repo_goals(stand.git())?;
     let goals = found.goals();
     let goal = which_goal(
         args.goal.as_ref(),
-        git.current_branch().as_deref(),
+        stand.git().current_branch().as_deref(),
         &found.names(),
     )?;
     found.own(&goal)?;
@@ -131,6 +130,9 @@ pub(crate) fn run(
             )));
         }
     }
+    let git = slice_git(stand, &found, (&goal, &roadmap), &slice)?;
+    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let (_policy, base_ref) = load_policy(&git, head, err)?;
     let branch = slice_branch(&goal, &slice);
     for round in 0..rounds(args.timeout, args.every) {
         if round > 0 {

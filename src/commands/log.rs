@@ -6,7 +6,7 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_lock::lock_goal;
-use crate::edge::goal_place::repo_goals;
+use crate::edge::goal_place::{repo_goals, slice_git, stand};
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     append_logbook, load_goal, metrics_path, read_logbook_noting, receipt_findings, receipt_path,
@@ -520,8 +520,8 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let stand = stand(args)?;
+    stand.gate()?;
     let args = parse_args(args)?;
     let [slice, name] = args.positional.as_slice() else {
         return Err(Failure::usage(USAGE));
@@ -529,13 +529,11 @@ pub(crate) fn run(
     let (slice_text, name) = (slice.clone(), name.clone());
     let flag_goal = args.goal.clone();
     let event = event(args, &name)?;
-    let common = git.common_dir()?;
-    let repo = Repo::of(&common);
-    let found = repo_goals(&git)?;
+    let found = repo_goals(stand.git())?;
     let goals = found.goals();
     let goal = which_goal(
         flag_goal.as_ref(),
-        git.current_branch().as_deref(),
+        stand.git().current_branch().as_deref(),
         &found.names(),
     )?;
     found.own(&goal)?;
@@ -550,6 +548,8 @@ pub(crate) fn run(
             "no slice named \"{slice_text}\" in the roadmap of goal \"{goal}\""
         ))
     })?;
+    let git = slice_git(stand, &found, (&goal, &roadmap), &slice)?;
+    let repo = Repo::of(&git.common_dir()?);
     // Read, decide and append under one lock, so a parallel `shipit log` decides on what it appends to.
     let _lock = lock_goal(goals, &goal)?;
     let (entries, unfinished) = read_logbook_noting(goals, &goal)?;
@@ -569,6 +569,7 @@ pub(crate) fn run(
     let entry = match decide(&case, event, seen)? {
         Decided::Entry(entry) => entry,
         Decided::Ship(merge) => {
+            let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
             let (policy, base_ref) = load_policy(&git, head, err)?;
             let at = (&git, (goals, &repo), &policy, &base_ref);
             shipped_merge(at, (&slice, &entries), merge)?
