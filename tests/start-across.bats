@@ -23,6 +23,47 @@ files_of() {
   find "$@" -type f -exec cksum {} + | sort
 }
 
+# other_setup: a setup for frontend with another base branch and another order of the models.
+other_setup() {
+  fixture_with 'gate.check=[]' 'gate.base="trunk"' 'agents.order=["haiku", "opus", "sonnet", "fable"]'
+}
+
+# on_trunk: frontend's base is trunk, as other_setup says.
+on_trunk() {
+  git -C "$FRONTEND" branch -m main trunk
+}
+
+# no_hooks <repository>: its git hooks go, since they run the installed shipit.
+no_hooks() {
+  rm -f "$1/.git/hooks/pre-push" "$1/.git/hooks/pre-commit"
+}
+
+# worktree_of <repository> <slice> <base>: the slice's worktree with one commit of work, where
+# `shipit start` makes it; its path is $WT.
+worktree_of() {
+  WT="$1/.shipit/wt/demo/$2"
+  no_hooks "$1"
+  printf '/.shipit/wt/\n' >>"$1/.git/info/exclude"
+  git -C "$1" worktree add -q "$WT" -b "slice/demo/$2" "$3"
+  printf 'work\n' >"$WT/$2-work"
+  git -C "$WT" add "$2-work"
+  git -C "$WT" commit -q -m "work on $2"
+}
+
+# check_in <worktree>: a passing shipit check there.
+check_in() {
+  (cd "$1" && "$SHIPIT_BIN" check >/dev/null)
+}
+
+# draft_plan_review <file>: an approving plan review of beta.
+draft_plan_review() {
+  {
+    printf '## Form\n\n```toml\nkind = "plan-review"\noutcome = "approve"\ninput = "a build plan"\n```\n\n'
+    printf '## Summary\nIt holds.\n\n## Done-when\n- [covered] DW2: slice beta\n'
+    printf '\n## %s\n- none\n' Verified Inferred Unverifiable
+  } >"$1"
+}
+
 # draft_roadmap <file>: the stored roadmap of the goal demo as a whole draft.
 draft_roadmap() {
   {
@@ -80,4 +121,128 @@ draft_plan() {
   [ "$status" -eq 2 ]
   [ "$stderr" = 'shipit: goal "demo" is over several repositories (backend, frontend): this version of ShipIt stores and checks its roadmap, and runs none of its slices' ]
   [ "$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")" = "$before" ]
+}
+
+@test "across: receipts and the logbook follow the setup of the slice's repository" {
+  local book
+  two_repo_goal "$(other_setup)"
+  on_trunk
+  book="$(user_folder)/goals/demo/logbook.jsonl"
+  write_build_plan beta "the plan"
+  # opus ranks above sonnet in backend's order, and below it in frontend's.
+  ship receipt plan-review beta --author sonnet:high --by opus:high --result approve --goal demo
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: opus:high ranks below its author sonnet:high in the setup's order:"* ]]
+  passes receipt plan-review beta --author opus:high --by sonnet:high --result approve --goal demo
+  worktree_of "$FRONTEND" beta trunk
+  logged_start beta
+  check_in "$WT"
+  passes receipt informed-review beta --author opus:high --by sonnet:high --result approve --goal demo
+  [ "$(find "$FRONTEND/.git/shipit/receipts/review" -name informed-review.json | wc -l)" -eq 1 ]
+  passes log beta note --text one --goal demo
+  passes log proof note --text two --goal demo
+  [ "$(jq -r '[.slice, .event, .text // .kind // ""] | join(" ")' "$book")" = "beta receipt plan-review
+beta started 
+beta receipt informed-review
+beta note one
+proof note two" ]
+  [ ! -e "$BACKEND/.git/shipit" ]
+}
+
+@test "across: the roadmap's plan review follows the first repository's setup, and submit stores and records from a parent folder" {
+  local key
+  two_repo_goal "$(other_setup)"
+  on_trunk
+  ship receipt plan-review roadmap --author opus:high --by sonnet:high --result approve --goal demo
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: sonnet:high ranks below its author opus:high in the setup's order:"* ]]
+  passes receipt plan-review roadmap --author sonnet:high --by opus:high --result approve --goal demo
+  write_build_plan beta "the plan"
+  draft_plan_review review.md
+  passes submit plan-review review.md --goal demo --slice beta --author opus:high --by sonnet:high
+  cmp review.md "$(user_folder)/goals/demo/slices/beta/plan-review.md"
+  key=$(git hash-object --no-filters "$(user_folder)/goals/demo/slices/beta/build-plan.md")
+  [ -e "$(user_folder)/receipts/plan-review/$key.json" ]
+  cd "$BACKEND"
+  st
+  grep -q '^goal demo: roadmap reviewed' <<<"$output"
+}
+
+@test "across: a slice whose repository is not known or gone takes no receipt and no log line" {
+  local before road refusal
+  two_repo_goal
+  road="$(user_folder)/goals/demo/roadmap.v1.md"
+  write_build_plan beta "the plan"
+  cp "$road" whole.md
+  sed -i '/^name = "beta"$/{n;d}' "$road"
+  refused() {
+    before=$(files_of "$(user_folder)")
+    ship receipt plan-review beta --author opus:high --by fable:high --result approve --goal demo
+    [ "$status" -eq 2 ]
+    [ "$stderr" = "$refusal" ]
+    ship log beta note --text one --goal demo
+    [ "$status" -eq 2 ]
+    [ "$stderr" = "$refusal" ]
+    [ "$(files_of "$(user_folder)")" = "$before" ]
+    [ -z "$(find "$PARENT" -path '*/.git/shipit*')" ]
+  }
+  refusal='shipit: slice "beta" names no repository of goal "demo" (backend, frontend): store a roadmap version that names one'
+  refused
+  cp whole.md "$road"
+  mv "$FRONTEND" moved
+  refusal="shipit: repository frontend: no git working copy at $FRONTEND; if it moved: shipit store repo frontend=<new path> --goal demo"
+  refused
+}
+
+@test "across: wait from a parent folder ends the slice in its own repository" {
+  local refs squash other="$BATS_TEST_TMPDIR/other"
+  two_repo_goal
+  worktree_of "$FRONTEND" beta main
+  git init -q --bare -b main "$BATS_TEST_TMPDIR/origin.git"
+  git -C "$FRONTEND" remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git -C "$FRONTEND" push -q origin main slice/demo/beta
+  check_in "$WT"
+  (cd "$FRONTEND" && "$SHIPIT_BIN" receipt informed-review beta --goal demo --author sonnet:high --by opus:high --result approve >/dev/null)
+  git clone -q "$BATS_TEST_TMPDIR/origin.git" "$other"
+  git -C "$other" merge -q --squash origin/slice/demo/beta >/dev/null
+  git -C "$other" -c user.name=t -c user.email=t@example.invalid commit -q -m "beta (#1)"
+  git -C "$other" push -q origin main
+  squash=$(git -C "$other" rev-parse HEAD)
+  refs=$(git -C "$BACKEND" for-each-ref)
+  passes wait beta --timeout 5 --every 1 --goal demo
+  [ "$output" = "beta is merged into origin/main by $squash
+fast-forwarded main to origin/main
+logged shipped for beta
+removed the worktree $WT
+deleted the branch slice/demo/beta" ]
+  [ "$(git -C "$FRONTEND" rev-parse main)" = "$squash" ]
+  [ ! -e "$WT" ]
+  [ "$(git -C "$BACKEND" for-each-ref)" = "$refs" ]
+}
+
+@test "across: check compares the goal in the slice's repository and fails in another one of the goal" {
+  local setup repo
+  setup=$(fixture_with "gate.check=[\"$SHIPIT_BIN coverage -- bash fake-suite\"]")
+  two_repo_goal
+  for repo in "$BACKEND" "$FRONTEND"; do
+    cd "$repo"
+    no_hooks "$repo"
+    printf 'echo "ok 1 one"\n' >fake-suite
+    git add fake-suite
+    write_setup "$setup"
+  done
+  worktree_of "$FRONTEND" beta main
+  cd "$WT"
+  commit_map demo beta 'DW9 = ["one"]'
+  ship check
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"DW2: in meets but not in the map"* ]]
+  worktree_of "$BACKEND" beta main
+  cd "$WT"
+  commit_map demo beta 'DW2 = ["one"]'
+  mkdir -p "$BACKEND/.git/shipit/started/demo"
+  : >"$BACKEND/.git/shipit/started/demo/beta"
+  ship check
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"slice \"beta\" of goal \"demo\" is in repository frontend ($FRONTEND), not in this one"* ]]
 }
