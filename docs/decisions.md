@@ -146,8 +146,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   The reports of planners, makers and reviewers filled the main lead's context: they were 41% of its text in the one goal that was measured. Now they stay with the slice lead. The owner does not pick how slices run.
   - Ruled out: one session per slice, which was too manual, and a choice of ways at the start of a goal, which cost a decision point.
   - Replaced: the lead ran every slice itself and started each maker and reviewer.
-- **A slice lead starts its agents in the foreground and never continues one; only the main lead uses background agents.**
-  A background or continued agent answers the main session once the slice lead's turn has ended, and the slice lead never resumes (measured, docs/claude-code.md, Nested agents).
+- **A slice lead asks for foreground agents, waits by ending its turn when one is only launched, and never continues an ended one; only the main lead asks for background agents.**
+  An interactive session ignores `run_in_background: false`: the call returns at launch, and the result wakes the slice lead later (measured, docs/claude-code.md, Nested agents).
+  - Ruled out: waiting with sleep or by reading output files, and ending as stopped or blocked while an agent still runs.
+  - Replaced: a slice lead starts its agents in the foreground, because a background agent answers the main session and the slice lead never resumes. That holds headless only.
   - Replaced: one maker continued from step to step. Now one maker makes all steps, and each fix round starts a new one.
   - Replaced: the `Maker: same` and `Maker: new` note of `shipit status`, and the `maker_context_limit` key of `[agents]` that sized it. No skill followed the note.
 - **Slice leads and all other agents have separate limits.**

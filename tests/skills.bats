@@ -15,8 +15,8 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1170
-  skills/shipit-roadmap/SKILL.md:1475
-  skills/shipit-slice/SKILL.md:2162
+  skills/shipit-roadmap/SKILL.md:1500
+  skills/shipit-slice/SKILL.md:2175
   skills/shipit-review/SKILL.md:1960
   skills/shipit-test-drive/SKILL.md:680
   agents/maker.md:765
@@ -25,7 +25,7 @@ WORD_LIMITS=(
   agents/planner.md:335
   agents/reader.md:195
   agents/scout.md:205
-  agents/slice.md:320
+  agents/slice.md:380
   agents/tester.md:150
   agents/work-reviewer.md:600
 )
@@ -578,17 +578,18 @@ check_setup_read() {
 }
 
 # check_slice_roles: the main lead starts slice leads in the background and no other agent of a slice; a slice lead starts
-# the planner and every other agent of its slice in the foreground, because a background one answers the main session.
+# the planner and every other agent of its slice with run_in_background: false, and waits by ending its turn when a call
+# only launched one (an interactive session ignores the false).
 check_slice_roles() {
   local root=$1 file roadmap=skills/shipit-roadmap/SKILL.md want bad=0
   five_skills "$root" || return 1
   for file in agents/slice.md skills/shipit-slice/SKILL.md; do
-    for want in 'shipit:planner' 'run_in_background: false'; do
+    for want in 'shipit:planner' 'run_in_background: false' 'waiting on <agents>'; do
       grep -qF "$want" "$root/$file" || { echo "$file: does not name $want"; bad=1; }
     done
     if grep -qF 'run_in_background: true' "$root/$file"; then echo "$file: starts an agent in the background"; bad=1; fi
   done
-  for want in 'shipit:slice' 'agents.roles.slice_lead' 'run_in_background: true'; do
+  for want in 'shipit:slice' 'agents.roles.slice_lead' 'run_in_background: true' 'waiting on <agents>'; do
     grep -qF "$want" "$root/$roadmap" || { echo "$roadmap: does not name $want"; bad=1; }
   done
   for want in 'shipit:planner' 'shipit:maker' 'shipit:work-reviewer'; do
@@ -625,6 +626,7 @@ check_status_named() {
   holds check_slice_roles
   broken check_slice_roles agents/slice.md 's/shipit:planner/planner/g' "agents/slice.md: does not name shipit:planner"
   broken check_slice_roles skills/shipit-slice/SKILL.md 's/run_in_background: false/run_in_background: true/' "skills/shipit-slice/SKILL.md: starts an agent in the background"
+  broken check_slice_roles agents/slice.md 's/waiting on <agents>/done/g' "agents/slice.md: does not name waiting on <agents>"
   broken check_slice_roles skills/shipit-roadmap/SKILL.md 's/agents\.roles\.slice_lead/agents.roles.planner/g' "skills/shipit-roadmap/SKILL.md: does not name agents.roles.slice_lead"
   appended check_slice_roles skills/shipit-roadmap/SKILL.md 'Start `shipit:maker`.' "skills/shipit-roadmap/SKILL.md: names shipit:maker, which a slice lead starts"
 }

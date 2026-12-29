@@ -14,7 +14,7 @@ One `roadmap`: `shipit template roadmap`, checked with `shipit validate roadmap 
 ## Effects
 Drafts the goal and roadmap versions in `.shipit/td/<goal>` (made with mkdir -p, with a `.gitignore` of the one line `*`; never ask the owner for a folder); stores them with `shipit store put` once the owner approves (Store files). Also `shipit template`, `shipit validate`, `shipit status` and `git log`. Starts `shipit:scout`, `shipit:plan-reviewer` and `shipit:slice`. Runs `shipit receipt plan-review roadmap`.
 Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
-A background agent's result comes back by itself, but only to the main lead: it waits, never with `sleep`, `tail` or the Monitor tool. A slice lead starts every agent with `run_in_background: false`.
+A background agent's result comes back by itself: wait for it, never with `sleep`, `tail` or the Monitor tool. A slice lead starts every agent with `run_in_background: false`.
 Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
 A `decision-point` is plain text, at most `owner.max_lines` lines: the label `[project · slice · phase]`, What, Context, Recommendation and Next (last), with a ```` ```example ```` block where it helps. It stands on its own, for an owner who has not read the build plan: what is being built, what happens today, what each choice changes; a step, a done-when id or a slice is named only with what it is.
 Never: write code, commit, push, or begin a slice (its slice lead does).
@@ -44,6 +44,7 @@ The main lead starts one `shipit:slice` for each slice of the wave; a single sli
 Start it with `run_in_background: true`, on the default of `agents.roles.slice_lead`, labelled `<goal>·<slice>·slice_lead·<model>:<effort>`, with the goal, slice and line `shipit-branch: slice/<goal>/<slice>` in the prompt.
 
 Its last message, read before the `main lead:` line (status does not see a stop), says how it ended:
+- **waiting on <agents>**: not ended: do not start it again. If a result of its agent comes to you, send it whole to that slice lead with `SendMessage`.
 - **ready**: run `shipit wait <slice>` in the background and give the owner one status line.
 - **blocked**: give the question to the owner unchanged. Send the answer to the same slice lead with `SendMessage`; in a new session, start a new `shipit:slice` with it. When the owner asks back, the slice lead rewrites the question: never guess.
 - **stopped**: settle the cause (get the missing tool, wait for a free place; for `waits for <slices> to merge`, wait until those slices have shipped), then continue it with `SendMessage`. Over the cap: split the slice in a new roadmap version and start a new slice lead for each part.
