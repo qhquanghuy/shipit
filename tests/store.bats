@@ -745,3 +745,48 @@ path = \"$c\""
   [ "$status" -eq 0 ]
   [ "$output" = "goal demo: repository $(basename "$a") at $a" ]
 }
+
+@test "store repo: in a goal over several repositories one entry changes and every other stays" {
+  local a b moved other dir road want
+  make_slice_repo
+  a=$(pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  other=$(cd "$(make_repo)" && pwd -P)
+  dir="$(user_folder)/goals/demo"
+  road="$dir/roadmap.v1.md"
+  sed -i -e '/^name = "alpha"$/a repo = "backend"' -e '/^name = "beta"$/a repo = "frontend"' "$road"
+  printf '[[repo]]\nname = "backend"\npath = "%s"\n\n[[repo]]\nname = "frontend"\npath = "%s"\n' "$a" "$b" >"$dir/repos.toml"
+  # gamma names no repository, as in a goal that grew after its start: its branch is in the first.
+  logged_start alpha
+  logged_start beta
+  logged_start gamma
+  git branch slice/demo/alpha
+  git branch slice/demo/gamma
+  git -C "$b" branch slice/demo/beta
+  moved="$a-moved"
+  cd "$BATS_TEST_TMPDIR"
+  mv "$a" "$moved"
+  run --separate-stderr "$SHIPIT_BIN" store repo "backend=$moved" --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo: repository backend at $moved" ]
+  want="[[repo]]
+name = \"backend\"
+path = \"$moved\"
+
+[[repo]]
+name = \"frontend\"
+path = \"$b\""
+  [ "$(cat "$dir/repos.toml")" = "$want" ]
+  # refused <exit> <argument> <message>
+  refused() {
+    run --separate-stderr "$SHIPIT_BIN" store repo "$2" --goal demo
+    [ "$status" -eq "$1" ] || { echo "$2: exit $status: $stderr"; return 1; }
+    [ "$stderr" = "shipit: $3" ] || { echo "$2: $stderr"; return 1; }
+    [ "$(cat "$dir/repos.toml")" = "$want" ]
+  }
+  local form='goal "demo" is over several repositories (backend, frontend): shipit store repo <name>=<path> --goal demo'
+  refused 2 "$moved" "$form"
+  refused 2 "docs=$moved" "$form"
+  refused 1 "backend=$other" "$other has no branch of the started slices of goal demo (slice/demo/alpha, slice/demo/gamma): name the repository that holds them"
+  refused 2 "backend=$b" "backend and frontend are one repository ($b): a goal names a repository once"
+}
