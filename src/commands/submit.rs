@@ -45,7 +45,7 @@ pub(crate) fn run(
             Some(name) if kind == "roadmap" => Goal::Stored(OsStr::new(name)),
             Some(_) | None => Goal::Nothing,
         };
-        let (_text, verdict) = valid_text(stand.git(), &kind, draft, &goal)?;
+        let (_text, verdict) = valid_text(Some(stand.git()), &kind, draft, &goal)?;
         valid_line(out, &kind, &verdict);
     }
     if let Some(flags) = plan.put {

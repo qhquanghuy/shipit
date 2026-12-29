@@ -786,8 +786,12 @@ fn put_owned(
         OwnerFile::Roadmap => {
             found.own_or_shared(goal)?;
             let name = goal.to_string();
-            let (text, _verdict, warnings) =
-                checked_text(git, "roadmap", draft, &Goal::Stored(OsStr::new(&name)))?;
+            let (text, _verdict, warnings) = checked_text(
+                Some(git),
+                "roadmap",
+                draft,
+                &Goal::Stored(OsStr::new(&name)),
+            )?;
             if roadmap_goal(&text).as_ref() != Some(goal) {
                 return Err(Failure::no(format!(
                     "{label} names another goal than \"{goal}\": a roadmap is put under the goal it names"
@@ -840,7 +844,7 @@ fn put_placed(
         }
     }
     let git = slice_git(stand, &found, (&goal, &roadmap), slice)?;
-    let (text, _verdict) = valid_text(&git, kind, draft, &Goal::Nothing)?;
+    let (text, _verdict) = valid_text(Some(&git), kind, draft, &Goal::Nothing)?;
     let parts: Vec<String> = ["goals".to_owned(), goal.to_string()]
         .into_iter()
         .chain(place.parts())

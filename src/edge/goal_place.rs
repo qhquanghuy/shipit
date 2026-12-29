@@ -189,6 +189,14 @@ pub(crate) fn stand(args: &[OsString]) -> Result<Stand, Failure> {
         })
 }
 
+// For a check that reads no repository unless a goal is named: outside one, with no goal, none.
+pub(crate) fn stand_if_needed(args: &[OsString]) -> Result<Option<Stand>, Failure> {
+    if goal_in(args).is_some() {
+        return stand(args).map(Some);
+    }
+    Ok(Git::find().ok().map(Stand::Inside))
+}
+
 // The main working copy of a goal's repository. `Git::at` climbs: a plain folder inside another
 // repository is no working copy.
 pub(crate) fn working_copy(repo: &GoalRepo) -> Option<Git> {

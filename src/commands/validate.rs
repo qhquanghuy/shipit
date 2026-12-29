@@ -3,9 +3,9 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::edge::files::read_text;
-use crate::edge::git::Git;
+use crate::edge::git::{Git, NOT_A_REPOSITORY};
 use crate::edge::goal_file::newest_goal;
-use crate::edge::goal_place::{RepoGoals, repo_facts, repo_goals, stand};
+use crate::edge::goal_place::{RepoGoals, Stand, repo_facts, repo_goals, stand_if_needed};
 use crate::edge::records::{goal_dir, read_logbook, read_store_text};
 use crate::edge::store::versions;
 use crate::pure::failure::Failure;
@@ -23,7 +23,7 @@ pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str =
     "usage: shipit validate <kind> <file> [--goal <name> | --goal-file <path>]";
-pub(crate) const SUMMARY: &str = "Checks a filled output against its template and lists every problem; it checks form, not truth. A roadmap is also held against its goal, given by --goal (the goal's newest version in the store) or --goal-file (a goal outside the store). With --goal, a roadmap is also compared with the goal's newest stored roadmap: a shipped slice's entry cannot change, and a started slice's may only gain split_into. Kinds are listed by shipit template.";
+pub(crate) const SUMMARY: &str = "Checks a filled output against its template and lists every problem; it checks form, not truth. A roadmap is also held against its goal, given by --goal (the goal's newest version in the store) or --goal-file (a goal outside the store). With --goal, a roadmap is also compared with the goal's newest stored roadmap: a shipped slice's entry cannot change, and a started slice's may only gain split_into. A form with no --goal is also checked in a folder outside any repository, where no setup is read. Kinds are listed by shipit template.";
 pub(crate) const EXITS: [&str; 4] = [
     "valid",
     "the output is not valid",
@@ -62,7 +62,7 @@ fn goal_flag(flags: &[OsString]) -> Result<Option<Goal<'_>>, Failure> {
 // The text of the goal a roadmap is held against, and the goal's name when it is in the store (a
 // goal file outside the store has no stored roadmap to compare with); any other kind takes no goal.
 fn goal_text(
-    git: &Git,
+    git: Option<&Git>,
     name: &str,
     goal: &Goal<'_>,
 ) -> Result<(Option<String>, Option<GoalName>), Failure> {
@@ -78,6 +78,7 @@ fn goal_text(
             let given = given.to_string_lossy();
             let goal = GoalName::parse(&given)
                 .ok_or_else(|| Failure::usage(format!("--goal \"{given}\": {GOAL_NAME}")))?;
+            let git = git.ok_or_else(|| Failure::usage(NOT_A_REPOSITORY))?;
             let found = repo_goals(git)?;
             found.own_or_shared(&goal)?;
             (newest_goal(found.goals(), &goal)?, Some(goal))
@@ -151,7 +152,7 @@ fn frozen_problems(
 }
 
 pub(crate) fn valid_text(
-    git: &Git,
+    git: Option<&Git>,
     name: &str,
     file: &OsStr,
     goal: &Goal<'_>,
@@ -160,9 +161,9 @@ pub(crate) fn valid_text(
 }
 
 // The text of a draft held against its kind; the problems are the refusal, and the warnings come
-// only with a valid draft.
+// only with a valid draft. No repository only where no stored goal is named.
 pub(crate) fn checked_text(
-    git: &Git,
+    git: Option<&Git>,
     name: &str,
     file: &OsStr,
     goal: &Goal<'_>,
@@ -179,9 +180,9 @@ pub(crate) fn checked_text(
     };
     match validate(spec, &ctx, &text) {
         Ok(verdict) => {
-            let report = match &stored_goal {
-                Some(stored) => stored_problems(git, stored, &label, &text)?,
-                None => Report::default(),
+            let report = match (git, &stored_goal) {
+                (Some(git), Some(stored)) => stored_problems(git, stored, &label, &text)?,
+                (None, _) | (_, None) => Report::default(),
             };
             if !report.problems.is_empty() {
                 return Err(not_valid(&label, name, report.problems));
@@ -216,14 +217,16 @@ pub(crate) fn run(
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     // The setup comes first: a command that needs one stops without it whatever the arguments.
-    let stand = stand(args)?;
-    stand.gate()?;
+    // Outside a repository a form alone is checked with none.
+    let stand = stand_if_needed(args)?;
+    stand.as_ref().map_or(Ok(()), Stand::gate)?;
     let [name, file, flags @ ..] = args else {
         return Err(Failure::usage(USAGE));
     };
     let goal = goal_flag(flags)?.unwrap_or(Goal::Nothing);
     let name = name.to_string_lossy();
-    let (_text, verdict, warnings) = checked_text(stand.git(), &name, file, &goal)?;
+    let (_text, verdict, warnings) =
+        checked_text(stand.as_ref().map(Stand::git), &name, file, &goal)?;
     warn(err, &warnings);
     valid_line(out, &name, &verdict);
     if let Some(receipt) = ReceiptKind::parse(&name) {
@@ -233,10 +236,13 @@ pub(crate) fn run(
                 "<slice>"
             }
         };
+        // `receipt` finds the repository by its goal there.
+        let outside = !matches!(stand, Some(Stand::Inside(_)));
         writeln!(
             out,
-            "Next: shipit receipt {name} {target} --from {}",
-            file.to_string_lossy()
+            "Next: shipit receipt {name} {target} --from {}{}",
+            file.to_string_lossy(),
+            if outside { " --goal <goal>" } else { "" }
         )
         .ok();
     }
