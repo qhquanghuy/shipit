@@ -1,6 +1,6 @@
 #![expect(
     clippy::disallowed_methods,
-    reason = "the size walk and the folder status runs in are the file system and the environment"
+    reason = "the size walk, the folder of a reviewer's worktree and the folder status runs in are the file system and the environment"
 )]
 
 use std::ffi::OsStr;
@@ -74,13 +74,22 @@ pub(crate) fn add_agent_worktree(git: &Git, path: &Path, name: &str) -> Result<P
     })
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
-fn claim(_path: &Path) -> Result<(), Failure> {
-    Ok(())
+// Only the start that made the folder may remove it when git then fails: the worktree of another
+// start is never touched, and two reviewers never share one.
+fn claim(path: &Path) -> Result<(), Failure> {
+    let above = path.parent().map_or(Ok(()), fs::create_dir_all);
+    above.and_then(|()| fs::create_dir(path)).map_err(|why| {
+        Failure::no(format!(
+            "cannot make the worktree {} (its folder cannot be made: {why})",
+            path.display()
+        ))
+    })
 }
 
-// Git refuses a folder that is there, so two reviewers never share one.
+// Git makes the worktree in the empty folder. It can make it and fail all the same, for example
+// when a hook of the repository does (post-checkout), so what is there then goes.
 pub(crate) fn add_review_worktree(git: &Git, path: &Path, commit: &Oid) -> Result<(), Failure> {
+    claim(path)?;
     git.output(&[
         OsStr::new("worktree"),
         OsStr::new("add"),
@@ -90,6 +99,7 @@ pub(crate) fn add_review_worktree(git: &Git, path: &Path, commit: &Oid) -> Resul
     ])
     .map(|_bytes| ())
     .map_err(|_why| {
+        drop_review_worktree(git, path);
         Failure::no(format!(
             "cannot make the worktree {} (git worktree add --detach {} {commit} failed)",
             path.display(),
@@ -99,7 +109,8 @@ pub(crate) fn add_review_worktree(git: &Git, path: &Path, commit: &Oid) -> Resul
 }
 
 // Only for the worktree that the same start has just made: nothing of anyone is in it. One that
-// git keeps is told by status once its slice has shipped.
+// git keeps is told by status once its slice has shipped. Where git made none, the empty folder is
+// left to remove.
 pub(crate) fn drop_review_worktree(git: &Git, path: &Path) {
     git.output(&[
         OsStr::new("worktree"),
@@ -108,6 +119,7 @@ pub(crate) fn drop_review_worktree(git: &Git, path: &Path) {
         path.as_os_str(),
     ])
     .ok();
+    fs::remove_dir(path).ok();
 }
 
 // The folder git makes is only ever the slice's own: a branch held elsewhere or a folder on
@@ -155,12 +167,10 @@ mod tests {
         let path = dir.join("review/demo/beta/r1");
         assert_eq!(claim(&path), Ok(()));
         let refused = claim(&path).map_err(|failure| failure.message);
-        assert!(
-            refused.is_err_and(|why| why.starts_with(&format!(
-                "cannot make the worktree {} (its folder cannot be made: ",
-                path.display()
-            )))
-        );
+        assert!(refused.is_err_and(|why| why.starts_with(&format!(
+            "cannot make the worktree {} (its folder cannot be made: ",
+            path.display()
+        ))));
         assert!(path.is_dir());
         fs::remove_dir_all(&dir).ok();
     }

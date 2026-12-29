@@ -121,7 +121,7 @@ hook table it loaded.
   - `ShipIt: start shipit:work-reviewer without isolation: this session is not in the slice's repository. Name a new worktree in its prompt, <folder>/<name>: ShipIt makes it at the checked commit (docs/claude-code.md, The gates).`
   - `ShipIt: <role> cannot start in <folder>: with no slice there is no checked commit to make its worktree at. Run "cd <repository>" alone in its own Bash call, then start it again.`
   - `the prompt names two review worktrees`, `<path> is there already: give the reviewer a new name` and
-    `cannot make the worktree <path> (git worktree add --detach <path> <commit> failed)`, each after `ShipIt: the agent cannot start: `
+    `cannot make the worktree <path> (git worktree add --detach <path> <commit> failed)` (also when git made it and a git hook then failed; nothing of it stays) or `cannot make the worktree <path> (its folder cannot be made: <why>)`, each after `ShipIt: the agent cannot start: `
 - **Outside a project.** In a folder that is in no git repository every `shipit:` agent is refused. In
   a repository with no ShipIt setup `shipit:slice`, `shipit:planner`, `shipit:maker` and
   `shipit:tester` are refused, because they work on a slice; the others start, with no other check. The
