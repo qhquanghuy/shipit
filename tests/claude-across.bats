@@ -58,6 +58,11 @@ worktree_of() {
   git -C "$1" worktree add -q "$1/.shipit/wt/$2/$3" -b "slice/$2/$3" main
 }
 
+# maker <call> <folder> <path> [<json-object>]: the gate on a maker of beta whose prompt names that worktree.
+maker() {
+  start "$1" "$2" maker $'shipit-branch: slice/demo/beta\nWork in '"$3." "${4:-$(as d sonnet)}"
+}
+
 # common <repository>: its git folder, as the records name it.
 common() {
   git -C "$1" rev-parse --path-format=absolute --git-common-dir
@@ -163,4 +168,24 @@ $(common "$FRONTEND") c3" ]
 $(common "$BACKEND") a2
 $(common "$BACKEND") a3
 $(common "$BACKEND") a4" ]
+}
+
+@test "agents across: a maker starts when its prompt names the worktree by its path from the session" {
+  local path=frontend/.shipit/wt/demo/beta folder n=0
+  two_repo_goal
+  worktree_of "$FRONTEND" demo beta
+  maker m1 "$PARENT" .shipit/wt/demo/beta
+  [ "$(decision)" = deny ]
+  [ "$(reason)" = "ShipIt: name the slice's worktree: add its path $path to the prompt of shipit:maker." ]
+  maker m2 "$PARENT" "$path"
+  [ "$(decision)" != deny ]
+  maker m3 "$PARENT" "$path"
+  [ "$(decision)" = deny ]
+  [[ $(reason) == 'ShipIt: a maker of slice/demo/beta is still running'* ]]
+  ln -s "$PARENT" link
+  for folder in "$PARENT:$PARENT/$path" "$PARENT/link:$path" "$BACKEND:$PARENT/$path"; do
+    SESSION="s$((n += 1))-$n"
+    maker "m4$n" "${folder%%:*}" "${folder#*:}"
+    [ "$(decision)" != deny ]
+  done
 }
