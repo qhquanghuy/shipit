@@ -21,9 +21,14 @@ pub(crate) enum Judged {
     There(Git),
 }
 
-// The goal that the start names, when the store has it.
-fn stored(work: &Work) -> Result<Option<(Goals, GoalRepos)>, Failure> {
-    let goals = user_goals()?;
+// The goal that the start names, when the store has it. With no user folder there is no store, and
+// in a repository the gates of the folder then give the first message.
+fn stored(work: &Work, inside: bool) -> Result<Option<(Goals, GoalRepos)>, Failure> {
+    let goals = match user_goals() {
+        Ok(goals) => goals,
+        Err(_why) if inside => return Ok(None),
+        Err(why) => return Err(why),
+    };
     if !goal_names(&goals).contains(work.goal()) {
         return Ok(None);
     }
@@ -86,26 +91,23 @@ fn same_repository(git: &Git, other: &Git) -> Result<bool, Failure> {
 }
 
 // Nothing falls back to the session's folder or to the first repository: a start judged by the
-// setup of another repository would show no error.
+// setup of another repository would show no error. So a goal whose list of repositories cannot be
+// read is refused from any folder.
 pub(crate) fn judged(named: &Named<'_>, cwd: &Path) -> Result<Judged, String> {
     find(named, cwd).map_err(|failure| failure.message)
 }
 
 fn find(named: &Named<'_>, cwd: &Path) -> Result<Judged, Failure> {
     let here = Git::at(cwd).ok();
-    let found = match named.work.as_ref().map_or(Ok(None), stored) {
-        Ok(found) => found,
-        // The gates of the folder give the first message, as they do without this goal.
-        Err(_why) if here.is_some() => return Ok(Judged::Here),
-        Err(why) => return Err(why),
-    };
+    let work = named.work.as_ref();
+    let found = work.map_or(Ok(None), |work| stored(work, here.is_some()))?;
     let goal = match &found {
         None => GoalIs::Unknown,
         Some((_, repos)) if repos.is_several() => GoalIs::Several,
         Some(_) => GoalIs::One,
     };
     let by = judged_by(named, here.is_some(), goal).map_err(Failure::usage)?;
-    let git = match (by, named.work.as_ref(), &found) {
+    let git = match (by, work, &found) {
         (By::Folder, _, _) => return Ok(Judged::Here),
         (By::Line(path), _, _) => main_copy(&cwd.join(path))?,
         (By::First | By::Slice, Some(work), Some((goals, repos))) => {

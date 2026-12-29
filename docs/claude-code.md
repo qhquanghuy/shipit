@@ -106,6 +106,8 @@ hook table it loaded.
   Nothing falls back to the session's folder or to the first repository. A refusal reads
   `ShipIt: the agent cannot start: <why>.`, where `<why>` is one of these, or a refusal of
   [store.md](store.md#which-goals-a-command-means) (a repository that is gone, a slice that names none):
+  - `<store>/goals/<goal>/repos.toml cannot be read: <why>`, or `... is not in the store`: from any folder, for a goal in one repository too, since nothing
+    else says which repository its slices are in
   - `no ShipIt setup in <path>`
   - `no goal named "<goal>" in the store`
   - `the shipit-repo line names no repository`, or `the prompt names two repositories`
