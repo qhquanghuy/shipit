@@ -802,6 +802,22 @@ FOLDED
   [ "$(jq -r 'select(.event == "admitted") | .goal' "$(user_folder)/shipit-makers.jsonl")" = w2 ]
 }
 
+@test "complete: the line of the session that runs it stays, and the dry run counts what --confirm removes" {
+  a_finished_goal
+  a_maker_record s1 c1 demo aa11
+  a_maker_record s5 c5 demo ee55
+  export CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s5
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [[ $output == *"- 1 line of goal demo from "*"/sessions.jsonl"* ]]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $output == *"removed 1 line of goal demo from "*"/sessions.jsonl"* ]]
+  [ "$(jq -r .session "$(user_folder)/sessions.jsonl")" = s5 ]
+  run --separate-stderr "$SHIPIT_BIN" session-name v1
+  [[ $stderr != *"not in ShipIt's session record"* ]]
+}
+
 @test "complete: a record file with nothing else in it is removed" {
   a_finished_goal
   a_maker_record s1 c1 demo aa11

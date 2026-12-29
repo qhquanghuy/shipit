@@ -59,6 +59,49 @@ pub(crate) fn seconds(flag: &str, text: &str, usage: &str) -> Result<u64, Failur
         })
 }
 
+// The looks in a row whose fetch failed with one message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Failing {
+    message: String,
+    looks: u64,
+}
+
+fn counted(failing: &Failing, after: &str) -> Option<String> {
+    (failing.looks > 1)
+        .then(|| format!("{}: {} looks failed{after}", failing.message, failing.looks))
+}
+
+// What a look's fetch leaves to say: a failure is told once, and counted when it ends.
+pub(crate) fn after_fetch(
+    failing: Option<Failing>,
+    failure: Option<&str>,
+) -> (Option<Failing>, Vec<String>) {
+    match (failing, failure) {
+        (Some(before), Some(message)) if before.message == message => {
+            let looks = before.looks.saturating_add(1);
+            (Some(Failing { looks, ..before }), Vec::new())
+        }
+        (before, Some(message)) => {
+            let mut lines: Vec<String> = before
+                .and_then(|before| counted(&before, ""))
+                .into_iter()
+                .collect();
+            lines.push(message.to_owned());
+            let message = message.to_owned();
+            (Some(Failing { message, looks: 1 }), lines)
+        }
+        (before, None) => {
+            let line = before.and_then(|before| counted(&before, ", then the fetch worked"));
+            (None, line.into_iter().collect())
+        }
+    }
+}
+
+// Said when the looks end while the fetch still fails.
+pub(crate) fn still_failing(failing: Option<Failing>) -> Option<String> {
+    counted(&failing?, "")
+}
+
 // The local base moves only in the main working copy, when it is clean and on the base: any
 // other state is somebody's work.
 pub(crate) fn fast_forward(base: &str, on: Option<&str>, clean: bool) -> Result<(), String> {
@@ -143,6 +186,41 @@ mod tests {
                     .collect()
             },
         )
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn a_fetch_failure_is_said_once_and_counted_only_when_it_went_on(
+            looks in proptest::collection::vec(
+                proptest::option::of(prop_oneof![Just("one"), Just("two")]),
+                0..12,
+            ),
+        ) {
+            let mut said = Vec::new();
+            let mut failing = None;
+            for look in &looks {
+                let (next, lines) = after_fetch(failing, *look);
+                failing = next;
+                said.extend(lines);
+            }
+            said.extend(still_failing(failing));
+            let mut expected = Vec::new();
+            let runs: Vec<&[Option<&str>]> = looks.chunk_by(|a, b| a == b).collect();
+            for (at, run) in runs.iter().enumerate() {
+                let Some(Some(message)) = run.first() else {
+                    continue;
+                };
+                expected.push((*message).to_owned());
+                if run.len() > 1 {
+                    let worked = runs.get(at + 1).is_some_and(|next| next.first() == Some(&None));
+                    let after = if worked { ", then the fetch worked" } else { "" };
+                    expected.push(format!("{message}: {} looks failed{after}", run.len()));
+                }
+            }
+            prop_assert_eq!(said, expected);
+        }
     }
 
     proptest! {

@@ -238,8 +238,8 @@ pub(crate) fn maker_running(branch: &str, running: &[String]) -> Option<String> 
     })
 }
 
-// Makers run in the foreground, so only their slice lead keeps two of them out of one worktree: a
-// slice has one lead at a time.
+// A headless maker runs in the foreground, unseen by the running-maker rule once it has started:
+// one slice lead per slice is what keeps two makers out of one worktree there.
 pub(crate) fn lead_running(role: GateRole, place: &Place, up: &[Admitted]) -> Option<String> {
     let same = |line: &Admitted| {
         line.role == GateRole::SliceLead.key()

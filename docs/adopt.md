@@ -33,7 +33,7 @@ runs `shipit check` from the start: the size cap, the comparison of the setup wi
 the base branch's check commands, never the pull request's own. The job summary reports changes to the setup and to the CI job.
 
 **Machine facts.** `shipit doctor` shows the system, the common tools, the setup's health and one line about installs: use
-what the project provides, never install globally. Hooks and CI are guardrails, not security.
+what the project provides, never install globally. When a command of `gate.check` runs `shipit measure clones` and `pmd` is not on the PATH of `shipit doctor`, one more line says so; with a `gate.environment.prefix` it does not call `pmd` missing, as the checks may find it there, and gives the command that tells. Hooks and CI are guardrails, not security.
 
 **Claude Code.** ShipIt installs as a Claude Code plugin whose hooks gate reviews, the maker's start and parallel agents: see `docs/claude-code.md`. In a Claude Code session that the session record does not know, a `shipit` command prints one notice: the plugin's hooks are not loaded or did not see the session begin, what is off, and how to load the plugin; `shipit doctor` prints it too. In a session started in another folder with the plugin loaded it is a false alarm, and it ends after the first ShipIt agent started in the project: when a background one was launched, or a foreground one has returned. Nothing is refused.
 

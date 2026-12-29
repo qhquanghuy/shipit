@@ -47,7 +47,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 |---|---|---|
 | owner | sets the goal, answers decision points, ships; always a person | the user |
 | lead, main lead | runs the flow at the goal level, writes the roadmap, starts the slice leads, asks the owner | main session |
-| slice lead | runs one slice from build plan to open pull request and starts every agent of it; never asks the owner | subagent `shipit:slice` |
+| slice lead | runs one slice, or one phase of it, from build plan to open pull request and starts every agent it needs; never asks the owner | subagent `shipit:slice` |
 | scout | collects background facts | haiku agent |
 | planner | writes a build plan as a draft; for the roadmap, the lead is the planner | subagent `shipit:planner` |
 | maker | does make | sonnet, medium effort |

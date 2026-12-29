@@ -45,6 +45,15 @@ wait_for() {
   [ ! -s "$(user_folder)/goals/demo/logbook.jsonl" ] || ! grep -q '"shipped"' "$(user_folder)/goals/demo/logbook.jsonl"
 }
 
+@test "wait: a fetch that fails at every look is told once, and counted when the time is out" {
+  origin_repo
+  git remote set-url origin "$BATS_TEST_TMPDIR/missing.git"
+  wait_for alpha --timeout 2 --every 1
+  [ "$status" -eq 1 ]
+  local failed="shipit: cannot fetch main from origin (git fetch origin main failed)"
+  [ "$stderr" = "$failed"$'\n'"$failed: 3 looks failed"$'\n'"shipit: timeout: alpha is not merged into origin/main after 2 seconds" ]
+}
+
 @test "wait: a squash-merged slice is fast-forwarded to, logged shipped and cleaned up, one line each" {
   origin_repo
   worktree_of_alpha

@@ -15,8 +15,8 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1206
-  skills/shipit-roadmap/SKILL.md:1564
-  skills/shipit-slice/SKILL.md:2217
+  skills/shipit-roadmap/SKILL.md:1646
+  skills/shipit-slice/SKILL.md:2431
   skills/shipit-review/SKILL.md:1960
   skills/shipit-test-drive/SKILL.md:680
   agents/maker.md:765
@@ -25,7 +25,7 @@ WORD_LIMITS=(
   agents/planner.md:335
   agents/reader.md:195
   agents/scout.md:205
-  agents/slice.md:326
+  agents/slice.md:413
   agents/tester.md:150
   agents/work-reviewer.md:600
 )
@@ -578,18 +578,26 @@ check_setup_read() {
 }
 
 # check_slice_roles: the main lead starts slice leads in the background and no other agent of a slice; a slice lead starts
-# the planner and every other agent of its slice in the foreground, because a background one answers the main session.
+# the planner and every other agent of its slice with run_in_background: false, and waits when a call only launched one,
+# with Poll or by ending its turn (an interactive session ignores the false). A slice lead may hand its slice to a fresh
+# one, so its file and its skill name that ending and the roadmap skill says what the main lead does on it.
 check_slice_roles() {
   local root=$1 file roadmap=skills/shipit-roadmap/SKILL.md want bad=0
   five_skills "$root" || return 1
   for file in agents/slice.md skills/shipit-slice/SKILL.md; do
-    for want in 'shipit:planner' 'run_in_background: false'; do
+    for want in 'shipit:planner' 'run_in_background: false' 'only says the agent was launched' 'Poll' 'waiting on <agents>'; do
       grep -qF "$want" "$root/$file" || { echo "$file: does not name $want"; bad=1; }
     done
     if grep -qF 'run_in_background: true' "$root/$file"; then echo "$file: starts an agent in the background"; bad=1; fi
   done
-  for want in 'shipit:slice' 'agents.roles.slice_lead' 'run_in_background: true'; do
+  for want in 'shipit:slice' 'agents.roles.slice_lead' 'run_in_background: true' 'waiting on <agents>'; do
     grep -qF "$want" "$root/$roadmap" || { echo "$roadmap: does not name $want"; bad=1; }
+  done
+  for file in agents/slice.md skills/shipit-slice/SKILL.md "$roadmap"; do
+    grep -q '^- \*\*next phase\*\*:' "$root/$file" || { echo "$file: has no **next phase** item"; bad=1; }
+  done
+  for want in 'Then end as **next phase**.' 'end as **next phase** before the maker'; do
+    grep -qF "$want" "$root/skills/shipit-slice/SKILL.md" || { echo "skills/shipit-slice/SKILL.md: does not name $want"; bad=1; }
   done
   for want in 'shipit:planner' 'shipit:maker' 'shipit:work-reviewer'; do
     if grep -qF "$want" "$root/$roadmap"; then echo "$roadmap: names $want, which a slice lead starts"; bad=1; fi
@@ -625,8 +633,16 @@ check_status_named() {
   holds check_slice_roles
   broken check_slice_roles agents/slice.md 's/shipit:planner/planner/g' "agents/slice.md: does not name shipit:planner"
   broken check_slice_roles skills/shipit-slice/SKILL.md 's/run_in_background: false/run_in_background: true/' "skills/shipit-slice/SKILL.md: starts an agent in the background"
+  broken check_slice_roles agents/slice.md 's/waiting on <agents>/done/g' "agents/slice.md: does not name waiting on <agents>"
+  broken check_slice_roles agents/slice.md 's/ When it only says the agent was launched,.*Wait again while a result is missing\.//' "agents/slice.md: does not name"
+  broken check_slice_roles agents/slice.md 's/with your `Poll` tool, inside your turn; without one, /by /' "agents/slice.md: does not name Poll"
   broken check_slice_roles skills/shipit-roadmap/SKILL.md 's/agents\.roles\.slice_lead/agents.roles.planner/g' "skills/shipit-roadmap/SKILL.md: does not name agents.roles.slice_lead"
   appended check_slice_roles skills/shipit-roadmap/SKILL.md 'Start `shipit:maker`.' "skills/shipit-roadmap/SKILL.md: names shipit:maker, which a slice lead starts"
+  broken check_slice_roles agents/slice.md '/^- \*\*next phase\*\*:/d' "agents/slice.md: has no **next phase** item"
+  broken check_slice_roles skills/shipit-slice/SKILL.md '/^- \*\*next phase\*\*:/d' "skills/shipit-slice/SKILL.md: has no **next phase** item"
+  broken check_slice_roles skills/shipit-roadmap/SKILL.md '/^- \*\*next phase\*\*:/d' "skills/shipit-roadmap/SKILL.md: has no **next phase** item"
+  broken check_slice_roles skills/shipit-slice/SKILL.md 's/end as \*\*next phase\*\* before the maker/start the maker/' "skills/shipit-slice/SKILL.md: does not name end as **next phase** before the maker"
+  broken check_slice_roles skills/shipit-slice/SKILL.md 's/ Then end as \*\*next phase\*\*\.//' "skills/shipit-slice/SKILL.md: does not name Then end as **next phase**."
 }
 
 @test "skills: the five skills exist, each named by its folder" {
