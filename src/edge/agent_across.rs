@@ -114,8 +114,8 @@ pub(crate) fn judged_then(
     })
 }
 
-// Nothing falls back to the session's folder or to the first repository: a start judged by the
-// setup of another repository would show no error. So a goal whose list of repositories cannot be
+// Outside the table of `judged_by` nothing falls back to the session's folder, and never to the
+// first repository: a start judged by the setup of another repository would show no error. So a goal whose list of repositories cannot be
 // read is refused from any folder.
 pub(crate) fn judged(named: &Named<'_>, cwd: &Path) -> Result<Judged, String> {
     find(named, cwd).map_err(|failure| failure.message)
