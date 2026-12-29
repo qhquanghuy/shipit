@@ -237,6 +237,28 @@ $(common "$BACKEND") a3
 $(common "$BACKEND") a4" ]
 }
 
+@test "agents across: in a repository that is no project a goal in one repository is told the cd alone, which is what helps" {
+  local prompt=$'shipit-branch: slice/solo/alpha\nshipit-repo: backend\nWork in backend/.shipit/wt/solo/alpha.'
+  two_repo_goal
+  (cd "$BACKEND" && add_goal solo)
+  worktree_of "$BACKEND" solo alpha
+  git init -q "$PARENT"
+  start m1 "$PARENT" maker "$prompt" "$(as d sonnet)"
+  [ "$(reason)" = "ShipIt: shipit:maker cannot start in $PARENT: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, then start it again." ]
+  # A start whose lines can lead elsewhere is told of them.
+  denied 'or name the slice (shipit-branch: <branch>) or the repository' m1 "$PARENT" maker 'Make it.' "$(as d sonnet)"
+}
+
+@test "agents across: inside a project a line that names a repository with no setup is refused" {
+  local role
+  two_repo_goal
+  git init -q plain
+  for role in work-reviewer scout; do
+    denied "the agent cannot start: no ShipIt setup in $PARENT/plain." r1 "$BACKEND" "$role" "shipit-repo: $PARENT/plain" "$(as d opus)"
+  done
+  [ ! -e "$(user_folder)/shipit-makers.jsonl" ]
+}
+
 @test "agents across: a maker starts when its prompt names the worktree by its path from the session" {
   local path=frontend/.shipit/wt/demo/beta folder n=0
   two_repo_goal
