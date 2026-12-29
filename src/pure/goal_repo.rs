@@ -16,6 +16,43 @@ pub(crate) struct GoalRepo {
     pub(crate) path: PathBuf,
 }
 
+// The repositories of a goal: one or more, each name once. The first is the one of the goal's own
+// work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GoalRepos {
+    first: GoalRepo,
+    rest: Vec<GoalRepo>,
+}
+
+impl GoalRepos {
+    pub(crate) fn one(repo: GoalRepo) -> Self {
+        Self {
+            first: repo,
+            rest: Vec::new(),
+        }
+    }
+
+    pub(crate) fn of(entries: Vec<GoalRepo>) -> Result<Self, String> {
+        let mut entries = entries.into_iter();
+        let mut repos = Self::one(entries.next().ok_or("no [[repo]] entry")?);
+        for entry in entries {
+            if repos.all().any(|repo| repo.name == entry.name) {
+                return Err(format!("[[repo]] name {} is there twice", entry.name));
+            }
+            repos.rest.push(entry);
+        }
+        Ok(repos)
+    }
+
+    pub(crate) fn first(&self) -> &GoalRepo {
+        &self.first
+    }
+
+    pub(crate) fn all(&self) -> impl Iterator<Item = &GoalRepo> {
+        std::iter::once(&self.first).chain(&self.rest)
+    }
+}
+
 // Where a goal's repository is, seen from one folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Whereabouts {
@@ -31,24 +68,34 @@ pub(crate) fn toml_string(text: &str) -> String {
 }
 
 // An array of tables, so that a goal of several repositories adds entries in the same format.
-pub(crate) fn repos_toml(repo: &GoalRepo) -> Option<String> {
-    let path = repo.path.to_str()?;
-    Some(format!(
-        "[[repo]]\nname = {}\npath = {}\n",
-        toml_string(&repo.name),
-        toml_string(path)
-    ))
+pub(crate) fn repos_toml(repos: &GoalRepos) -> Option<String> {
+    let tables = repos
+        .all()
+        .map(|repo| {
+            let path = repo.path.to_str()?;
+            Some(format!(
+                "[[repo]]\nname = {}\npath = {}\n",
+                toml_string(&repo.name),
+                toml_string(path)
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(tables.join("\n"))
 }
 
-pub(crate) fn parse_repos(text: &str) -> Result<GoalRepo, String> {
+pub(crate) fn parse_repos(text: &str) -> Result<GoalRepos, String> {
     let table = toml_table(text.as_bytes())?;
     let entries = table
         .get("repo")
         .and_then(toml::Value::as_array)
         .ok_or("no [[repo]] entry")?;
-    let [entry] = entries.as_slice() else {
+    if entries.len() > 1 {
         return Err(format!("{} [[repo]] entries, not one", entries.len()));
-    };
+    }
+    GoalRepos::of(entries.iter().map(parse_entry).collect::<Result<_, _>>()?)
+}
+
+fn parse_entry(entry: &toml::Value) -> Result<GoalRepo, String> {
     let field = |key: &str| {
         entry
             .get(key)
@@ -182,8 +229,9 @@ mod tests {
 
         #[test]
         fn a_repos_file_reads_back_the_repository_it_was_written_with(repo in repo_strategy()) {
-            let text = repos_toml(&repo).expect("a UTF-8 path");
-            prop_assert_eq!(parse_repos(&text), Ok(repo.clone()));
+            let repos = GoalRepos::one(repo);
+            let text = repos_toml(&repos).expect("a UTF-8 path");
+            prop_assert_eq!(parse_repos(&text), Ok(repos));
             let entry = "[[repo]]\nname = \"a\"\npath = \"/a\"\n";
             for bad in [
                 String::new(),

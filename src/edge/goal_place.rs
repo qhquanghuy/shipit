@@ -16,8 +16,8 @@ use crate::edge::records::{
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_repo::{
-    GoalRepo, REPOS_FILE, Whereabouts, goal_line, old_goals_refusal, own_refusal, parse_repos,
-    repos_toml, unrecorded_line, used_refusal,
+    GoalRepo, GoalRepos, REPOS_FILE, Whereabouts, goal_line, old_goals_refusal, own_refusal,
+    parse_repos, repos_toml, unrecorded_line, used_refusal,
 };
 use crate::pure::session::project_of;
 use crate::pure::user_folder::NO_USER_FOLDER;
@@ -53,9 +53,10 @@ fn place_of(goals: &Goals, goal: &GoalName, here: Option<&Path>) -> Whereabouts 
     let recorded = read_store_text(goals, &repos_parts(goal))
         .ok()
         .and_then(|text| parse_repos(&text).ok());
-    let Some(repo) = recorded else {
+    let Some(repos) = recorded else {
         return Whereabouts::Unrecorded;
     };
+    let repo = repos.first().clone();
     match fs::canonicalize(&repo.path) {
         Err(_why) => Whereabouts::Missing(repo),
         Ok(path) if Some(path.as_path()) == here => Whereabouts::Here,
@@ -201,6 +202,7 @@ fn judge_owner(found: &RepoGoals, goal: &GoalName) -> Result<(), Failure> {
         let path = store_file(&found.goals, &parts);
         Failure::usage(format!("{} cannot be read: {why}", path.display()))
     })?;
+    let owner = owner.first();
     if canonical(&owner.path) == canonical(&found.here.path) {
         Ok(())
     } else {
@@ -225,7 +227,8 @@ pub(crate) fn claim(found: &RepoGoals, repo: &Repo, goal: &GoalName) -> Result<(
     if goal_has_history(&found.goals, goal) {
         return Err(Failure::usage(unrecorded_line(goal)));
     }
-    let text = repos_toml(&found.here).ok_or_else(|| not_utf8(&found.here.path))?;
+    let repos = GoalRepos::one(found.here.clone());
+    let text = repos_toml(&repos).ok_or_else(|| not_utf8(&found.here.path))?;
     match put_new(&found.goals, &parts, &text) {
         Ok(_path) => Ok(()),
         Err(WriteNew::Exists) => judge_owner(found, goal),
@@ -236,7 +239,8 @@ pub(crate) fn claim(found: &RepoGoals, repo: &Repo, goal: &GoalName) -> Result<(
 // The main working copy of the repository becomes the goal's; the old file is replaced whole.
 pub(crate) fn set_repo(goals: &Goals, goal: &GoalName, git: &Git) -> Result<GoalRepo, Failure> {
     let repo = this_repo(git)?;
-    let text = repos_toml(&repo).ok_or_else(|| not_utf8(&repo.path))?;
+    let repos = GoalRepos::one(repo.clone());
+    let text = repos_toml(&repos).ok_or_else(|| not_utf8(&repo.path))?;
     write_text_atomic(&store_file(goals, &repos_parts(goal)), &text).map_err(hinted(goals))?;
     Ok(repo)
 }
