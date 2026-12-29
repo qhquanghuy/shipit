@@ -351,6 +351,20 @@ $beta
   grep -q '^demo/alpha (backend): planned\.' <<<"$output"
 }
 
+@test "across: personal settings that do not fit one repository are told on the goal's line, and the goals of another are still shown" {
+  two_repo_goal
+  (cd "$BACKEND" && add_goal other)
+  mkdir -p "$XDG_CONFIG_HOME/shipit"
+  printf '[project."%s".models]\nmaker = "nosuch:high"\n' "$FRONTEND" >"$XDG_CONFIG_HOME/shipit/user.toml"
+  cd "$BACKEND"
+  "$SHIPIT_BIN" setup >/dev/null
+  st
+  echo "exit $status: $stderr"
+  [ "$status" -eq 0 ]
+  grep -q '^other/alpha: planned' <<<"$output"
+  grep -q '^demo: repository frontend (' <<<"$output"
+}
+
 # goal_in <repository> <name>: a goal in one repository whose slice alpha, with a counting build
 # plan, owns the file that demo's slice beta owns.
 goal_in() {
