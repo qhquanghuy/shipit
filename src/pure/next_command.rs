@@ -4,6 +4,7 @@ use crate::pure::review::ReceiptKind;
 use crate::pure::risk::Level;
 use crate::pure::roadmap::SliceName;
 use crate::pure::state::{Facts, Folder, Kind, Policy, State, View, waiting_on};
+use crate::pure::worktrees::Removable;
 
 // What the command of the next step is decided from: the view's state and the facts it was made
 // from, so the line and the view cannot disagree.
@@ -92,6 +93,14 @@ pub(crate) fn push_command(branch: &str, folder: Option<&Folder>) -> String {
     )
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "status calls it in the next commit")
+)]
+pub(crate) fn removal_elsewhere(_found: &Removable, _folder: &Folder, _size: u64) -> String {
+    String::new()
+}
+
 pub(crate) fn command_of(
     (facts, view): (&Facts, &View),
     policy: &Policy<'_>,
@@ -144,6 +153,7 @@ mod tests {
 
     use super::*;
     use crate::pure::testing::oid;
+    use crate::pure::worktrees::{Why, removable_line};
 
     fn config() -> ProptestConfig {
         ProptestConfig {
@@ -242,6 +252,24 @@ mod tests {
                 _ => here,
             });
             prop_assert_eq!(command_in(Some(&folder), (kind, state), before, work), wanted);
+        }
+
+        #[test]
+        fn a_removal_in_another_repository_names_it_in_each_git_command_and_reads_as_the_one_here(
+            agent in proptest::option::of("[a-z0-9]{1,6}"),
+            locked in any::<bool>(),
+            size in any::<u64>(),
+        ) {
+            let path = "/o/frontend/.shipit/wt/demo/alpha";
+            let folder = Folder {
+                worktree: path.to_owned(),
+                top: "../frontend".to_owned(),
+            };
+            let why = agent.map_or_else(|| Why::SliceShipped(goal(), slice()), Why::AgentEnded);
+            let found = Removable { path: path.into(), why, locked };
+            let said = removal_elsewhere(&found, &folder, size);
+            let here = removable_line(&found, None, size);
+            prop_assert_eq!(said, here.replace("git ", "git -C ../frontend "));
         }
 
         #[test]
