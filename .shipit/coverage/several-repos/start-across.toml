@@ -1,15 +1,45 @@
 [DW2]
 text = "Each slice keeps its own checks, review, receipts and pull request in its own repository, and follows that repository's setup: checks, size cap, risky paths, review level, base branch, models and number of agents."
-tests = []
+tests = [
+  "pure::goal_repo::tests::a_slice_is_in_the_repository_it_names_and_a_started_one_that_names_none_in_the_first",
+  "pure::lead_action::tests::free_places_are_counted_in_each_repository_alone",
+  "across: receipts and the logbook follow the setup of the slice's repository",
+  "across: a slice whose repository is not known or gone takes no receipt and no log line",
+  "across: check compares the goal in the slice's repository and fails in another one of the goal",
+  "across: each repository counts only its own started slices, against its own cap",
+  "deinit: a slice that runs in another repository of its goal does not stop it, and the goal stays whole",
+  "across: pack prints the rules of the slice's repository, and of the first one for the goal, from a parent folder",
+]
 
 [DW3]
 text = "The whole goal runs from one session started in a parent folder that is no git repository: the session never moves, and makers, reviewers, push and pull request work in the slice's repository."
-tests = []
+tests = [
+  "pure::next_command::tests::a_command_for_another_folder_names_it_and_every_other_command_is_unchanged",
+  "across: a goal over two repositories is stored, planned and read from a parent folder",
+  "across: receipts and the logbook follow the setup of the slice's repository",
+  "across: the roadmap's plan review follows the first repository's setup, and submit stores and records from a parent folder",
+  "across: wait from a parent folder ends the slice in its own repository",
+  "across: a goal in one repository takes its commands with --goal from a parent folder",
+  "across: pack prints the rules of the slice's repository, and of the first one for the goal, from a parent folder",
+  "across: a form is checked from a parent folder with no setup, and its next step names the goal",
+]
 
 [DW5]
 text = "`shipit status` from any folder shows the goal, and each slice with its repository and next step."
-tests = []
+tests = [
+  "pure::state::tests::a_slice_line_names_a_repository_exactly_when_the_goal_has_several",
+  "across: status shows each slice with its repository and next step from the parent folder and from each repository",
+  "across: status in a repository the goal does not name shows it only with --all or --goal",
+  "across: a repository that is gone or has no setup is named on the goal's line, and no slice reads as not started",
+]
 
 [DW8]
 text = "A goal in one repository works as in 0.3.2: the same commands and flags."
-tests = []
+tests = [
+  "across: a goal in one repository takes its commands with --goal from a parent folder",
+  "status: in a repository only its own goals count, and a goal of another repository is refused, naming it",
+  "status: outside a repository every open goal is listed with its repository and the cd command",
+  "status: a goal whose repository moved shows as missing with the command that sets the new path, never as not started",
+  "start: the cap counts across goals",
+  "start: refused while a started slice of another goal owns overlapping paths",
+]

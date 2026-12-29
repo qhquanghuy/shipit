@@ -243,6 +243,12 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Once a slice of a goal has started, the goal's repositories stay as they are, and new ones can be added at the end.**
   A started slice keeps its repository, and a goal that turns out to need one more repository can still get it. `shipit store repo` sets the path of one that moved.
   - Ruled out: removing or renaming a repository of a started goal; a list that cannot change at all after the first start.
+- **The goal's own work follows the setup of its first repository, and a slice that of its own; the cap on running slices counts for each repository.**
+  The owner gives the order of the repositories. A slice's checks, base, reviews and receipts are those a teammate of that repository would see, and a full backend does not hold back the frontend.
+  - Ruled out: one setup for the whole goal; using the first or the current repository when a slice's own is not known or gone (the command refuses).
+- **`shipit pack` and `shipit validate` run from the parent folder of a goal's repositories; `pack` takes `--goal` and `--slice` there, and refuses when no goal is named.**
+  The session of a goal over several repositories never moves. Repositories can have different packs, so `pack` never picks one by itself.
+  - Ruled out: a `cd <repository>` before these two commands.
 - **`shipit store repo <path>` replaces a `repos.toml` it cannot read, as 0.3.2 did, and first keeps it as `repos.toml.bak`.**
   A goal in one repository behaves as before: one command repairs the file, and the other commands say what 0.3.2 said. A hand edit can break a file that lists several repositories, and the copy gets the list back.
   - Ruled out: keeping the file and refusing until it is corrected by hand or removed; replacing it with no copy.

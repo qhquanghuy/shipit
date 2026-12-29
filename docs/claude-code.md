@@ -232,6 +232,10 @@ Start the lead in the project folder with `claude -n "$(shipit session-name <goa
 
 The owner may start Claude Code in a folder that is in no git repository, with the projects below it. ShipIt then works in the project the session has gone to: the lead runs `cd <project folder>` alone in its own Bash call, and after it the gates judge everything as in a session started there. To work in another project, the lead runs the same command for that one.
 
+For a goal over several repositories the session stays in the parent folder. Every `shipit` command that takes `--goal` runs there with it and works in the right repository (`shipit pack` too), and `shipit validate` of a form needs none. Only the commands about one folder still need that folder: `shipit check` and the others of the list in [store.md](store.md#which-goals-a-command-means); `shipit status` prints the `cd <worktree> && shipit check` of a slice, and its `worktree:` line names the folder.
+
+An agent whose prompt names no goal gets a line `shipit-repo: <path>`, the repository it works in, relative to the session's folder or absolute. In this version the line tells only the agent; the agent gate reads it from a later version on.
+
 Name the skill and the project in the first message, for example `/shipit:shipit Continue the goal in <project folder>`. Without the skill named, the lead explored the folders first (measured). `shipit session-name <goal>` works only inside a project: run it there first and give its output to `claude -n` in the parent folder, or give any name.
 
 1. Copy the `permissions.allow` rules of each project's `.claude/settings.json` into the `.claude/settings.json` of the parent folder, unchanged, and its `permissions.deny` rules too: Claude Code does not read a project's own file in such a session, so a deny rule that is not copied is lost, and nothing says so. In auto mode most commands should run without the allow rules (not measured). `shipit init` writes only the project's file. With a private setup the project's rules are in `.claude/settings.local.json`, and `shipit init --private` prints every rule for the parent's own settings.
