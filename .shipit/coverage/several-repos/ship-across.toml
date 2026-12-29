@@ -1,0 +1,19 @@
+[DW2]
+text = "Each slice keeps its own checks, review, receipts and pull request in its own repository, and follows that repository's setup: checks, size cap, risky paths, review level, base branch, models and number of agents."
+tests = []
+
+[DW4]
+text = "Order holds across repositories: a slice that waits for another starts only when that one is merged on the base branch of its own repository. Slices that do not wait for each other run at the same time, also in different repositories."
+tests = []
+
+[DW6]
+text = "`shipit complete` finishes the goal in every repository: it checks all of them first, then opens one pull request per repository, and a run that stopped goes on where it was."
+tests = []
+
+[DW7]
+text = "A teammate and CI see a normal ShipIt pull request: its summary names the goal and the pull requests it comes after, and no path on the owner's machine."
+tests = []
+
+[DW8]
+text = "A goal in one repository works as in 0.3.2: the same commands and flags."
+tests = []
