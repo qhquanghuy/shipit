@@ -6,11 +6,11 @@ argument-hint: "[slice]"
 # shipit-slice
 The slice lead (`shipit:slice`) runs it, one at a time for each slice. The main lead (the owner's session) never runs it: it starts slice leads (`shipit-roadmap`, How slices run). Terms: [vocabulary](../../docs/vocab.md).
 
-`shipit status` prints a `run:` line for each open slice: run what it prints. This skill says what to do between those commands.
+Do what `Next:` of `shipit status` says for the slice; run its `run:` line only when it does that. This skill says what to do between those commands.
 ## Inputs
 - The slice (the argument) and its goal: `shipit status`; the roadmap entry, the goal and the build plan: the store. A goal with no roadmap has one slice, named after the goal.
 - The setup (`shipit setup`) and the domain pack. The machine facts: `shipit doctor`; for a missing tool follow its `missing tool:` line, never install globally.
-- After **next phase**, go on from the status line; the build plan and the open findings are in the store and `.shipit/td/<slice>`. Read `handover.md` there when it exists. Do that step before you end as **next phase** yourself.
+- After **next phase**, go on from the status line; the build plan and the open findings are in the store and `.shipit/td/<slice>`. Read `handover.md` there if any; status wins. Do that step before you end as **next phase** yourself.
 ## Output
 The pull request body, which has no form (step 7).
 ## Effects
@@ -19,7 +19,7 @@ The rules for commands, questions to the owner, decision points and store files 
 Never: merge, tag, push another branch, change the setup, ask the owner, or review its own work.
 ## Outcomes
 - **ready to ship**: `shipit status` says so, the branch is pushed and the pull request is open. Next: the slice lead ends as **ready** (step 8). The main lead runs `shipit wait <slice>`; the owner reads the pull request and merges it.
-- **next phase**: a new slice lead takes over, so that no one re-reads a long history. Only after you started the slice (step 2), or when your own review or test drive left a must-fix and `shipit status` says `maker: fix round` (step 6); never in place of **blocked** or **stopped**, nor for a failing check. Next: with none of your agents running and reviewers' worktrees freed, leave in `.shipit/td/<slice>` the reports (submitted), the merged review and, in `handover.md` (replace what it holds), what only you know; then end as **next phase** (step 8).
+- **next phase**: a new slice lead takes over, so that no one re-reads a long history. Only after you started the slice (step 2), or when your own review or test drive left a must-fix and `shipit status` says `maker: fix round` (step 6); never in place of **blocked** or **stopped**, nor for a failing check. Next: with none of your agents running and reviewers' worktrees freed, leave in `.shipit/td/<slice>` the reports (submitted), the merged review and `handover.md`, written anew (`none` if nothing): what only you know; then end as **next phase** (step 8).
 - **blocked**: only the owner can settle a question. Next: write the decision point to `.shipit/td/<slice>/question.md` and end as **blocked** with it; the main lead asks the owner. The planner writes it when the question is about the build plan: pass it on unchanged. The slice lead writes it for a must-answer finding, a dispute, fix rounds used up (also of the build plan), rework, a guarded test, a refused model or no pull request host.
 - **stopped**: a command refuses, a tool is missing, the slice is over the cap, no place is free for an agent, or the slice waits for others to merge. Next: end as **stopped** with the command and its message, or `waits for <slices> to merge`; the main lead settles the cause.
 - **fix rounds used up**: past `agents.max_fix_rounds` of step 6 a must-fix finding is still open, and `shipit status` names the reviewer who raised it (the tester for a test-drive finding). Next: start that reviewer as in `shipit-review` step 5, with only its own report and the finding, to say whether it may wait as a known issue, and why. Yes: `shipit log <slice> known-issue --kind <kind> --finding <Fn> --by <model>:<effort> --reason <why>`. No: `shipit log <slice> no-wait` with the same flags, then end as **blocked** (the owner's "it may wait" is a known issue whose reason names the owner; "fix it" is a note and a new round). A rework receipt also ends as **blocked** (a new build plan or a new slice).
