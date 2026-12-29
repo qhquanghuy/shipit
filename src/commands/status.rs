@@ -1519,12 +1519,9 @@ fn show(
     let others = unknown_lines(&seen.strays, stood.as_ref(), args);
     let stands = stood.is_some();
     let sites: Vec<Site> = {
-        let others: Vec<Site> = sites.into_others().collect();
-        stood
-            .into_iter()
-            .chain(others)
-            .map(Site::in_use)
-            .collect::<Result<_, Failure>>()?
+        let others: Vec<Site> = sites.others_in_use().collect();
+        let stood = stood.map(Site::in_use).transpose()?;
+        stood.into_iter().chain(others).collect()
     };
     // The repository stood in, or outside any the first of the goals'.
     let main = sites.first();

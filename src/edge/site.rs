@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::edge::git::Git;
 use crate::edge::goal_place::{RepoGoals, canonical, repo_goals, working_copy};
-use crate::edge::personal::in_use;
+use crate::edge::personal::{Fitted, applied, fitted, in_use};
 use crate::edge::places::Repo;
 use crate::edge::setup_file::{load_setup_table, setup_now};
 use crate::edge::slice_git::load_policy;
@@ -63,10 +63,23 @@ impl Site {
 }
 
 enum At {
-    There(Box<Site>),
+    There(Box<Other>),
     Gone,
-    // Why the site cannot be made: its setup, or an old goal there.
+    // Why the site cannot be made: its setup, the personal settings for it, or an old goal there.
     Broken(String),
+}
+
+// The personal settings are read with the site: those that do not fit break this repository alone,
+// and nothing is left to fail once the goals are judged.
+struct Other {
+    site: Site,
+    mine: Option<Fitted>,
+}
+
+fn other_of(git: Git, err: &mut dyn Write) -> Result<Other, Failure> {
+    let site = site_of(git, err)?;
+    let mine = fitted(&site.git, &site.policy)?;
+    Ok(Other { site, mine })
 }
 
 // The repository stood in, and each other repository of the goals once.
@@ -94,8 +107,8 @@ impl<'a> Sites<'a> {
             }
             let at = match working_copy(repo) {
                 None => At::Gone,
-                Some(git) => match site_of(git, err) {
-                    Ok(site) => At::There(Box::new(site)),
+                Some(git) => match other_of(git, err) {
+                    Ok(other) => At::There(Box::new(other)),
                     Err(why) => At::Broken(why.message),
                 },
             };
@@ -106,7 +119,7 @@ impl<'a> Sites<'a> {
 
     pub(crate) fn there(&self) -> impl Iterator<Item = &Site> {
         let others = self.others.iter().filter_map(|(_, at)| match at {
-            At::There(site) => Some(&**site),
+            At::There(other) => Some(&other.site),
             At::Gone | At::Broken(_) => None,
         });
         self.stood.into_iter().chain(others)
@@ -117,9 +130,13 @@ impl<'a> Sites<'a> {
         self.there().find(|site| site.top == top)
     }
 
-    pub(crate) fn into_others(self) -> impl Iterator<Item = Site> {
+    // Each other repository as `Site::in_use` gives the one stood in.
+    pub(crate) fn others_in_use(self) -> impl Iterator<Item = Site> {
         self.others.into_iter().filter_map(|(_, at)| match at {
-            At::There(site) => Some(*site),
+            At::There(other) => Some(Site {
+                policy: applied(other.site.policy, other.mine.as_ref()),
+                ..other.site
+            }),
             At::Gone | At::Broken(_) => None,
         })
     }
