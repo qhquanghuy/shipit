@@ -19,7 +19,7 @@ use crate::edge::personal::in_use;
 use crate::edge::setup_file::has_setup;
 use crate::edge::slice_git::load_policy;
 use crate::edge::worktrees::{add_review_worktree, drop_review_worktree, list};
-use crate::pure::agent_across::{Work, named_by, path_in_prompt, review_name};
+use crate::pure::agent_across::{GoalIs, Work, named_by, path_in_prompt, review_name};
 use crate::pure::agent_ledger::{
     Admitted, Change, Entry, Group, MakerRecord, admit, admitted, branch_line, live_calls,
     live_maker_branches, record_line, running_maker_branches, seconds, up,
@@ -364,6 +364,7 @@ fn admit_start(
     input: &HookInput,
     start: Option<&Start>,
     maker_branch: Option<&str>,
+    whose: Option<&Path>,
 ) -> Result<(), String> {
     let session = safe_field(input.session_id.as_deref(), "session_id").map_err(cannot_start)?;
     let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id").map_err(cannot_start)?;
@@ -375,7 +376,7 @@ fn admit_start(
         .ok_or_else(|| cannot_start("the ledger is missing"))?;
     let held = ledger.locked().map_err(cannot_start)?;
     let entries = held.entries();
-    admit(&entries, group, now, cap, None)?;
+    admit(&entries, group, now, cap, whose)?;
     // A record that cannot be read leaves no maker starting or running; the append that follows
     // refuses. Makers of one message are told apart by their start lines, as the ones still
     // starting; the launched ones are running.
@@ -454,17 +455,12 @@ fn outside_answer(input: &HookInput, folder: &Path) -> Option<Answer> {
     outside_refusal(agent_type, role, folder_kind(folder), folder).map(deny)
 }
 
-// The repository that judges the start of a role when it is not the one of the session's folder.
-fn elsewhere(input: &HookInput) -> Result<Option<Git>, Answer> {
+fn judge(input: &HookInput) -> Result<Judged, Answer> {
     let role = call_kind(input).and_then(|kind| gate_role(kind, None));
     if role.is_none() {
-        return Ok(None);
+        return Ok(Judged::Here(GoalIs::Unknown));
     }
-    match judged(&named_by(input), &input.cwd) {
-        Ok(Judged::Here) => Ok(None),
-        Ok(Judged::There(git)) => Ok(Some(git)),
-        Err(why) => Err(deny(cannot_start(why))),
-    }
+    judged(&named_by(input), &input.cwd).map_err(|why| deny(cannot_start(why)))
 }
 
 // The branch of the other repository's main working copy says nothing about this start, so what
@@ -489,7 +485,7 @@ fn answer_there(git: &Git, input: &HookInput) -> Answer {
     }
     let session = canonical(&input.cwd);
     match review_tree(git, input, &session) {
-        Ok(tree) => start_answer(git, input, Some(&session), tree.as_ref()),
+        Ok(tree) => start_answer(git, input, Some(&session), tree.as_ref(), true),
         Err(answer) => answer,
     }
 }
@@ -540,17 +536,16 @@ fn review_tree(git: &Git, input: &HookInput, session: &Path) -> Result<Option<Re
 }
 
 fn decide(input: &Result<HookInput, String>) -> Answer {
-    let there = match input.as_ref().map_or(Ok(None), elsewhere) {
-        Ok(there) => there,
-        Err(answer) => return answer,
+    let goal = match input.as_ref().map(|input| (input, judge(input))) {
+        Ok((_, Err(answer))) => return answer,
+        Ok((input, Ok(Judged::There(git)))) => return answer_there(&git, input),
+        Ok((_, Ok(Judged::Here(goal)))) => goal,
+        Err(_why) => GoalIs::Unknown,
     };
-    match (there, input) {
-        (Some(git), Ok(input)) => answer_there(&git, input),
-        (_, input) => answer_here(input),
-    }
+    answer_here(input, goal)
 }
 
-fn answer_here(input: &Result<HookInput, String>) -> Answer {
+fn answer_here(input: &Result<HookInput, String>, goal: GoalIs) -> Answer {
     if let Some(answer) = input
         .as_ref()
         .ok()
@@ -576,15 +571,18 @@ fn answer_here(input: &Result<HookInput, String>) -> Answer {
     if !agent_call(input) {
         return Answer::Pass;
     }
-    start_answer(&git, input, None, None)
+    start_answer(&git, input, None, None, goal == GoalIs::Several)
 }
 
-// `from`: the session's folder, when it is not in the repository that judges the start.
+// `from`: the session's folder, when it is not in the repository that judges the start. `name_limit`:
+// the refusal of a full limit names that repository. For a goal in the one repository the session is
+// in, that goes without saying.
 fn start_answer(
     git: &Git,
     input: &HookInput,
     from: Option<&Path>,
     tree: Option<&ReviewTree>,
+    name_limit: bool,
 ) -> Answer {
     let start = match role_gate(git, input, from) {
         Ok(start) => start,
@@ -597,13 +595,23 @@ fn start_answer(
         Ok(branch) => branch,
         Err(answer) => return answer,
     };
+    let whose = match name_limit.then(|| git.main_top()).transpose() {
+        Ok(whose) => whose,
+        Err(failure) => return deny(cannot_start(failure.message)),
+    };
     // Before the ledger's lock is taken: a long checkout must not hold up the other starts.
     if let Some(tree) = tree
         && let Err(failure) = add_review_worktree(git, &tree.path, &tree.commit)
     {
         return deny(cannot_start(failure.message));
     }
-    match admit_start(git, input, start.as_ref(), recorded.as_deref()) {
+    match admit_start(
+        git,
+        input,
+        start.as_ref(),
+        recorded.as_deref(),
+        whose.as_deref(),
+    ) {
         Ok(()) => start
             .and_then(|start| start.told)
             .map_or(Answer::Pass, Answer::Warn),

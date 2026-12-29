@@ -124,11 +124,11 @@ fn event_git(input: &HookInput) -> Result<Option<Git>, String> {
     } else {
         match stopped(input)? {
             Some(line) => judged(&named_then(&line), &input.cwd)?,
-            None => Judged::Here,
+            None => return Ok(input_folder(input)),
         }
     };
     Ok(match place {
-        Judged::Here => input_folder(input),
+        Judged::Here(_) => input_folder(input),
         Judged::There(git) => Some(git).filter(shipit_project),
     })
 }

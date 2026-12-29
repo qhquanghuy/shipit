@@ -256,12 +256,14 @@ pub(crate) fn live_calls(entries: &[Entry], now: i64) -> Vec<String> {
         .collect()
 }
 
+// `whose`: the repository of the limit, where the session's agents can be of several: the count is of
+// them all.
 pub(crate) fn admit(
     entries: &[Entry],
     group: Group,
     now: i64,
     cap: u64,
-    _whose: Option<&Path>,
+    whose: Option<&Path>,
 ) -> Result<(), String> {
     let running = live(entries.iter().filter(|entry| entry.group() == group), now);
     if u64::try_from(running).is_ok_and(|running| running < cap) {
@@ -271,8 +273,11 @@ pub(crate) fn admit(
         Group::SliceLead => ("slice leads", "slices"),
         Group::Other => ("agents", "agents"),
     };
+    let whose = whose
+        .map(|repository| format!(" of the repository {}", repository.display()))
+        .unwrap_or_default();
     Err(format!(
-        "ShipIt: {running} {agents} are already running in this session; the setup allows {cap} ([agents.parallel] {key}). Wait for one to finish, then start it again."
+        "ShipIt: {running} {agents} are already running in this session; the setup allows {cap} ([agents.parallel] {key}{whose}). Wait for one to finish, then start it again."
     ))
 }
 

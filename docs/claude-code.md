@@ -147,6 +147,11 @@ hook table it loaded.
   started longer ago than that and whose id the session does not list; while it lists a slice lead, it
   drops only slice leads (Limits). An agent continued with
   `SendMessage`, a slice lead too, is counted but never refused, so the number can be passed.
+  The count is of the whole session, whatever repositories its agents work in, and each start is held against the
+  limit of the repository that judges it. So the lowest limit can delay the others: with `slices = 1` in
+  `frontend`, a slice lead of `backend` that runs keeps every slice lead of `frontend` waiting. For a goal over several
+  repositories, and for a start that another repository than the session's judges, the refusal names the
+  repository of the limit: `the setup allows 1 ([agents.parallel] slices of the repository <path>)`.
 - **One slice lead for each slice.** A second `shipit:slice` of a slice is refused while the first is
   starting or running in this session. The goal and the slice come from the call's label, or from a
   `shipit-branch:` line, which may name a branch that does not exist yet. A slice lead with no known
@@ -527,6 +532,8 @@ Known, and not caught:
   folder of each event, a launcher with no `shipit` to run judges the folder the session started in (A
   parent folder);
 - a plain pull request, and a reviewer of no slice, still need the `cd` to their repository;
+- `shipit status` counts the slices of each repository by itself, so for a goal over several repositories it can name a
+  slice lead that the agent cap then refuses, because the count of the gate is of the whole session (The gates, Agent cap);
 - in a parent folder an agent that is no ShipIt role is not judged, though it is counted once the session
   has a count;
 - the rules of `shipit init --rules-for`, a repository that is not below the parent folder, and the

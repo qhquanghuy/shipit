@@ -15,9 +15,10 @@ use crate::pure::failure::Failure;
 use crate::pure::goal_repo::{GoalRepos, REPOS_FILE, Whereabouts, goal_line, no_copy_line};
 use crate::pure::setup::{HEAD, SETUP_PATH};
 
-// Which repository judges an agent of a role: the session's folder, or another one.
+// Which repository judges an agent of a role: the session's folder, with what the store says of the
+// goal that the start names, or another one.
 pub(crate) enum Judged {
-    Here,
+    Here(GoalIs),
     There(Git),
 }
 
@@ -108,7 +109,7 @@ fn find(named: &Named<'_>, cwd: &Path) -> Result<Judged, Failure> {
     };
     let by = judged_by(named, here.is_some(), goal).map_err(Failure::usage)?;
     let git = match (by, work, &found) {
-        (By::Folder, _, _) => return Ok(Judged::Here),
+        (By::Folder, _, _) => return Ok(Judged::Here(goal)),
         (By::Line(path), _, _) => main_copy(&cwd.join(path))?,
         (By::First | By::Slice, Some(work), Some((goals, repos))) => {
             let git = if repos.is_several() {
@@ -132,7 +133,7 @@ fn find(named: &Named<'_>, cwd: &Path) -> Result<Judged, Failure> {
     if let Some(here) = &here
         && same_repository(here, &git)?
     {
-        return Ok(Judged::Here);
+        return Ok(Judged::Here(goal));
     }
     let of_goal = !matches!(by, By::Line(_));
     if of_goal && !has_setup(&git, OsStr::new(HEAD)) && !exists(&git.top().join(SETUP_PATH)) {
