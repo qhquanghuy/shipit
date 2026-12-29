@@ -551,8 +551,37 @@ pub(crate) struct Gap {
     not(test),
     expect(dead_code, reason = "validate reads it in the next step")
 )]
-pub(crate) fn installed(_hook: GitHook, _manager: &Manager, _step: &HookStep) -> Installed {
-    Installed::Yes
+pub(crate) fn installed(hook: GitHook, manager: &Manager, step: &HookStep) -> Installed {
+    let (path, reason, shipit_adds, add) = match step {
+        HookStep::Nothing(_) => return Installed::Yes,
+        HookStep::Write { path, text } => {
+            let add = match manager {
+                Manager::HooksPath { .. } | Manager::Plain { .. } => hook.guarded_line().to_owned(),
+                Manager::Lefthook { .. } | Manager::PreCommit => text.clone(),
+            };
+            (path, None, true, add)
+        }
+        HookStep::Append { path, line } => (path, None, true, line.clone()),
+        HookStep::Print { path, reason, text } => (path, Some(reason.clone()), false, text.clone()),
+    };
+    // With another lefthook-local file the plan reads none of them, so no line added there would
+    // ever be seen.
+    let unread = matches!(
+        manager,
+        Manager::Lefthook {
+            other_local: true,
+            ..
+        }
+    );
+    if unread || changes_a_project_file(manager, step) {
+        return Installed::ByProject(path.clone());
+    }
+    Installed::Missing(Gap {
+        file: path.clone(),
+        reason,
+        shipit_adds,
+        add,
+    })
 }
 
 // Whether the step leaves a change in a file of the project, which the adoption pull request
