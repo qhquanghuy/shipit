@@ -56,6 +56,12 @@ fn place_of(goals: &Goals, goal: &GoalName, here: Option<&Path>) -> Whereabouts 
     let Some(repos) = recorded else {
         return Whereabouts::Unrecorded;
     };
+    if repos.is_several() {
+        let here = repos
+            .all()
+            .any(|repo| Some(canonical(&repo.path).as_path()) == here);
+        return Whereabouts::Several { repos, here };
+    }
     let repo = repos.first().clone();
     match fs::canonicalize(&repo.path) {
         Err(_why) => Whereabouts::Missing(repo),
@@ -129,11 +135,16 @@ impl RepoGoals {
             .collect()
     }
 
-    // The goals that no command here can take until `shipit store repo` sets their repository.
+    // The goals that are this repository's to show and that no command here can take.
     fn away(&self) -> impl Iterator<Item = &(GoalName, Whereabouts)> {
-        self.found
-            .iter()
-            .filter(|(_, place)| matches!(place, Whereabouts::Missing(_) | Whereabouts::Unrecorded))
+        self.found.iter().filter(|(_, place)| {
+            matches!(
+                place,
+                Whereabouts::Missing(_)
+                    | Whereabouts::Unrecorded
+                    | Whereabouts::Several { here: true, .. }
+            )
+        })
     }
 
     // Filtered as the unknown branches are, though `own` has refused a named goal that is away.
@@ -144,11 +155,16 @@ impl RepoGoals {
             .collect()
     }
 
-    // A goal that is gone or not recorded is in `away_lines` already.
+    // A goal in `away` is in `away_lines` already.
     pub(crate) fn elsewhere_lines(&self) -> Vec<String> {
         self.found
             .iter()
-            .filter(|(_, place)| matches!(place, Whereabouts::Elsewhere(_)))
+            .filter(|(_, place)| {
+                matches!(
+                    place,
+                    Whereabouts::Elsewhere(_) | Whereabouts::Several { here: false, .. }
+                )
+            })
             .filter_map(|(goal, place)| goal_line(goal, place))
             .collect()
     }
@@ -202,11 +218,11 @@ fn judge_owner(found: &RepoGoals, goal: &GoalName) -> Result<(), Failure> {
         let path = store_file(&found.goals, &parts);
         Failure::usage(format!("{} cannot be read: {why}", path.display()))
     })?;
-    let owner = owner.first();
-    if canonical(&owner.path) == canonical(&found.here.path) {
+    let here = canonical(&found.here.path);
+    if owner.all().any(|repo| canonical(&repo.path) == here) {
         Ok(())
     } else {
-        Err(Failure::usage(used_refusal(goal, &owner.path)))
+        Err(Failure::usage(used_refusal(goal, &owner.first().path)))
     }
 }
 

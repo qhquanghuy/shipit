@@ -100,7 +100,9 @@ name = "shipit"
 path = "/home/u/Projects/shipit"
 ```
 
-`path` is the repository's main working copy, the same for every worktree, and `name` its folder. A file with no entry or more than one is not readable. Two paths are the same repository when they are the same after symbolic links are resolved.
+`path` is the repository's main working copy, the same for every worktree, and `name` its folder. A goal over several repositories has one `[[repo]]` table per repository, a blank line between two, in the order they were given; the first is the repository of the goal's own work. A file with no entry, or with one name twice, is not readable. Two paths are the same repository when they are the same after symbolic links are resolved.
+
+This version of ShipIt stores the roadmap of a goal over several repositories and runs none of its slices. In each of its repositories `--goal`, or the goal of a slice branch, is refused, exit 2: `goal "<goal>" is over several repositories (<a>, <b>): this version of ShipIt stores and checks its roadmap, and runs none of its slices`. From any other repository it is refused as a goal of the first one. Wherever `shipit status` names the goal it is one line: `<goal> in <a>, <b>: waits for a later version of ShipIt, which runs a goal over several repositories`. In one of its repositories that line is printed with no `--all`, its slice branches there are no unknown goal and still count as started, and a path that is gone changes nothing of it.
 
 Inside a repository a command means the goals whose `repos.toml` names it. `--goal`, or the goal of a `slice/<goal>/<slice>` branch, that is the goal of another repository is refused, exit 2:
 

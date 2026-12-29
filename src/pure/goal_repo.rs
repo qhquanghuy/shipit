@@ -51,6 +51,14 @@ impl GoalRepos {
     pub(crate) fn all(&self) -> impl Iterator<Item = &GoalRepo> {
         std::iter::once(&self.first).chain(&self.rest)
     }
+
+    pub(crate) fn is_several(&self) -> bool {
+        !self.rest.is_empty()
+    }
+
+    pub(crate) fn names(&self) -> String {
+        comma_list(self.all().map(|repo| &repo.name))
+    }
 }
 
 // Where a goal's repository is, seen from one folder.
@@ -60,6 +68,8 @@ pub(crate) enum Whereabouts {
     Elsewhere(GoalRepo),
     Missing(GoalRepo),
     Unrecorded,
+    // A goal over several is run by no command yet; `here` when one of them is this repository.
+    Several { repos: GoalRepos, here: bool },
 }
 
 // A JSON string is a TOML basic string once U+007F, which JSON leaves raw, is escaped.
@@ -89,9 +99,6 @@ pub(crate) fn parse_repos(text: &str) -> Result<GoalRepos, String> {
         .get("repo")
         .and_then(toml::Value::as_array)
         .ok_or("no [[repo]] entry")?;
-    if entries.len() > 1 {
-        return Err(format!("{} [[repo]] entries, not one", entries.len()));
-    }
     GoalRepos::of(entries.iter().map(parse_entry).collect::<Result<_, _>>()?)
 }
 
@@ -129,6 +136,10 @@ pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> 
             repo.path.display()
         )),
         Whereabouts::Unrecorded => Some(unrecorded_line(goal)),
+        Whereabouts::Several { repos, here: _ } => Some(format!(
+            "{goal} in {}: waits for a later version of ShipIt, which runs a goal over several repositories",
+            repos.names()
+        )),
     }
 }
 
@@ -138,11 +149,19 @@ pub(crate) fn unrecorded_line(goal: &GoalName) -> String {
 
 // Why a command in this repository may not take the goal; None when it may.
 pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String> {
-    match place {
-        Whereabouts::Elsewhere(repo) => Some(format!(
+    let elsewhere = |repo: &GoalRepo| {
+        format!(
             "goal \"{goal}\" is a goal of {}: run ShipIt there ({})",
             repo.path.display(),
             cd(&repo.path)
+        )
+    };
+    match place {
+        Whereabouts::Elsewhere(repo) => Some(elsewhere(repo)),
+        Whereabouts::Several { repos, here: false } => Some(elsewhere(repos.first())),
+        Whereabouts::Several { repos, here: true } => Some(format!(
+            "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
+            repos.names()
         )),
         Whereabouts::Here | Whereabouts::Missing(_) | Whereabouts::Unrecorded => {
             goal_line(goal, place)
