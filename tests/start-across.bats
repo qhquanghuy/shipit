@@ -471,6 +471,15 @@ with_cap() {
   [ "$stderr" = "shipit: usage: shipit pack [--goal <name> [--slice <name>]]" ]
 }
 
+@test "across: pack refuses a goal that the store does not have, inside a repository too" {
+  two_repo_goal
+  cd "$BACKEND"
+  ship pack --goal typo
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = 'shipit: no goal named "typo" in the store' ]
+}
+
 @test "across: a form is checked from a parent folder with no setup, and its next step names the goal" {
   local refusal
   two_repo_goal
