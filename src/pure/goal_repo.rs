@@ -1,6 +1,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
 use crate::pure::goal::GoalName;
 use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::quote::{json_string, shell_word_if_needed};
@@ -18,7 +20,8 @@ pub(crate) struct GoalRepo {
 }
 
 // A name given with --repo or in a roadmap.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
 pub(crate) struct RepoName(String);
 
 impl RepoName {

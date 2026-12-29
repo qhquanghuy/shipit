@@ -249,6 +249,7 @@ fn one_slice(goals: &Goals, goal: &GoalName) -> Option<Roadmap> {
         goal: goal.clone(),
         elements: vec![Element::Slice(Slice {
             name,
+            repo: None,
             after: Vec::new(),
             meets,
             owns: Vec::new(),
@@ -1065,6 +1066,7 @@ mod tests {
                 goal: goal.clone(),
                 elements: vec![Element::Slice(Slice {
                     name: SliceName::parse("solo").expect("a slice name"),
+                    repo: None,
                     after: vec![],
                     meets: numbers
                         .iter()

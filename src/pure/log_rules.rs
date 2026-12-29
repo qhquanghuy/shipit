@@ -593,6 +593,7 @@ mod tests {
     fn slice_element(text: &str, split_into: Vec<SliceName>) -> Element {
         Element::Slice(Slice {
             name: name(text),
+            repo: None,
             after: Vec::new(),
             meets: Vec::new(),
             owns: Vec::new(),

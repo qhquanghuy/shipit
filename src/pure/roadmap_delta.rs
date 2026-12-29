@@ -227,6 +227,17 @@ fn names_a_stored(list: &Value, stored: &[RoadmapEntry]) -> bool {
     })
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "validate reads the stored entries through it in the next commit"
+    )
+)]
+pub(crate) fn in_first(stored: Vec<RoadmapEntry>, _first: &str) -> Vec<RoadmapEntry> {
+    stored
+}
+
 // Frozen entries first, in the stored order, then the split rule in the draft's order.
 pub(crate) fn refusals(
     stored: &[RoadmapEntry],
@@ -650,6 +661,88 @@ mod tests {
             frozen,
             change,
         }
+    }
+
+    // Entry alpha, naming `repo` when given, and a proof step.
+    fn placed(repo: Option<&str>, extra: &str) -> Vec<RoadmapEntry> {
+        let repo = repo.map_or_else(String::new, |name| format!("repo = \"{name}\"\n"));
+        let block = format!(
+            "goal = \"g\"\n\n[[slice]]\nname = \"alpha\"\n{repo}{extra}after = []\nmeets = []\nowns = [\"a/\"]\ntest_drive = false\n\n[[proof]]\nname = \"gate\"\nafter = []\nmeets = []\nhow = \"by hand\"\n"
+        );
+        entries("f", &wrap(&block)).expect("entries")
+    }
+
+    fn said(found: &[Refusal]) -> Vec<String> {
+        found.iter().map(ToString::to_string).collect()
+    }
+
+    fn alpha_started() -> Vec<Logged> {
+        vec![logged(
+            "alpha",
+            Entry::Started {
+                branch: "slice/g/alpha".to_owned(),
+            },
+        )]
+    }
+
+    fn alpha_shipped() -> Vec<Logged> {
+        let mut book = alpha_started();
+        book.push(logged(
+            "alpha",
+            Entry::ShippedMerge {
+                commit: "0".repeat(40),
+                matched: true,
+                note: None,
+            },
+        ));
+        book
+    }
+
+    #[test]
+    fn a_started_slice_cannot_change_its_repository() {
+        let stored = placed(Some("backend"), "");
+        let moved = ["slice alpha has started: its repo cannot change"];
+        for extra in ["", "split_into = [\"part\"]\n"] {
+            let draft = placed(Some("frontend"), extra);
+            assert_eq!(said(&refusals(&stored, &draft, &alpha_started())), moved);
+        }
+        let draft = placed(Some("frontend"), "");
+        assert!(refusals(&stored, &draft, &[]).is_empty());
+        assert_eq!(
+            said(&refusals(&stored, &draft, &alpha_shipped())),
+            ["slice alpha has shipped: its entry cannot change"]
+        );
+    }
+
+    #[test]
+    fn a_stored_slice_that_names_no_repository_is_in_the_first_one() {
+        let stored = || in_first(placed(None, ""), "backend");
+        let same = placed(Some("backend"), "");
+        let other = placed(Some("frontend"), "");
+        for book in [alpha_started(), alpha_shipped()] {
+            assert!(refusals(&stored(), &same, &book).is_empty());
+        }
+        for draft in [other, placed(None, "")] {
+            assert_eq!(
+                said(&refusals(&stored(), &draft, &alpha_started())),
+                ["slice alpha has started: its repo cannot change"]
+            );
+        }
+        assert_eq!(
+            said(&refusals(
+                &stored(),
+                &placed(Some("frontend"), ""),
+                &alpha_shipped()
+            )),
+            ["slice alpha has shipped: its entry cannot change"]
+        );
+        let gate_shipped = [logged(
+            "gate",
+            Entry::ShippedProof {
+                note: "done".to_owned(),
+            },
+        )];
+        assert!(refusals(&stored(), &same, &gate_shipped).is_empty());
     }
 
     #[test]

@@ -6,6 +6,7 @@ use serde::Serialize;
 use toml::{Table, Value};
 
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen, is_name, parse_done_when};
+use crate::pure::goal_repo::{GoalRepos, RepoName};
 use crate::pure::messages::{
     AFTER_ARRAY, AFTER_ITEM, CYCLE, GOAL_NAME, LISTED_TWICE, MEETS_ARRAY, MEETS_ITEM, NO_SLICE,
     NOT_AN_ITEM, NOT_EMPTY, OBJECTS, OBJECTS_NON_EMPTY, OVERLAP, OWNS_ARRAY, OWNS_ITEM, OWNS_NONE,
@@ -43,6 +44,9 @@ impl fmt::Display for SliceName {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Slice {
     pub(crate) name: SliceName,
+    // The repository of the slice, only in a goal over several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) repo: Option<RepoName>,
     pub(crate) after: Vec<SliceName>,
     pub(crate) meets: Vec<QualifiedDoneWhen>,
     pub(crate) owns: Vec<RepoPath>,
@@ -253,7 +257,7 @@ fn parse_slice(
     let path = format!(".slice[{index}]");
     let object = object_at(value, &path)?;
     let mut problems = Problems::default();
-    problems.add(shape(&path, object, &SLICE_KEYS, &["split_into"]));
+    problems.add(shape(&path, object, &SLICE_KEYS, &["split_into", "repo"]));
     let shared = problems.take(parse_shared(object, &path, goal, names));
     let split = problems.take(optional(object, "split_into", |value| {
         parse_split(
@@ -276,6 +280,7 @@ fn parse_slice(
         let Shared { name, after, meets } = shared?;
         let slice = Slice {
             name,
+            repo: None,
             after,
             meets: qualify(goal?, meets),
             owns: owns?,
@@ -341,6 +346,17 @@ fn tables<T>(
         .map(|(index, item)| problems.take(each(item, index)))
         .collect();
     problems.finish(|| found.into_iter().collect())
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "validate holds a roadmap against it in the next commit"
+    )
+)]
+pub(crate) fn repo_problems(_roadmap: &Roadmap, _repos: Option<&GoalRepos>) -> Vec<Problem> {
+    Vec::new()
 }
 
 // The rules that need the whole roadmap run when every element is valid on its own.
@@ -851,6 +867,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::goal_repo::GoalRepo;
     use crate::pure::setup::toml_table;
 
     struct Spec {
@@ -1236,6 +1253,78 @@ branch = \"slice/g/pf\"
         }
     }
 
+    // `slice_text` with the key `repo`, when one is given.
+    fn in_repo(spec: &Spec, repo: Option<&str>) -> String {
+        let key = repo.map_or_else(String::new, |name| format!("repo = \"{name}\"\n"));
+        format!("{}\n{key}\n", slice_text(spec).trim_end())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn each_slice_names_a_repository_of_the_goal_exactly_when_there_are_several(
+            drawn in proptest::collection::vec(proptest::option::of(any::<bool>()), 1..5),
+            several in any::<bool>(),
+        ) {
+            let repo = |name: &str| GoalRepo { name: name.to_owned(), path: format!("/{name}").into() };
+            let repos = GoalRepos::of(vec![repo("backend"), repo("frontend")]).expect("each name once");
+            let text: String = drawn
+                .iter()
+                .enumerate()
+                .map(|(i, known)| {
+                    let name = known.map(|known| if known { "frontend" } else { "docs" });
+                    in_repo(&spec(&format!("s{i}"), &[], &[&format!("f/s{i}.rs")]), name)
+                })
+                .collect();
+            let roadmap = parse(&text).expect("a roadmap");
+            let expected: Vec<String> = drawn
+                .iter()
+                .enumerate()
+                .filter_map(|(i, known)| {
+                    let why = match (several, known) {
+                        (true, None) => "must name the repository of the slice: backend, frontend",
+                        (true, Some(false)) => "the goal has no repository \"docs\": backend, frontend",
+                        (false, Some(_)) => "leave it out: the goal is in one repository",
+                        (true, Some(true)) | (false, None) => return None,
+                    };
+                    Some(format!(".slice[{i}].repo: {why}"))
+                })
+                .collect();
+            prop_assert_eq!(lines(&repo_problems(&roadmap, several.then_some(&repos))), expected);
+            let odd = in_repo(&spec("a", &[], &["x"]), Some("my repo"));
+            prop_assert_eq!(
+                lines(&parse(&odd).expect_err("no repository name")),
+                vec![".slice[0].repo: must be a repository name: letters, digits, \"-\", \"_\" and \".\", starting with a letter or digit".to_owned()]
+            );
+        }
+
+        #[test]
+        fn paths_are_compared_inside_one_repository(
+            (one, two) in (prop::sample::select(vec!["backend", "frontend"]), prop::sample::select(vec!["backend", "frontend"])),
+        ) {
+            let parallel = format!(
+                "{}{}",
+                in_repo(&spec("a", &[], &["src/"]), Some(one)),
+                in_repo(&spec("b", &[], &["src/"]), Some(two)),
+            );
+            let refused = parse(&parallel).err().map(|problems| lines(&problems));
+            let overlap = vec![".slice[1].owns[0]: \"src\" is also owned by a, which runs in parallel".to_owned()];
+            prop_assert_eq!(refused, (one == two).then_some(overlap));
+            let split = format!(
+                "{}{}",
+                in_repo(&spec("a", &[], &["src/a.rs"]), Some(one)).replace("after", "split_into = [\"b\"]\nafter"),
+                in_repo(&spec("b", &[], &["src/a.rs"]), Some(two)),
+            );
+            let refused = parse(&split).err().map(|problems| lines(&problems));
+            let unheld = vec![".slice[0].owns[0]: \"src/a.rs\" is not owned by a slice it is split into".to_owned()];
+            prop_assert_eq!(refused, (one != two).then_some(unheld));
+        }
+    }
+
     #[test]
     fn a_repeat_does_not_hide_a_self_reference() {
         let text = slice_text(&spec("a", &["b", "b", "a"], &["x"]));
@@ -1413,6 +1502,7 @@ branch = \"slice/g/pf\"
     fn follower(name: &str, meets: &BTreeSet<u64>, split_into: &[&str], after: &[&str]) -> Element {
         Element::Slice(Slice {
             name: SliceName::parse(name).expect("a slice name"),
+            repo: None,
             after: after
                 .iter()
                 .map(|each| SliceName::parse(each).expect("a slice name"))
