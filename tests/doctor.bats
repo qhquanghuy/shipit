@@ -65,6 +65,21 @@ doctor_with() {
   grep -q '^setup: .git/shipit/setup.toml invalid: ' <<<"$output"
 }
 
+@test "doctor: pmd is told when a check runs shipit measure clones and this PATH lacks it" {
+  local repo dir
+  dir=$(tools_dir)
+  repo=$(private_repo)
+  cd "$repo"
+  private_setup "$(fixture_with 'gate.check=["shipit measure clones"]')"
+  doctor_with "$dir"
+  [ "$status" -eq 0 ]
+  grep -q '^  pmd ' <<<"$output"
+  fake_tool "$dir" pmd 'exit 0'
+  doctor_with "$dir"
+  [ "$status" -eq 0 ]
+  run ! grep -q '^  pmd ' <<<"$output"
+}
+
 @test "in a repository with an invalid setup, doctor reports the first problem and exits 0" {
   local repo
   repo=$(make_repo)

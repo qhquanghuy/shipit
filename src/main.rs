@@ -13,7 +13,7 @@ include!(concat!(env!("OUT_DIR"), "/modules.rs"));
 )]
 mod build_script;
 
-use crate::edge::check_env::under_recheck;
+use crate::edge::claude_session::current_session;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::home::user_folder;
@@ -23,7 +23,7 @@ use crate::pure::dispatch::{
     Described, Invocation, command_help, dispatch, unknown_command, usage,
 };
 use crate::pure::failure::Failure;
-use crate::pure::session::{hooks_notice, session_to_check};
+use crate::pure::session::hooks_notice;
 
 type Run = fn(&[OsString], &mut dyn Write, &mut dyn Write) -> Result<(), Failure>;
 
@@ -90,14 +90,8 @@ fn execute(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Resul
 
 // A session the record knows costs one git call and one read; the project test runs only for
 // an unknown session, so the notice speaks exactly where the hooks would act.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "main reads the environment: the Claude Code session a command runs in"
-)]
 fn session_notice(name: &str) -> Option<&'static str> {
-    let claudecode = std::env::var("CLAUDECODE").ok();
-    let id = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
-    let session = session_to_check(name, under_recheck(), claudecode.as_deref(), id.as_deref())?;
+    let session = current_session(name)?;
     let git = Git::find().ok()?;
     let record = read_text(&sessions_path(&user_folder()?)).unwrap_or_default();
     let notice = hooks_notice(&session, &record)?;
