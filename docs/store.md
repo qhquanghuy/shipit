@@ -276,7 +276,7 @@ The refusals, each after `shipit: `:
 
 `shipit store repo [<name>=]<path> --goal <name>` sets the repository of a goal, for one that moved or has none recorded. It runs from any folder and reads no setup. In a goal in one repository, or with none recorded, the argument is the path, whole, also when it holds a `=`. It replaces `goals/<goal>/repos.toml` whole with the main working copy of the repository at `<path>` (also when `<path>` is a linked worktree) and its folder name, and prints `goal <goal>: repository <name> at <path>`.
 
-The repository must hold the branch of every slice the logbook shows as started and not shipped, as `refs/heads/slice/<goal>/<slice>` or `refs/remotes/origin/slice/<goal>/<slice>`. A shipped slice needs none: its branch is deleted after the merge. A goal with no started slice is set with no branch.
+The repository must hold the branch of every slice the logbook shows as started and not shipped, as `refs/heads/slice/<goal>/<slice>` or `refs/remotes/origin/slice/<goal>/<slice>`. A shipped slice needs none: its branch is deleted after the merge. In a goal over several, `<name>=<path>` changes the path of that entry alone, and the repository must hold the branches of the slices whose `repo` is `<name>`; the first one also those of the slices with no `repo` (a goal that grew after a start). A goal with no started slice is set with no branch.
 
 | Exit | Message | When |
 |---|---|---|
@@ -284,7 +284,8 @@ The repository must hold the branch of every slice the logbook shows as started 
 | 1 | `<path> has no branch of the started slices of goal <goal> (slice/<goal>/<a>, slice/<goal>/<b>): name the repository that holds them` | a branch is missing |
 | 2 | `no goal named "<goal>" in the store` | the user folder has no folder for the goal |
 | 2 | `<path> is not a git repository` | `<path>` is in no git repository |
-| 2 | `goal "<goal>" is over several repositories (<names>): shipit store repo <name>=<path> --goal <goal>` | the goal is over several |
+| 2 | `goal "<goal>" is over several repositories (<names>): shipit store repo <name>=<path> --goal <goal>` | the goal is over several, and the argument is a bare path or names no repository of it |
+| 2 | `<name> and <other> are one repository (<path>): a goal names a repository once` | the path is that of another entry |
 | 2 | the text of a `repos.toml` that cannot be read (Which goals a command means) | the file is kept |
 
 A write that fails names the sandbox line, as every write in the user folder does.

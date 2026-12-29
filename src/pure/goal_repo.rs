@@ -128,15 +128,17 @@ impl GoalRepos {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "store repo <name>=<path> uses it in the next commit"
-        )
-    )]
-    pub(crate) fn with_path(&self, _name: &str, _path: PathBuf) -> Option<Self> {
-        Some(self.clone())
+    // One repository at another path; None for a name the list does not have.
+    pub(crate) fn with_path(&self, name: &str, path: &Path) -> Option<Self> {
+        self.all().any(|repo| repo.name == name).then(|| {
+            self.map_paths(|repo| {
+                if repo.name == name {
+                    path.to_path_buf()
+                } else {
+                    repo.path.clone()
+                }
+            })
+        })
     }
 
     pub(crate) fn is_several(&self) -> bool {
@@ -430,7 +432,7 @@ mod tests {
             let moved = PathBuf::from("/moved/1");
             for changed in &entries {
                 let next = repos
-                    .with_path(&changed.name, moved.clone())
+                    .with_path(&changed.name, &moved)
                     .map(|next| next.all().cloned().collect::<Vec<_>>());
                 let expected: Vec<GoalRepo> = entries
                     .iter()
@@ -441,7 +443,7 @@ mod tests {
                     .collect();
                 prop_assert_eq!(next, Some(expected));
             }
-            prop_assert_eq!(repos.with_path("nobody", moved), None);
+            prop_assert_eq!(repos.with_path("nobody", &moved), None);
         }
 
         #[test]

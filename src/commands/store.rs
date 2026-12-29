@@ -11,9 +11,10 @@ use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
 use crate::edge::goal_place::{
-    claim, claim_repos, given_repos, recorded, repo_goals, repository_at, set_repo, user_goals,
+    claim, claim_repos, each_once, given_repos, recorded, repo_goals, repository_at, set_repo,
+    set_repos, user_goals,
 };
-use crate::edge::places::Repo;
+use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::{
     PrivateMap, append_map_change, keep_by_hand, parse, read_bytes, running_now, write,
 };
@@ -35,7 +36,7 @@ use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, once, take_value, unknown_argument};
 use crate::pure::goal::{GoalName, goal_items};
 use crate::pure::goal_pick::element_named;
-use crate::pure::goal_repo::{RepoName, repo_flag, unshipped_started};
+use crate::pure::goal_repo::{GoalRepo, GoalRepos, RepoName, repo_flag, unshipped_started};
 use crate::pure::logbook::{Entry, StoredVersion, is_shipped_by, stored_line};
 use crate::pure::map_record::{MapChange, map_changes, skip_changes};
 use crate::pure::messages::{NOT_TOML, NOT_UTF8, say};
@@ -473,7 +474,7 @@ fn show_map(git: &Git, flags: &[OsString], out: &mut dyn Write) -> Result<(), Fa
 
 // From any folder and with no setup read: the repository it names may have none yet.
 fn run_repo(args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
-    let [_verb, path, flags @ ..] = args else {
+    let [_verb, given_path, flags @ ..] = args else {
         return Err(Failure::usage(USAGE));
     };
     let given = parse_flags(flags, false)?;
@@ -487,35 +488,18 @@ fn run_repo(args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
             "no goal named \"{goal}\" in the store"
         )));
     }
-    if let Some(repos) = recorded(&goals, &goal).map_err(Failure::usage)?
-        && repos.is_several()
-    {
-        return Err(Failure::usage(format!(
-            "goal \"{goal}\" is over several repositories ({}): shipit store repo <name>=<path> --goal {goal}",
-            repos.names()
-        )));
-    }
-    let path = Path::new(path);
-    let git = repository_at(path)?;
-    let has = |branch: &str| {
-        ["refs/heads", "refs/remotes/origin"].iter().any(|refs| {
-            git.commit_of(OsStr::new(&format!("{refs}/{branch}")))
-                .is_some()
-        })
+    let listed = recorded(&goals, &goal)
+        .map_err(Failure::usage)?
+        .filter(GoalRepos::is_several);
+    let repo = match &listed {
+        None => {
+            let path = Path::new(given_path);
+            let git = repository_at(path)?;
+            holds_branches(&git, path, &goal, &started_slices(&goals, &goal)?)?;
+            set_repo(&goals, &goal, &git)?
+        }
+        Some(repos) => set_one(&goals, &goal, repos, given_path)?,
     };
-    let lacking: Vec<String> = unshipped_started(&read_logbook(&goals, &goal)?)
-        .iter()
-        .map(|slice| slice_branch(&goal, slice))
-        .filter(|branch| !has(branch))
-        .collect();
-    if !lacking.is_empty() {
-        return Err(Failure::no(format!(
-            "{} has no branch of the started slices of goal {goal} ({}): name the repository that holds them",
-            path.display(),
-            comma_list(&lacking)
-        )));
-    }
-    let repo = set_repo(&goals, &goal, &git)?;
     writeln!(
         out,
         "goal {goal}: repository {} at {}",
@@ -524,6 +508,81 @@ fn run_repo(args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
     )
     .ok();
     Ok(())
+}
+
+fn started_slices(goals: &Goals, goal: &GoalName) -> Result<Vec<SliceName>, Failure> {
+    Ok(unshipped_started(&read_logbook(goals, goal)?))
+}
+
+// The repository must hold the branch of each of these slices.
+fn holds_branches(
+    git: &Git,
+    path: &Path,
+    goal: &GoalName,
+    slices: &[SliceName],
+) -> Result<(), Failure> {
+    let has = |branch: &str| {
+        ["refs/heads", "refs/remotes/origin"].iter().any(|refs| {
+            git.commit_of(OsStr::new(&format!("{refs}/{branch}")))
+                .is_some()
+        })
+    };
+    let lacking: Vec<String> = slices
+        .iter()
+        .map(|slice| slice_branch(goal, slice))
+        .filter(|branch| !has(branch))
+        .collect();
+    if lacking.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::no(format!(
+        "{} has no branch of the started slices of goal {goal} ({}): name the repository that holds them",
+        path.display(),
+        comma_list(&lacking)
+    )))
+}
+
+// One entry of a goal over several, as <name>=<path>; every other one stays.
+fn set_one(
+    goals: &Goals,
+    goal: &GoalName,
+    repos: &GoalRepos,
+    given: &OsStr,
+) -> Result<GoalRepo, Failure> {
+    let form = || {
+        Failure::usage(format!(
+            "goal \"{goal}\" is over several repositories ({}): shipit store repo <name>=<path> --goal {goal}",
+            repos.names()
+        ))
+    };
+    let (name, path) = given.to_str().and_then(repo_flag).ok_or_else(form)?;
+    let name = name.to_string();
+    repos
+        .all()
+        .find(|repo| repo.name == name)
+        .ok_or_else(form)?;
+    let git = repository_at(&path)?;
+    let repo = GoalRepo {
+        path: git.main_top()?,
+        name,
+    };
+    let next = repos.with_path(&repo.name, &repo.path).ok_or_else(form)?;
+    each_once(&next)?;
+    let mut held = started_slices(goals, goal)?;
+    if !held.is_empty() {
+        let roadmap = load_goal(goals, goal)?;
+        // A slice with no `repo`, of a goal that grew after its start, is in the first one.
+        held.retain(|slice| {
+            let named = match element_named(&roadmap, slice) {
+                Some(Element::Slice(found)) => found.repo.as_ref().map(ToString::to_string),
+                Some(Element::Proof(_)) | None => None,
+            };
+            named.unwrap_or_else(|| repos.first().name.clone()) == repo.name
+        });
+    }
+    holds_branches(&git, &path, goal, &held)?;
+    set_repos(goals, goal, &next)?;
+    Ok(repo)
 }
 
 fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {

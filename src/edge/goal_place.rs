@@ -284,22 +284,27 @@ pub(crate) fn given_repos(
             })
         })
         .collect::<Result<Vec<_>, Failure>>()?;
-    let paths: Vec<PathBuf> = entries.iter().map(|repo| canonical(&repo.path)).collect();
-    let named: Vec<(&str, &Path)> = entries
-        .iter()
-        .zip(&paths)
-        .map(|(repo, path)| (repo.name.as_str(), path.as_path()))
-        .collect();
-    if let Some(twice) = same_repository(&named) {
-        return Err(Failure::usage(twice));
-    }
-    if !paths.contains(&canonical(&found.here.path)) {
+    let given = GoalRepos::of(entries).map_err(Failure::usage)?;
+    each_once(&given)?;
+    let here = canonical(&found.here.path);
+    if !given.all().any(|repo| canonical(&repo.path) == here) {
         return Err(Failure::usage(format!(
             "this repository ({}) is not in the --repo list: store the goal from one of its repositories",
             found.here.path.display()
         )));
     }
-    GoalRepos::of(entries).map_err(Failure::usage)
+    Ok(given)
+}
+
+// A goal names a repository once, whatever path leads to it.
+pub(crate) fn each_once(repos: &GoalRepos) -> Result<(), Failure> {
+    let paths: Vec<PathBuf> = repos.all().map(|repo| canonical(&repo.path)).collect();
+    let named: Vec<(&str, &Path)> = repos
+        .all()
+        .zip(&paths)
+        .map(|(repo, path)| (repo.name.as_str(), path.as_path()))
+        .collect();
+    same_repository(&named).map_or(Ok(()), |twice| Err(Failure::usage(twice)))
 }
 
 // No completed goal of one of these repositories holds the name; `repo` is this repository's.
