@@ -128,6 +128,17 @@ impl GoalRepos {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "store repo <name>=<path> uses it in the next commit"
+        )
+    )]
+    pub(crate) fn with_path(&self, _name: &str, _path: PathBuf) -> Option<Self> {
+        Some(self.clone())
+    }
+
     pub(crate) fn is_several(&self) -> bool {
         !self.rest.is_empty()
     }
@@ -403,6 +414,34 @@ mod tests {
                 ))
             });
             prop_assert_eq!(same_repository(&entries), expected);
+        }
+
+        #[test]
+        fn changing_one_repository_keeps_every_other_entry(
+            drawn in proptest::collection::vec(repo_strategy(), 2..5),
+        ) {
+            // The drawn names have no digit, so the index keeps each one once.
+            let entries: Vec<GoalRepo> = drawn
+                .into_iter()
+                .enumerate()
+                .map(|(at, repo)| GoalRepo { name: format!("{}{at}", repo.name), ..repo })
+                .collect();
+            let repos = GoalRepos::of(entries.clone()).expect("each name once");
+            let moved = PathBuf::from("/moved/1");
+            for changed in &entries {
+                let next = repos
+                    .with_path(&changed.name, moved.clone())
+                    .map(|next| next.all().cloned().collect::<Vec<_>>());
+                let expected: Vec<GoalRepo> = entries
+                    .iter()
+                    .map(|repo| {
+                        let path = if repo.name == changed.name { &moved } else { &repo.path };
+                        GoalRepo { name: repo.name.clone(), path: path.clone() }
+                    })
+                    .collect();
+                prop_assert_eq!(next, Some(expected));
+            }
+            prop_assert_eq!(repos.with_path("nobody", moved), None);
         }
 
         #[test]
