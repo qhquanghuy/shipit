@@ -385,7 +385,7 @@ const LEFTOVERS: &str = "After the issues it also removes what the lines below n
 const PRIVATE_LEFTOVERS: &str =
     "After printing the issues it also removes what the lines below that start with a dash name.";
 
-fn maps_noun(count: usize) -> String {
+pub(crate) fn maps_noun(count: usize) -> String {
     if count == 1 {
         "1 coverage map".to_owned()
     } else {
@@ -434,24 +434,37 @@ pub(crate) fn private_dry_run_text(
     )
 }
 
-// The words that differ between a committed and a private setup: what happens to the issues, the
-// leftovers sentence, and the folder of the fold.
-fn dry_run_with(
-    goal: &GoalName,
-    (titles, (joined, fixed), maps_folded): (&[&str], (u64, u64), usize),
-    ending: &Ending<'_>,
-    (issues_label, leftovers, fold_dir): (&str, &str, &str),
-) -> String {
-    let issue_count = if joined + fixed == 0 {
+pub(crate) fn counted_titles(titles: &[&str], (joined, fixed): (u64, u64)) -> String {
+    let count = if joined + fixed == 0 {
         titles.len().to_string()
     } else {
         format!("{}; {joined} joined, {fixed} fixed", titles.len())
     };
-    let issues = if titles.is_empty() {
+    let titles = if titles.is_empty() {
         "none".to_owned()
     } else {
         titles.join("; ")
     };
+    format!("({count}): {titles}")
+}
+
+pub(crate) fn decisions_text(lines: &[String]) -> String {
+    if lines.is_empty() {
+        " Owner decisions (0): none.".to_owned()
+    } else {
+        format!(" Owner decisions ({}): {}.", lines.len(), lines.join("; "))
+    }
+}
+
+// The words that differ between a committed and a private setup: what happens to the issues, the
+// leftovers sentence, and the folder of the fold.
+fn dry_run_with(
+    goal: &GoalName,
+    (titles, counts, maps_folded): (&[&str], (u64, u64), usize),
+    ending: &Ending<'_>,
+    (issues_label, leftovers, fold_dir): (&str, &str, &str),
+) -> String {
+    let issues = counted_titles(titles, counts);
     let (keeps, deletes) = if ending.keep {
         (format!("metrics/{goal}.toml."), format!("goals/{goal}/."))
     } else {
@@ -471,11 +484,9 @@ fn dry_run_with(
     let plain_owner = "Owner: confirm, then run it again with --confirm.".to_owned();
     let (decisions, owner) = match &ending.decisions {
         None => (String::new(), plain_owner),
-        Some((_path, lines)) if lines.is_empty() => {
-            (" Owner decisions (0): none.".to_owned(), plain_owner)
-        }
+        Some((_path, lines)) if lines.is_empty() => (decisions_text(lines), plain_owner),
         Some((path, lines)) => (
-            format!(" Owner decisions ({}): {}.", lines.len(), lines.join("; ")),
+            decisions_text(lines),
             format!(
                 "Owner: check that each owner decision is in {}, then confirm, then run it again with --confirm.",
                 path.as_str()
@@ -483,7 +494,7 @@ fn dry_run_with(
         ),
     };
     format!(
-        "goal {goal} is complete. Keeps: {keeps} {issues_label} ({issue_count}): {issues}. Deletes: {deletes} {leftovers}{folds}{decisions} {owner}"
+        "goal {goal} is complete. Keeps: {keeps} {issues_label} {issues}. Deletes: {deletes} {leftovers}{folds}{decisions} {owner}"
     )
 }
 

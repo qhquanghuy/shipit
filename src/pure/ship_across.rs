@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use toml::{Table, Value};
 
-use crate::pure::complete::{IssueDraft, metrics_toml, recorded_issues};
+use crate::pure::complete::{
+    IssueDraft, counted_titles, decisions_text, maps_noun, metrics_toml, recorded_issues,
+};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_name, element_named};
 use crate::pure::goal_repo::{GoalRepo, GoalRepos, slice_repo, toml_string};
@@ -12,6 +14,7 @@ use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
 use crate::pure::state::waiting_on;
+use crate::pure::text::comma_list;
 
 fn was_started(entries: &[Logged], slice: &SliceName) -> bool {
     entries
@@ -72,32 +75,15 @@ pub(crate) fn our_pull_request(json: &str) -> Option<String> {
     ours.map(|one| one.url)
 }
 
+const FOLDS: &str = ".shipit/coverage";
+const PRIVATE_FOLDS: &str = ".git/shipit/coverage";
+const NO_MAP: &str = "no coverage map to fold";
+
 // The words of `fold` in the record that are no address.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 const PRIVATE: &str = "private";
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 const NOTHING: &str = "none";
 
 // What the coverage maps of a repository became.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fold {
     Opened(String),
@@ -106,13 +92,6 @@ pub(crate) enum Fold {
 }
 
 // What a completion over several repositories did in one of them. No `fold` until its part is done.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Made {
     pub(crate) name: String,
@@ -123,24 +102,10 @@ pub(crate) struct Made {
 
 // The name of the repository of each name of the roadmap and the logbook. A proof step, and a slice
 // the roadmap no longer has, are in the first.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Homes(BTreeMap<SliceName, String>);
 
 impl Homes {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the dry run over several repositories is the first caller"
-        )
-    )]
     fn is_in(&self, slice: &SliceName, repo: &str) -> bool {
         self.0.get(slice).is_some_and(|home| home == repo)
     }
@@ -148,13 +113,6 @@ impl Homes {
 
 // A slice of a repository the goal does not have is an error, so that nothing of it is ever put in a
 // wrong one.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 pub(crate) fn homes(
     goal: &GoalName,
     repos: &GoalRepos,
@@ -188,13 +146,16 @@ pub(crate) fn homes(
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
+pub(crate) fn elements_by_repo(homes: &Homes, roadmap: Roadmap) -> BTreeMap<String, Vec<Element>> {
+    let mut found: BTreeMap<String, Vec<Element>> = BTreeMap::new();
+    for element in roadmap.elements {
+        if let Some(home) = homes.0.get(element_name(&element)) {
+            found.entry(home.clone()).or_default().push(element);
+        }
+    }
+    found
+}
+
 pub(crate) fn entries_of(homes: &Homes, repo: &str, entries: &[Logged]) -> Vec<Logged> {
     entries
         .iter()
@@ -239,13 +200,6 @@ pub(crate) fn record_toml(made: &[Made]) -> String {
     std::iter::once(head).chain(tables).collect()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 fn made_in(table: &Value) -> Option<Made> {
     let text = |key: &str| table.get(key)?.as_str().map(str::to_owned);
     let issues = table.get("issues")?.as_array()?;
@@ -270,13 +224,6 @@ fn made_in(table: &Value) -> Option<Made> {
 
 // None for a record that is not a half-done completion of this goal. One of a goal that had one
 // repository then gives its issues to the first.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 pub(crate) fn recorded(table: &Table, repos: &GoalRepos) -> Option<Vec<Made>> {
     let issues = recorded_issues(table)?;
     let Some(tables) = table.get("complete")?.get("repository") else {
@@ -301,13 +248,6 @@ pub(crate) fn recorded(table: &Table, repos: &GoalRepos) -> Option<Vec<Made>> {
 }
 
 // Whether the completion record stays: every repository of the goal has its say.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Record {
     Kept,
@@ -317,19 +257,22 @@ pub(crate) enum Record {
 
 // Each repository with its `metrics.keep`; None when it cannot be asked, and then it did not say
 // false, so the record stays.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
-pub(crate) const fn record_end(_says: &[(&str, Option<bool>)]) -> Record {
-    Record::Kept
+pub(crate) fn record_end(says: &[(&str, Option<bool>)]) -> Record {
+    let stay: Vec<String> = says
+        .iter()
+        .filter(|(_, keep)| *keep != Some(false))
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    if stay.is_empty() {
+        Record::Deleted
+    } else if stay.len() == says.len() {
+        Record::Kept
+    } else {
+        Record::KeptFor(stay)
+    }
 }
 
 // One repository of a dry run. `issues` are those still to make, `done` the fold of the record.
-#[expect(dead_code, reason = "the dry run reads it in the next commit")]
 pub(crate) struct Part<'a> {
     pub(crate) repo: &'a GoalRepo,
     pub(crate) private: bool,
@@ -340,37 +283,94 @@ pub(crate) struct Part<'a> {
     pub(crate) decisions: Option<(&'a RepoPath, Vec<String>)>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
+pub(crate) fn dry_run_head(goal: &GoalName, repos: &GoalRepos, record: &Record) -> String {
+    let (keeps, deletes) = match record {
+        Record::Kept => (format!("metrics/{goal}.toml"), format!("goals/{goal}/")),
+        Record::KeptFor(names) => (
+            format!(
+                "metrics/{goal}.toml (metrics.keep is not false in {})",
+                comma_list(names)
+            ),
+            format!("goals/{goal}/"),
+        ),
+        Record::Deleted => (
+            "nothing ([metrics] keep = false in every repository)".to_owned(),
+            format!("goals/{goal}/ and metrics/{goal}.toml"),
+        ),
+    };
+    format!(
+        "goal {goal} is complete, over several repositories ({}). Keeps: {keeps}. Deletes: {deletes}.",
+        repos.names()
     )
-)]
-pub(crate) const fn dry_run_head(_goal: &GoalName, _repos: &GoalRepos, _record: &Record) -> String {
-    String::new()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
-    )
-)]
-pub(crate) const fn dry_run_part(_goal: &GoalName, _part: &Part<'_>) -> String {
-    String::new()
+fn repo_label(repo: &GoalRepo) -> String {
+    format!("repository {} ({})", repo.name, repo.path.display())
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dry run over several repositories is the first caller"
+fn before_text(goal: &GoalName, fold: &Fold) -> String {
+    match fold {
+        Fold::Opened(address) => format!("done before: pull request {address}"),
+        Fold::Private => format!("done before: folded into {PRIVATE_FOLDS}/{goal}.toml"),
+        Fold::Nothing => format!("done before: {NO_MAP}"),
+    }
+}
+
+pub(crate) fn dry_run_part(goal: &GoalName, part: &Part<'_>) -> String {
+    let titles: Vec<&str> = part
+        .issues
+        .iter()
+        .map(|issue| issue.title.as_str())
+        .collect();
+    let label = if part.private {
+        "Known issues to print"
+    } else {
+        "GitHub issues to create"
+    };
+    let issues = format!("{label} {}.", counted_titles(&titles, part.counts));
+    let work = match part.done {
+        Some(fold) if titles.is_empty() => format!("{}.", before_text(goal, fold)),
+        Some(fold) => format!("{}. {issues}", before_text(goal, fold)),
+        None => {
+            let maps = maps_noun(part.maps);
+            let folds = if part.maps == 0 {
+                "nothing".to_owned()
+            } else if part.private {
+                format!("{maps} into {PRIVATE_FOLDS}/{goal}.toml")
+            } else {
+                format!("{maps} into {FOLDS}/{goal}.toml, in a pull request of its own")
+            };
+            format!("{issues} Folds: {folds}.")
+        }
+    };
+    let decisions = part
+        .decisions
+        .as_ref()
+        .map(|(_path, lines)| decisions_text(lines));
+    format!(
+        "{}: {work}{}",
+        repo_label(part.repo),
+        decisions.unwrap_or_default()
     )
-)]
-pub(crate) const fn dry_run_owner(_parts: &[Part<'_>]) -> String {
-    String::new()
+}
+
+pub(crate) fn dry_run_owner(parts: &[Part<'_>]) -> String {
+    let files: Vec<String> = parts
+        .iter()
+        .filter_map(|part| {
+            let (path, lines) = part.decisions.as_ref()?;
+            (!lines.is_empty()).then(|| format!("{} of {}", path.as_str(), part.repo.name))
+        })
+        .collect();
+    let check = if files.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "check that each owner decision is in {}, then ",
+            files.join(" and in ")
+        )
+    };
+    format!("Owner: {check}confirm, then run it again with --confirm.")
 }
 
 #[cfg(test)]

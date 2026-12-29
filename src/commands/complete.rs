@@ -1,6 +1,9 @@
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use toml::Table;
 
 use crate::commands::coverage::committed_maps;
 use crate::commands::status::newest_goal_items;
@@ -8,7 +11,7 @@ use crate::edge::base::base_ref;
 use crate::edge::git::Git;
 use crate::edge::github::create_issue;
 use crate::edge::goal_leftovers::{self, Belongs};
-use crate::edge::goal_place::repo_goals;
+use crate::edge::goal_place::{RepoGoals, Stand, repo_goals, stand};
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::{goal_maps, remove_slice_maps, write_fold};
 use crate::edge::pull_request;
@@ -16,24 +19,30 @@ use crate::edge::records::{
     goal_runs, kept_files, load_goal, mark_used, read_logbook, read_store_text, receipt_findings,
     remove_goal, remove_kept, write_completion, write_text_atomic,
 };
-use crate::edge::setup_file::load_chosen;
+use crate::edge::setup_file::{Loaded, load_chosen};
+use crate::edge::ship_across::repo_gits;
 use crate::pure::base::BranchName;
-use crate::pure::cleanup::{dry_run_lines, named_receipts};
+use crate::pure::cleanup::{Cleanup, dry_run_lines, named_receipts};
 use crate::pure::complete::{
-    Ending, IssueDraft, PullRequest, coverage_body, coverage_title, done_text, dry_run_text,
-    maps_refusal, metrics_toml, not_complete_text, owner_decisions, plan, printed_issues,
-    private_done_text, private_dry_run_text, recorded_issues,
+    Ending, Findings, IssueDraft, PullRequest, coverage_body, coverage_title, done_text,
+    dry_run_text, issue_drafts, maps_refusal, metrics_toml, not_complete_text, owner_decisions,
+    plan, printed_issues, private_done_text, private_dry_run_text, recorded_issues,
 };
 use crate::pure::coverage_map::{CoverageMap, Folded, fold, folded_toml, private_folded_toml};
 use crate::pure::failure::Failure;
 use crate::pure::flags::unknown_argument;
 use crate::pure::goal::{GoalName, goal_aim};
 use crate::pure::goal_pick::element_name;
+use crate::pure::goal_repo::{GoalRepo, GoalRepos, broken_line, runs_no_slice};
 use crate::pure::logbook::{Logged, is_shipped_by};
-use crate::pure::roadmap::{Roadmap, SliceName};
+use crate::pure::roadmap::{Element, Roadmap, SliceName};
 use crate::pure::run_record::RunLine;
 use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::setup_source::SetupSource;
+use crate::pure::ship_across::{
+    Fold, Homes, Made, Part, Record, dry_run_head, dry_run_owner, dry_run_part, elements_by_repo,
+    entries_of, homes, record_end, recorded,
+};
 use crate::pure::store_path::OwnerFile;
 use crate::pure::tests_ran::MapPlace;
 use crate::pure::text::comma_list;
@@ -68,8 +77,12 @@ fn parse_args(args: &[OsString]) -> Result<(GoalName, bool), Failure> {
     }
 }
 
-// The issues a half-done run made. A kept file that is not one is somebody else's.
-fn recorded_so_far(goals: &Goals, goal: &GoalName) -> Result<Option<Vec<String>>, Failure> {
+// What a half-done run recorded, as `read` takes it. A kept file that is not one is somebody else's.
+fn recorded_so_far<T>(
+    goals: &Goals,
+    goal: &GoalName,
+    read: impl FnOnce(&Table) -> Option<T>,
+) -> Result<Option<T>, Failure> {
     let Some((_, text)) = kept_files(goals).into_iter().find(|(name, _)| name == goal) else {
         return Ok(None);
     };
@@ -81,7 +94,7 @@ fn recorded_so_far(goals: &Goals, goal: &GoalName) -> Result<Option<Vec<String>>
     let table = text
         .and_then(|text| toml_table(text.as_bytes()).ok())
         .ok_or_else(not_ours)?;
-    recorded_issues(&table).map(Some).ok_or_else(not_ours)
+    read(&table).map(Some).ok_or_else(not_ours)
 }
 
 // The fold reads the maps at HEAD, so HEAD must be the base branch holding every commit of its base
@@ -309,19 +322,236 @@ fn open_coverage_pr(
     pull_request::open(git, goal, base, &title, &coverage_body(goal, maps, urls))
 }
 
+// One repository of the goal, as the check of all found it: only what is its own.
+struct Ready {
+    repo: GoalRepo,
+    git: Git,
+    common: PathBuf,
+    head: Setup,
+    private: bool,
+    entries: Vec<Logged>,
+    roadmap: Roadmap,
+    shipped: Vec<SliceName>,
+    issues: Vec<IssueDraft>,
+    counts: (u64, u64),
+    done: Option<Fold>,
+    folded: Option<(usize, Folded)>,
+}
+
+impl Ready {
+    fn part(&self) -> Part<'_> {
+        Part {
+            repo: &self.repo,
+            private: self.private,
+            issues: &self.issues,
+            counts: self.counts,
+            maps: self.folded.as_ref().map_or(0, |(count, _)| *count),
+            done: self.done.as_ref(),
+            decisions: self
+                .head
+                .owner
+                .decisions
+                .as_ref()
+                .map(|path| (path, owner_decisions(&self.entries))),
+        }
+    }
+}
+
+// A repository whose fold is recorded is not asked for its base or its maps: its pull request may
+// be merged already.
+fn ready(
+    goals: &Goals,
+    (goal, elements, entries): (&GoalName, Vec<Element>, &[Logged]),
+    (homes, made): (&Homes, Option<&Made>),
+    (repo, git, loaded): (GoalRepo, Git, Loaded),
+) -> Result<Ready, Failure> {
+    let (head, private) = (loaded.setup, loaded.source == SetupSource::Private);
+    let common = git.common_dir()?;
+    let roadmap = Roadmap {
+        goal: goal.clone(),
+        elements,
+    };
+    let slices: Vec<SliceName> = roadmap.elements.iter().map(element_name).cloned().collect();
+    let done = made.and_then(|made| made.fold.clone());
+    let folded = if done.is_some() {
+        None
+    } else {
+        chosen_fold(&git, goals, goal, (&slices, private, &head.gate.base))?
+    };
+    let own = entries_of(homes, &repo.name, entries);
+    let findings = receipt_findings(goals, &Repo::of(&common), &own);
+    let (issues, joined, fixed) = issue_drafts(goal, &own, &findings);
+    let urls = made.map_or(0, |made| made.issues.len());
+    if urls > issues.len() {
+        return Err(more_recorded(goal));
+    }
+    Ok(Ready {
+        shipped: shipped_slices(&roadmap, &own),
+        issues: issues.into_iter().skip(urls).collect(),
+        counts: (joined, fixed),
+        entries: own,
+        repo,
+        git,
+        common,
+        head,
+        private,
+        roadmap,
+        done,
+        folded,
+    })
+}
+
+fn more_recorded(goal: &GoalName) -> Failure {
+    Failure::usage(format!(
+        "metrics/{goal}.toml records more issues than the goal has known issues"
+    ))
+}
+
+type Asked = Result<(Git, Loaded), String>;
+
+fn ask(stand: &Stand, goal: &GoalName, repos: &GoalRepos) -> Vec<(GoalRepo, Asked)> {
+    repo_gits(stand, goal, repos)
+        .into_iter()
+        .map(|(repo, git)| {
+            let loaded = git.and_then(|git| match load_chosen(&git, OsStr::new(HEAD)) {
+                Ok(loaded) => Ok((git, loaded)),
+                Err(why) => Err(broken_line(&repo, &why.message)),
+            });
+            (repo, loaded)
+        })
+        .collect()
+}
+
+// A repository that is neither the first nor holds a slice only says whether the record stays.
+fn run_several(
+    stand: &Stand,
+    goals: &Goals,
+    (goal, repos): (&GoalName, &GoalRepos),
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let roadmap = load_goal(goals, goal)?;
+    let entries = read_logbook(goals, goal)?;
+    let runs = goal_runs(goals, goal);
+    plan(goal, &roadmap, &entries, &Findings::new())
+        .map_err(|open| Failure::no(not_complete_text(goal, &open)))?;
+    let made = recorded_so_far(goals, goal, |table| recorded(table, repos))?.unwrap_or_default();
+    let homes =
+        homes(goal, repos, &roadmap, &entries).map_err(|lost| Failure::usage(lost.join("\n")))?;
+    let asked = ask(stand, goal, repos);
+    let says: Vec<(&str, Option<bool>)> = asked
+        .iter()
+        .map(|(repo, asked)| {
+            let keep = asked.as_ref().map(|(_, loaded)| loaded.setup.metrics.keep);
+            (repo.name.as_str(), keep.ok())
+        })
+        .collect();
+    let record = record_end(&says);
+    let mut elements = elements_by_repo(&homes, roadmap);
+    let all = asked
+        .into_iter()
+        .filter_map(|(repo, asked)| {
+            let own = elements.remove(&repo.name);
+            let taken = own.is_some() || repo == *repos.first();
+            taken.then(|| (repo, own.unwrap_or_default(), asked))
+        })
+        .map(|(repo, own, asked)| {
+            let (git, loaded) = asked.map_err(Failure::usage)?;
+            let made = made.iter().find(|made| made.name == repo.name);
+            let label = repo.clone();
+            ready(
+                goals,
+                (goal, own, &entries),
+                (&homes, made),
+                (repo, git, loaded),
+            )
+            .map_err(|why| Failure {
+                exit: why.exit,
+                message: broken_line(&label, &why.message),
+            })
+        })
+        .collect::<Result<Vec<Ready>, Failure>>()?;
+    print_several(goals, (goal, repos, &record), (&entries, &runs), &all, out);
+    Ok(())
+}
+
+// The plan reviews are in the user folder, where every repository finds them: each path is told once.
+fn print_several(
+    goals: &Goals,
+    (goal, repos, record): (&GoalName, &GoalRepos, &Record),
+    (entries, runs): (&[Logged], &[RunLine]),
+    all: &[Ready],
+    out: &mut dyn Write,
+) {
+    writeln!(out, "{}", dry_run_head(goal, repos, record)).ok();
+    let mut told: BTreeSet<PathBuf> = BTreeSet::new();
+    let parts: Vec<Part<'_>> = all.iter().map(Ready::part).collect();
+    for (ready, part) in all.iter().zip(&parts) {
+        writeln!(out, "{}", dry_run_part(goal, part)).ok();
+        let of = belongs(goal, (&ready.roadmap, &ready.shipped), (entries, runs));
+        let place = (ready.common.as_path(), goals);
+        let found = goal_leftovers::gather(&ready.git, place, &of, &ready.head.gate.base);
+        let cleanup = Cleanup {
+            receipts: found.receipts.map(|paths| {
+                let new = paths.into_iter();
+                new.filter(|path| told.insert(path.clone())).collect()
+            }),
+            ..found
+        };
+        for line in dry_run_lines(goal, &cleanup) {
+            writeln!(out, "{line}").ok();
+        }
+        if ready.private {
+            for line in printed_issues(&ready.issues) {
+                writeln!(out, "{line}").ok();
+            }
+        }
+    }
+    writeln!(out, "{}", dry_run_owner(&parts)).ok();
+}
+
+// The goal is the first word here, not `--goal`: `stand` gets it as the flag.
+fn stand_of(args: &[OsString]) -> Result<Stand, Failure> {
+    let words = parse_args(args).map_or_else(
+        |_why| Vec::new(),
+        |(goal, _)| vec!["--goal".into(), goal.to_string().into()],
+    );
+    stand(&words)
+}
+
+// The setup of the folder, then the arguments, then the goal. Outside a repository there is no such
+// folder, and a goal in one repository then still says what is wrong with its own.
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
     _err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    let loaded = load_chosen(&git, OsStr::new(HEAD))?;
-    let (head, private) = (loaded.setup, loaded.source == SetupSource::Private);
+    let stand = stand_of(args)?;
+    let loaded = match (&stand, load_chosen(stand.git(), OsStr::new(HEAD))) {
+        (Stand::Inside(_), Err(why)) => return Err(why),
+        (Stand::Inside(_) | Stand::Outside(_), loaded) => loaded,
+    };
     let (goal, confirm) = parse_args(args)?;
+    let found = repo_goals(stand.git())?;
+    found.own(&goal)?;
+    if let Some(repos) = found.several(&goal) {
+        if confirm {
+            return Err(Failure::usage(runs_no_slice(&goal, repos)));
+        }
+        return run_several(&stand, found.goals(), (&goal, repos), out);
+    }
+    run_one(&stand.into_git(), loaded?, &found, (goal, confirm), out)
+}
+
+fn run_one(
+    git: &Git,
+    loaded: Loaded,
+    found: &RepoGoals,
+    (goal, confirm): (GoalName, bool),
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let (head, private) = (loaded.setup, loaded.source == SetupSource::Private);
     let common = git.common_dir()?;
     let repo = Repo::of(&common);
-    let found = repo_goals(&git)?;
-    found.own_single(&goal)?;
     let goals = found.goals();
     let here = &found.here().path;
     let roadmap = load_goal(goals, &goal)?;
@@ -331,14 +561,12 @@ pub(crate) fn run(
     let planned = plan(&goal, &roadmap, &entries, &findings)
         .map_err(|open| Failure::no(not_complete_text(&goal, &open)))?;
     let slices: Vec<SliceName> = roadmap.elements.iter().map(element_name).cloned().collect();
-    let folded = chosen_fold(&git, goals, &goal, (&slices, private, &head.gate.base))?;
+    let folded = chosen_fold(git, goals, &goal, (&slices, private, &head.gate.base))?;
     let maps_folded = folded.as_ref().map_or(0, |(count, _)| *count);
-    let recorded = recorded_so_far(goals, &goal)?;
+    let recorded = recorded_so_far(goals, &goal, recorded_issues)?;
     let mut urls = recorded.clone().unwrap_or_default();
     if urls.len() > planned.issues.len() {
-        return Err(Failure::usage(format!(
-            "metrics/{goal}.toml records more issues than the goal has known issues"
-        )));
+        return Err(more_recorded(&goal));
     }
     let remaining = planned.issues.get(urls.len()..).unwrap_or_default();
     let shipped = shipped_slices(&roadmap, &entries);
@@ -347,7 +575,7 @@ pub(crate) fn run(
     let keep = head.metrics.keep;
     if !confirm {
         print_dry_run(
-            &git,
+            git,
             (&common, goals),
             (&goal, &of, &head, &entries),
             (
@@ -362,7 +590,7 @@ pub(crate) fn run(
     }
     if private {
         return confirm_private(
-            &git,
+            git,
             (&common, goals, here),
             (&goal, &of, &head.gate.base),
             (folded.as_ref(), &slices),
@@ -372,7 +600,7 @@ pub(crate) fn run(
     }
 
     if let Some((_, folded)) = &folded {
-        stage_fold(&git, &goal, &folded_toml(&goal, folded))?;
+        stage_fold(git, &goal, &folded_toml(&goal, folded))?;
     }
     if recorded.is_none() {
         write_completion(goals, &goal, &metrics_toml(&urls, here))?;
@@ -409,10 +637,10 @@ pub(crate) fn run(
         remove_kept(goals, &goal)?;
     }
     // The goal is already deleted: what cannot be removed is told, and nothing stops the completion.
-    goal_leftovers::remove(&git, (&common, goals), &of, &head.gate.base, out);
+    goal_leftovers::remove(git, (&common, goals), &of, &head.gate.base, out);
     let pull_request = folded
         .as_ref()
-        .map(|_| open_coverage_pr(&git, &goal, &head.gate.base, maps_folded, &urls));
+        .map(|_| open_coverage_pr(git, &goal, &head.gate.base, maps_folded, &urls));
     let base = head.gate.base.as_str();
     let done = done_text(&goal, &urls, keep, maps_folded, base, pull_request.as_ref());
     writeln!(out, "{done}").ok();
