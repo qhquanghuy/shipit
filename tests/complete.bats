@@ -1220,6 +1220,22 @@ two_finished() {
   cd "$PARENT"
 }
 
+# origins [repo]...: a bare origin holding main, for each (default: $BACKEND and $FRONTEND).
+origins() {
+  local repo
+  [[ $# -gt 0 ]] || set -- "$BACKEND" "$FRONTEND"
+  for repo in "$@"; do
+    git init -q --bare "$BATS_TEST_TMPDIR/$(basename "$repo").git"
+    git -C "$repo" remote add origin "$BATS_TEST_TMPDIR/$(basename "$repo").git"
+    git -C "$repo" push -q origin main
+  done
+}
+
+# gh_calls <repo> <words>: how many calls of fake_gh_across in that folder start with these words.
+gh_calls() {
+  grep -c "^$1 $2 " "$GH_LOG" || true
+}
+
 @test "complete: over several repositories, the dry run lists the part of each and changes nothing" {
   local before folder
   two_finished
@@ -1238,4 +1254,242 @@ Owner: confirm, then run it again with --confirm." ]
   done
   [ "$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")" = "$before" ]
   [ ! -s "$GH_LOG" ]
+}
+
+@test "complete: over several repositories, every one that is not ready is named and nothing is changed" {
+  local before gap behind flag first
+  two_finished
+  (cd "$BACKEND" && commit_map demo alpha $'[DW1]\ntext = "The first item."\ntests = []')
+  git -C "$FRONTEND" commit -q --allow-empty -m "more on main"
+  origins
+  git -C "$FRONTEND" reset -q --hard HEAD~1
+  fake_gh_across
+  first="shipit: goal demo is not ready in every repository; this run changed nothing:"
+  gap="repository backend ($BACKEND): goal demo cannot be folded: DW1 names no test in .shipit/coverage/demo/alpha.toml: name its tests there, or take it out, in a plain pull request; nothing was changed"
+  behind="repository frontend ($FRONTEND): the fold of goal demo reads its coverage maps at HEAD: run shipit complete on the branch main with every commit of origin/main in it (git switch main, then git pull)"
+  before=$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")
+  for flag in "" --confirm; do
+    # shellcheck disable=SC2086
+    complete_goal demo $flag
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
+    [ "$stderr" = "$first"$'\n'"$gap"$'\n'"$behind" ]
+  done
+  [ "$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")" = "$before" ]
+  git -C "$FRONTEND" merge -q --ff-only origin/main
+  complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$first"$'\n'"$gap" ]
+  mv "$FRONTEND" "$PARENT/moved"
+  complete_goal demo --confirm
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "$first"$'\n'"$gap"$'\n'"repository frontend: no git working copy at $FRONTEND; if it moved: shipit store repo frontend=<new path> --goal demo" ]
+  [ ! -s "$GH_LOG" ]
+  [ ! -e "$(user_folder)/metrics" ]
+}
+
+@test "complete: over several repositories, each gets its own issues and pull request, and then the goal goes" {
+  local repo slice book
+  two_finished
+  origins
+  fake_gh_across
+  book="$(user_folder)/goals/demo"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$output" = "repository backend ($BACKEND): 1 issues created (https://example.invalid/issues/1); 1 coverage map folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://example.invalid/pull/1
+repository frontend ($FRONTEND): 1 issues created (https://example.invalid/issues/2); 1 coverage map folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://example.invalid/pull/2
+repository backend ($BACKEND):
+removed receipt $BACKEND/.git/shipit/receipts/review/$(k 1)/second-opinion.json
+repository frontend ($FRONTEND):
+removed receipt $FRONTEND/.git/shipit/receipts/review/$(k 2)/informed-review.json
+goal demo completed over several repositories (backend, frontend): metrics/demo.toml kept, goals/demo/ deleted" ]
+  for repo in "$BACKEND" "$FRONTEND"; do
+    slice=alpha
+    [[ $repo == "$BACKEND" ]] || slice=beta
+    [ "$(gh_calls "$repo" "issue create")" -eq 1 ]
+    grep -q "^$repo issue create --title demo/$slice: " "$GH_LOG"
+    [ "$(gh_calls "$repo" "pr create")" -eq 1 ]
+    [ "$(git -C "$repo" show --no-renames --name-status --format= plain/demo-coverage)" = "A	.shipit/coverage/demo.toml
+D	.shipit/coverage/demo/$slice.toml" ]
+    [ "$(git -C "$repo" show plain/demo-coverage:.shipit/coverage/demo.toml | grep '^\[')" = "[$([[ $slice == alpha ]] && echo DW1 || echo DW2)]" ]
+    [ "$(git -C "$repo" show plain/demo-coverage | grep -cF "$PARENT")" -eq 0 ]
+    [ "$(git -C "$repo" branch --show-current)" = main ]
+  done
+  # The log starts each line with the folder of the call; the words after it go to GitHub.
+  [ "$(cut -d' ' -f2- "$GH_LOG" | grep -cF "$PARENT")" -eq 0 ]
+  [ "$(cat "$(user_folder)/metrics/demo.toml")" = "[complete]
+issues = [\"https://example.invalid/issues/1\", \"https://example.invalid/issues/2\"]
+repo = \"$BACKEND\"
+
+[[complete.repository]]
+name = \"backend\"
+path = \"$BACKEND\"
+issues = [\"https://example.invalid/issues/1\"]
+fold = \"https://example.invalid/pull/1\"
+
+[[complete.repository]]
+name = \"frontend\"
+path = \"$FRONTEND\"
+issues = [\"https://example.invalid/issues/2\"]
+fold = \"https://example.invalid/pull/2\"" ]
+  [ ! -e "$book" ]
+  cd "$FRONTEND"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" g.md
+  run --separate-stderr "$SHIPIT_BIN" store put goal g.md --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is already used ($BACKEND): pick another goal name" ]
+}
+
+@test "complete: over several repositories, a run that stopped goes on where it was" {
+  two_finished
+  origins
+  fake_gh_across
+  # backend makes its issue, asks for the login and opens its pull request: the 4th call is frontend's.
+  GH_FAIL_AT=4 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  [[ $output == "repository backend ($BACKEND): 1 issues created "* ]]
+  [ "$stderr" = "shipit: repository frontend ($FRONTEND): cannot create the issue \"demo/beta: informed-review F1: a problem\": gh issue create failed (exit 1): gh: something went wrong; issues created so far: none; the coverage fold is staged in this working copy and nothing else was deleted: do not commit it before the rerun; done: backend; run shipit complete demo --confirm again, and it goes on from here" ]
+  [ -d "$(user_folder)/goals/demo" ]
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  grep -qxF "repository backend ($BACKEND): done before: pull request https://example.invalid/pull/1." <<<"$output"
+  grep -qF "repository frontend ($FRONTEND): GitHub issues to create (1): demo/beta: " <<<"$output"
+  cd "$FRONTEND"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p <<<"$output")" = "repository backend ($BACKEND): done before: pull request https://example.invalid/pull/1" ]
+  [[ $(sed -n 2p <<<"$output") == "repository frontend ($FRONTEND): 1 issues created (https://example.invalid/issues/3); "*": pull request https://example.invalid/pull/2" ]]
+  # One call of frontend's two failed.
+  [ "$(gh_calls "$BACKEND" "issue create")" -eq 1 ]
+  [ "$(gh_calls "$FRONTEND" "issue create")" -eq 2 ]
+  [ "$(gh_calls "$BACKEND" "pr create")" -eq 1 ]
+  [ "$(gh_calls "$FRONTEND" "pr create")" -eq 1 ]
+  [ ! -e "$(user_folder)/goals/demo" ]
+}
+
+@test "complete: over several repositories, a run killed while it opens a pull request goes on with the branch it made" {
+  local before
+  two_finished
+  origins
+  fake_gh_across
+  GH_KILL_AT=3 complete_goal demo --confirm
+  [ "$status" -eq 137 ]
+  [ "$(gh_calls "$BACKEND" "pr create")" -eq 1 ]
+  [ "$(git -C "$BACKEND" branch --show-current)" = plain/demo-coverage ]
+  before=$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")
+  complete_goal demo --confirm
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"repository backend ($BACKEND): the fold of goal demo reads its coverage maps at HEAD: run shipit complete on the branch main "* ]]
+  [ "$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")" = "$before" ]
+  git -C "$BACKEND" switch -q main
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p <<<"$output")" = "repository backend ($BACKEND): 1 issues created (https://example.invalid/issues/1); 1 coverage map folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://example.invalid/pull/1" ]
+  [ "$(gh_calls "$BACKEND" "issue create")" -eq 1 ]
+  [ "$(gh_calls "$BACKEND" "pr create")" -eq 1 ]
+  [ "$(git -C "$BACKEND" rev-list --count main..plain/demo-coverage)" -eq 1 ]
+  [ "$(gh_calls "$FRONTEND" "pr create")" -eq 1 ]
+}
+
+@test "complete: over several repositories, a private one gets its private fold and printed issues, and no pull request" {
+  two_finished
+  cd "$FRONTEND"
+  git rm -r -q .config .shipit
+  git commit -q -m "no setup and no map"
+  private_setup "$(fixture_with 'gate.check=[]')"
+  mkdir -p .git/shipit/coverage/demo
+  printf 'DW2 = ["one"]\n' >.git/shipit/coverage/demo/beta.toml
+  cd "$PARENT"
+  origins
+  fake_gh_across
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1,8p <<<"$output")" = "repository backend ($BACKEND): 1 issues created (https://example.invalid/issues/1); 1 coverage map folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://example.invalid/pull/1
+known issue: demo/beta: informed-review F1: a problem
+  Known issue of slice beta of goal demo, found by informed-review (must fix) and left unfixed.
+  
+  Finding F1: a problem
+  
+  Logged by opus:high. Reason: later
+repository frontend ($FRONTEND): 1 known issues printed above; 1 coverage map folded into .git/shipit/coverage/demo.toml" ]
+  grep -qxF 'tests = ["one"]' "$FRONTEND/.git/shipit/coverage/demo.toml"
+  [ ! -e "$FRONTEND/.git/shipit/coverage/demo" ]
+  [ "$(grep -c "^$FRONTEND " "$GH_LOG")" -eq 0 ]
+  grep -qxF 'fold = "private"' "$(user_folder)/metrics/demo.toml"
+}
+
+@test "complete: over several repositories, one with no remote prints the commands for its folder and the others finish" {
+  two_finished
+  origins "$FRONTEND"
+  fake_gh_across
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [[ $(sed -n 1p <<<"$output") == "repository backend ($BACKEND): 1 issues created (https://example.invalid/issues/1); 1 coverage map folded into .shipit/coverage/demo.toml, staged in this working copy, and no pull request is open (the repository has no remote named origin); run each of these alone:" ]]
+  [ "$(sed -n 2p <<<"$output")" = "git -C backend switch -c plain/demo-coverage" ]
+  [[ $(sed -n 3p <<<"$output") == "git -C backend commit -m "* ]]
+  [ "$(sed -n 4p <<<"$output")" = "git -C backend push -u origin plain/demo-coverage" ]
+  [[ $(sed -n 5p <<<"$output") == "cd backend && gh pr create --base main --head plain/demo-coverage "* ]]
+  [[ $(sed -n 6p <<<"$output") == "repository frontend ($FRONTEND): "*": pull request https://example.invalid/pull/1" ]]
+}
+
+@test "complete: over several repositories, the cleanup takes from each only its own slices" {
+  local review
+  two_finished
+  (cd "$BACKEND" && keep_nothing)
+  origins
+  fake_gh_across
+  git -C "$BACKEND" worktree add -q -b slice/demo/alpha .shipit/wt/demo/alpha
+  git -C "$FRONTEND" worktree add -q -b slice/demo/beta .shipit/wt/demo/beta
+  git -C "$FRONTEND" branch slice/demo/alpha
+  mkdir -p "$FRONTEND/.shipit/td/alpha"
+  review="$(user_folder)/receipts/plan-review/$(k 5).json"
+  subject_receipt "$review" plan-review 5 '{"file":"goals/demo/roadmap.v1.md"}'
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [ "$(grep -cF -- "- receipt $review" <<<"$output")" -eq 1 ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(tail -n +3 <<<"$output")" = "repository backend ($BACKEND):
+removed worktree $BACKEND/.shipit/wt/demo/alpha
+deleted branch slice/demo/alpha
+removed receipt $BACKEND/.git/shipit/receipts/review/$(k 1)/second-opinion.json
+removed receipt $review
+repository frontend ($FRONTEND):
+removed worktree $FRONTEND/.shipit/wt/demo/beta
+deleted branch slice/demo/beta
+removed receipt $FRONTEND/.git/shipit/receipts/review/$(k 2)/informed-review.json
+goal demo completed over several repositories (backend, frontend): metrics/demo.toml kept (metrics.keep is not false in frontend), goals/demo/ deleted" ]
+  [ -d "$FRONTEND/.shipit/td/alpha" ]
+  git -C "$FRONTEND" rev-parse -q --verify refs/heads/slice/demo/alpha
+  [ -f "$(user_folder)/metrics/demo.toml" ]
+  [ ! -e "$(user_folder)/used/demo" ]
+}
+
+@test "complete: over several repositories, the record goes only when every repository has metrics.keep = false" {
+  local list
+  two_finished
+  (cd "$BACKEND" && keep_nothing)
+  (cd "$FRONTEND" && keep_nothing)
+  origins
+  fake_gh_across
+  list="$(user_folder)/goals/demo/repos.toml"
+  cp "$list" "$BATS_TEST_TMPDIR/repos.toml"
+  printf '\n[[repo]]\nname = "tools"\npath = "%s/tools"\n' "$PARENT" >>"$list"
+  complete_goal demo
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p <<<"$output")" = "goal demo is complete, over several repositories (backend, frontend, tools). Keeps: metrics/demo.toml (metrics.keep is not false in tools). Deletes: goals/demo/." ]
+  [ "$(grep -c '^repository ' <<<"$output")" -eq 2 ]
+  cp "$BATS_TEST_TMPDIR/repos.toml" "$list"
+  complete_goal demo
+  [ "$(sed -n 1p <<<"$output")" = "goal demo is complete, over several repositories (backend, frontend). Keeps: nothing ([metrics] keep = false in every repository). Deletes: goals/demo/ and metrics/demo.toml." ]
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 <<<"$output")" = "goal demo completed over several repositories (backend, frontend): goals/demo/ and metrics/demo.toml deleted" ]
+  [ ! -e "$(user_folder)/metrics/demo.toml" ]
+  [ "$(cat "$(user_folder)/used/demo")" = "$BACKEND" ]
+  cd "$FRONTEND"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" g.md
+  run --separate-stderr "$SHIPIT_BIN" store put goal g.md --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is already used ($BACKEND): pick another goal name" ]
 }
