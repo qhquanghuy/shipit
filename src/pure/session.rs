@@ -58,6 +58,12 @@ pub(crate) const HOOKS_NOT_LOADED: &str = "notice: this Claude Code session is n
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClaudeSession(String);
 
+impl ClaudeSession {
+    pub(crate) fn id(&self) -> &str {
+        &self.0
+    }
+}
+
 // The `claude-*` commands run only from the plugin's hooks, so they are never told the hooks
 // are missing; deciding this first keeps every effect out of a hook call.
 pub(crate) fn session_to_check(

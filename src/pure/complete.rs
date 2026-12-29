@@ -665,13 +665,14 @@ fn rewrite(text: &str, belongs: impl Fn(&str) -> bool) -> Rewrite {
 
 // A line that is not a record of `repo` is not the goal's, so it stays. A session goes only when
 // every goal it names is this one: a session that also worked for another goal is still that
-// goal's cost.
+// goal's cost. The session that runs the completion stays: without its line the next command says
+// the hooks are not loaded.
 pub(crate) fn trim_records(
     makers: &str,
     sessions: &str,
     goal: &GoalName,
     repo: &Path,
-    _current: Option<&str>,
+    current: Option<&str>,
 ) -> Trimmed {
     let name = goal.to_string();
     let records: Vec<MakerRecord> = makers
@@ -704,7 +705,9 @@ pub(crate) fn trim_records(
     }
     let only_ours: BTreeSet<&str> = named
         .iter()
-        .filter(|(_, goals)| goals.len() == 1 && goals.contains(&name))
+        .filter(|(session, goals)| {
+            goals.len() == 1 && goals.contains(&name) && current != Some(**session)
+        })
         .map(|(session, _)| *session)
         .collect();
     let makers_out = rewrite(makers, |line| {
