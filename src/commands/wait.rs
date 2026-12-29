@@ -14,7 +14,7 @@ use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::logbook::is_shipped_by;
-use crate::pure::merged::{rounds, seconds, was_reviewed};
+use crate::pure::merged::{after_fetch, rounds, seconds, still_failing, was_reviewed};
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::setup::HEAD;
@@ -132,6 +132,7 @@ pub(crate) fn run(
         }
     }
     let branch = slice_branch(&goal, &slice);
+    let mut failing = None;
     for round in 0..rounds(args.timeout, args.every) {
         if round > 0 {
             pause(args.every);
@@ -151,16 +152,29 @@ pub(crate) fn run(
             )));
         }
         // A fetch that fails is told and tried again at the next look: the network may be back.
-        if let Err(failure) = fetch_base(&git, &base_ref) {
-            writeln!(err, "shipit: {}", failure.message).ok();
+        let fetched = fetch_base(&git, &base_ref);
+        let failure = fetched
+            .as_ref()
+            .err()
+            .map(|failure| failure.message.as_str());
+        let (next, lines) = after_fetch(failing, failure);
+        failing = next;
+        for line in lines {
+            writeln!(err, "shipit: {line}").ok();
         }
         let merged = match branch_tip(&git, &branch) {
             Some(tip) => merged_commit(&git, &base_ref, &tip)?,
             None => None,
         };
         if let Some(commit) = merged {
+            if let Some(line) = still_failing(failing) {
+                writeln!(err, "shipit: {line}").ok();
+            }
             return ship(&git, (&goal, &slice), (&commit, &base_ref), (out, err));
         }
+    }
+    if let Some(line) = still_failing(failing) {
+        writeln!(err, "shipit: {line}").ok();
     }
     Err(Failure::no(format!(
         "timeout: {slice} is not merged into {base_ref} after {} seconds",

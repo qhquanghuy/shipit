@@ -60,26 +60,46 @@ pub(crate) fn seconds(flag: &str, text: &str, usage: &str) -> Result<u64, Failur
 }
 
 // The looks in a row whose fetch failed with one message.
-#[cfg_attr(not(test), expect(dead_code, reason = "the stub of a failing test"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Failing {
     message: String,
     looks: u64,
 }
 
-// What a look's fetch leaves to say: a failure is told once, and counted until it ends.
-#[cfg_attr(not(test), expect(dead_code, reason = "the stub of a failing test"))]
+fn counted(failing: &Failing, after: &str) -> Option<String> {
+    (failing.looks > 1)
+        .then(|| format!("{}: {} looks failed{after}", failing.message, failing.looks))
+}
+
+// What a look's fetch leaves to say: a failure is told once, and counted when it ends.
 pub(crate) fn after_fetch(
-    _failing: Option<Failing>,
-    _failure: Option<&str>,
+    failing: Option<Failing>,
+    failure: Option<&str>,
 ) -> (Option<Failing>, Vec<String>) {
-    (None, Vec::new())
+    match (failing, failure) {
+        (Some(before), Some(message)) if before.message == message => {
+            let looks = before.looks.saturating_add(1);
+            (Some(Failing { looks, ..before }), Vec::new())
+        }
+        (before, Some(message)) => {
+            let mut lines: Vec<String> = before
+                .and_then(|before| counted(&before, ""))
+                .into_iter()
+                .collect();
+            lines.push(message.to_owned());
+            let message = message.to_owned();
+            (Some(Failing { message, looks: 1 }), lines)
+        }
+        (before, None) => {
+            let line = before.and_then(|before| counted(&before, ", then the fetch worked"));
+            (None, line.into_iter().collect())
+        }
+    }
 }
 
 // Said when the looks end while the fetch still fails.
-#[cfg_attr(not(test), expect(dead_code, reason = "the stub of a failing test"))]
-pub(crate) fn still_failing(_failing: Option<Failing>) -> Option<String> {
-    None
+pub(crate) fn still_failing(failing: Option<Failing>) -> Option<String> {
+    counted(&failing?, "")
 }
 
 // The local base moves only in the main working copy, when it is clean and on the base: any
