@@ -1,10 +1,11 @@
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::shown_path;
 use crate::pure::receipt::Oid;
 use crate::pure::review::ReceiptKind;
 use crate::pure::risk::Level;
 use crate::pure::roadmap::SliceName;
 use crate::pure::state::{Facts, Folder, Kind, Policy, State, View, waiting_on};
-use crate::pure::worktrees::Removable;
+use crate::pure::worktrees::{Removable, Why, size_text};
 
 // What the command of the next step is decided from: the view's state and the facts it was made
 // from, so the line and the view cannot disagree.
@@ -93,12 +94,24 @@ pub(crate) fn push_command(branch: &str, folder: Option<&Folder>) -> String {
     )
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "status calls it in the next commit")
-)]
-pub(crate) fn removal_elsewhere(_found: &Removable, _folder: &Folder, _size: u64) -> String {
-    String::new()
+// `removable_line` for a reader outside the repository: git finds a worktree and its branch only
+// from there. With `-C` a relative path would count from there too, so the command has the whole one.
+pub(crate) fn removal_elsewhere(found: &Removable, folder: &Folder, size: u64) -> String {
+    let Folder { worktree, top } = folder;
+    let force = if found.locked { "-f -f" } else { "--force" };
+    let remove = format!(
+        "git -C {top} worktree remove {} {force}",
+        shown_path(&found.path, None)
+    );
+    let told = format!("worktree {worktree}, {}", size_text(size));
+    match &found.why {
+        Why::AgentEnded(id) => format!(
+            "{told}, its agent ended: {remove}, then git -C {top} branch -d worktree-agent-{id}"
+        ),
+        Why::SliceShipped(goal, slice) => {
+            format!("{told}, slice {goal}/{slice} shipped: {remove}")
+        }
+    }
 }
 
 pub(crate) fn command_of(
@@ -153,7 +166,7 @@ mod tests {
 
     use super::*;
     use crate::pure::testing::oid;
-    use crate::pure::worktrees::{Why, removable_line};
+    use crate::pure::worktrees::removable_line;
 
     fn config() -> ProptestConfig {
         ProptestConfig {

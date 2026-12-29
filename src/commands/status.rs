@@ -46,7 +46,7 @@ use crate::pure::goal_repo::{GoalRepos, slice_repo};
 use crate::pure::lead_action::{Asked, lead_acts, question_path};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
 use crate::pure::map_record::{ChangeKind, MapChange, slice_map_lines, tests_during};
-use crate::pure::next_command::command_of;
+use crate::pure::next_command::{command_of, removal_elsewhere};
 use crate::pure::private_stop::Undo;
 use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::review::{
@@ -60,9 +60,9 @@ use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::setup_record::{SetupNow, slice_lines};
 use crate::pure::setup_source::SetupSource;
 use crate::pure::state::{
-    Check, Counts, Facts, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview, SlicePlace,
-    State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render, render_with,
-    roadmap_review, several_header, sort_branches, started_count, view, views_in,
+    Check, Counts, Facts, Folder, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview,
+    SlicePlace, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render,
+    render_with, roadmap_review, several_header, sort_branches, started_count, view, views_in,
 };
 use crate::pure::status_read::{
     base_notes, commits_made, counts_of, current_key, merge_is_looked_for, shipped_names, short,
@@ -812,7 +812,7 @@ fn asked_of(goals: &[GoalView]) -> Vec<Asked> {
 }
 
 // A worktree that cannot be listed adds no line and refuses nothing.
-fn worktree_lines(site: &Site, shown: &[&GoalView]) -> Vec<String> {
+fn worktree_lines(site: &Site, stands: bool, shown: &[&GoalView]) -> Vec<String> {
     let (git, goals) = (&site.git, site.found.goals());
     let Ok(listed) = list_worktrees(git) else {
         return Vec::new();
@@ -837,10 +837,16 @@ fn worktree_lines(site: &Site, shown: &[&GoalView]) -> Vec<String> {
         .iter()
         .map(|found| {
             let held = held_worktrees(&listed, &found.path, |_| false);
-            if held.is_empty() {
+            if !held.is_empty() {
+                held_line(&found.path, &held)
+            } else if stands {
                 removable_line(found, base.as_deref(), size(&found.path))
             } else {
-                held_line(&found.path, &held)
+                let folder = Folder {
+                    worktree: shown_from_here(&found.path),
+                    top: shown_from_here(&top),
+                };
+                removal_elsewhere(found, &folder, size(&found.path))
             }
         })
         .collect()
@@ -1628,8 +1634,9 @@ fn site_lines(sites: &[Site], stands: bool, shown: &[&GoalView]) -> Vec<String> 
     let worktrees = sites
         .iter()
         .enumerate()
-        .filter(|(index, site)| (stands && *index == 0) || holds_a_slice(site))
-        .flat_map(|(_, site)| worktree_lines(site, shown));
+        .map(|(index, site)| (stands && index == 0, site))
+        .filter(|(stood, site)| *stood || holds_a_slice(site))
+        .flat_map(|(stood, site)| worktree_lines(site, stood, shown));
     stood
         .and_then(|site| take_over_line(&site.git, &site.policy.gate.base))
         .into_iter()
