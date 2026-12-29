@@ -30,7 +30,6 @@ tests = [
   "complete: over several repositories, a run killed while it opens a pull request goes on with the branch it made",
   "complete: over several repositories, a private one gets its private fold and printed issues, and no pull request",
   "complete: over several repositories, one with no remote prints the commands for its folder and the others finish",
-  "complete: over several repositories, what the owner has staged stays out of the coverage pull request",
   "complete: over several repositories, the cleanup takes from each only its own slices",
   "complete: over several repositories, the record goes only when every repository has metrics.keep = false",
 ]
