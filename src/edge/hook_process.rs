@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 use crate::edge::base::settle_base;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
-use crate::edge::goal_place::OwnedGoal;
+use crate::edge::goal_place::{OwnedGoal, canonical};
 use crate::edge::home::user_folder;
 use crate::edge::input::read_stdin;
 use crate::edge::machine::on_path;
 use crate::edge::places::Repo;
 use crate::edge::records::{makers_path, read_logbook};
 use crate::edge::setup_file::{has_setup, load_setup_table};
+use crate::pure::agent_ledger::ProjectNote;
 use crate::pure::claude_hook::{
     Answer, FolderKind, HookInput, answer_json, from_published_plugin, parse_input, plugin_manifest,
 };
@@ -238,14 +239,36 @@ pub(crate) fn slice_notes(goal: &OwnedGoal, slice: &SliceName) -> Result<Vec<Str
         .collect())
 }
 
-// This repository's lines of the agent record; empty before the first line.
-pub(crate) fn record_text(git: &Git) -> Result<String, String> {
+// The agent record, with the lines of every repository; empty before the first line.
+pub(crate) fn all_records() -> Result<String, String> {
     let user = user_folder().ok_or_else(|| NO_USER_FOLDER.to_owned())?;
-    let common = git.common_dir().map_err(|failure| failure.message)?;
     let path = makers_path(&user);
     if !exists(&path) {
         return Ok(String::new());
     }
-    let text = read_text(&path).map_err(|failure| failure.message)?;
-    Ok(repo_lines(&text, &common))
+    read_text(&path).map_err(|failure| failure.message)
+}
+
+// This repository's lines of the agent record.
+pub(crate) fn record_text(git: &Git) -> Result<String, String> {
+    let common = git.common_dir().map_err(|failure| failure.message)?;
+    Ok(repo_lines(&all_records()?, &common))
+}
+
+// Where a session stands when it starts an agent: its repository, and in a folder of none that
+// folder, since a message can wake the agent there too.
+pub(crate) fn standing(cwd: &Path) -> ProjectNote {
+    let repository = Git::at(cwd).and_then(|git| {
+        Ok(ProjectNote {
+            common: git.common_dir()?,
+            folder: git.main_top()?,
+        })
+    });
+    repository.unwrap_or_else(|_why| {
+        let folder = canonical(cwd);
+        ProjectNote {
+            common: folder.clone(),
+            folder,
+        }
+    })
 }

@@ -1,6 +1,8 @@
+use std::cell::LazyCell;
 use std::ffi::OsString;
 use std::io::Write;
 
+use crate::edge::agent_across::{Judged, judged};
 use crate::edge::agent_store::{Ledger, append_record, lock_makers, remove_stale};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
@@ -8,14 +10,16 @@ use crate::edge::git::Git;
 use crate::edge::goal_place::owned_goal;
 use crate::edge::home::user_folder;
 use crate::edge::hook_process::{
-    input_folder, other_shipit, read_hook_input, record_text, settle_project,
+    all_records, input_folder, other_shipit, read_hook_input, record_text, settle_project,
+    shipit_project, standing,
 };
 use crate::edge::places::Repo;
 use crate::edge::records::{
     RunNotRecorded, append_run, append_session, run_without_folder, transcript_bytes,
 };
+use crate::pure::agent_across::{named_by, named_then};
 use crate::pure::agent_ledger::{
-    Change, Entry, MakerRecord, ProjectNote, admitted_of, on_failure, on_start, on_stop, reconcile,
+    Admitted, Change, Entry, MakerRecord, admitted_of, on_failure, on_start, on_stop, reconcile,
     record_line, seconds,
 };
 use crate::pure::claude_hook::{
@@ -90,8 +94,8 @@ fn bookkeep(input: &HookInput) -> Result<(), String> {
     held.apply(&changes)
 }
 
-// The first start names the agent's project: a message sent by name is not checked, and can wake the
-// agent in another one.
+// The first start names the folder the session stood in: a message sent by name is not checked, and
+// can wake the agent in another one.
 fn note_project(input: &HookInput) -> Result<(), String> {
     let role = input
         .agent_type
@@ -108,15 +112,48 @@ fn note_project(input: &HookInput) -> Result<(), String> {
     if ledger.note(agent).is_some() {
         return Ok(());
     }
-    let Ok(git) = Git::at(&input.cwd) else {
-        return Ok(());
-    };
-    let note = ProjectNote {
-        common: git.common_dir().map_err(|failure| failure.message)?,
-        folder: git.main_top().map_err(|failure| failure.message)?,
-    };
-    ledger.write_note(agent, &note)
+    ledger.write_note(agent, &standing(&input.cwd))
 }
+
+// The repository of the event: of the agent it tells of, else the session's folder. A stop has
+// only the agent's id, so the admitted line of this session says what its start named; an agent
+// whose goal is completed by then has no record to write.
+fn event_git(input: &HookInput) -> Result<Option<Git>, String> {
+    let place = if role_call(input) {
+        judged(&named_by(input), &input.cwd)?
+    } else {
+        match stopped(input)? {
+            Some(line) => judged(&named_then(&line), &input.cwd)?,
+            None => Judged::Here,
+        }
+    };
+    Ok(match place {
+        Judged::Here => input_folder(input),
+        Judged::There(git) => Some(git).filter(shipit_project),
+    })
+}
+
+fn stopped(input: &HookInput) -> Result<Option<Admitted>, String> {
+    let (Some(agent), "SubagentStop") = (input.agent_id.as_deref(), input.event.as_str()) else {
+        return Ok(None);
+    };
+    let line = admitted_of(&all_records()?, agent)
+        .filter(|line| Some(line.session.as_str()) == input.session_id.as_deref());
+    let goal = line.as_ref().and_then(|line| line.goal.as_deref());
+    let completed = goal.and_then(GoalName::parse).is_some_and(|goal| {
+        user_folder().is_some_and(|user| {
+            matches!(
+                run_without_folder(&user, &goal),
+                Some(RunNotRecorded::Completed)
+            )
+        })
+    });
+    Ok(line.filter(|_| !completed))
+}
+
+// Found when a part of the event first needs it: the stop of an agent reads the whole record for
+// it, and the count comes before that.
+type Found<'a> = dyn Fn() -> Result<Option<&'a Git>, String> + 'a;
 
 fn begins(input: &HookInput) -> bool {
     input.event == "SessionStart" && matches!(input.source.as_deref(), Some("startup" | "resume"))
@@ -129,11 +166,11 @@ fn other_tool(input: &HookInput) -> Option<String> {
 
 // A start and a resume in a project pin it, and so does a role's call: a session started in a parent
 // folder has no start in the project. See `settle_project`.
-fn settle(input: &HookInput) -> Result<(), String> {
-    if begins(input) || (input.event == "PostToolUse" && role_call(input)) {
-        settle_project(&input.cwd)
-    } else {
-        Ok(())
+fn settle(input: &HookInput, git: &Found<'_>) -> Result<(), String> {
+    let pins = begins(input) || (input.event == "PostToolUse" && role_call(input));
+    match pins.then(git).transpose()?.flatten() {
+        Some(git) => settle_project(git.top()),
+        None => Ok(()),
     }
 }
 
@@ -148,7 +185,7 @@ fn maker_call(input: &HookInput) -> bool {
 
 // The lines the agent gate reads, and the run line of every role, written whether or not the
 // session has a ledger.
-fn record_maker(input: &HookInput) -> Result<(), String> {
+fn record_maker(input: &HookInput, git: &Found<'_>) -> Result<(), String> {
     let record = match input.event.as_str() {
         "PostToolUse" if role_call(input) => {
             let Some(agent) = input.launched_agent.as_deref() else {
@@ -166,7 +203,7 @@ fn record_maker(input: &HookInput) -> Result<(), String> {
         },
         _ => return Ok(()),
     };
-    let Some(git) = input_folder(input) else {
+    let Some(git) = git()? else {
         return Ok(());
     };
     let common = git.common_dir().map_err(|failure| failure.message)?;
@@ -178,13 +215,13 @@ fn record_maker(input: &HookInput) -> Result<(), String> {
 // stop. A foreground one stops before its call returns, when no run line pairs it with its call
 // yet, so its call's return tells it; the return of a background agent's call comes at its
 // launch, when its transcript holds no reply yet.
-fn record_run(input: &HookInput) -> Result<(), String> {
+fn record_run(input: &HookInput, git: &Found<'_>) -> Result<(), String> {
     let launch = match input.event.as_str() {
         "SubagentStop" => false,
         "PostToolUse" if role_call(input) => true,
         _ => return Ok(()),
     };
-    let Some(git) = input_folder(input) else {
+    let Some(git) = git()? else {
         return Ok(());
     };
     let agent = if launch {
@@ -196,7 +233,7 @@ fn record_run(input: &HookInput) -> Result<(), String> {
         safe_field(input.agent_id.as_deref(), "agent_id")?
     };
     let session = safe_field(input.session_id.as_deref(), "session_id")?;
-    let Some(admitted) = admitted_of(&record_text(&git)?, agent) else {
+    let Some(admitted) = admitted_of(&record_text(git)?, agent) else {
         return Ok(());
     };
     let Some(goal) = admitted.goal.as_deref().and_then(GoalName::parse) else {
@@ -236,7 +273,7 @@ fn record_run(input: &HookInput) -> Result<(), String> {
         None => {}
     }
     // A goal of the same name of another repository gets no line, and nothing is told.
-    let Some(goal) = owned_goal(&git, goal).map_err(|failure| failure.message)? else {
+    let Some(goal) = owned_goal(git, goal).map_err(|failure| failure.message)? else {
         return Ok(());
     };
     append_run(&goal, &run_text(&line)?)
@@ -244,21 +281,22 @@ fn record_run(input: &HookInput) -> Result<(), String> {
 
 // A session is noted when it starts and when it runs a role agent, so that the notice that a session
 // is not in the record can tell. A folder that is not there is not made.
-fn note_session(input: &HookInput) -> Result<(), String> {
+fn note_session(input: &HookInput, git: &Found<'_>) -> Result<(), String> {
     let noted = match input.event.as_str() {
         "SessionStart" => true,
         "PostToolUse" => role_call(input),
         _ => false,
     };
-    let (true, Some(transcript), Some(git)) =
-        (noted, input.transcript_path.as_ref(), input_folder(input))
-    else {
+    let Some(transcript) = input.transcript_path.as_ref().filter(|_| noted) else {
+        return Ok(());
+    };
+    let Some(git) = git()? else {
         return Ok(());
     };
     let line = SessionLine {
         session: safe_field(input.session_id.as_deref(), "session_id")?.to_owned(),
         transcript: transcript.clone(),
-        branch: branch_name(&git),
+        branch: branch_name(git),
         time: now_utc(),
     };
     let common = git.common_dir().map_err(|failure| failure.message)?;
@@ -284,14 +322,16 @@ pub(crate) fn run(
             if let Some(notice) = other_tool(&input) {
                 writeln!(out, "{notice}").ok();
             }
-            let settled = settle(&input);
-            let recorded = record_maker(&input);
+            let found = LazyCell::new(|| event_git(&input));
+            let git = || found.as_ref().map(Option::as_ref).map_err(Clone::clone);
+            let settled = settle(&input, &git);
+            let recorded = record_maker(&input, &git);
             // The ledger before the transcript reads: they can take long, and a hook killed by
             // its timeout must not lose an agent's stop that the cap reads.
             let booked = bookkeep(&input);
             let placed = note_project(&input);
-            let ran = record_run(&input);
-            let noted = note_session(&input);
+            let ran = record_run(&input, &git);
+            let noted = note_session(&input, &git);
             let mut told: Vec<String> = [booked, placed, settled, recorded, ran, noted]
                 .into_iter()
                 .filter_map(Result::err)

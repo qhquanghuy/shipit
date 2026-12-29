@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::pure::agent_ledger::{branch_line, one_named};
+use crate::pure::agent_ledger::{Admitted, branch_line, one_named};
 use crate::pure::claude_hook::{HookInput, place_of};
 use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
@@ -75,17 +75,27 @@ fn repo_line(prompt: &str) -> Result<Option<&str>, &'static str> {
 // Two different branch lines count as none here: the gates of the roles that need one refuse them.
 fn named<'a>(prompt: &'a str, label: &str) -> Named<'a> {
     let place = place_of(branch_line(prompt).ok().flatten(), None, label);
-    let work = place.and_then(|place| {
-        let goal = GoalName::parse(&place.goal)?;
-        // A place whose slice is no slice name is the goal's roadmap.
-        Some(match SliceName::parse(&place.slice) {
-            Some(slice) => Work::Slice(goal, slice),
-            None => Work::Goal(goal),
-        })
-    });
     Named {
-        work,
+        work: place.and_then(|place| work_of(&place.goal, &place.slice)),
         line: repo_line(prompt),
+    }
+}
+
+// A slice part that is no slice name is the goal's roadmap.
+fn work_of(goal: &str, slice: &str) -> Option<Work> {
+    let goal = GoalName::parse(goal)?;
+    Some(match SliceName::parse(slice) {
+        Some(slice) => Work::Slice(goal, slice),
+        None => Work::Goal(goal),
+    })
+}
+
+// What the start of an agent named, as its admitted line tells it: its stop has no prompt.
+pub(crate) fn named_then(admitted: &Admitted) -> Named<'static> {
+    let place = admitted.goal.as_deref().zip(admitted.slice.as_deref());
+    Named {
+        work: place.and_then(|(goal, slice)| work_of(goal, slice)),
+        line: Ok(None),
     }
 }
 

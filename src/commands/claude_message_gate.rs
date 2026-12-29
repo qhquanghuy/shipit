@@ -4,8 +4,7 @@ use std::io::Write;
 use serde_json::Value;
 
 use crate::edge::agent_store::Ledger;
-use crate::edge::git::Git;
-use crate::edge::hook_process::{exists, run_gate};
+use crate::edge::hook_process::{exists, run_gate, standing};
 use crate::pure::agent_ledger::{message_refusal, safe_id};
 use crate::pure::claude_hook::{Answer, HookInput};
 use crate::pure::failure::Failure;
@@ -36,10 +35,8 @@ fn refusal(input: &HookInput) -> Option<String> {
         .ok()??
         .note(to)
         .filter(|note| exists(&note.folder))?;
-    let here = Git::at(&input.cwd)
-        .ok()
-        .and_then(|git| git.common_dir().ok());
-    message_refusal(to, &note, here.as_deref(), &input.cwd)
+    let here = standing(&input.cwd).common;
+    message_refusal(to, &note, Some(&here), &input.cwd)
 }
 
 fn decide(input: &Result<HookInput, String>) -> Answer {
