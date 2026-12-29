@@ -119,9 +119,38 @@ pub(crate) fn judged_by<'a>(
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
-pub(crate) const fn path_in_prompt(_prompt: &str, _folder: &Path, _session: &Path) -> bool {
-    false
+const fn is_sign(c: char) -> bool {
+    matches!(c, '-' | '_' | '.')
+}
+
+fn in_name(c: char) -> bool {
+    c.is_alphanumeric() || is_sign(c)
+}
+
+// What follows the folder's path at each place where the prompt names it, from the session's
+// folder or absolute; a longer path that only ends in it is another folder.
+fn after_path<'a>(prompt: &'a str, folder: &Path, session: &Path) -> Vec<&'a str> {
+    let below = folder.strip_prefix(session).ok();
+    let below = below.filter(|below| !below.as_os_str().is_empty());
+    [(below, "./"), (Some(folder), "")]
+        .into_iter()
+        .filter_map(|(path, same)| Some((path?.to_str()?, same)))
+        .flat_map(|(path, same)| {
+            prompt.match_indices(path).filter_map(move |(at, _)| {
+                let (before, rest) = prompt.split_at_checked(at)?;
+                let before = before.strip_suffix(same).unwrap_or(before);
+                let longer = before.ends_with(|c| in_name(c) || c == '/');
+                rest.strip_prefix(path).filter(|_| !longer)
+            })
+        })
+        .collect()
+}
+
+// A full stop can end the sentence, so it goes on the name only with more of a name after it.
+pub(crate) fn path_in_prompt(prompt: &str, folder: &Path, session: &Path) -> bool {
+    after_path(prompt, folder, session)
+        .iter()
+        .any(|rest| !rest.trim_start_matches('.').starts_with(in_name))
 }
 
 #[cfg(test)]

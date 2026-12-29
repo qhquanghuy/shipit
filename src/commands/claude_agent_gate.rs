@@ -10,7 +10,7 @@ use crate::edge::agent_across::{Judged, judged};
 use crate::edge::agent_store::{Ledger, RecordLock, append_record, lock_makers};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
-use crate::edge::goal_place::owned_goal;
+use crate::edge::goal_place::{canonical, owned_goal};
 use crate::edge::hook_process::{
     base_names, exists, folder_kind, gate_folder, record_text, run_gate, shipit_project,
     slice_notes,
@@ -19,7 +19,7 @@ use crate::edge::personal::in_use;
 use crate::edge::setup_file::has_setup;
 use crate::edge::slice_git::load_policy;
 use crate::edge::worktrees::list;
-use crate::pure::agent_across::named_by;
+use crate::pure::agent_across::{named_by, path_in_prompt};
 use crate::pure::agent_ledger::{
     Admitted, Change, Entry, Group, MakerRecord, admit, admitted, branch_line, live_calls,
     live_maker_branches, record_line, running_maker_branches, seconds, up,
@@ -35,6 +35,7 @@ use crate::pure::claude_hook::{
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::shown_path;
 use crate::pure::rank::{effort_name, highest_maker};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, HEAD, SETUP_PATH, Setup};
@@ -74,10 +75,8 @@ fn name_the_slice(role: &str) -> String {
     )
 }
 
-fn name_the_worktree(goal: &GoalName, slice: &SliceName) -> String {
-    format!(
-        "ShipIt: name the slice's worktree: add its path .shipit/wt/{goal}/{slice} to the prompt of {MAKER}."
-    )
+fn name_the_worktree(path: &str) -> String {
+    format!("ShipIt: name the slice's worktree: add its path {path} to the prompt of {MAKER}.")
 }
 
 fn not_a_slice_branch(branch: &str) -> String {
@@ -196,11 +195,7 @@ fn note_left(git: &Git, place: &Place, role: GateRole, model: &str) -> Result<bo
 // owner's model for one run, as the base setup and the slice's logbook say; the call's effort is
 // never checked. An agent that is no role is not judged here. The call is never changed: a wrong
 // description is only told.
-fn role_gate(
-    git: &Git,
-    input: &HookInput,
-    session_branch: Option<&str>,
-) -> Result<Option<Start>, Answer> {
+fn role_gate(git: &Git, input: &HookInput, from: Option<&Path>) -> Result<Option<Start>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
     };
@@ -218,7 +213,8 @@ fn role_gate(
     let line = branch_line(text("prompt").unwrap_or_default())
         .ok()
         .flatten();
-    let place = place_of(line, session_branch, description);
+    let session_branch = from.map_or_else(|| git.current_branch(), |_other| None);
+    let place = place_of(line, session_branch.as_deref(), description);
     let list = match (role, place.as_ref()) {
         (GateRole::Reader, Some(place)) => {
             let record = record_text(git).map_err(|why| deny(cannot_start(why)))?;
@@ -269,7 +265,12 @@ fn role_gate(
 // prompt names the slice branch too, and that branch is the Ok of an admitted maker. It starts
 // without isolation: Claude Code cannot tell the worktree hook which slice a new worktree is for.
 // No other working copy may hold the branch, or the maker could not switch to it.
-fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<String>, Answer> {
+fn maker_gate(
+    git: &Git,
+    input: &HookInput,
+    role: GateRole,
+    from: Option<&Path>,
+) -> Result<Option<String>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
     };
@@ -294,8 +295,19 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
                 .main_top()
                 .map_err(|failure| deny(cannot_start(failure.message)))?;
             let slice_path = slice_worktree(&top, &place.0, &place.1);
-            if !prompt.contains(&format!(".shipit/wt/{}/{}", place.0, place.1)) {
-                return Err(deny(name_the_worktree(&place.0, &place.1)));
+            // From another folder the short path would lead nowhere.
+            let (named, path) = match from {
+                None => {
+                    let short = format!(".shipit/wt/{}/{}", place.0, place.1);
+                    (prompt.contains(&short), short)
+                }
+                Some(session) => (
+                    path_in_prompt(prompt, &slice_path, session),
+                    shown_path(&slice_path, from),
+                ),
+            };
+            if !named {
+                return Err(deny(name_the_worktree(&path)));
             }
             let listed = list(git).map_err(|failure| deny(cannot_start(failure.message)))?;
             let found = maker_place(&listed, branch, &slice_path);
@@ -470,7 +482,7 @@ fn answer_there(git: &Git, input: &HookInput) -> Answer {
     if reviewer_not_isolated(input) {
         return deny(REVIEWER_ISOLATION.to_owned());
     }
-    start_answer(git, input, None)
+    start_answer(git, input, Some(&canonical(&input.cwd)))
 }
 
 fn decide(input: &Result<HookInput, String>) -> Answer {
@@ -510,17 +522,18 @@ fn answer_here(input: &Result<HookInput, String>) -> Answer {
     if !agent_call(input) {
         return Answer::Pass;
     }
-    start_answer(&git, input, git.current_branch().as_deref())
+    start_answer(&git, input, None)
 }
 
-fn start_answer(git: &Git, input: &HookInput, session_branch: Option<&str>) -> Answer {
-    let start = match role_gate(git, input, session_branch) {
+// `from`: the session's folder, when it is not in the repository that judges the start.
+fn start_answer(git: &Git, input: &HookInput, from: Option<&Path>) -> Answer {
+    let start = match role_gate(git, input, from) {
         Ok(start) => start,
         Err(answer) => return answer,
     };
     let recorded = match start
         .as_ref()
-        .map_or(Ok(None), |start| maker_gate(git, input, start.role))
+        .map_or(Ok(None), |start| maker_gate(git, input, start.role, from))
     {
         Ok(branch) => branch,
         Err(answer) => return answer,
