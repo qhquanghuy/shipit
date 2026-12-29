@@ -527,6 +527,11 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Installed {
     Yes,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "fix round 1: built in the next commit")
+    )]
+    Unsynced(String),
     Missing(Gap),
     ByProject(String),
 }
@@ -539,7 +544,12 @@ pub(crate) struct Gap {
     pub(crate) add: String,
 }
 
-pub(crate) fn installed(hook: GitHook, manager: &Manager, step: &HookStep) -> Installed {
+pub(crate) fn installed(
+    hook: GitHook,
+    manager: &Manager,
+    step: &HookStep,
+    _runs: &(String, HookFile),
+) -> Installed {
     let (path, reason, shipit_adds, add) = match step {
         HookStep::Nothing(_) => return Installed::Yes,
         HookStep::Write { path, text } => {
@@ -867,23 +877,43 @@ pub(crate) mod tests {
         fn a_hook_is_missing_or_left_to_the_project_until_its_line_is_there(
             manager in manager_strategy(),
             hook in any_hook(),
+            ran in git_runs(),
         ) {
+            let runs = ("/r/.git/hooks/ran".to_owned(), ran);
             let step = hook_plan(hook, &manager, &texts(hook));
-            let got = installed(hook, &manager, &step);
+            let got = installed(hook, &manager, &step, &runs);
+            // git runs a lefthook entry only through lefthook's hook, or one that runs ShipIt.
+            let unsynced = matches!(manager, Manager::Lefthook { .. })
+                && !matches!(&runs.1, HookFile::Present(text)
+                    if text.contains("lefthook") || already_installed(hook, text));
+            if matches!(step, HookStep::Nothing(_)) {
+                let there = if unsynced { Installed::Unsynced(runs.0.clone()) } else { Installed::Yes };
+                prop_assert_eq!(&got, &there);
+            } else {
+                prop_assert!(matches!(got, Installed::Missing(_) | Installed::ByProject(_)));
+                // A warning only where a tracked hook file owns the hook.
+                let owned = match &manager {
+                    Manager::HooksPath { tracked, .. } => *tracked,
+                    Manager::Lefthook { main, other_local, .. } => {
+                        *other_local || matches!(&step, HookStep::Print { path, .. } if path == main)
+                    }
+                    Manager::PreCommit => true,
+                    Manager::Plain { .. } => false,
+                };
+                prop_assert_eq!(matches!(got, Installed::ByProject(_)), owned && !unsynced);
+            }
             if matches!(step, HookStep::Write { .. } | HookStep::Append { .. }) {
-                prop_assert_ne!(&got, &Installed::Yes);
                 let after = applied(&manager, &step);
                 let again = hook_plan(hook, &after, &texts(hook));
-                prop_assert_eq!(installed(hook, &after, &again), Installed::Yes);
+                let synced = (runs.0.clone(), HookFile::Present(LEFTHOOKS_HOOK.to_owned()));
+                prop_assert_eq!(installed(hook, &after, &again, &synced), Installed::Yes);
             }
-            let unread = matches!(manager, Manager::Lefthook { other_local: true, .. });
-            let left = !matches!(step, HookStep::Nothing(_))
-                && (unread || changes_a_project_file(&manager, &step));
-            prop_assert_eq!(matches!(got, Installed::ByProject(_)), left);
             if let Installed::Missing(gap) = &got {
                 prop_assert!(already_installed(hook, &gap.add), "{}", gap.add);
             }
-            let found = |manager: &Manager| installed(hook, manager, &hook_plan(hook, manager, &texts(hook)));
+            let found = |manager: &Manager| {
+                installed(hook, manager, &hook_plan(hook, manager, &texts(hook)), &runs)
+            };
             let file = format!("/r/.git/hooks/{}", hook.name());
             let none = Manager::Plain { file: file.clone(), inside_project: true, hook: HookFile::Missing };
             prop_assert_eq!(found(&none), Installed::Missing(Gap {
@@ -901,6 +931,18 @@ pub(crate) mod tests {
             };
             prop_assert_eq!(found(&husky), Installed::ByProject(file));
         }
+    }
+
+    const LEFTHOOKS_HOOK: &str = "#!/bin/sh\ncall_lefthook run \"$@\"\n";
+
+    // The hook git runs: any file, lefthook's, or one with ShipIt's line.
+    fn git_runs() -> impl Strategy<Value = HookFile> {
+        prop_oneof![
+            hook_file(),
+            Just(HookFile::Present(LEFTHOOKS_HOOK.to_owned())),
+            Just(HookFile::NotExecutable(LEFTHOOKS_HOOK.to_owned())),
+            any_hook().prop_map(|hook| HookFile::Present(format!("{}\n", hook.guarded_line()))),
+        ]
     }
 
     // The manager as it is after the step was carried out on its file.

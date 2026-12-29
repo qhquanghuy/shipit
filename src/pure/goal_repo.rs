@@ -220,7 +220,7 @@ pub(crate) fn repos_report(goal: &GoalName, repos: &[RepoFacts]) -> Report {
                 for (hook, installed) in &ready.hooks {
                     let hook = hook.name();
                     match installed {
-                        Installed::Yes => {}
+                        Installed::Yes | Installed::Unsynced(_) => {}
                         Installed::Missing(gap) => report.problems.push(format!(
                             "{repo}: no ShipIt {hook} hook in {}{}",
                             gap.file,
@@ -589,7 +589,7 @@ mod tests {
         // Each entry: 0 gone, 1 no setup, else there; its two hooks as `hook_drawn` names them.
         #[test]
         fn each_fault_of_a_repository_is_one_line_and_a_hook_of_the_project_only_warns(
-            drawn in proptest::collection::vec((0..4_u8, any::<bool>(), 0..4_u8, 0..4_u8), 1..4),
+            drawn in proptest::collection::vec((0..4_u8, any::<bool>(), 0..5_u8, 0..5_u8), 1..4),
             twice in any::<bool>(),
         ) {
             let goal = GoalName::parse("demo").expect("a goal name");
@@ -606,7 +606,8 @@ mod tests {
                 0 => Installed::Yes,
                 1 => gap(true, None, "f", line),
                 2 => gap(false, Some("why"), "f", line),
-                _ => Installed::ByProject("f".to_owned()),
+                3 => Installed::ByProject("f".to_owned()),
+                _ => Installed::Unsynced("f".to_owned()),
             };
             let add_line = "add this line yourself, before any line that ends the hook or reads its input (a new file starts with #!/bin/sh and is executable):";
             let both = twice && drawn.iter().take(2).filter(|entry| entry.0 != 0).count() == 2;
@@ -642,10 +643,11 @@ mod tests {
                                     1 if !private => expected.problems.push(format!("{start}: run shipit init --hook-only there")),
                                     1 => expected.problems.push(format!("{start}: {add_line} {line}")),
                                     2 => expected.problems.push(format!("{start} (why): {add_line} {line}")),
-                                    _ => expected.warnings.push(format!(
+                                    3 => expected.warnings.push(format!(
                                         "{there}: the ShipIt {0} hook is not seen in f, which ShipIt leaves to the project: see that it runs shipit {0}",
                                         hook.name()
                                     )),
+                                    _ => expected.problems.push(format!("{start}: run lefthook install there")),
                                 }
                             }
                             let hooks = hooks.into_iter().map(|(hook, kind)| (hook, hook_drawn(kind))).collect();
@@ -690,8 +692,9 @@ mod tests {
             };
             let step = hook_plan(GitHook::Push, &lefthook, &texts(GitHook::Push));
             let entry = "    pre-push:\n      commands:\n        shipit:\n          use_stdin: true\n          run: if command -v shipit >/dev/null 2>&1; then exec shipit pre-push {1} {2}; fi\n    # only one command receives git's input when several use use_stdin";
+            let runs = (String::new(), HookFile::Present("lefthook".to_owned()));
             prop_assert_eq!(
-                said(SetupSource::Private, installed(GitHook::Push, &lefthook, &step)),
+                said(SetupSource::Private, installed(GitHook::Push, &lefthook, &step, &runs)),
                 vec![format!(
                     "{here} lefthook-local.yml (lefthook-local.yml already has a pre-push entry): add this entry yourself, then run lefthook install there:\n{entry}"
                 )]

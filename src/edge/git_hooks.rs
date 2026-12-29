@@ -53,12 +53,10 @@ fn hook_facts<'a>(git: &Git, roots: &[&Path], file: &'a str) -> HookFacts<'a> {
     }
 }
 
-// Every fact is read here, before the first file is written.
-pub(crate) fn plan_hook(git: &Git, hook: GitHook) -> Result<(Manager, HookStep), Failure> {
-    let common = git.common_dir()?;
-    let roots = [git.top(), common.as_path()];
+// The hook file git runs for this name: the one under core.hooksPath when that is set.
+fn run_file(git: &Git, hook: GitHook) -> Result<String, Failure> {
     let name = hook.name();
-    let plain_file = git_text(
+    git_text(
         git,
         &[
             "rev-parse",
@@ -67,7 +65,21 @@ pub(crate) fn plan_hook(git: &Git, hook: GitHook) -> Result<(Manager, HookStep),
             &format!("hooks/{name}"),
         ],
     )
-    .ok_or_else(|| Failure::usage(format!("cannot find the {name} hook of this repository")))?;
+    .ok_or_else(|| Failure::usage(format!("cannot find the {name} hook of this repository")))
+}
+
+// Its path and what is there.
+pub(crate) fn run_hook(git: &Git, hook: GitHook) -> Result<(String, HookFile), Failure> {
+    let file = run_file(git, hook)?;
+    let found = read_hook(Path::new(&file), true);
+    Ok((file, found))
+}
+
+// Every fact is read here, before the first file is written.
+pub(crate) fn plan_hook(git: &Git, hook: GitHook) -> Result<(Manager, HookStep), Failure> {
+    let common = git.common_dir()?;
+    let roots = [git.top(), common.as_path()];
+    let plain_file = run_file(git, hook)?;
     let hooks_file_path = git_text(git, &["config", "--type=path", "--get", "core.hooksPath"])
         .filter(|value| !value.is_empty())
         .map(|value| {

@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::edge::git::Git;
-use crate::edge::git_hooks::plan_hook;
+use crate::edge::git_hooks::{plan_hook, run_hook};
 use crate::edge::home::user_folder;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
@@ -345,7 +345,10 @@ fn ready(git: &Git) -> Result<Result<Ready, String>, Failure> {
         .into_iter()
         .map(|hook| {
             let (manager, step) = plan_hook(git, hook)?;
-            Ok((hook, installed(hook, &manager, &step)))
+            Ok((
+                hook,
+                installed(hook, &manager, &step, &run_hook(git, hook)?),
+            ))
         })
         .collect::<Result<_, Failure>>()?;
     Ok(Ok(Ready {
