@@ -1,9 +1,11 @@
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::shown_path;
 use crate::pure::receipt::Oid;
 use crate::pure::review::ReceiptKind;
 use crate::pure::risk::Level;
 use crate::pure::roadmap::SliceName;
-use crate::pure::state::{Facts, Kind, Policy, State, View, waiting_on};
+use crate::pure::state::{Facts, Folder, Kind, Policy, State, View, waiting_on};
+use crate::pure::worktrees::{Removable, Why, size_text};
 
 // What the command of the next step is decided from: the view's state and the facts it was made
 // from, so the line and the view cannot disagree.
@@ -29,6 +31,8 @@ pub(crate) struct Step<'a> {
     pub(crate) pushed: bool,
     // The first review of this version that no receipt stands for.
     pub(crate) owed: Option<ReceiptKind>,
+    // None where the command runs in the folder status stands in.
+    pub(crate) folder: Option<&'a Folder>,
 }
 
 // The first review that has no receipt: the second opinion is asked at the full level only, the
@@ -64,7 +68,10 @@ pub(crate) fn next_command(step: &Step<'_>) -> Option<String> {
         (Kind::Slice { .. }, State::BuildPlanReady) => {
             (!step.started && !step.waiting).then(|| format!("shipit start {slice} --goal {goal}"))
         }
-        (Kind::Slice { .. }, State::Made) => Some("shipit check".to_owned()),
+        (Kind::Slice { .. }, State::Made) => Some(step.folder.map_or_else(
+            || "shipit check".to_owned(),
+            |folder| format!("cd {} && shipit check", folder.worktree),
+        )),
         (Kind::Slice { .. }, State::Checked) => step.owed.map(|kind| {
             format!(
                 "shipit receipt {} {slice} --from <file> --goal {goal}",
@@ -74,8 +81,36 @@ pub(crate) fn next_command(step: &Step<'_>) -> Option<String> {
         (Kind::Slice { .. }, State::ReadyToShip) => Some(if step.pushed {
             format!("shipit wait {slice} --goal {goal}")
         } else {
-            format!("git push -u origin {}", step.branch)
+            push_command(step.branch, step.folder)
         }),
+    }
+}
+
+// The folder is the repository's main working copy, which is there when the worktree is not.
+pub(crate) fn push_command(branch: &str, folder: Option<&Folder>) -> String {
+    folder.map_or_else(
+        || format!("git push -u origin {branch}"),
+        |folder| format!("git -C {} push -u origin {branch}", folder.top),
+    )
+}
+
+// `removable_line` for a reader outside the repository: git finds a worktree and its branch only
+// from there. With `-C` a relative path would count from there too, so the command has the whole one.
+pub(crate) fn removal_elsewhere(found: &Removable, folder: &Folder, size: u64) -> String {
+    let Folder { worktree, top } = folder;
+    let force = if found.locked { "-f -f" } else { "--force" };
+    let remove = format!(
+        "git -C {top} worktree remove {} {force}",
+        shown_path(&found.path, None)
+    );
+    let told = format!("worktree {worktree}, {}", size_text(size));
+    match &found.why {
+        Why::AgentEnded(id) => format!(
+            "{told}, its agent ended: {remove}, then git -C {top} branch -d worktree-agent-{id}"
+        ),
+        Why::SliceShipped(goal, slice) => {
+            format!("{told}, slice {goal}/{slice} shipped: {remove}")
+        }
     }
 }
 
@@ -121,6 +156,7 @@ pub(crate) fn command_of(
         started: work.is_some(),
         pushed: work.is_some_and(|work| work.pushed),
         owed: first_owed(&held, (full, view.test_drive)),
+        folder: facts.place.folder.as_ref(),
     })
 }
 
@@ -130,6 +166,7 @@ mod tests {
 
     use super::*;
     use crate::pure::testing::oid;
+    use crate::pure::worktrees::removable_line;
 
     fn config() -> ProptestConfig {
         ProptestConfig {
@@ -175,6 +212,15 @@ mod tests {
     }
 
     fn command(
+        step: (Kind, State),
+        before: (bool, bool, bool),
+        work: (bool, bool, Option<ReceiptKind>),
+    ) -> Option<String> {
+        command_in(None, step, before, work)
+    }
+
+    fn command_in(
+        folder: Option<&Folder>,
         (kind, state): (Kind, State),
         (merged, waiting, plan_unreviewed): (bool, bool, bool),
         (started, pushed, owed): (bool, bool, Option<ReceiptKind>),
@@ -192,11 +238,52 @@ mod tests {
             started,
             pushed,
             owed,
+            folder,
         })
     }
 
     proptest! {
         #![proptest_config(config())]
+
+        #[test]
+        fn a_command_for_another_folder_names_it_and_every_other_command_is_unchanged(
+            kind in kind(),
+            state in state(),
+            before in any::<(bool, bool, bool)>(),
+            (started, pushed, owed) in (any::<bool>(), any::<bool>(), owed()),
+        ) {
+            let folder = Folder {
+                worktree: "frontend/.shipit/wt/demo/alpha".to_owned(),
+                top: "frontend".to_owned(),
+            };
+            let work = (started, pushed, owed);
+            let wanted = command((kind, state), before, work).map(|here| match here.as_str() {
+                "shipit check" => "cd frontend/.shipit/wt/demo/alpha && shipit check".to_owned(),
+                "git push -u origin slice/demo/alpha" => {
+                    "git -C frontend push -u origin slice/demo/alpha".to_owned()
+                }
+                _ => here,
+            });
+            prop_assert_eq!(command_in(Some(&folder), (kind, state), before, work), wanted);
+        }
+
+        #[test]
+        fn a_removal_in_another_repository_names_it_in_each_git_command_and_reads_as_the_one_here(
+            agent in proptest::option::of("[a-z0-9]{1,6}"),
+            locked in any::<bool>(),
+            size in any::<u64>(),
+        ) {
+            let path = "/o/frontend/.shipit/wt/demo/alpha";
+            let folder = Folder {
+                worktree: path.to_owned(),
+                top: "../frontend".to_owned(),
+            };
+            let why = agent.map_or_else(|| Why::SliceShipped(goal(), slice()), Why::AgentEnded);
+            let found = Removable { path: path.into(), why, locked };
+            let said = removal_elsewhere(&found, &folder, size);
+            let here = removable_line(&found, None, size);
+            prop_assert_eq!(said, here.replace("git ", "git -C ../frontend "));
+        }
 
         #[test]
         fn a_merged_slice_names_the_log_of_its_merge_whatever_its_state(

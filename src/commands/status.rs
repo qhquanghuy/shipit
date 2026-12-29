@@ -1,18 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
+use std::path::PathBuf;
 
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::commands::init::shipit_exclude;
-use crate::commands::setup::load_setup_table;
 use crate::edge::check_env::under_recheck;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
-use crate::edge::goal_place::{RepoGoals, open_goal_lines, repo_goals};
+use crate::edge::goal_place::{
+    RepoGoals, Stand, StoredGoal, canonical, open_goals, repo_goals, slice_git, stand, user_goals,
+};
 use crate::edge::merged_commit::merged_commit;
-use crate::edge::personal::in_use;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::read_map_bytes;
 use crate::edge::private_map::{guarded_maps, read_map_record};
@@ -20,13 +21,14 @@ use crate::edge::private_stop::goal_logs;
 use crate::edge::projectfiles::path_exists;
 use crate::edge::records::{
     build_plan_path, completed_here, completed_in_user_folder, coverage_record_path, goal_dir,
-    goal_text_of, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path, runs_path,
-    stored_goals,
+    goal_text_of, load_goal, load_goals, newest_roadmap, read_history, receipt_doc, receipt_path,
+    runs_path, stored_goals,
 };
-use crate::edge::setup_file::{chosen, has_setup, private_record_file, setup_hint, setup_now};
+use crate::edge::setup_file::{chosen, has_setup, private_record_file, setup_hint};
+use crate::edge::site::{Site, Sites, shown_from_here, site_of};
 use crate::edge::slice_git::{
-    Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, load_policy,
-    map_paths_at, merge_base, slice_branches, tip_of,
+    Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, map_paths_at,
+    merge_base, slice_branches, tip_of,
 };
 use crate::edge::store::{check_receipt_path, read_json, versions};
 use crate::edge::team_move::{has_private_coverage, take_over};
@@ -40,10 +42,11 @@ use crate::pure::finding::Class;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
-use crate::pure::lead_action::{lead_acts, question_path};
+use crate::pure::goal_repo::{GoalRepos, slice_repo};
+use crate::pure::lead_action::{Asked, lead_acts, question_path};
 use crate::pure::logbook::{Entry, Event, Logged, closed, fixed_notes};
 use crate::pure::map_record::{ChangeKind, MapChange, slice_map_lines, tests_during};
-use crate::pure::next_command::command_of;
+use crate::pure::next_command::{command_of, removal_elsewhere};
 use crate::pure::private_stop::Undo;
 use crate::pure::receipt::{Oid, SetupUsed};
 use crate::pure::review::{
@@ -53,13 +56,13 @@ use crate::pure::review::{
 use crate::pure::risk::{DiffFacts, PrivateRead, touched_tests};
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits, unnamed_items};
 use crate::pure::run_record::read_runs;
-use crate::pure::setup::{HEAD, Setup, toml_table};
+use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::setup_record::{SetupNow, slice_lines};
 use crate::pure::setup_source::SetupSource;
 use crate::pure::state::{
-    Check, Counts, Facts, GoalView, Kind, Leftovers, Plan, Policy, RoadmapReview, State, Unknown,
-    View, Work, carried, is_shipped, open_in_goal, proven, render, roadmap_review, sort_branches,
-    started_count, view,
+    Check, Counts, Facts, Folder, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview,
+    SlicePlace, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render,
+    render_with, roadmap_review, several_header, sort_branches, started_count, view, views_in,
 };
 use crate::pure::status_read::{
     base_notes, commits_made, counts_of, current_key, merge_is_looked_for, shipped_names, short,
@@ -71,6 +74,7 @@ use crate::pure::summary::{
 };
 use crate::pure::team_move::{TakeOver, pending_line, running_line};
 use crate::pure::tests_ran::{is_start_skeleton, kept_lines, map_path, recorded};
+use crate::pure::text::plain;
 use crate::pure::worktrees::{held_worktrees, place_worktree_lines, removable, removable_line};
 
 pub(crate) use crate::edge::records::newest_goal_items;
@@ -78,7 +82,7 @@ pub(crate) use crate::edge::records::newest_goal_items;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit status [--goal <name>] [--all] [--json] | shipit status --summary <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; under the first line of each open goal, a `main lead:` line names what the main lead does next, which no slice lead does; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line; outside a git repository it lists every open goal with its cd line; --all shows every line, then the cd line of each open goal of another repository, and in a git repository with no setup it lists every open goal.";
+pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, computed from receipts and the logbook, and writes nothing; under the first line of each open goal, a `main lead:` line names what the main lead does next, which no slice lead does; with --summary it prints the pull-request summary of one slice; a stale branch of an abandoned slice counts as started until it is deleted; the branches of a completed goal do not count and give one line; it names each worktree of an ended agent and of a shipped slice, with its size and the command that removes it, under its first line; outside a git repository it shows each goal over several repositories in full and lists every other open goal with its cd line, and --goal shows one goal from any folder; --all shows every line, then the cd line of each open goal of another repository, and in a git repository with no setup it prints the same as outside one.";
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
@@ -495,16 +499,8 @@ fn private_left<'a>(git: &Git, now: &SetupNow, base_ref: &'a BaseRef) -> Option<
 }
 
 // With a committed setup, while what the private setup left is not taken over yet, its line comes
-// first, before the worktree lines. Only with the
-// record of init --private or the private coverage folder, so a plain committed project reads
-// nothing more; nothing here ends status.
-fn with_take_over(git: &Git, base: &BranchName, worktrees: Vec<String>) -> Vec<String> {
-    take_over_line(git, base)
-        .into_iter()
-        .chain(worktrees)
-        .collect()
-}
-
+// first, before the worktree lines. Only with the record of init --private or the private coverage
+// folder, so a plain committed project reads nothing more; nothing here ends status.
 fn take_over_line(git: &Git, base: &BranchName) -> Option<String> {
     if under_recheck() || chosen(git).ok()? != SetupSource::Committed {
         return None;
@@ -519,13 +515,136 @@ fn take_over_line(git: &Git, base: &BranchName) -> Option<String> {
         .map(|_| pending_line(base.as_str()))
 }
 
-// The facts of every element of a goal, read and not judged.
-pub(crate) fn collect(
-    git: &Git,
-    (goals, repo, now): (&Goals, &Repo, &SetupNow),
-    base_ref: &BaseRef,
-    (goal, roadmap): (&GoalName, &Roadmap),
-) -> Result<(Vec<Facts>, Vec<String>), Failure> {
+// What the private records and the base say of one repository, read once for its slices of a goal.
+struct Reads<'a> {
+    site: &'a Site,
+    record: Option<MapRecord>,
+    logs: Option<Vec<GoalLog>>,
+    left: Option<&'a str>,
+}
+
+fn reads_of(site: &Site) -> Reads<'_> {
+    let (record, logs) = private_reads(&site.git, &site.now);
+    Reads {
+        site,
+        record,
+        logs,
+        left: private_left(&site.git, &site.now, &site.base_ref),
+    }
+}
+
+type History<'a> = (&'a [Event], &'a [(OwnerFile, Vec<u64>)]);
+
+// The facts of one element, read in its repository. With none among those given only the roadmap
+// and the logbook speak: no plan and no work.
+fn facts_of(
+    (goals, goal): (&Goals, &GoalName),
+    (history, held): History<'_>,
+    (roadmap, element): (&Roadmap, &Element),
+    (place, reads): (SlicePlace, Option<&Reads<'_>>),
+    entries: Vec<Logged>,
+) -> Result<Facts, Failure> {
+    let name = element_name(element).clone();
+    let branch = slice_branch(goal, &name);
+    let plan_file = build_plan_path(goals, goal, &name);
+    let (kind, after, meets, owns, parts, unnamed) = match element {
+        Element::Proof(proof) => (
+            Kind::Proof,
+            proof.after.clone(),
+            proof.meets.clone(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ),
+        Element::Slice(slice) => (
+            Kind::Slice {
+                test_drive: slice.test_drive,
+            },
+            slice.after.clone(),
+            slice.meets.clone(),
+            slice.owns.clone(),
+            slice.split_into.clone(),
+            unnamed_items(roadmap, &slice.name),
+        ),
+    };
+    let (plan, work) = match (element, reads) {
+        (Element::Slice(_), Some(reads)) => {
+            let site = reads.site;
+            let guard = private_guard(
+                (reads.record.as_ref(), reads.logs.as_deref()),
+                (goal, &name),
+            );
+            let plan = file_hash(&site.git, &plan_file).ok().map(|key| Plan {
+                review: receipt_of((goals, &site.repo), ReceiptKind::PlanReview, &key),
+                key: key.to_string(),
+            });
+            let work = work_of(
+                &site.git,
+                (goals, &site.repo, &site.now.used),
+                &site.base_ref,
+                (&branch, is_shipped(&entries)),
+                (goal, &name),
+                guard.as_ref(),
+            )?;
+            (plan, work)
+        }
+        (Element::Slice(_), None) | (Element::Proof(_), _) => (None, None),
+    };
+    let running = was_started(&entries) && !is_shipped(&entries);
+    let setup = reads.map_or_else(Vec::new, |reads| {
+        let mut setup = setup_lines(
+            &reads.site.repo,
+            (&reads.site.now, reads.record.as_ref()),
+            (goal, &name),
+            (running, work.as_ref()),
+        );
+        let left = reads
+            .left
+            .filter(|_| running && map_left_behind(&reads.site.git, goal, &name));
+        setup.extend(left.map(|base| running_line(goal, &name, base)));
+        setup
+    });
+    Ok(Facts {
+        goal: goal.clone(),
+        changes: changes_of((goals, goal), history, held, &name),
+        name,
+        place,
+        kind,
+        after,
+        meets,
+        branch,
+        plan_path: plan_file.display().to_string(),
+        plan,
+        work,
+        entries,
+        setup,
+        owns,
+        parts,
+        unnamed,
+    })
+}
+
+fn was_started(entries: &[Logged]) -> bool {
+    entries
+        .iter()
+        .any(|logged| matches!(logged.entry, Entry::Started { .. }))
+}
+
+// Every element of a goal, read and not judged. `homes` has the repository of each, None for a
+// slice that names one the goal does not have; `lost` says why.
+struct Collected<'a> {
+    facts: Vec<Facts>,
+    sites: Vec<Option<&'a Site>>,
+    flags: Vec<String>,
+    lost: Vec<String>,
+    homes: Vec<(SliceName, Option<PathBuf>)>,
+}
+
+fn collect<'a>(
+    sites: &'a Sites<'_>,
+    goals: &Goals,
+    (goal, repos, roadmap): (&GoalName, &GoalRepos, &Roadmap),
+) -> Result<Collected<'a>, Failure> {
     let history = read_history(goals, goal)?;
     let logbook: Vec<Logged> = history
         .iter()
@@ -538,109 +657,73 @@ pub(crate) fn collect(
         .iter()
         .map(|kind| (*kind, versions(goals, goal, *kind)))
         .collect();
-    let at = (goals, goal);
-    let (record, logs) = private_reads(git, now);
-    let left = private_left(git, now, base_ref);
-    let mut all = Vec::new();
+    let reads: Vec<Reads<'_>> = sites.there().map(reads_of).collect();
+    let mut all = Collected {
+        facts: Vec::new(),
+        sites: Vec::new(),
+        flags: Vec::new(),
+        lost: Vec::new(),
+        homes: Vec::new(),
+    };
     for element in &roadmap.elements {
-        let name = element_name(element).clone();
+        let name = element_name(element);
         let entries: Vec<Logged> = logbook
             .iter()
-            .filter(|logged| logged.slice == name)
+            .filter(|logged| logged.slice == *name)
             .cloned()
             .collect();
-        let branch = slice_branch(goal, &name);
-        let plan_file = build_plan_path(goals, goal, &name);
-        let guard = private_guard((record.as_ref(), logs.as_deref()), (goal, &name));
-        let (kind, after, meets, plan, work, owns) = match element {
-            Element::Proof(proof) => (
-                Kind::Proof,
-                proof.after.clone(),
-                proof.meets.clone(),
-                None,
-                None,
-                Vec::new(),
+        let (home, several) = match element {
+            Element::Proof(_) => (Ok(repos.first()), false),
+            Element::Slice(slice) => (
+                slice_repo(
+                    goal,
+                    repos,
+                    (name, slice.repo.as_ref()),
+                    was_started(&entries),
+                ),
+                repos.is_several(),
             ),
-            Element::Slice(slice) => {
-                let plan = file_hash(git, &plan_file).ok().map(|key| Plan {
-                    review: receipt_of((goals, repo), ReceiptKind::PlanReview, &key),
-                    key: key.to_string(),
-                });
-                (
-                    Kind::Slice {
-                        test_drive: slice.test_drive,
-                    },
-                    slice.after.clone(),
-                    slice.meets.clone(),
-                    plan,
-                    work_of(
-                        git,
-                        (goals, repo, &now.used),
-                        base_ref,
-                        (&branch, is_shipped(&entries)),
-                        (goal, &name),
-                        guard.as_ref(),
-                    )?,
-                    slice.owns.clone(),
-                )
+        };
+        let place = match home {
+            Ok(repo) => {
+                let place = sites.place_of((repo, several), (goal, name));
+                all.homes.push((name.clone(), Some(place.top.clone())));
+                place
+            }
+            Err(why) => {
+                all.lost.push(why);
+                all.homes.push((name.clone(), None));
+                SlicePlace::default()
             }
         };
-        let (parts, unnamed) = match element {
-            Element::Slice(slice) => (
-                slice.split_into.clone(),
-                unnamed_items(roadmap, &slice.name),
-            ),
-            Element::Proof(_) => (Vec::new(), Vec::new()),
-        };
-        let changes = changes_of(at, &history, &held, &name);
-        let running = entries
-            .iter()
-            .any(|logged| matches!(logged.entry, Entry::Started { .. }))
-            && !is_shipped(&entries);
-        let mut setup = setup_lines(
-            repo,
-            (now, record.as_ref()),
-            (goal, &name),
-            (running, work.as_ref()),
-        );
-        if let Some(base) = left.filter(|_| running && map_left_behind(git, goal, &name)) {
-            setup.push(running_line(goal, &name, base));
-        }
-        all.push(Facts {
-            goal: goal.clone(),
-            name,
-            kind,
-            after,
-            meets,
-            branch,
-            plan_path: plan_file.display().to_string(),
-            plan,
-            work,
+        let reads = reads.iter().find(|reads| reads.site.top == place.top);
+        all.sites.push(reads.map(|reads| reads.site));
+        all.facts.push(facts_of(
+            (goals, goal),
+            (&history, &held),
+            (roadmap, element),
+            (place, reads),
             entries,
-            changes,
-            setup,
-            owns,
-            parts,
-            unnamed,
-        });
+        )?);
     }
-    Ok((all, flags_of(git, at, &history, &held)))
+    // The versions are files of the user folder: any repository gives the same hash of them.
+    if let Some(site) = sites.at(repos.first()).or_else(|| sites.there().next()) {
+        all.flags = flags_of(&site.git, (goals, goal), &history, &held);
+    }
+    Ok(all)
 }
 
-fn roadmap_review_of(
-    git: &Git,
-    (goals, repo): (&Goals, &Repo),
-    policy: &Setup,
-    goal: &GoalName,
-) -> RoadmapReview {
+// The roadmap is the goal's own work, so the site is the one of its first repository.
+fn roadmap_review_of(site: &Site, goal: &GoalName) -> RoadmapReview {
+    let goals = site.found.goals();
     let Ok(file) = newest_roadmap(goals, goal) else {
         return RoadmapReview::NoRoadmap;
     };
-    let Ok(key) = file_hash(git, &file) else {
+    let Ok(key) = file_hash(&site.git, &file) else {
         return RoadmapReview::Missing;
     };
-    let receipt = receipt_of((goals, repo), ReceiptKind::PlanReview, &key);
-    roadmap_review(receipt.as_ref(), policy, key.as_str())
+    let receipt = receipt_of((goals, &site.repo), ReceiptKind::PlanReview, &key);
+    roadmap_review(receipt.as_ref(), &site.policy, key.as_str())
 }
 
 // Nothing here ends status: a history that cannot be read counts as not merged.
@@ -649,68 +732,88 @@ fn merged_of(git: &Git, base_ref: &BaseRef, fact: &Facts) -> Option<Oid> {
     merged_commit(git, base_ref, &tip).ok().flatten()
 }
 
-// Every goal of the store, judged; the cap counts across all of them.
+// What the slices of one goal are, each judged by its own repository. A slice whose repository is
+// not among those given has no view.
+pub(crate) struct JudgedGoal {
+    pub(crate) goal: GoalName,
+    flags: Vec<String>,
+    pub(crate) views: Vec<View>,
+    unfinished: Vec<Open>,
+    homes: Vec<(SliceName, Option<PathBuf>)>,
+}
+
 pub(crate) fn judge_goals(
-    git: &Git,
-    (goals, repo): (&Goals, &Repo),
-    (policy, base_ref): (&Setup, &BaseRef),
-    loaded: &[(GoalName, Roadmap)],
-) -> Result<Vec<GoalView>, Failure> {
-    let now = setup_now(git)?;
+    sites: &Sites<'_>,
+    goals: &Goals,
+    loaded: &[StoredGoal],
+) -> Result<Vec<JudgedGoal>, Failure> {
     let mut all = Vec::new();
-    for (goal, roadmap) in loaded {
-        let (facts, flags) = collect(git, (goals, repo, &now), base_ref, (goal, roadmap))?;
+    for (goal, repos, roadmap) in loaded {
+        let found = collect(sites, goals, (goal, repos, roadmap))?;
         let splits = splits(roadmap);
-        let done = shipped_names(&facts);
+        let done = shipped_names(&found.facts);
         let shipped = carried(&done, &splits);
-        let proven = proven(&facts, &shipped);
-        let elements: Vec<_> = facts
+        let proven = proven(&found.facts, &shipped);
+        let elements: Vec<_> = found
+            .facts
             .iter()
             .map(|fact| (&fact.name, fact.unnamed.as_slice()))
             .collect();
         let unfinished = open_in_goal(&elements, &done, &splits);
-        let context = Policy {
-            setup: policy,
-            shipped: &shipped,
-            splits: &splits,
-            proven: &proven,
-        };
-        let mut views: Vec<View> = facts.iter().map(|fact| view(fact, &context)).collect();
-        for (fact, judged) in facts.iter().zip(views.iter_mut()) {
-            let merged = merged_of(git, base_ref, fact);
-            judged.command = command_of((fact, &*judged), &context, merged.as_ref());
-            judged.merged = merged.map(|commit| commit.to_string());
-        }
-        all.push(GoalView {
+        let views = found
+            .facts
+            .iter()
+            .zip(&found.sites)
+            .filter_map(|(fact, site)| {
+                let site = (*site)?;
+                let context = Policy {
+                    setup: &site.policy,
+                    shipped: &shipped,
+                    splits: &splits,
+                    proven: &proven,
+                };
+                let mut judged = view(fact, &context);
+                let merged = merged_of(&site.git, &site.base_ref, fact);
+                judged.command = command_of((fact, &judged), &context, merged.as_ref());
+                judged.merged = merged.map(|commit| commit.to_string());
+                Some(judged)
+            })
+            .collect();
+        all.push(JudgedGoal {
             goal: goal.clone(),
-            roadmap: roadmap_review_of(git, (goals, repo), policy, goal),
-            flags,
+            flags: found.flags.into_iter().chain(found.lost).collect(),
             views,
             unfinished,
-            acts: Vec::new(),
+            homes: found.homes,
         });
     }
     Ok(all)
 }
 
 // The slices whose question file holds text; one that is missing or cannot be read asks nothing.
-fn asked_of(git: &Git, goals: &[GoalView]) -> Vec<SliceName> {
-    let Ok(top) = git.main_top() else {
-        return Vec::new();
-    };
+fn asked_of(goals: &[GoalView]) -> Vec<Asked> {
     goals
         .iter()
         .flat_map(|goal| goal.views.iter())
-        .map(|view| &view.name)
-        .filter(|name| {
-            read_text(&top.join(question_path(name))).is_ok_and(|text| !text.trim().is_empty())
+        .filter_map(|view| {
+            let own = question_path(&view.name);
+            let file = view.place.top.join(&own);
+            let holds = read_text(&file).is_ok_and(|text| !text.trim().is_empty());
+            holds.then(|| Asked {
+                goal: view.goal.clone(),
+                slice: view.name.clone(),
+                path: match view.place.folder {
+                    Some(_) => shown_from_here(&file),
+                    None => own,
+                },
+            })
         })
-        .cloned()
         .collect()
 }
 
 // A worktree that cannot be listed adds no line and refuses nothing.
-fn worktree_lines(git: &Git, goals: &Goals, shown: &[&GoalView]) -> Vec<String> {
+fn worktree_lines(site: &Site, stands: bool, shown: &[&GoalView]) -> Vec<String> {
+    let (git, goals) = (&site.git, site.found.goals());
     let Ok(listed) = list_worktrees(git) else {
         return Vec::new();
     };
@@ -722,7 +825,7 @@ fn worktree_lines(git: &Git, goals: &Goals, shown: &[&GoalView]) -> Vec<String> 
     let shipped: Vec<(GoalName, SliceName)> = shown
         .iter()
         .flat_map(|goal| goal.views.iter())
-        .filter(|view| view.state == State::Shipped)
+        .filter(|view| view.state == State::Shipped && view.place.top == site.top)
         .map(|view| (view.goal.clone(), view.name.clone()))
         .collect();
     let Ok(top) = git.main_top() else {
@@ -734,45 +837,65 @@ fn worktree_lines(git: &Git, goals: &Goals, shown: &[&GoalView]) -> Vec<String> 
         .iter()
         .map(|found| {
             let held = held_worktrees(&listed, &found.path, |_| false);
-            if held.is_empty() {
+            if !held.is_empty() {
+                held_line(&found.path, &held)
+            } else if stands {
                 removable_line(found, base.as_deref(), size(&found.path))
             } else {
-                held_line(&found.path, &held)
+                let folder = Folder {
+                    worktree: shown_from_here(&found.path),
+                    top: shown_from_here(&top),
+                };
+                removal_elsewhere(found, &folder, size(&found.path))
             }
         })
         .collect()
 }
 
-// The branches of a goal whose repository is gone or not recorded are left to that goal's own line:
-// they are neither unknown nor leftovers, and they still count as started.
+// The branches of a goal whose repository is gone or not recorded, of a goal in `faulty` and of a
+// slice with no known repository are left to that goal's own line: they are neither unknown nor
+// leftovers, and they still count as started. A slice of another repository is unknown in this one.
 pub(crate) fn stray_branches(
-    git: &Git,
-    (found, repo): (&RepoGoals, &Repo),
-    known: &[(GoalName, Roadmap)],
+    site: &Site,
+    judged: &[JudgedGoal],
+    faulty: &[GoalName],
 ) -> Result<(Vec<Unknown>, Vec<GoalName>, Leftovers), Failure> {
-    let goals = found.goals();
-    let away_goals = found.away_names();
+    let goals = site.found.goals();
+    let away_goals = site.found.away_names();
+    let is_lost = |goal: &GoalName, slice: &SliceName| {
+        judged
+            .iter()
+            .filter(|judged| judged.goal == *goal)
+            .flat_map(|judged| &judged.homes)
+            .any(|(name, home)| name == slice && home.is_none())
+    };
+    let (away, listed): (Vec<_>, Vec<_>) =
+        slice_branches(&site.git)?.into_iter().partition(|item| {
+            parse_slice_branch(&item.branch).is_some_and(|(goal, slice)| {
+                away_goals.contains(&goal) || faulty.contains(&goal) || is_lost(&goal, &slice)
+            })
+        });
     let goal_of = |branch: &str| parse_slice_branch(branch).map(|(goal, _)| goal);
-    let (away, listed): (Vec<_>, Vec<_>) = slice_branches(git)?
-        .into_iter()
-        .partition(|item| goal_of(&item.branch).is_some_and(|goal| away_goals.contains(&goal)));
     let away = away
         .iter()
         .filter_map(|item| goal_of(&item.branch))
         .collect();
-    let names: Vec<(GoalName, Vec<SliceName>)> = known
+    let names: Vec<(GoalName, Vec<SliceName>)> = judged
         .iter()
-        .map(|(goal, roadmap)| {
-            let slices = roadmap.elements.iter().map(element_name).cloned().collect();
-            (goal.clone(), slices)
+        .map(|judged| {
+            let here = judged
+                .homes
+                .iter()
+                .filter(|(_, home)| home.as_ref() == Some(&site.top));
+            let slices = here.map(|(name, _)| name.clone()).collect();
+            (judged.goal.clone(), slices)
         })
         .collect();
     let mut completed: Vec<GoalName> = listed
         .iter()
-        .filter_map(|item| parse_slice_branch(&item.branch))
-        .map(|(goal, _)| goal)
+        .filter_map(|item| goal_of(&item.branch))
         .filter(|goal| {
-            completed_in_user_folder(goals, goal).is_some() || completed_here(repo, goal)
+            completed_in_user_folder(goals, goal).is_some() || completed_here(&site.repo, goal)
         })
         .collect();
     completed.sort();
@@ -1016,17 +1139,43 @@ fn summary_for(
     })
 }
 
+// The goals of the repository stood in, and the one named when it is over several others.
+fn names_with(found: &RepoGoals, flag: Option<&GoalName>) -> Vec<GoalName> {
+    let mut names = found.names();
+    if let Some(goal) = flag.filter(|goal| found.several(goal).is_some()) {
+        names.push(goal.clone());
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn stored_flag(loaded: &[StoredGoal], flag: Option<&GoalName>) -> Result<(), Failure> {
+    match flag.filter(|goal| !loaded.iter().any(|(name, _, _)| name == *goal)) {
+        Some(goal) => Err(Failure::usage(format!(
+            "no goal named \"{goal}\" in the store"
+        ))),
+        None => Ok(()),
+    }
+}
+
 fn summary_command(
-    (git, (goals, repo), policy, base_ref): (&Git, (&Goals, &Repo), &Setup, &BaseRef),
-    loaded: &[(GoalName, Roadmap)],
+    stand: Stand,
     (typed, flag_goal): (&str, Option<&GoalName>),
-    out: &mut dyn Write,
+    (out, err): (&mut dyn Write, &mut dyn Write),
 ) -> Result<(), Failure> {
-    let names: Vec<GoalName> = loaded.iter().map(|(goal, _)| goal.clone()).collect();
-    let goal = which_goal(flag_goal, git.current_branch().as_deref(), &names)?;
-    let (_, roadmap) = loaded
+    let found = repo_goals(stand.git())?;
+    if let Some(goal) = flag_goal {
+        found.own(goal)?;
+    }
+    let goals = found.goals();
+    let loaded = found.with_repos(load_goals(goals, &names_with(&found, flag_goal))?);
+    stored_flag(&loaded, flag_goal)?;
+    let names: Vec<GoalName> = loaded.iter().map(|(goal, _, _)| goal.clone()).collect();
+    let goal = which_goal(flag_goal, stand.git().current_branch().as_deref(), &names)?;
+    let (_, repos, roadmap) = loaded
         .iter()
-        .find(|(name, _)| *name == goal)
+        .find(|(name, _, _)| *name == goal)
         .ok_or_else(|| Failure::usage(format!("no goal named \"{goal}\" in the store")))?;
     let unknown = || {
         Failure::usage(format!(
@@ -1042,19 +1191,21 @@ fn summary_command(
             )));
         }
     }
-    let now = setup_now(git)?;
-    let (facts, flags) = collect(git, (goals, repo, &now), base_ref, (&goal, roadmap))?;
+    let site = site_of(slice_git(stand, &found, (&goal, roadmap), &slice)?, err)?;
+    let sites = Sites::one(&site);
+    let found = collect(&sites, goals, (&goal, repos, roadmap))?;
     let splits = splits(roadmap);
-    let shipped = carried(&shipped_names(&facts), &splits);
-    let fact = facts
+    let shipped = carried(&shipped_names(&found.facts), &splits);
+    let fact = found
+        .facts
         .iter()
         .find(|fact| fact.name == slice)
         .ok_or_else(unknown)?;
-    let proven = proven(&facts, &shipped);
+    let proven = proven(&found.facts, &shipped);
     let judged = view(
         fact,
         &Policy {
-            setup: policy,
+            setup: &site.policy,
             shipped: &shipped,
             splits: &splits,
             proven: &proven,
@@ -1064,11 +1215,11 @@ fn summary_command(
         out,
         "{}",
         summary_for(
-            (goals, repo),
-            (&goal, fact, &judged, &flags),
+            (goals, &site.repo),
+            (&goal, fact, &judged, &found.flags),
             (
-                policy.gate.recheck,
-                matches!(now.used, SetupUsed::Private { .. })
+                site.policy.gate.recheck,
+                matches!(site.now.used, SetupUsed::Private { .. })
             )
         )
     )
@@ -1102,19 +1253,48 @@ struct GoalJson<'a> {
 struct Json<'a> {
     open: Counts,
     started: StartedJson,
-    unknown: &'a [Unknown],
+    unknown: Vec<&'a Unknown>,
     goals: Vec<GoalJson<'a>>,
 }
 
-// With no flag but --all, outside a repository or in one with no setup every open goal is listed.
-fn every_goal(args: &Args, failure: Failure, out: &mut dyn Write) -> Result<(), Failure> {
+// Outside a repository or, with --all, in one with no setup: every goal over several in full, and
+// one line for each other goal.
+fn every_goal(
+    args: &Args,
+    failure: Failure,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
     if args.goal.is_some() || args.json || args.summary.is_some() {
         return Err(failure);
     }
-    for line in open_goal_lines()? {
+    let open = open_goals()?;
+    if open.several.is_empty() {
+        write_lines(out, open.lines);
+        return Ok(());
+    }
+    let mut wanted = Vec::new();
+    let mut away = Vec::new();
+    for (goal, repos) in open.several {
+        match load_goal(&open.goals, &goal) {
+            Ok(roadmap) => wanted.push((goal, repos, roadmap)),
+            Err(why) => away.push(format!("{goal}: {}", plain(&why.message))),
+        }
+    }
+    let scene = Scene {
+        goals: open.goals,
+        stood: None,
+        wanted,
+        away,
+        after: open.lines,
+    };
+    show(scene, args, out, err)
+}
+
+fn write_lines(out: &mut dyn Write, lines: impl IntoIterator<Item = String>) {
+    for line in lines {
         writeln!(out, "{line}").ok();
     }
-    Ok(())
 }
 
 // A setup that is there but broken stops even --all. One committed elsewhere is named with --all
@@ -1130,7 +1310,7 @@ fn no_setup(
         return Err(failure);
     }
     let hinted = matches!(setup_hint(git), Ok(Some(_))).then(|| failure.message.clone());
-    every_goal(args, failure, out)?;
+    every_goal(args, failure, out, err)?;
     if let Some(message) = hinted {
         writeln!(err, "shipit: {message}").ok();
     }
@@ -1146,11 +1326,358 @@ fn elsewhere_lines(found: &RepoGoals, args: &Args) -> Vec<String> {
     }
 }
 
-// After the last reader of the team's setup: the cap and the line limit may be the person's, and
-// the file cannot change gate.base, which the take-over line reads.
-fn cap_in_use(git: &Git, policy: Setup) -> Result<(u64, Setup), Failure> {
-    let policy = in_use(git, policy)?;
-    Ok((u64::from(&policy.agents.parallel.slices), policy))
+// What one status is about: the repository stood in, the goals to judge, the lines of goals that
+// cannot be judged, and the lines after all others, which are never cut.
+struct Scene {
+    goals: Goals,
+    stood: Option<Site>,
+    wanted: Vec<StoredGoal>,
+    away: Vec<String>,
+    after: Vec<String>,
+}
+
+fn scene_inside(git: Git, args: &Args, err: &mut dyn Write) -> Result<Scene, Failure> {
+    let site = site_of(git, err)?;
+    let found = &site.found;
+    let flag = args.goal.as_ref();
+    if let Some(goal) = flag {
+        found.own(goal)?;
+    }
+    let names = names_with(found, flag);
+    let loaded = if flag.is_some() {
+        load_goals(found.goals(), &names)?
+    } else {
+        stored_goals(found.goals(), &names)?
+    };
+    let wanted = found.with_repos(loaded);
+    stored_flag(&wanted, flag)?;
+    Ok(Scene {
+        goals: user_goals()?,
+        wanted,
+        away: found.away_lines(flag),
+        after: elsewhere_lines(found, args),
+        stood: Some(site),
+    })
+}
+
+fn scene_outside(git: &Git, goal: &GoalName) -> Result<Scene, Failure> {
+    let found = repo_goals(git)?;
+    found.own(goal)?;
+    let roadmap = load_goal(found.goals(), goal)?;
+    Ok(Scene {
+        goals: user_goals()?,
+        stood: None,
+        wanted: found.with_repos(vec![(goal.clone(), roadmap)]),
+        away: Vec::new(),
+        after: Vec::new(),
+    })
+}
+
+// The other goals of each repository: not shown, but their slices take places there. One that
+// cannot be read stops nothing, and its branches still count.
+fn goals_beside(
+    sites: &Sites<'_>,
+    goals: &Goals,
+    wanted: &[StoredGoal],
+) -> (Vec<StoredGoal>, Vec<GoalName>) {
+    let mut beside: Vec<StoredGoal> = Vec::new();
+    let mut unread: Vec<GoalName> = Vec::new();
+    for site in sites.there() {
+        for goal in site.found.names() {
+            let known = wanted
+                .iter()
+                .chain(&beside)
+                .any(|(name, _, _)| *name == goal)
+                || unread.contains(&goal);
+            if known {
+                continue;
+            }
+            match load_goal(goals, &goal) {
+                Ok(roadmap) => beside.extend(site.found.with_repos(vec![(goal, roadmap)])),
+                Err(_why) => unread.push(goal),
+            }
+        }
+    }
+    (beside, unread)
+}
+
+// The slice branches of one repository that no goal's view speaks for.
+struct Stray {
+    top: PathBuf,
+    unknown: Vec<Unknown>,
+    away: usize,
+    leftovers: Leftovers,
+}
+
+struct Seen {
+    views: Vec<GoalView>,
+    strays: Vec<Stray>,
+    // A line for each repository that cannot be read, by goal.
+    faults: Vec<(GoalName, String)>,
+}
+
+fn look(sites: &Sites<'_>, goals: &Goals, wanted: Vec<StoredGoal>) -> Result<Seen, Failure> {
+    let (beside, mut unjudged) = goals_beside(sites, goals, &wanted);
+    let mut faults = Vec::new();
+    let mut loaded = beside;
+    for (goal, repos, roadmap) in wanted {
+        let told = sites.faults(&goal, &repos);
+        if told.is_empty() {
+            loaded.push((goal, repos, roadmap));
+        } else {
+            unjudged.push(goal.clone());
+            faults.extend(told.into_iter().map(|line| (goal.clone(), line)));
+        }
+    }
+    loaded.sort_by(|(one, _, _), (other, _, _)| one.cmp(other));
+    let judged = judge_goals(sites, goals, &loaded)?;
+    let strays = sites
+        .there()
+        .map(|site| {
+            let (unknown, away, leftovers) = stray_branches(site, &judged, &unjudged)?;
+            Ok(Stray {
+                top: site.top.clone(),
+                unknown,
+                away: away.len(),
+                leftovers,
+            })
+        })
+        .collect::<Result<_, Failure>>()?;
+    let views = judged
+        .into_iter()
+        .zip(&loaded)
+        .map(|(judged, (_, repos, _))| GoalView {
+            // A goal shown has its first repository here: else it is in `faults`.
+            roadmap: sites
+                .at(repos.first())
+                .map_or(RoadmapReview::Missing, |site| {
+                    roadmap_review_of(site, &judged.goal)
+                }),
+            goal: judged.goal,
+            flags: judged.flags,
+            views: judged.views,
+            unfinished: judged.unfinished,
+            acts: Vec::new(),
+        })
+        .collect();
+    Ok(Seen {
+        views,
+        strays,
+        faults,
+    })
+}
+
+// A branch no goal knows is told for each repository, by its path where status does not stand.
+fn unknown_lines(strays: &[Stray], stood: Option<&Site>, args: &Args) -> Vec<String> {
+    strays
+        .iter()
+        .flat_map(|stray| {
+            let here = stood.is_some_and(|site| site.top == stray.top);
+            let of = (!here).then(|| format!(" (in {})", shown_from_here(&stray.top)));
+            let of = of.unwrap_or_default();
+            let leftovers = (here && args.goal.is_none())
+                .then(|| stray.leftovers.line())
+                .flatten();
+            stray
+                .unknown
+                .iter()
+                .filter(|item| args.goal.as_ref().is_none_or(|wanted| *wanted == item.goal))
+                .map(move |item| format!("{}{of}", item.line()))
+                .chain(leftovers)
+        })
+        .collect()
+}
+
+fn show(
+    scene: Scene,
+    args: &Args,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    let Scene {
+        goals,
+        stood,
+        wanted,
+        away,
+        after,
+    } = scene;
+    let is_shown = |goal: &GoalName| args.goal.as_ref().is_none_or(|wanted| wanted == goal);
+    let names: Vec<GoalName> = wanted
+        .iter()
+        .map(|(goal, _, _)| goal.clone())
+        .filter(is_shown)
+        .collect();
+    let lists: Vec<GoalRepos> = wanted.iter().map(|(_, repos, _)| repos.clone()).collect();
+    let shown_repos: Vec<&GoalRepos> = wanted
+        .iter()
+        .zip(&lists)
+        .filter(|((goal, _, _), _)| is_shown(goal))
+        .map(|(_, repos)| repos)
+        .collect();
+    let sites = Sites::with(stood.as_ref(), &lists, err);
+    let seen = look(&sites, &goals, wanted)?;
+    let faults: Vec<String> = seen
+        .faults
+        .into_iter()
+        .filter(|(goal, _)| is_shown(goal))
+        .map(|(_, line)| line)
+        .collect();
+    let others = unknown_lines(&seen.strays, stood.as_ref(), args);
+    let stands = stood.is_some();
+    let sites: Vec<Site> = {
+        let others: Vec<Site> = sites.others_in_use().collect();
+        let stood = stood.map(Site::in_use).transpose()?;
+        stood.into_iter().chain(others).collect()
+    };
+    // The repository stood in, or outside any the first of the goals'.
+    let main = sites.first();
+    let counts: Vec<(u64, u64)> = sites
+        .iter()
+        .map(|site| count_at(site, &seen.views, &seen.strays))
+        .collect();
+    let main_count = counts.first().copied().unwrap_or((0, 0));
+    let free = sites
+        .iter()
+        .zip(&counts)
+        .map(|(site, (started, cap))| (site.top.clone(), cap.saturating_sub(*started)))
+        .collect();
+    // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
+    let acts = lead_acts(&seen.views, &asked_of(&seen.views), &free);
+    let judged: Vec<GoalView> = seen
+        .views
+        .into_iter()
+        .zip(acts)
+        .map(|(goal, acts)| GoalView { acts, ..goal })
+        .collect();
+    let shown: Vec<&GoalView> = judged
+        .iter()
+        .filter(|goal| names.contains(&goal.goal))
+        .collect();
+    if args.json {
+        if args.goal.is_some() && !faults.is_empty() {
+            return Err(Failure::usage(faults.join("\n")));
+        }
+        for line in faults {
+            writeln!(err, "shipit: {line}").ok();
+        }
+        return write_json(out, &shown, main_count, &seen.strays);
+    }
+    // The worktree lines are the ones to act on, so they sit under the first line; the one cut
+    // is made after they are placed.
+    let worktrees = site_lines(&sites, stands, &shown);
+    let limit = main
+        .filter(|_| !args.all)
+        .map(|main| u64::from(&main.policy.owner.status_update_max_lines));
+    let away: Vec<String> = faults.into_iter().chain(away).collect();
+    let rendered = if shown_repos.iter().any(|repos| repos.is_several()) {
+        let started = named_counts(&sites, &counts, (stands, &shown_repos));
+        render_with(&shown, &others, &away, |open| {
+            several_header(open, &started)
+        })
+    } else {
+        render(&shown, &others, &away, main_count)
+    };
+    write_lines(out, place_worktree_lines(rendered, worktrees, limit));
+    write_lines(out, after);
+    Ok(())
+}
+
+// How many slices are started in one repository, and its cap.
+fn count_at(site: &Site, goals: &[GoalView], strays: &[Stray]) -> (u64, u64) {
+    let views: Vec<&View> = goals.iter().flat_map(|goal| goal.views.iter()).collect();
+    let strays = strays.iter().filter(|stray| stray.top == site.top);
+    let beside = strays.map(|stray| stray.unknown.len() + stray.away).sum();
+    (
+        started_count(&views_in(&views, &site.top), beside),
+        site.cap(),
+    )
+}
+
+// The repository stood in and each one of the goals shown, by the name the goals give it; one that
+// no goal shown names goes by its folder.
+fn named_counts(
+    sites: &[Site],
+    counts: &[(u64, u64)],
+    (stands, shown): (bool, &[&GoalRepos]),
+) -> Vec<(String, u64, u64)> {
+    let by_goal: Vec<(PathBuf, String)> = shown
+        .iter()
+        .flat_map(|repos| repos.all())
+        .map(|repo| (canonical(&repo.path), repo.name.clone()))
+        .collect();
+    sites
+        .iter()
+        .zip(counts)
+        .enumerate()
+        .filter_map(|(index, (site, (started, cap)))| {
+            let name = by_goal.iter().find(|(top, _)| *top == site.top);
+            let folder = || {
+                let own = site.top.file_name().filter(|_| stands && index == 0);
+                own.map(|name| plain(&name.to_string_lossy()))
+            };
+            let name = name.map(|(_, name)| name.clone()).or_else(folder)?;
+            Some((name, *started, *cap))
+        })
+        .collect()
+}
+
+// The lines on what is left behind: the take-over of the repository stood in, then the worktrees of
+// it and of each repository with a slice that is shown.
+fn site_lines(sites: &[Site], stands: bool, shown: &[&GoalView]) -> Vec<String> {
+    let holds_a_slice = |site: &Site| {
+        shown
+            .iter()
+            .flat_map(|goal| goal.views.iter())
+            .any(|view| view.place.top == site.top)
+    };
+    let stood = sites.first().filter(|_| stands);
+    let worktrees = sites
+        .iter()
+        .enumerate()
+        .map(|(index, site)| (stands && index == 0, site))
+        .filter(|(stood, site)| *stood || holds_a_slice(site))
+        .flat_map(|(stood, site)| worktree_lines(site, stood, shown));
+    stood
+        .and_then(|site| take_over_line(&site.git, &site.policy.gate.base))
+        .into_iter()
+        .chain(worktrees)
+        .collect()
+}
+
+fn write_json(
+    out: &mut dyn Write,
+    shown: &[&GoalView],
+    (started, cap): (u64, u64),
+    strays: &[Stray],
+) -> Result<(), Failure> {
+    let open = shown
+        .iter()
+        .fold(Counts::default(), |all, goal| all.sum(goal.open()));
+    let json = Json {
+        open,
+        started: StartedJson {
+            count: started,
+            cap,
+            over: started > cap,
+        },
+        unknown: strays.iter().flat_map(|stray| &stray.unknown).collect(),
+        goals: shown
+            .iter()
+            .map(|goal| GoalJson {
+                goal: &goal.goal,
+                roadmap: RoadmapJson {
+                    reviewed: matches!(goal.roadmap, RoadmapReview::Reviewed(_)),
+                },
+                open: goal.open(),
+                version_flags: &goal.flags,
+                slices: &goal.views,
+            })
+            .collect(),
+    };
+    let text = serde_json::to_string(&json)
+        .map_err(|why| Failure::usage(format!("cannot print the status: {why}")))?;
+    writeln!(out, "{text}").ok();
+    Ok(())
 }
 
 pub(crate) fn run(
@@ -1158,107 +1685,21 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let args = parse_args(args)?;
-    let git = match Git::find() {
-        Ok(git) => git,
-        Err(failure) => return every_goal(&args, failure, out),
+    let typed = args;
+    let args = parse_args(typed)?;
+    let stand = match stand(typed) {
+        Ok(stand) => stand,
+        Err(failure) => return every_goal(&args, failure, out, err),
     };
-    let (head, _table) = match load_setup_table(&git, OsStr::new(HEAD)) {
-        Ok(loaded) => loaded,
-        Err(failure) => return no_setup(&git, &args, failure, out, err),
+    if let Err(failure) = stand.gate() {
+        return no_setup(stand.git(), &args, failure, out, err);
+    }
+    if let Some(slice) = &args.summary {
+        return summary_command(stand, (slice, args.goal.as_ref()), (out, err));
+    }
+    let scene = match (stand, &args.goal) {
+        (Stand::Outside(git), Some(goal)) => scene_outside(&git, goal)?,
+        (Stand::Inside(git) | Stand::Outside(git), _) => scene_inside(git, &args, err)?,
     };
-    let (policy, base_ref) = load_policy(&git, head, err)?;
-    let repo = Repo::of(&git.common_dir()?);
-    let found = repo_goals(&git)?;
-    if let Some(goal) = &args.goal {
-        found.own(goal)?;
-    }
-    let (goals, names) = (found.goals(), found.names());
-    let loaded = if args.goal.is_some() || args.summary.is_some() {
-        load_goals(goals, &names)?
-    } else {
-        stored_goals(goals, &names)?
-    };
-    if let Some(goal) = &args.goal
-        && !loaded.iter().any(|(name, _)| name == goal)
-    {
-        return Err(Failure::usage(format!(
-            "no goal named \"{goal}\" in the store"
-        )));
-    }
-    if let Some(typed) = &args.summary {
-        return summary_command(
-            (&git, (goals, &repo), &policy, &base_ref),
-            &loaded,
-            (typed, args.goal.as_ref()),
-            out,
-        );
-    }
-    let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, away, leftovers) = stray_branches(&git, (&found, &repo), &loaded)?;
-    let all_views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
-    let started = started_count(&all_views, unknown.len() + away.len());
-    let (cap, policy) = cap_in_use(&git, policy)?;
-    // Over every goal, before `--goal` picks one, so a goal's line is the same with and without it.
-    let acts = lead_acts(
-        &judged,
-        &asked_of(&git, &judged),
-        cap.saturating_sub(started),
-    );
-    let judged: Vec<GoalView> = judged
-        .into_iter()
-        .zip(acts)
-        .map(|(goal, acts)| GoalView { acts, ..goal })
-        .collect();
-    let shown: Vec<&GoalView> = judged
-        .iter()
-        .filter(|goal| args.goal.as_ref().is_none_or(|wanted| *wanted == goal.goal))
-        .collect();
-    let others: Vec<String> = unknown
-        .iter()
-        .filter(|item| args.goal.as_ref().is_none_or(|wanted| *wanted == item.goal))
-        .map(Unknown::line)
-        .chain(args.goal.is_none().then(|| leftovers.line()).flatten())
-        .collect();
-    if args.json {
-        let open = shown
-            .iter()
-            .fold(Counts::default(), |all, goal| all.sum(goal.open()));
-        let json = Json {
-            open,
-            started: StartedJson {
-                count: started,
-                cap,
-                over: started > cap,
-            },
-            unknown: &unknown,
-            goals: shown
-                .iter()
-                .map(|goal| GoalJson {
-                    goal: &goal.goal,
-                    roadmap: RoadmapJson {
-                        reviewed: matches!(goal.roadmap, RoadmapReview::Reviewed(_)),
-                    },
-                    open: goal.open(),
-                    version_flags: &goal.flags,
-                    slices: &goal.views,
-                })
-                .collect(),
-        };
-        let text = serde_json::to_string(&json)
-            .map_err(|why| Failure::usage(format!("cannot print the status: {why}")))?;
-        writeln!(out, "{text}").ok();
-        return Ok(());
-    }
-    // The worktree lines are the ones to act on, so they sit under the first line; the one cut
-    // is made after they are placed.
-    let worktrees = with_take_over(&git, &policy.gate.base, worktree_lines(&git, goals, &shown));
-    let limit = (!args.all).then(|| u64::from(&policy.owner.status_update_max_lines));
-    let away_lines = found.away_lines(args.goal.as_ref());
-    let rendered = render(&shown, &others, &away_lines, (started, cap));
-    let lines = place_worktree_lines(rendered, worktrees, limit);
-    for line in lines.into_iter().chain(elsewhere_lines(&found, &args)) {
-        writeln!(out, "{line}").ok();
-    }
-    Ok(())
+    show(scene, &args, out, err)
 }

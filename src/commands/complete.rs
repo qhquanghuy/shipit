@@ -321,7 +321,7 @@ pub(crate) fn run(
     let common = git.common_dir()?;
     let repo = Repo::of(&common);
     let found = repo_goals(&git)?;
-    found.own(&goal)?;
+    found.own_single(&goal)?;
     let goals = found.goals();
     let here = &found.here().path;
     let roadmap = load_goal(goals, &goal)?;

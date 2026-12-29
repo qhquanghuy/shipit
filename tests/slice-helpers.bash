@@ -206,6 +206,34 @@ admitted_run() {
     >>"$(user_folder)/shipit-makers.jsonl"
 }
 
+# two_repo_goal [setup]: the goal demo over $BACKEND and $FRONTEND, in that order: two repos below
+# $PARENT, which is no git repository and is left as the current directory. Both have a committed
+# setup and the git hooks. The roadmap is the fixture's: alpha is in backend, beta and gamma in
+# frontend. [setup] is the whole setup of frontend (default: the fixture with no check commands).
+two_repo_goal() {
+  local repo dir setup
+  setup=$(fixture_with 'gate.check=[]')
+  mkdir -p "$BATS_TEST_TMPDIR/parent"
+  PARENT=$(cd "$BATS_TEST_TMPDIR/parent" && pwd -P)
+  BACKEND="$PARENT/backend"
+  FRONTEND="$PARENT/frontend"
+  for repo in "$BACKEND" "$FRONTEND"; do
+    mv "$(make_repo)" "$repo"
+    cd "$repo" || return 1
+    [[ $repo == "$BACKEND" ]] || setup=${1:-$setup}
+    write_setup "$setup"
+    "$SHIPIT_BIN" init --hook-only >/dev/null
+  done
+  dir="$(user_folder)/goals/demo"
+  mkdir -p "$dir"
+  printf '[[repo]]\nname = "backend"\npath = "%s"\n\n[[repo]]\nname = "frontend"\npath = "%s"\n' \
+    "$BACKEND" "$FRONTEND" >"$dir/repos.toml"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$dir/goal.v1.md"
+  sed -e '/^name = "alpha"$/a repo = "backend"' -e '/^name = "beta"$/a repo = "frontend"' \
+    -e '/^name = "gamma"$/a repo = "frontend"' "$SHIPIT_SRC/tests/fixtures/roadmap.md" >"$dir/roadmap.v1.md"
+  cd "$PARENT" || return 1
+}
+
 # plain_commit <file>: a commit of one new file with no trailer.
 plain_commit() {
   printf '%s\n' "$1" >"$1"

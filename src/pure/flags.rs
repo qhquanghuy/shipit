@@ -51,6 +51,14 @@ pub(crate) fn goal_flag(
     Ok(())
 }
 
+// The goal a command names, read before its arguments are parsed: only where no repository gives
+// the order of the errors.
+pub(crate) fn goal_in(args: &[OsString]) -> Option<GoalName> {
+    let mut rest = args.iter().skip_while(|arg| *arg != OsStr::new("--goal"));
+    rest.next()?;
+    GoalName::parse(rest.next()?.to_str()?)
+}
+
 pub(crate) fn worker_flag(flag: &str, text: Option<&str>, usage: &str) -> Result<Worker, Failure> {
     let text = text.ok_or_else(|| Failure::usage(format!("{flag} is required; {usage}")))?;
     parse_worker(text)
@@ -113,6 +121,22 @@ mod tests {
             let mut slot = None;
             prop_assert!(once(&mut slot, "--note", Some(&value), USAGE).is_err());
             prop_assert_eq!(slot, None);
+        }
+
+        #[test]
+        fn the_goal_of_the_arguments_is_the_name_right_after_the_first_goal_flag(
+            before in proptest::collection::vec("[a-z]{1,4}|--goal-file|--copy", 0..4),
+            word in proptest::option::of("[a-zA-Z0-9 -]{1,6}|--goal"),
+            after in proptest::collection::vec("[a-z]{1,4}|--goal", 0..4),
+        ) {
+            let args = |words: &[String]| words.iter().map(OsString::from).collect::<Vec<_>>();
+            prop_assert_eq!(goal_in(&args(&before)), None);
+            let given: Vec<String> = before
+                .into_iter()
+                .chain(["--goal".to_owned()])
+                .chain(word.clone().into_iter().chain(after).filter(|_| word.is_some()))
+                .collect();
+            prop_assert_eq!(goal_in(&args(&given)), word.as_deref().and_then(GoalName::parse));
         }
 
         #[test]

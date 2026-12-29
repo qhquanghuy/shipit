@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
+use std::path::{Path, PathBuf};
 
 use serde::{Serialize, Serializer};
 
@@ -9,6 +10,7 @@ use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::lead_action::{LeadAct, LeadFacts};
 use crate::pure::logbook::{Decision, Entry, Logged, closed, decisions};
+use crate::pure::next_command::push_command;
 use crate::pure::rank::rank_verdict;
 use crate::pure::receipt::Stale;
 use crate::pure::repo_path::RepoPath;
@@ -220,10 +222,31 @@ pub(crate) struct Work {
     pub(crate) stale: Option<Stale>,
 }
 
+// Two paths as shell words, as they are read in the folder status runs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Folder {
+    pub(crate) worktree: String,
+    pub(crate) top: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SlicePlace {
+    // The repository's name, only when the goal has several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) repo: Option<String>,
+    // Its main working copy: counts and free places go by it, never by the name.
+    #[serde(skip)]
+    pub(crate) top: PathBuf,
+    // None where status stands in that repository.
+    #[serde(skip)]
+    pub(crate) folder: Option<Folder>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Facts {
     pub(crate) goal: GoalName,
     pub(crate) name: SliceName,
+    pub(crate) place: SlicePlace,
     pub(crate) kind: Kind,
     pub(crate) after: Vec<SliceName>,
     pub(crate) meets: Vec<QualifiedDoneWhen>,
@@ -246,6 +269,8 @@ pub(crate) struct Facts {
 pub(crate) struct View {
     pub(crate) goal: GoalName,
     pub(crate) name: SliceName,
+    #[serde(flatten)]
+    pub(crate) place: SlicePlace,
     pub(crate) state: State,
     pub(crate) next: Next,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -994,7 +1019,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
                 .work
                 .as_ref()
                 .is_some_and(|work| !work.pushed)
-                .then(|| Part::Lead(format!("git push -u origin {}", facts.branch)));
+                .then(|| Part::Lead(push_command(&facts.branch, facts.place.folder.as_ref())));
             Next(
                 push.into_iter()
                     .chain([
@@ -1011,6 +1036,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
     View {
         goal: facts.goal.clone(),
         name: facts.name.clone(),
+        place: facts.place.clone(),
         state,
         next,
         parts: Vec::new(),
@@ -1053,6 +1079,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
     View {
         goal: facts.goal.clone(),
         name: facts.name.clone(),
+        place: facts.place.clone(),
         state: State::Split,
         next: split_next(facts),
         parts: facts.parts.clone(),
@@ -1247,12 +1274,39 @@ pub(crate) fn started_count(views: &[&View], unknown: usize) -> u64 {
     u64::try_from(started).unwrap_or(u64::MAX)
 }
 
+// The views of one repository: a slice counts only where it runs.
+pub(crate) fn views_in<'a>(views: &[&'a View], top: &Path) -> Vec<&'a View> {
+    let here = views.iter().filter(|view| view.place.top == top);
+    here.copied().collect()
+}
+
+fn findings_text(open: Counts) -> String {
+    format!(
+        "open findings: must fix {}, must answer {}, nice to fix {}",
+        open.must_fix, open.must_answer, open.nice_to_fix
+    )
+}
+
 pub(crate) fn header(open: Counts, started: u64, cap: u64) -> String {
     let over = if started > cap { ", over the cap" } else { "" };
     format!(
-        "open findings: must fix {}, must answer {}, nice to fix {} · started: {started} of {cap}{over}",
-        open.must_fix, open.must_answer, open.nice_to_fix
+        "{} · started: {started} of {cap}{over}",
+        findings_text(open)
     )
+}
+
+// Each repository by its name, how many slices are started there, and its cap; none when no
+// repository of the goals can be read.
+pub(crate) fn several_header(open: Counts, started: &[(String, u64, u64)]) -> String {
+    let counts = comma_list(started.iter().map(|(name, count, cap)| {
+        let over = if count > cap { " (over the cap)" } else { "" };
+        format!("{name} {count} of {cap}{over}")
+    }));
+    if started.is_empty() {
+        findings_text(open)
+    } else {
+        format!("{} · started: {counts}", findings_text(open))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -1415,23 +1469,37 @@ impl GoalView {
     }
 }
 
+// The name of a slice, with its repository when the goal has several.
+fn named(view: &View) -> String {
+    match &view.place.repo {
+        Some(repo) => format!("{} ({repo})", view.name),
+        None => view.name.to_string(),
+    }
+}
+
 // A merged slice says so and names the log of its merge; any other names its next command under
-// its line.
+// its line, after its worktree when that is in another repository.
 fn slice_lines(goal: &GoalName, view: &View, notes: &str) -> Vec<String> {
+    let slice = named(view);
     let dot = if notes.is_empty() { "" } else { "." };
     match (&view.merged, &view.command) {
         (Some(commit), Some(command)) => vec![format!(
-            "{goal}/{}: merged into the base at {}, not logged shipped. Next: lead: {command}",
-            view.name,
+            "{goal}/{slice}: merged into the base at {}, not logged shipped. Next: lead: {command}",
             short(commit)
         )],
         (None | Some(_), command) => {
             let line = format!(
-                "{goal}/{}: {}. Next: {}{dot}{notes}",
-                view.name, view.state, view.next
+                "{goal}/{slice}: {}. Next: {}{dot}{notes}",
+                view.state, view.next
             );
+            let worktree = view
+                .place
+                .folder
+                .as_ref()
+                .filter(|_| view.started)
+                .map(|folder| format!("  worktree: {}", folder.worktree));
             let run = command.as_ref().map(|command| format!("  run: {command}"));
-            [Some(line), run].into_iter().flatten().collect()
+            [Some(line), worktree, run].into_iter().flatten().collect()
         }
     }
 }
@@ -1507,8 +1575,8 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         .iter()
         .filter(|view| view.state == State::Shipped)
         .map(|view| match &view.merge_note {
-            Some(note) => format!("{} (merge not matched: {})", view.name, plain(note)),
-            None => view.name.to_string(),
+            Some(note) => format!("{} (merge not matched: {})", named(view), plain(note)),
+            None => named(view),
         })
         .collect();
     if !done.is_empty() {
@@ -1542,10 +1610,19 @@ pub(crate) fn render(
     away: &[String],
     (started, cap): (u64, u64),
 ) -> Vec<String> {
+    render_with(shown, others, away, |open| header(open, started, cap))
+}
+
+pub(crate) fn render_with(
+    shown: &[&GoalView],
+    others: &[String],
+    away: &[String],
+    head: impl FnOnce(Counts) -> String,
+) -> Vec<String> {
     let open = shown
         .iter()
         .fold(Counts::default(), |all, goal| all.sum(goal.open()));
-    let mut lines = vec![header(open, started, cap)];
+    let mut lines = vec![head(open)];
     if shown.is_empty() && away.is_empty() {
         lines.push(NO_GOAL.to_owned());
     }
@@ -1676,6 +1753,7 @@ mod tests {
         Facts {
             goal: goal(),
             name: name("beta"),
+            place: SlicePlace::default(),
             kind: Kind::Slice {
                 test_drive: given.test_drive,
             },
@@ -2257,6 +2335,7 @@ mod tests {
                     .map(|started| View {
                         goal: goal(),
                         name: name("beta"),
+                        place: SlicePlace::default(),
                         state: State::Planned,
                         next: Next(Vec::new()),
                         parts: Vec::new(),
@@ -2318,6 +2397,7 @@ mod tests {
             let view = View {
                 goal: goal(),
                 name: name("beta"),
+                place: SlicePlace::default(),
                 state,
                 next: Next(Vec::new()),
                 parts,
@@ -3306,6 +3386,65 @@ mod tests {
         }
     }
 
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_slice_line_names_a_repository_exactly_when_the_goal_has_several(
+            given in given(),
+            several in any::<bool>(),
+            away in any::<bool>(),
+            merged in any::<bool>(),
+        ) {
+            let lines = |place: SlicePlace| {
+                let mut facts = facts(&given);
+                facts.place = place;
+                let mut seen = judged(&facts, &[]);
+                seen.merged = (merged && seen.started).then(|| "1a2b".to_owned());
+                seen.command = seen.started.then(|| "the command".to_owned());
+                let mut lines = Vec::new();
+                goal_lines(
+                    &GoalView {
+                        goal: goal(),
+                        roadmap: RoadmapReview::Missing,
+                        flags: Vec::new(),
+                        views: vec![seen],
+                        unfinished: vec![Open::NotShipped(name("beta"))],
+                        acts: Vec::new(),
+                    },
+                    &mut lines,
+                );
+                lines
+            };
+            let placed = lines(SlicePlace {
+                repo: several.then(|| "frontend".to_owned()),
+                top: PathBuf::new(),
+                folder: away.then(|| Folder {
+                    worktree: "frontend/wt".to_owned(),
+                    top: "frontend".to_owned(),
+                }),
+            });
+            let mut wanted: Vec<String> = lines(SlicePlace::default())
+                .into_iter()
+                .map(|line| {
+                    let named = ["demo/beta", "shipped (demo): beta"]
+                        .into_iter()
+                        .find(|start| several && line.starts_with(start));
+                    named.map_or(line.clone(), |start| {
+                        line.replacen(start, &format!("{start} (frontend)"), 1)
+                    })
+                })
+                .collect();
+            if away && given.made && !given.shipped && !merged {
+                wanted.insert(2, "  worktree: frontend/wt".to_owned());
+            }
+            prop_assert_eq!(placed, wanted);
+        }
+    }
+
     #[test]
     fn the_lines_of_a_goal() {
         let mut view = judged(
@@ -3368,7 +3507,10 @@ mod tests {
                 Open::NotShipped(name("beta")),
                 Open::NotShipped(name("gamma")),
             ],
-            acts: vec![LeadAct::ReviewRoadmap(goal()), LeadAct::Ask(name("beta"))],
+            acts: vec![
+                LeadAct::ReviewRoadmap(goal()),
+                LeadAct::Ask(".shipit/td/beta/question.md".to_owned()),
+            ],
         };
         let head = [
             "open findings: must fix 1, must answer 0, nice to fix 2 · started: 1 of 3",

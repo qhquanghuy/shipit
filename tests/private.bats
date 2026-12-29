@@ -453,6 +453,65 @@ nothing changed: run it again with --delete to delete them" ]
   [[ $output == *$'\n'"--confirm and --delete are refused while a slice is started and not shipped: g/s, g/t" ]]
 }
 
+# private_backend: two_repo_goal with a private setup in backend, which is the current directory.
+private_backend() {
+  two_repo_goal
+  cd "$BACKEND"
+  git rm -q .config/shipit.toml
+  git commit -q --no-verify -m "no setup"
+  rm .git/hooks/pre-push .git/hooks/pre-commit
+  "$SHIPIT_BIN" init --private >/dev/null
+}
+
+@test "deinit: a slice that runs in another repository of its goal does not stop it, and the goal stays whole" {
+  local kept map
+  private_backend
+  logged_start beta
+  git -C "$FRONTEND" worktree add -q "$FRONTEND/.shipit/wt/demo/beta" -b slice/demo/beta
+  run --separate-stderr "$SHIPIT_BIN" deinit
+  [ "$status" -eq 0 ]
+  grep -qxF "goals of this repository stay in $(user_folder): demo" <<<"$output"
+  [[ $output != *"is started and not shipped"* ]]
+
+  logged_start alpha
+  git branch slice/demo/alpha
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"started and not shipped (demo/alpha):"* ]]
+  cd "$PARENT"
+  map="$BATS_TEST_TMPDIR/map.toml"
+  printf 'DW1 = ["one"]\n' >"$map"
+  run --separate-stderr "$SHIPIT_BIN" store put coverage-map "$map" --goal demo --slice alpha
+  [ "$status" -eq 0 ]
+  cmp "$map" "$BACKEND/.git/shipit/coverage/demo/alpha.toml"
+  "$SHIPIT_BIN" store show coverage-map --goal demo --slice alpha | cmp - "$map"
+
+  cd "$BACKEND"
+  git branch -q -D slice/demo/alpha
+  kept=$(find "$(user_folder)/goals" "$FRONTEND" -type f -exec cksum {} + | sort)
+  run --separate-stderr "$SHIPIT_BIN" deinit --confirm
+  [ "$status" -eq 0 ]
+  [ ! -e .git/shipit ]
+  [ "$(find "$(user_folder)/goals" "$FRONTEND" -type f -exec cksum {} + | sort)" = "$kept" ]
+}
+
+@test "init moves a private setup of one repository of a goal over several and leaves the other repository and the goal as they are" {
+  local kept map
+  private_backend
+  map="$BATS_TEST_TMPDIR/map.toml"
+  printf 'DW1 = ["one"]\n' >"$map"
+  logged_start alpha
+  "$SHIPIT_BIN" store put coverage-map "$map" --goal demo --slice alpha >/dev/null
+  ship_entry alpha
+  kept=$(find "$(user_folder)/goals" "$FRONTEND" -type f -exec cksum {} + | sort)
+  "$SHIPIT_BIN" init >/dev/null
+  git add .config .claude
+  git commit -q --no-verify -m "adopt"
+  "$SHIPIT_BIN" init >/dev/null
+  cmp "$map" "$BACKEND/.shipit/coverage/demo/alpha.toml"
+  [ "$(find "$(user_folder)/goals" "$FRONTEND" -type f -exec cksum {} + | sort)" = "$kept" ]
+}
+
 @test "deinit --confirm removes only ShipIt's own agent worktrees: an unrecorded worktree, clean or dirty, a folder and a file in .claude/worktrees stay, and git status stays clean" {
   local repo top
   repo=$(private_repo)

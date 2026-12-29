@@ -5,8 +5,7 @@ use std::path::Path;
 use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
-use crate::edge::goal_place::repo_goals;
-use crate::edge::personal::in_use;
+use crate::edge::goal_place::{StoredGoal, stand};
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::records::{
@@ -14,9 +13,8 @@ use crate::edge::records::{
     old_used_path, read_logbook, used_path,
 };
 use crate::edge::setup_file::{Loaded, load_chosen};
-use crate::edge::slice_git::{
-    create_branch_at, create_branch_with_file, load_policy, origin_branch_of,
-};
+use crate::edge::site::{Sites, site_of};
+use crate::edge::slice_git::{create_branch_at, create_branch_with_file, origin_branch_of};
 use crate::edge::worktrees::ensure_slice_worktree;
 use crate::edge::write;
 use crate::pure::base::BaseRef;
@@ -27,13 +25,13 @@ use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, unknown_argument};
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
-use crate::pure::logbook::{Entry, line};
+use crate::pure::logbook::{Entry, is_shipped_by, line};
 use crate::pure::overlap::{Owner, overlap_refusal};
 use crate::pure::review::tool;
-use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
+use crate::pure::roadmap::{Element, SliceName, splits};
 use crate::pure::setup::HEAD;
 use crate::pure::setup_source::SetupSource;
-use crate::pure::state::{StartFacts, State, View, carried, start_refusal, waiting_on};
+use crate::pure::state::{StartFacts, View, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
 use crate::pure::worktrees::slice_worktree;
 
@@ -43,7 +41,7 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is the base's tip with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is the base's tip with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there. With --goal it also runs from a folder outside any repository. A goal over several repositories is refused: this version starts no slice of it.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
     "refused: a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, or a started slice owns overlapping paths",
@@ -70,8 +68,8 @@ fn parse_args(args: &[OsString]) -> Result<(String, Option<GoalName>), Failure> 
 }
 
 // A started branch whose goal or slice the store no longer lists has no paths to compare.
-fn started_owner<'a>(loaded: &'a [(GoalName, Roadmap)], view: &'a View) -> Option<Owner<'a>> {
-    let (_, roadmap) = loaded.iter().find(|(name, _)| *name == view.goal)?;
+fn started_owner<'a>(loaded: &'a [StoredGoal], view: &'a View) -> Option<Owner<'a>> {
+    let (_, _, roadmap) = loaded.iter().find(|(name, _, _)| *name == view.goal)?;
     match element_named(roadmap, &view.name)? {
         Element::Slice(slice) => Some(Owner {
             goal: &view.goal,
@@ -83,7 +81,7 @@ fn started_owner<'a>(loaded: &'a [(GoalName, Roadmap)], view: &'a View) -> Optio
 }
 
 fn overlap_with_started(
-    loaded: &[(GoalName, Roadmap)],
+    loaded: &[StoredGoal],
     views: &[&View],
     this: &Owner<'_>,
 ) -> Option<String> {
@@ -138,6 +136,16 @@ fn skeleton_of(meets: &[QualifiedDoneWhen], items: &[(DoneWhen, String)]) -> Cov
             })
             .collect(),
     }
+}
+
+fn log_start(
+    goals: &Goals,
+    (goal, slice): (&GoalName, &SliceName),
+    branch: String,
+) -> Result<(), Failure> {
+    let entry = Entry::Started { branch };
+    let text = line(&entry, slice, &now_utc(), &tool()).map_err(Failure::usage)?;
+    append_logbook(goals, goal, &text)
 }
 
 // The start stands whether or not git could make the folder; each failure text says what to do.
@@ -205,21 +213,20 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    let Loaded { setup, source, .. } = load_chosen(&git, OsStr::new(HEAD))?;
+    let stand = stand(args)?;
+    stand.gate()?;
     let (typed, flag_goal) = parse_args(args)?;
-    let (policy, base_ref) = load_policy(&git, setup, err)?;
-    let common = git.common_dir()?;
-    let top = git.main_top()?;
-    let repo = Repo::of(&common);
-    let found = repo_goals(&git)?;
+    let Loaded { source, .. } = load_chosen(stand.git(), OsStr::new(HEAD))?;
+    let site = site_of(stand.into_git(), err)?;
+    let found = &site.found;
     let (goals, names) = (found.goals(), found.names());
-    let goal = which_goal(flag_goal.as_ref(), git.current_branch().as_deref(), &names)?;
-    found.own(&goal)?;
-    let loaded = load_goals(goals, &names)?;
-    let (_, roadmap) = loaded
+    let branch = site.git.current_branch();
+    let goal = which_goal(flag_goal.as_ref(), branch.as_deref(), &names)?;
+    found.own_single(&goal)?;
+    let loaded = found.with_repos(load_goals(goals, &names)?);
+    let (_, _, roadmap) = loaded
         .iter()
-        .find(|(name, _)| *name == goal)
+        .find(|(name, _, _)| *name == goal)
         .ok_or_else(|| Failure::usage(format!("no goal named \"{goal}\" in the store")))?;
     let unknown_slice = || {
         Failure::usage(format!(
@@ -236,18 +243,20 @@ pub(crate) fn run(
         }
     };
 
-    let judged = judge_goals(&git, (goals, &repo), (&policy, &base_ref), &loaded)?;
-    let (unknown, away, _leftovers) = stray_branches(&git, (&found, &repo), &loaded)?;
+    let judged = judge_goals(&Sites::one(&site), goals, &loaded)?;
+    let (unknown, away, _leftovers) = stray_branches(&site, &judged, &[])?;
     let views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
     let this = views
         .iter()
         .find(|view| view.goal == goal && view.name == slice)
         .ok_or_else(unknown_slice)?;
     let splits = splits(roadmap);
-    let shipped: Vec<SliceName> = views
-        .iter()
-        .filter(|view| view.goal == goal && view.state == State::Shipped)
-        .map(|view| view.name.clone())
+    // By the logbook: a slice this one follows may be in another repository, which has no view here.
+    let entries = read_logbook(goals, &goal)?;
+    let names = roadmap.elements.iter().map(element_name);
+    let shipped: Vec<SliceName> = names
+        .filter(|name| is_shipped_by(&entries, name))
+        .cloned()
         .collect();
     let unfinished = waiting_on(&slice, after, (&carried(&shipped, &splits), &splits));
     let waiting: Vec<&SliceName> = roadmap
@@ -262,13 +271,13 @@ pub(crate) fn run(
         .map(|view| view.goal.clone())
         .chain(unknown.into_iter().map(|item| item.goal).chain(away))
         .collect();
-    // After the last reader of the team's setup: the cap may be the person's.
-    let cap = u64::from(&in_use(&git, policy)?.agents.parallel.slices);
+    let site = site.in_use()?;
+    let (git, repo, goals) = (&site.git, &site.repo, site.found.goals());
     let facts = StartFacts {
         view: this,
         waiting: &waiting,
         started_goals: &started_goals,
-        cap,
+        cap: site.cap(),
     };
     if let Some(why) = start_refusal(&facts) {
         return Err(Failure::no(why));
@@ -282,7 +291,7 @@ pub(crate) fn run(
         return Err(Failure::no(why));
     }
 
-    refuse_used_goal(&git, (goals, &repo), &goal)?;
+    refuse_used_goal(git, (goals, repo), &goal)?;
 
     let items = newest_goal_items(goals, &goal)
         .map_err(Failure::usage)?
@@ -291,26 +300,23 @@ pub(crate) fn run(
     let skeleton = skeleton_of(meets, &items);
 
     let branch = slice_branch(&goal, &slice);
-    mark_started(&repo, &goal, &slice)?;
+    mark_started(repo, &goal, &slice)?;
     make_branch(
-        &git,
+        git,
         source,
         (&goal, &slice, &branch),
-        (&base_ref, &skeleton),
+        (&site.base_ref, &skeleton),
         out,
     )?;
-    let entry = Entry::Started {
-        branch: branch.clone(),
-    };
-    let text = line(&entry, &slice, &now_utc(), &tool()).map_err(Failure::usage)?;
-    append_logbook(goals, &goal, &text)?;
+    log_start(goals, (&goal, &slice), branch.clone())?;
     // After the branch: a failed start leaves no exclude lines; the branch plumbing never read them.
+    let exclude = git.common_dir()?.join("info").join("exclude");
     for folder in WORKTREES {
-        write::append_line(&common.join("info").join("exclude"), folder)?;
+        write::append_line(&exclude, folder)?;
     }
     // The main working copy holds the folder, whatever folder or worktree the start ran in.
-    let worktree = slice_worktree(&top, &goal, &slice);
-    tell_started(&git, (&slice, &branch), &worktree, (out, err));
+    let worktree = slice_worktree(&git.main_top()?, &goal, &slice);
+    tell_started(git, (&slice, &branch), &worktree, (out, err));
     Ok(())
 }
 

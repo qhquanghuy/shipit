@@ -14,9 +14,9 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # One limit for each skill and role file: its words when the limit was set, plus at most about 5%. A file
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
-  skills/shipit/SKILL.md:1170
-  skills/shipit-roadmap/SKILL.md:1560
-  skills/shipit-slice/SKILL.md:2375
+  skills/shipit/SKILL.md:1206
+  skills/shipit-roadmap/SKILL.md:1646
+  skills/shipit-slice/SKILL.md:2431
   skills/shipit-review/SKILL.md:1960
   skills/shipit-test-drive/SKILL.md:680
   agents/maker.md:765
@@ -25,7 +25,7 @@ WORD_LIMITS=(
   agents/planner.md:335
   agents/reader.md:195
   agents/scout.md:205
-  agents/slice.md:395
+  agents/slice.md:413
   agents/tester.md:150
   agents/work-reviewer.md:600
 )
@@ -339,7 +339,7 @@ check_docs_name_skills() {
   five_skills "$root" || return 1
   # shellcheck disable=SC2046
   for word in $(grep -ohE 'shipit-[a-z]+(-[a-z]+)*' "$root/README.md" "$root"/docs/*.md | sort -u); do
-    [[ $word == shipit-branch || $word == shipit-makers || $word == shipit-build || $word == shipit-stopped || -d $root/skills/$word ]] || { echo "a doc names a skill that does not exist: $word"; bad=1; }
+    [[ $word == shipit-branch || $word == shipit-makers || $word == shipit-build || $word == shipit-stopped || $word == shipit-repo || -d $root/skills/$word ]] || { echo "a doc names a skill that does not exist: $word"; bad=1; }
   done
   return "$bad"
 }

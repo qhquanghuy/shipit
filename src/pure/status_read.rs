@@ -106,7 +106,7 @@ mod tests {
     use crate::pure::finding::Class;
     use crate::pure::goal::GoalName;
     use crate::pure::logbook::{Entry, Logged};
-    use crate::pure::state::{Kind, Plan, Work};
+    use crate::pure::state::{Kind, Plan, SlicePlace, Work};
     use crate::pure::testing::name;
 
     fn config() -> ProptestConfig {
@@ -129,6 +129,7 @@ mod tests {
         Facts {
             goal: GoalName::parse("demo").expect("a goal name"),
             name: slice(text),
+            place: SlicePlace::default(),
             kind: Kind::Slice { test_drive: false },
             after: Vec::new(),
             meets: Vec::new(),

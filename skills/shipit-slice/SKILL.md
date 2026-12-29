@@ -7,6 +7,8 @@ argument-hint: "[slice]"
 The slice lead (`shipit:slice`) runs it, one at a time for each slice. The main lead (the owner's session) never runs it: it starts slice leads (`shipit-roadmap`, How slices run). Terms: [vocabulary](../../docs/vocab.md).
 
 Do what `Next:` of `shipit status` says for the slice; run its `run:` line only when it does that. This skill says what to do between those commands.
+
+A goal over several repositories: stay in your folder and give every `shipit` command that takes it `--goal <goal>`. A `worktree:` line under the slice in `shipit status` names its worktree: that path replaces `.shipit/wt/<goal>/<slice>` in this skill and in the maker's prompt. Write `.shipit/td/<slice>/question.md` in the slice's repository, the folder that worktree is under: status reads it there.
 ## Inputs
 - The slice (the argument) and its goal: `shipit status`; the roadmap entry, the goal and the build plan: the store. A goal with no roadmap has one slice, named after the goal.
 - The setup (`shipit setup`) and the domain pack. The machine facts: `shipit doctor`; for a missing tool follow its `missing tool:` line, never install globally.

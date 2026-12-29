@@ -10,7 +10,7 @@ use crate::pure::quote::{json_string, shell_word_if_needed};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
 use crate::pure::setup_source::SetupSource;
-use crate::pure::text::comma_list;
+use crate::pure::text::{comma_list, plain};
 
 pub(crate) const REPOS_FILE: &str = "repos.toml";
 
@@ -143,6 +143,32 @@ impl GoalRepos {
     }
 }
 
+// The repository of a slice. `started`: the goal's logbook holds a start of it, shipped or not; a
+// slice started before its goal grew names none and is in the first.
+pub(crate) fn slice_repo<'a>(
+    goal: &GoalName,
+    repos: &'a GoalRepos,
+    (slice, named): (&SliceName, Option<&RepoName>),
+    started: bool,
+) -> Result<&'a GoalRepo, String> {
+    match named {
+        Some(name) => repos
+            .all()
+            .find(|repo| repo.name == name.to_string())
+            .ok_or_else(|| {
+                format!(
+                    "slice \"{slice}\" is in repository \"{name}\", which goal \"{goal}\" does not have ({}): store a roadmap version that names one of them",
+                    repos.names()
+                )
+            }),
+        None if repos.is_several() && !started => Err(format!(
+            "slice \"{slice}\" names no repository of goal \"{goal}\" ({}): store a roadmap version that names one",
+            repos.names()
+        )),
+        None => Ok(repos.first()),
+    }
+}
+
 // Where a goal's repository is, seen from one folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Whereabouts {
@@ -150,7 +176,7 @@ pub(crate) enum Whereabouts {
     Elsewhere(GoalRepo),
     Missing(GoalRepo),
     Unrecorded,
-    // A goal over several is run by no command yet; `here` when one of them is this repository.
+    // `here` when one of them is this repository.
     Several { repos: GoalRepos, here: bool },
     // No slice runs: it may belong to a repository that this one repos.toml, at the path, lost.
     Unlisted(PathBuf),
@@ -187,6 +213,13 @@ pub(crate) struct Report {
     pub(crate) warnings: Vec<String>,
 }
 
+pub(crate) fn no_copy_line(goal: &GoalName, name: &str, path: &Path) -> String {
+    format!(
+        "repository {name}: no git working copy at {}; if it moved: shipit store repo {name}=<new path> --goal {goal}",
+        path.display()
+    )
+}
+
 pub(crate) fn repos_report(goal: &GoalName, repos: &[RepoFacts]) -> Report {
     let there: Vec<(&str, &Path)> = repos
         .iter()
@@ -200,14 +233,15 @@ pub(crate) fn repos_report(goal: &GoalName, repos: &[RepoFacts]) -> Report {
         warnings: Vec::new(),
     };
     for RepoFacts { name, path, found } in repos {
-        let path = path.display();
-        let repo = format!("repository {name} ({path})");
+        let repo = format!("repository {name} ({})", path.display());
         match found {
-            Found::Gone => report.problems.push(format!(
-                "repository {name}: no git working copy at {path}; if it moved: shipit store repo {name}=<new path> --goal {goal}"
-            )),
-            Found::There { setup: Err(why), .. } => report.problems.push(format!("{repo}: {why}")),
-            Found::There { setup: Ok(ready), .. } => {
+            Found::Gone => report.problems.push(no_copy_line(goal, name, path)),
+            Found::There {
+                setup: Err(why), ..
+            } => report.problems.push(format!("{repo}: {why}")),
+            Found::There {
+                setup: Ok(ready), ..
+            } => {
                 for (hook, installed) in &ready.hooks {
                     let hook = hook.name();
                     match installed {
@@ -310,7 +344,25 @@ fn cd(path: &Path) -> String {
     format!("cd {}", shell_word_if_needed(&path.to_string_lossy()))
 }
 
-// The line of a goal that no command here may run.
+// One line of status for a setup that does not load, whatever the lines of its message.
+pub(crate) fn broken_line(repo: &GoalRepo, why: &str) -> String {
+    format!(
+        "repository {} ({}): {}",
+        repo.name,
+        repo.path.display(),
+        plain(why)
+    )
+}
+
+// A path as a shell word, relative to the folder it is read in when it lies below that.
+pub(crate) fn shown_path(path: &Path, from: Option<&Path>) -> String {
+    let below = from
+        .and_then(|from| path.strip_prefix(from).ok())
+        .filter(|below| !below.as_os_str().is_empty());
+    shell_word_if_needed(&below.unwrap_or(path).to_string_lossy())
+}
+
+// The line of a goal that is not shown in full here.
 pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> {
     match place {
         Whereabouts::Here => None,
@@ -324,7 +376,7 @@ pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> 
         )),
         Whereabouts::Unrecorded => Some(unrecorded_line(goal)),
         Whereabouts::Several { repos, here: _ } => Some(format!(
-            "{goal} in {}: waits for a later version of ShipIt, which runs a goal over several repositories",
+            "{goal} in {}: shipit status --goal {goal}",
             repos.names()
         )),
         Whereabouts::Unlisted(file) => Some(format!(
@@ -338,21 +390,22 @@ pub(crate) fn unrecorded_line(goal: &GoalName) -> String {
     format!("{goal}: no repository recorded; shipit store repo <path> --goal {goal}")
 }
 
-// Why a command in this repository may not take the goal; None when it may.
+pub(crate) fn runs_no_slice(goal: &GoalName, repos: &GoalRepos) -> String {
+    format!(
+        "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
+        repos.names()
+    )
+}
+
+// Why a command in this repository may not take the goal; None when it may: a goal over several is
+// taken anywhere, and the command goes to the repository it needs.
 pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String> {
-    let elsewhere = |repo: &GoalRepo| {
-        format!(
+    match place {
+        Whereabouts::Several { .. } => None,
+        Whereabouts::Elsewhere(repo) => Some(format!(
             "goal \"{goal}\" is a goal of {}: run ShipIt there ({})",
             repo.path.display(),
             cd(&repo.path)
-        )
-    };
-    match place {
-        Whereabouts::Elsewhere(repo) => Some(elsewhere(repo)),
-        Whereabouts::Several { repos, here: false } => Some(elsewhere(repos.first())),
-        Whereabouts::Several { repos, here: true } => Some(format!(
-            "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
-            repos.names()
         )),
         Whereabouts::Here
         | Whereabouts::Missing(_)
@@ -483,6 +536,41 @@ mod tests {
                 second.name = first.name.clone();
             }
             prop_assert!(parse_repos(&written(&twice)).is_err());
+        }
+
+        // `own`: the one slice of a goal with no roadmap, named after the goal.
+        #[test]
+        fn a_slice_is_in_the_repository_it_names_and_a_started_one_that_names_none_in_the_first(
+            names in proptest::sample::subsequence(vec!["backend", "docs", "frontend", "web"], 1..=4)
+                .prop_shuffle(),
+            named in proptest::option::of(
+                proptest::sample::select(vec!["backend", "docs", "frontend", "web", "other"]),
+            ),
+            own in any::<bool>(),
+            started in any::<bool>(),
+        ) {
+            let entries = names
+                .iter()
+                .map(|name| GoalRepo { name: (*name).to_owned(), path: PathBuf::from(format!("/{name}")) })
+                .collect();
+            let repos = GoalRepos::of(entries).expect("each name once");
+            let goal = GoalName::parse("demo").expect("a goal name");
+            let slice = if own { "demo" } else { "beta" };
+            let listed = names.join(", ");
+            let wanted = match named {
+                Some(name) if names.contains(&name) => Ok(name),
+                Some(name) => Err(format!(
+                    "slice \"{slice}\" is in repository \"{name}\", which goal \"demo\" does not have ({listed}): store a roadmap version that names one of them"
+                )),
+                None if names.len() > 1 && !started => Err(format!(
+                    "slice \"{slice}\" names no repository of goal \"demo\" ({listed}): store a roadmap version that names one"
+                )),
+                None => Ok(*names.first().expect("one repository or more")),
+            };
+            let slice = SliceName::parse(slice).expect("a slice name");
+            let named = named.map(|name| RepoName::parse(name).expect("a repository name"));
+            let found = slice_repo(&goal, &repos, (&slice, named.as_ref()), started);
+            prop_assert_eq!(found.map(|repo| repo.name.as_str()), wanted.as_deref().map_err(Clone::clone));
         }
 
         #[test]

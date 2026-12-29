@@ -7,7 +7,7 @@ use crate::commands::validate::not_valid;
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
-use crate::edge::goal_place::repo_goals;
+use crate::edge::goal_place::{goal_git, repo_goals, slice_git, stand};
 use crate::edge::hook_process::record_text;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
@@ -490,21 +490,25 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let stand = stand(args)?;
+    stand.gate()?;
     let request = request(parse_args(args)?)?;
-    let (policy, _base_ref) = load_policy(&git, head, err)?;
-    let common = git.common_dir()?;
-    let repo = Repo::of(&common);
-    let found = repo_goals(&git)?;
+    let found = repo_goals(stand.git())?;
     let goals = found.goals();
     let goal = which_goal(
         request.goal.as_ref(),
-        git.current_branch().as_deref(),
+        stand.git().current_branch().as_deref(),
         &found.names(),
     )?;
     found.own(&goal)?;
     let roadmap = load_goal(goals, &goal)?;
+    let git = match SliceName::parse(&request.target) {
+        Some(slice) => slice_git(stand, &found, (&goal, &roadmap), &slice)?,
+        None => goal_git(stand, &found, &goal)?,
+    };
+    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
+    let (policy, _base_ref) = load_policy(&git, head, err)?;
+    let repo = Repo::of(&git.common_dir()?);
 
     let (target, role, role_of) = match request.kind {
         ReceiptKind::PlanReview => (

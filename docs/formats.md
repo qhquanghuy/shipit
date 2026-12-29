@@ -262,9 +262,9 @@ coverage`. It prints the map as compact JSON in number order: a bare item as its
 
 The two goal rows run for the slice under check when its goal, read from the user folder, has a goal version. `shipit check` on a slice branch reads the goal of the branch in three cases:
 
-- The goal is a goal of this repository and can be read: the map is compared with it. When this repository has no start mark for the slice (`<git common dir>/shipit/started/<goal>/<slice>`, which `shipit start` writes before it makes the branch), the mark is written first.
-- The goal cannot be read, and this repository started the slice: the check fails (exit 2) with `slice <goal>/<slice> was started in this repository, but its goal cannot be read: <why>`.
-- The goal cannot be read and this repository did not start the slice (a teammate's branch, a second clone): only the committed map is checked, and coverage says `shipit: coverage: this repository did not start slice <goal>/<slice> and its goal cannot be read here: only the committed map is checked`.
+- The goal is a goal of this repository and can be read, and the slice is in this repository: the map is compared with it. When this repository has no start mark for the slice (`<git common dir>/shipit/started/<goal>/<slice>`, which `shipit start` writes before it makes the branch), the mark is written first.
+- The goal cannot be read, or the slice is in another repository of it, and this repository started the slice: the check fails (exit 2) with `slice <goal>/<slice> was started in this repository, but its goal cannot be read: <why>`.
+- The same, and this repository did not start the slice (a teammate's branch, a second clone): only the committed map is checked, and coverage says `shipit: coverage: this repository did not start slice <goal>/<slice> and its goal cannot be read here: only the committed map is checked`.
 
 Without a user folder (`HOME` is not set) the check fails with `no user folder: HOME is not set`. A bare item has no text to compare; its id is still checked.
 
@@ -379,7 +379,7 @@ A finding about a broken convention ends with `check: <the lint, type or test th
 
 A finding names at most one level. A finding with no level is kept without one and counts by its class, as before proof levels; `shipit receipt` names each blocking one of an informed review or a second opinion on stderr, as `shipit: <Fn> names no proof level: a blocking finding is shown or traced`, and still writes the receipt. A receipt written before proof levels reads the same way. The receipt keeps the level as `"proof"`, and `shipit format findings` prints it when the finding names one.
 
-**A receipt from a file.** `shipit receipt <kind> <slice> --from <file>` reads the outcome and the Findings items of a file of that kind, with the checks of `shipit validate`. A file that is not valid gives no receipt: it is refused as `shipit validate` refuses it, exit 1. `shipit validate` names the receipt as the next step of a plan review, an informed review, a second opinion or a test drive (`Next: shipit receipt <kind> <slice> --from <file>`), and `shipit receipt` names `Next: shipit status`. `--result` and `--finding` still type them by hand, never beside `--from`.
+**A receipt from a file.** `shipit receipt <kind> <slice> --from <file>` reads the outcome and the Findings items of a file of that kind, with the checks of `shipit validate`. A file that is not valid gives no receipt: it is refused as `shipit validate` refuses it, exit 1. `shipit validate` names the receipt as the next step of a plan review, an informed review, a second opinion or a test drive (`Next: shipit receipt <kind> <slice> --from <file>`, with ` --goal <goal>` at its end in a folder outside any repository, where `receipt` needs it; `shipit validate` with no `--goal` reads no setup there), and `shipit receipt` names `Next: shipit status`. `--result` and `--finding` still type them by hand, never beside `--from`.
 
 **Verdicts.** The maker answers a traced finding with `shipit log <slice> agree --kind <kind> --finding <Fn> --by <w>` or
 `shipit log <slice> dispute --kind <kind> --finding <Fn> --by <w> --reason <why>`. Each appends an entry of its own to the logbook, with

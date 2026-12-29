@@ -16,7 +16,7 @@ use crate::pure::setup::HEAD;
 use crate::pure::work::CommitNames;
 use crate::pure::worktrees::main_working_copy;
 
-const NOT_A_REPOSITORY: &str = "not inside a git repository; go to the project folder first: run \"cd <project folder>\" alone, then run shipit again";
+pub(crate) const NOT_A_REPOSITORY: &str = "not inside a git repository; go to the project folder first: run \"cd <project folder>\" alone, then run shipit again";
 
 #[derive(Debug)]
 pub(crate) struct GitFailed;
