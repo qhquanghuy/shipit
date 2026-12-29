@@ -1,0 +1,15 @@
+[DW2]
+text = "Each slice keeps its own checks, review, receipts and pull request in its own repository, and follows that repository's setup: checks, size cap, risky paths, review level, base branch, models and number of agents."
+tests = []
+
+[DW3]
+text = "The whole goal runs from one session started in a parent folder that is no git repository: the session never moves, and makers, reviewers, push and pull request work in the slice's repository."
+tests = []
+
+[DW5]
+text = "`shipit status` from any folder shows the goal, and each slice with its repository and next step."
+tests = []
+
+[DW8]
+text = "A goal in one repository works as in 0.3.2: the same commands and flags."
+tests = []
