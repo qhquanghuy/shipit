@@ -629,3 +629,202 @@ path = \"$a\"" ]
   [ ! -e "$(user_folder)/goals/demo/repos.toml" ]
   [ ! -e "$(user_folder)/goals/demo/goal.v2.md" ]
 }
+
+@test "store put: a goal over several repositories records each one, and a later version keeps them" {
+  local b c other dir want
+  b=$(cd "$(make_repo)" && pwd -P)
+  c=$(cd "$(make_repo)" && pwd -P)
+  other=$(cd "$(make_repo)" && pwd -P)
+  git -C "$b" worktree add -q -b side "$BATS_TEST_TMPDIR/linked"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$BATS_TEST_TMPDIR/g.md"
+  dir="$(user_folder)/goals/demo"
+  cd "$b"
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal demo --repo "backend=$BATS_TEST_TMPDIR/linked" --repo "front-end=../$(basename "$c")"
+  [ "$status" -eq 0 ]
+  [ "$output" = "stored $dir/goal.v1.md" ]
+  want="[[repo]]
+name = \"backend\"
+path = \"$b\"
+
+[[repo]]
+name = \"front-end\"
+path = \"$c\""
+  [ "$(cat "$dir/repos.toml")" = "$want" ]
+  cd "$c"
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal demo
+  [ "$output" = "stored $dir/goal.v2.md" ]
+  [ "$(cat "$dir/repos.toml")" = "$want" ]
+  cd "$other"
+  put goal "$BATS_TEST_TMPDIR/g.md" --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is already used ($b): pick another goal name" ]
+}
+
+@test "store put: a list of repositories that cannot work is refused, and nothing is written" {
+  local a b c g usage before
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  c=$(cd "$(make_repo)" && pwd -P)
+  g="$BATS_TEST_TMPDIR/g.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$g"
+  ln -s "$a" "$BATS_TEST_TMPDIR/link"
+  cd "$a"
+  usage=$("$SHIPIT_BIN" help store | head -n 1)
+  [[ $usage == *"--repo <name>=<path>"* ]]
+  [[ $usage == *"store repo [<name>=]<path>"* ]]
+  mkdir -p "$(user_folder)"
+  before=$(find "$(user_folder)" | sort)
+  # refused <message> <put args>...
+  refused() {
+    local want=$1
+    shift
+    put "$@" --goal demo
+    [ "$status" -eq 2 ] || { echo "$*: exit $status: $stderr"; return 1; }
+    [ "$stderr" = "shipit: $want" ] || { echo "$*: $stderr"; return 1; }
+    [ "$(find "$(user_folder)" | sort)" = "$before" ]
+  }
+  refused "--repo is only for store put goal; $usage" roadmap "$g" --repo "a=$a" --repo "b=$b"
+  refused "--repo 'my repo=$b' is not <name>=<path>, the name in letters, digits, \"-\", \"_\" and \".\"; $usage" goal "$g" --repo "my repo=$b" --repo "a=$a"
+  refused "--repo a given twice; $usage" goal "$g" --repo "a=$a" --repo "a=$b"
+  refused "--repo names each repository of a goal over several: give two or more, or none for a goal in one repository" goal "$g" --repo "a=$a"
+  refused "$g is not a git repository" goal "$g" --repo "a=$a" --repo "b=$g"
+  refused "a and b are one repository ($a): a goal names a repository once" goal "$g" --repo "a=$a" --repo "b=$BATS_TEST_TMPDIR/link"
+  refused "this repository ($a) is not in the --repo list: store the goal from one of its repositories" goal "$g" --repo "b=$b" --repo "c=$c"
+  mkdir -p "$b/.git/shipit/metrics"
+  printf '[complete]\nissues = []\n' >"$b/.git/shipit/metrics/demo.toml"
+  refused "goal \"demo\" is already used ($b): pick another goal name" goal "$g" --repo "a=$a" --repo "b=$b"
+}
+
+@test "store put: once a slice has started, a repository is only added after the others" {
+  local a b c g dir two three
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  c=$(cd "$(make_repo)" && pwd -P)
+  g="$BATS_TEST_TMPDIR/g.md"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$g"
+  dir="$(user_folder)/goals/demo"
+  cd "$a"
+  put goal "$g" --goal demo
+  [ "$status" -eq 0 ]
+  put goal "$g" --goal demo --repo "backend=$a" --repo "frontend=$b"
+  [ "$status" -eq 0 ]
+  logged_start alpha
+  two=$(cat "$dir/repos.toml")
+  put goal "$g" --goal demo --repo "backend=$a" --repo "frontend=$b" --repo "docs=$c"
+  [ "$status" -eq 0 ]
+  [ "$output" = "stored $dir/goal.v3.md" ]
+  three=$(cat "$dir/repos.toml")
+  [[ $three == "$two"$'\n'*'name = "docs"'* ]]
+  put goal "$g" --goal demo --repo "backend=$a" --repo "web=$b" --repo "docs=$c"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: goal \"demo\" has started slices: its repositories stay as they are and new ones go at the end; give --repo <name>=<path> for each of these first, in this order: backend=$a, frontend=$b, docs=$c; shipit store repo sets the path of one that moved" ]
+  [ ! -e "$dir/goal.v4.md" ]
+  [ "$(cat "$dir/repos.toml")" = "$three" ]
+}
+
+@test "store repo: a repos.toml that cannot be read is replaced as in 0.3.2, and a copy is kept" {
+  make_slice_repo
+  local a file old
+  a=$(pwd -P)
+  file="$(user_folder)/goals/demo/repos.toml"
+  old="$BATS_TEST_TMPDIR/old-repos.toml"
+  printf 'not toml [\n' >"$file"
+  cp "$file" "$old"
+  st
+  [ "$status" -eq 0 ]
+  grep -qxF "demo: no repository recorded; shipit store repo <path> --goal demo" <<<"$output"
+  put goal "$SHIPIT_SRC/tests/fixtures/goal.md" --goal demo
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: $file cannot be read: "* ]]
+  # One entry of a list that cannot be read cannot be changed.
+  run --separate-stderr "$SHIPIT_BIN" store repo "backend=$a" --goal demo
+  [ "$status" -eq 2 ]
+  cmp "$file" "$old"
+  [ ! -e "$file.bak" ]
+  run --separate-stderr "$SHIPIT_BIN" store repo "$a" --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo: repository $(basename "$a") at $a
+kept the old file at $file.bak" ]
+  cmp "$file.bak" "$old"
+  [ "$(cat "$file")" = "[[repo]]
+name = \"$(basename "$a")\"
+path = \"$a\"" ]
+}
+
+@test "store repo: a goal set to one repository runs no slice while its roadmap names a repository" {
+  make_slice_repo
+  local a dir line before
+  a=$(pwd -P)
+  dir="$(user_folder)/goals/demo"
+  line="demo: its roadmap names the repository of a slice, and $dir/repos.toml lists one repository: put the list of several back there, or store a roadmap without the key repo (docs/store.md, Store repo)"
+  cp "$SHIPIT_SRC/tests/fixtures/goal.md" "$dir/goal.v1.md"
+  plan_ready alpha
+  sed -i '/^name = "beta"$/a repo = "frontend"' "$dir/roadmap.v1.md"
+  printf 'not toml [\n' >"$dir/repos.toml"
+  run --separate-stderr "$SHIPIT_BIN" store repo "$a" --goal demo
+  [ "$status" -eq 0 ]
+  before=$(cat "$dir/logbook.jsonl")
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: $line" ]
+  [ "$(cat "$dir/logbook.jsonl")" = "$before" ]
+  [ ! -e .shipit/wt/demo/alpha ]
+  [ -z "$(git branch --list 'slice/*')" ]
+  git branch slice/demo/alpha
+  st
+  [ "$status" -eq 0 ]
+  [ "$(grep -cxF "$line" <<<"$output")" -eq 1 ]
+  [ "$(grep -cE 'demo/(alpha|beta|gamma|proof)|unknown goal' <<<"$output")" -eq 0 ]
+  grep -qF 'started: 1 of' <<<"$output"
+  draft_roadmap r.md
+  put roadmap r.md --goal demo
+  [ "$status" -eq 0 ]
+  st
+  [ "$status" -eq 0 ]
+  the_line alpha
+}
+
+@test "store repo: in a goal over several repositories one entry changes and every other stays" {
+  local a b moved other dir road want
+  make_slice_repo
+  a=$(pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  other=$(cd "$(make_repo)" && pwd -P)
+  dir="$(user_folder)/goals/demo"
+  road="$dir/roadmap.v1.md"
+  sed -i -e '/^name = "alpha"$/a repo = "backend"' -e '/^name = "beta"$/a repo = "frontend"' "$road"
+  printf '[[repo]]\nname = "backend"\npath = "%s"\n\n[[repo]]\nname = "frontend"\npath = "%s"\n' "$a" "$b" >"$dir/repos.toml"
+  # gamma names no repository, as in a goal that grew after its start: its branch is in the first.
+  logged_start alpha
+  logged_start beta
+  logged_start gamma
+  git branch slice/demo/alpha
+  git branch slice/demo/gamma
+  git -C "$b" branch slice/demo/beta
+  moved="$a-moved"
+  cd "$BATS_TEST_TMPDIR"
+  mv "$a" "$moved"
+  run --separate-stderr "$SHIPIT_BIN" store repo "backend=$moved" --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "goal demo: repository backend at $moved" ]
+  want="[[repo]]
+name = \"backend\"
+path = \"$moved\"
+
+[[repo]]
+name = \"frontend\"
+path = \"$b\""
+  [ "$(cat "$dir/repos.toml")" = "$want" ]
+  # refused <exit> <argument> <message>
+  refused() {
+    run --separate-stderr "$SHIPIT_BIN" store repo "$2" --goal demo
+    [ "$status" -eq "$1" ] || { echo "$2: exit $status: $stderr"; return 1; }
+    [ "$stderr" = "shipit: $3" ] || { echo "$2: $stderr"; return 1; }
+    [ "$(cat "$dir/repos.toml")" = "$want" ]
+  }
+  local form='goal "demo" is over several repositories (backend, frontend): shipit store repo <name>=<path> --goal demo'
+  refused 2 "$moved" "$form"
+  refused 2 "docs=$moved" "$form"
+  refused 1 "backend=$other" "$other has no branch of the started slices of goal demo (slice/demo/alpha, slice/demo/gamma): name the repository that holds them"
+  refused 2 "backend=$b" "backend and frontend are one repository ($b): a goal names a repository once"
+}

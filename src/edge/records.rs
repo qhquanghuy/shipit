@@ -249,6 +249,7 @@ fn one_slice(goals: &Goals, goal: &GoalName) -> Option<Roadmap> {
         goal: goal.clone(),
         elements: vec![Element::Slice(Slice {
             name,
+            repo: None,
             after: Vec::new(),
             meets,
             owns: Vec::new(),
@@ -589,6 +590,21 @@ fn write_temporary(
         return Err(why);
     }
     Ok(temporary)
+}
+
+// What is at `path` stays beside it as `<name>.bak`, over an earlier copy, before `path` is
+// replaced: a hard link holds the old bytes and mode and reads none. None when nothing is there.
+pub(crate) fn keep_beside(path: &Path) -> Result<Option<PathBuf>, Failure> {
+    if fs::symlink_metadata(path).is_err_and(|why| why.kind() == ErrorKind::NotFound) {
+        return Ok(None);
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bak");
+    let kept = PathBuf::from(name);
+    fs::remove_file(&kept).ok();
+    fs::hard_link(path, &kept)
+        .map_err(|_why| cannot_write_in(path.parent().unwrap_or(Path::new("."))))?;
+    Ok(Some(kept))
 }
 
 // A reader sees the old text or the whole new text, and a file that is replaced keeps its mode:
@@ -1065,6 +1081,7 @@ mod tests {
                 goal: goal.clone(),
                 elements: vec![Element::Slice(Slice {
                     name: SliceName::parse("solo").expect("a slice name"),
+                    repo: None,
                     after: vec![],
                     meets: numbers
                         .iter()

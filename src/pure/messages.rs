@@ -52,10 +52,15 @@ messages! {
     SELF_SPLIT = "\"<name>\" cannot be split into itself";
     UNKNOWN_SPLIT = "no slice named \"<name>\"";
     SPLIT_UNHELD = "\"<path>\" is not owned by a slice it is split into";
+    REPO_NAME = "must be a repository name: letters, digits, \"-\", \"_\" and \".\", starting with a letter or digit";
+    REPO_UNKNOWN = "the goal has no repository \"<name>\": <names>";
+    REPO_MISSING = "must name the repository of the slice: <names>";
+    REPO_ONE = "leave it out: the goal is in one repository";
 
     ENTRY_SHIPPED = "<what> <name> has shipped: its entry cannot change";
     ENTRY_SPLIT_ONLY = "<what> <name> has started: its entry may only gain split_into";
     ENTRY_REMOVED = "<what> <name> has <state>: its entry cannot be removed";
+    ENTRY_REPO = "<what> <name> has started: its repo cannot change";
     ENTRIES_APART = "<file>: cannot tell the entries of the Slices block apart; write each header as a plain [[slice]] or [[proof]] line";
     SPLIT_REFUSED = "slice <name> cannot gain split_into: only a started slice that has not shipped splits, into slices the stored roadmap does not have";
 

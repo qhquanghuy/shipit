@@ -10,7 +10,7 @@ input = "the approved goal, with its numbered done-when items"
 The goal's name, and in a line what it is for.
 
 ## Slices
-The slices and proof steps in one toml block. A proof step meets a done-when item that no automated test can show. Dependencies are written only as `after`; the waves are computed. Parallel slices own different paths. Join small slices; one that stays small says why in one line under the toml block: `<slice> stays small: <why>`.
+The slices and proof steps in one toml block. A proof step meets a done-when item that no automated test can show. Dependencies are written only as `after`; the waves are computed. Parallel slices own different paths. Join small slices; one that stays small says why in one line under the toml block: `<slice> stays small: <why>`. For a goal over several repositories each slice also names its own with the key `repo`; for one repository the key is left out.
 
 ```toml
 goal = "goal-name"

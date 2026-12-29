@@ -522,6 +522,74 @@ pub(crate) fn follow_up(manager: &Manager, step: &HookStep) -> Vec<String> {
     }
 }
 
+// Whether a clone has ShipIt's hook: `Unsynced` where lefthook has the entry and git runs no hook
+// of lefthook's, `Missing` where a person can add it to this clone alone, `ByProject` with the
+// step's path where a tracked hook file owns it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Installed {
+    Yes,
+    Unsynced(String),
+    Missing(Gap),
+    ByProject(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Gap {
+    pub(crate) file: String,
+    pub(crate) reason: Option<String>,
+    pub(crate) shipit_adds: bool,
+    pub(crate) add: String,
+}
+
+// `runs` is the hook git runs, with its path.
+pub(crate) fn installed(
+    hook: GitHook,
+    manager: &Manager,
+    step: &HookStep,
+    (run_file, runs): &(String, HookFile),
+) -> Installed {
+    // git runs a lefthook entry only through the hook that `lefthook install` wrote.
+    let unsynced = matches!(manager, Manager::Lefthook { .. })
+        && !matches!(runs, HookFile::Present(text)
+            if text.contains("lefthook") || already_installed(hook, text));
+    let (path, reason, shipit_adds, add) = match step {
+        HookStep::Nothing(_) if unsynced => return Installed::Unsynced(run_file.clone()),
+        HookStep::Nothing(_) => return Installed::Yes,
+        HookStep::Write { path, text } => {
+            let add = match manager {
+                Manager::HooksPath { .. } | Manager::Plain { .. } => hook.guarded_line().to_owned(),
+                Manager::Lefthook { .. } | Manager::PreCommit => text.clone(),
+            };
+            (path, None, true, add)
+        }
+        HookStep::Append { path, line } => (path, None, true, line.clone()),
+        HookStep::Print { path, reason, text } => (path, Some(reason.clone()), false, text.clone()),
+    };
+    if !unsynced && owned_by_tracked_file(manager, step) {
+        return Installed::ByProject(path.clone());
+    }
+    Installed::Missing(Gap {
+        file: path.clone(),
+        reason,
+        shipit_adds,
+        add,
+    })
+}
+
+// A hook is left to the project only where a tracked hook file owns it. lefthook's config does
+// where no local entry of ShipIt's would be seen (another local file, or a main file with no local
+// pair), and the pre-commit config, which is never read, always: both are taken as tracked.
+fn owned_by_tracked_file(manager: &Manager, step: &HookStep) -> bool {
+    match manager {
+        Manager::HooksPath { tracked, .. } => *tracked,
+        Manager::Lefthook {
+            main, other_local, ..
+        } => *other_local || matches!(step, HookStep::Print { path, .. } if path == main),
+        Manager::PreCommit => true,
+        Manager::Plain { .. } => false,
+    }
+}
+
 // Whether the step leaves a change in a file of the project, which the adoption pull request
 // cannot hold: a hook file to commit or to change, or a `.gitignore` line to add. A hook file in
 // the git folder is no project file.
@@ -805,6 +873,84 @@ pub(crate) mod tests {
             };
             prop_assert_eq!(changes_a_project_file(&manager, &step), expected);
         }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_hook_is_missing_or_left_to_the_project_until_its_line_is_there(
+            manager in manager_strategy(),
+            hook in any_hook(),
+            ran in git_runs(),
+        ) {
+            let runs = ("/r/.git/hooks/ran".to_owned(), ran);
+            let step = hook_plan(hook, &manager, &texts(hook));
+            let got = installed(hook, &manager, &step, &runs);
+            // git runs a lefthook entry only through lefthook's hook, or one that runs ShipIt.
+            let unsynced = matches!(manager, Manager::Lefthook { .. })
+                && !matches!(&runs.1, HookFile::Present(text)
+                    if text.contains("lefthook") || already_installed(hook, text));
+            if matches!(step, HookStep::Nothing(_)) {
+                let there = if unsynced { Installed::Unsynced(runs.0.clone()) } else { Installed::Yes };
+                prop_assert_eq!(&got, &there);
+            } else {
+                prop_assert!(matches!(got, Installed::Missing(_) | Installed::ByProject(_)));
+                // A warning only where a tracked hook file owns the hook.
+                let owned = match &manager {
+                    Manager::HooksPath { tracked, .. } => *tracked,
+                    Manager::Lefthook { main, other_local, .. } => {
+                        *other_local || matches!(&step, HookStep::Print { path, .. } if path == main)
+                    }
+                    Manager::PreCommit => true,
+                    Manager::Plain { .. } => false,
+                };
+                prop_assert_eq!(matches!(got, Installed::ByProject(_)), owned && !unsynced);
+            }
+            if matches!(step, HookStep::Write { .. } | HookStep::Append { .. }) {
+                let after = applied(&manager, &step);
+                let again = hook_plan(hook, &after, &texts(hook));
+                let synced = (runs.0.clone(), HookFile::Present(LEFTHOOKS_HOOK.to_owned()));
+                prop_assert_eq!(installed(hook, &after, &again, &synced), Installed::Yes);
+            }
+            if let Installed::Missing(gap) = &got {
+                prop_assert!(already_installed(hook, &gap.add), "{}", gap.add);
+            }
+            let found = |manager: &Manager| {
+                installed(hook, manager, &hook_plan(hook, manager, &texts(hook)), &runs)
+            };
+            let file = format!("/r/.git/hooks/{}", hook.name());
+            let none = Manager::Plain { file: file.clone(), inside_project: true, hook: HookFile::Missing };
+            prop_assert_eq!(found(&none), Installed::Missing(Gap {
+                file,
+                reason: None,
+                shipit_adds: true,
+                add: hook.guarded_line().to_owned(),
+            }));
+            let file = format!(".husky/{}", hook.name());
+            let husky = Manager::HooksPath {
+                file: file.clone(),
+                inside_project: true,
+                tracked: true,
+                hook: HookFile::Present(SAFE.to_owned()),
+            };
+            prop_assert_eq!(found(&husky), Installed::ByProject(file));
+        }
+    }
+
+    const LEFTHOOKS_HOOK: &str = "#!/bin/sh\ncall_lefthook run \"$@\"\n";
+
+    // The hook git runs: any file, lefthook's, or one with ShipIt's line.
+    fn git_runs() -> impl Strategy<Value = HookFile> {
+        prop_oneof![
+            hook_file(),
+            Just(HookFile::Present(LEFTHOOKS_HOOK.to_owned())),
+            Just(HookFile::NotExecutable(LEFTHOOKS_HOOK.to_owned())),
+            any_hook().prop_map(|hook| HookFile::Present(format!("{}\n", hook.guarded_line()))),
+        ]
     }
 
     // The manager as it is after the step was carried out on its file.

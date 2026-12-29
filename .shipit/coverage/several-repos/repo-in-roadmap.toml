@@ -1,0 +1,40 @@
+[DW1]
+text = "One goal with one roadmap and one approval holds slices in several repositories, and each slice names its repository. ShipIt refuses, with a clear message: a repository the goal does not have, a slice with no repository when there are several, two names for one repository, a repository with no ShipIt setup (committed or private), a clone with no ShipIt git hooks (a warning where a tracked hook file owns them), and a changed repository for a started slice."
+tests = [
+  "pure::goal_repo::tests::several_repositories_read_back_in_their_order_and_a_name_twice_is_refused",
+  "start: a goal over several repositories is refused",
+  "status: a goal over several repositories is one line that says it waits for a later version",
+  "pure::goal_repo::tests::a_repo_flag_is_a_repository_name_and_the_path_after_the_first_equals_sign",
+  "pure::goal_repo::tests::two_names_for_one_repository_are_found_wherever_they_stand",
+  "pure::goal_repo::tests::changing_one_repository_keeps_every_other_entry",
+  "pure::goal_repo::tests::after_a_start_a_list_only_grows_at_its_end",
+  "store put: a goal over several repositories records each one, and a later version keeps them",
+  "store put: a list of repositories that cannot work is refused, and nothing is written",
+  "store put: once a slice has started, a repository is only added after the others",
+  "store repo: in a goal over several repositories one entry changes and every other stays",
+  "pure::roadmap::tests::each_slice_names_a_repository_of_the_goal_exactly_when_there_are_several",
+  "pure::roadmap::tests::paths_are_compared_inside_one_repository",
+  "pure::roadmap_delta::tests::a_started_slice_cannot_change_its_repository",
+  "pure::roadmap_delta::tests::a_stored_slice_that_names_no_repository_is_in_the_first_one",
+  "validate: a roadmap over several repositories is refused by slice until each names its own, then stored",
+  "store repo: a goal set to one repository runs no slice while its roadmap names a repository",
+  "pure::hooks::tests::a_hook_is_missing_or_left_to_the_project_until_its_line_is_there",
+  "pure::goal_repo::tests::each_fault_of_a_repository_is_one_line_and_a_hook_of_the_project_only_warns",
+  "validate: a repository that is gone, named twice, without a setup or without the hooks is refused by name",
+  "validate: a hook in a tracked file is a warning, and a private setup counts as a setup",
+  "validate: a hooks path in the git folder is the clone's own, so a missing hook there is refused",
+  "validate: a hooks path in the project with no tracked hook file is refused",
+  "validate: a lefthook entry that lefthook install never synced is no hook",
+]
+
+[DW8]
+text = "A goal in one repository works as in 0.3.2: the same commands and flags."
+tests = [
+  "pure::goal_repo::tests::a_repos_file_reads_back_the_repository_it_was_written_with",
+  "store: a goal name that one repository uses is refused in another, naming it, also once completed",
+  "store repo: a repository without the branches of the started slices is refused, and the moved one is set",
+  "store repo: a repos.toml that cannot be read is replaced as in 0.3.2, and a copy is kept",
+  "status: in a repository only its own goals count, and a goal of another repository is refused, naming it",
+  "format roadmap: prints the parsed roadmap and its waves",
+  "pure::roadmap::tests::each_slice_names_a_repository_of_the_goal_exactly_when_there_are_several",
+]

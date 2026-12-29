@@ -3,23 +3,32 @@
     reason = "this module compares the canonical paths of the goals' repositories"
 )]
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::edge::git::Git;
+use crate::edge::git_hooks::{plan_hook, run_hook};
 use crate::edge::home::user_folder;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::records::{
     WriteNew, completed_here, completed_in_user_folder, exists, goal_has_history, goal_names,
-    hinted, old_goal_names, old_goals_dir, put_new, read_store_text, store_file, write_text_atomic,
+    hinted, keep_beside, load_goal, old_goal_names, old_goals_dir, put_new, read_logbook,
+    read_store_text, store_file, write_text_atomic,
 };
+use crate::edge::setup_file::load_chosen;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_repo::{
-    GoalRepo, REPOS_FILE, Whereabouts, goal_line, old_goals_refusal, own_refusal, parse_repos,
-    repos_toml, unrecorded_line, used_refusal,
+    Found, GoalRepo, GoalRepos, REPOS_FILE, Ready, RepoFacts, RepoName, Whereabouts, goal_line,
+    kept_refusal, next_repos, old_goals_refusal, own_refusal, parse_repos, repos_toml,
+    same_repository, unrecorded_line, used_refusal,
 };
+use crate::pure::hooks::{GitHook, installed};
+use crate::pure::logbook::Entry;
+use crate::pure::roadmap::repo_problems;
 use crate::pure::session::project_of;
+use crate::pure::setup::HEAD;
 use crate::pure::user_folder::NO_USER_FOLDER;
 
 // The goals of the user folder, seen from one repository.
@@ -49,18 +58,40 @@ fn repos_parts(goal: &GoalName) -> [String; 3] {
     ["goals".to_owned(), goal.to_string(), REPOS_FILE.to_owned()]
 }
 
+// The list of a goal's repos.toml; a file that is not there or cannot be read is an error.
+pub(crate) fn recorded(goals: &Goals, goal: &GoalName) -> Result<GoalRepos, Failure> {
+    let parts = repos_parts(goal);
+    let text = read_store_text(goals, &parts)?;
+    parse_repos(&text).map_err(|why| {
+        let path = store_file(goals, &parts);
+        Failure::usage(format!("{} cannot be read: {why}", path.display()))
+    })
+}
+
 fn place_of(goals: &Goals, goal: &GoalName, here: Option<&Path>) -> Whereabouts {
-    let recorded = read_store_text(goals, &repos_parts(goal))
-        .ok()
-        .and_then(|text| parse_repos(&text).ok());
-    let Some(repo) = recorded else {
+    let Ok(repos) = recorded(goals, goal) else {
         return Whereabouts::Unrecorded;
     };
+    if repos.is_several() {
+        let here = repos
+            .all()
+            .any(|repo| Some(canonical(&repo.path).as_path()) == here);
+        return Whereabouts::Several { repos, here };
+    }
+    let repo = repos.first().clone();
     match fs::canonicalize(&repo.path) {
         Err(_why) => Whereabouts::Missing(repo),
-        Ok(path) if Some(path.as_path()) == here => Whereabouts::Here,
-        Ok(_path) => Whereabouts::Elsewhere(repo),
+        Ok(path) if Some(path.as_path()) != here => Whereabouts::Elsewhere(repo),
+        Ok(_path) if names_repositories(goals, goal) => {
+            Whereabouts::Unlisted(store_file(goals, &repos_parts(goal)))
+        }
+        Ok(_path) => Whereabouts::Here,
     }
+}
+
+// A roadmap that cannot be read names none: the command that needs it says why.
+fn names_repositories(goals: &Goals, goal: &GoalName) -> bool {
+    load_goal(goals, goal).is_ok_and(|roadmap| !repo_problems(&roadmap, None).is_empty())
 }
 
 fn places(goals: &Goals, here: Option<&Path>) -> Vec<(GoalName, Whereabouts)> {
@@ -128,11 +159,17 @@ impl RepoGoals {
             .collect()
     }
 
-    // The goals that no command here can take until `shipit store repo` sets their repository.
+    // The goals that are this repository's to show and that no command here can take.
     fn away(&self) -> impl Iterator<Item = &(GoalName, Whereabouts)> {
-        self.found
-            .iter()
-            .filter(|(_, place)| matches!(place, Whereabouts::Missing(_) | Whereabouts::Unrecorded))
+        self.found.iter().filter(|(_, place)| {
+            matches!(
+                place,
+                Whereabouts::Missing(_)
+                    | Whereabouts::Unrecorded
+                    | Whereabouts::Several { here: true, .. }
+                    | Whereabouts::Unlisted(_)
+            )
+        })
     }
 
     // Filtered as the unknown branches are, though `own` has refused a named goal that is away.
@@ -143,11 +180,16 @@ impl RepoGoals {
             .collect()
     }
 
-    // A goal that is gone or not recorded is in `away_lines` already.
+    // A goal in `away` is in `away_lines` already.
     pub(crate) fn elsewhere_lines(&self) -> Vec<String> {
         self.found
             .iter()
-            .filter(|(_, place)| matches!(place, Whereabouts::Elsewhere(_)))
+            .filter(|(_, place)| {
+                matches!(
+                    place,
+                    Whereabouts::Elsewhere(_) | Whereabouts::Several { here: false, .. }
+                )
+            })
             .filter_map(|(goal, place)| goal_line(goal, place))
             .collect()
     }
@@ -156,14 +198,37 @@ impl RepoGoals {
         self.away().map(|(goal, _)| goal.clone()).collect()
     }
 
-    // A name with no folder passes: the loader then says the store has no such goal.
-    pub(crate) fn own(&self, goal: &GoalName) -> Result<(), Failure> {
-        let refusal = self
-            .found
+    fn place(&self, goal: &GoalName) -> Option<&Whereabouts> {
+        self.found
             .iter()
             .find(|(name, _)| name == goal)
-            .and_then(|(_, place)| own_refusal(goal, place));
+            .map(|(_, place)| place)
+    }
+
+    // A name with no folder passes: the loader then says the store has no such goal.
+    pub(crate) fn own(&self, goal: &GoalName) -> Result<(), Failure> {
+        let refusal = self.place(goal).and_then(|place| own_refusal(goal, place));
         refusal.map_or(Ok(()), |text| Err(Failure::usage(text)))
+    }
+
+    // `own`, but an unlisted goal and a goal over several that holds this repository pass: their
+    // goal and roadmap are stored and read here, and no slice of them is judged.
+    pub(crate) fn own_or_shared(&self, goal: &GoalName) -> Result<(), Failure> {
+        if matches!(
+            self.place(goal),
+            Some(Whereabouts::Several { here: true, .. } | Whereabouts::Unlisted(_))
+        ) {
+            return Ok(());
+        }
+        self.own(goal)
+    }
+
+    pub(crate) fn several(&self, goal: &GoalName) -> Option<&GoalRepos> {
+        if let Some(Whereabouts::Several { repos, .. }) = self.place(goal) {
+            Some(repos)
+        } else {
+            None
+        }
     }
 }
 
@@ -194,51 +259,217 @@ pub(crate) fn owned_goal(git: &Git, goal: GoalName) -> Result<Option<OwnedGoal>,
 }
 
 // The goal's repos.toml names this repository (a later version of the same goal), or another.
-fn judge_owner(found: &RepoGoals, goal: &GoalName) -> Result<(), Failure> {
-    let parts = repos_parts(goal);
-    let text = read_store_text(&found.goals, &parts)?;
-    let owner = parse_repos(&text).map_err(|why| {
-        let path = store_file(&found.goals, &parts);
-        Failure::usage(format!("{} cannot be read: {why}", path.display()))
-    })?;
-    if canonical(&owner.path) == canonical(&found.here.path) {
-        Ok(())
+fn judge_owner(found: &RepoGoals, goal: &GoalName) -> Result<GoalRepos, Failure> {
+    let owner = recorded(&found.goals, goal)?;
+    let here = canonical(&found.here.path);
+    if owner.all().any(|repo| canonical(&repo.path) == here) {
+        Ok(owner)
     } else {
-        Err(Failure::usage(used_refusal(goal, &owner.path)))
+        Err(Failure::usage(used_refusal(goal, &owner.first().path)))
     }
+}
+
+pub(crate) fn repository_at(path: &Path) -> Result<Git, Failure> {
+    Git::at(path)
+        .map_err(|_why| Failure::usage(format!("{} is not a git repository", path.display())))
+}
+
+// The --repo list: the main working copy of each path, each repository once, this one among them.
+pub(crate) fn given_repos(
+    found: &RepoGoals,
+    flags: &[(RepoName, PathBuf)],
+) -> Result<GoalRepos, Failure> {
+    let entries = flags
+        .iter()
+        .map(|(name, path)| {
+            Ok(GoalRepo {
+                name: name.to_string(),
+                path: repository_at(path)?.main_top()?,
+            })
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    let given = GoalRepos::of(entries).map_err(Failure::usage)?;
+    each_once(&given)?;
+    let here = canonical(&found.here.path);
+    if !given.all().any(|repo| canonical(&repo.path) == here) {
+        return Err(Failure::usage(format!(
+            "this repository ({}) is not in the --repo list: store the goal from one of its repositories",
+            found.here.path.display()
+        )));
+    }
+    Ok(given)
+}
+
+// A goal names a repository once, whatever path leads to it.
+pub(crate) fn each_once(repos: &GoalRepos) -> Result<(), Failure> {
+    let paths: Vec<PathBuf> = repos.all().map(|repo| canonical(&repo.path)).collect();
+    let named: Vec<(&str, &Path)> = repos
+        .all()
+        .zip(&paths)
+        .map(|(repo, path)| (repo.name.as_str(), path.as_path()))
+        .collect();
+    same_repository(&named).map_or(Ok(()), |twice| Err(Failure::usage(twice)))
+}
+
+// Each repository as its main working copy is now, read only: the setup every command there
+// reads, and then its git hooks. A path with no working copy to read is as good as gone.
+pub(crate) fn repo_facts(repos: &GoalRepos) -> Result<Vec<RepoFacts>, Failure> {
+    repos
+        .all()
+        .map(|repo| {
+            // `Git::at` climbs: a plain folder inside another repository is no working copy.
+            let main = Git::at(&repo.path)
+                .ok()
+                .filter(|git| canonical(git.top()) == canonical(&repo.path))
+                .and_then(|git| Git::at(&git.main_top().ok()?).ok());
+            let found = match main {
+                None => Found::Gone,
+                Some(git) => Found::There {
+                    canonical: canonical(git.top()),
+                    setup: ready(&git)?,
+                },
+            };
+            Ok(RepoFacts {
+                name: repo.name.clone(),
+                path: repo.path.clone(),
+                found,
+            })
+        })
+        .collect()
+}
+
+// The inner error is the message of loading the setup.
+fn ready(git: &Git) -> Result<Result<Ready, String>, Failure> {
+    let loaded = match load_chosen(git, OsStr::new(HEAD)) {
+        Ok(loaded) => loaded,
+        Err(why) => return Ok(Err(why.message)),
+    };
+    let hooks = [GitHook::Push, GitHook::Commit]
+        .into_iter()
+        .map(|hook| {
+            let (manager, step) = plan_hook(git, hook)?;
+            Ok((
+                hook,
+                installed(hook, &manager, &step, &run_hook(git, hook)?),
+            ))
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok(Ok(Ready {
+        source: loaded.source,
+        hooks,
+    }))
+}
+
+// No completed goal of one of these repositories holds the name; `repo` is this repository's.
+fn free_in<'a>(
+    found: &RepoGoals,
+    repo: &Repo,
+    goal: &GoalName,
+    entries: impl IntoIterator<Item = &'a GoalRepo>,
+) -> Result<(), Failure> {
+    let here = canonical(&found.here.path);
+    for entry in entries {
+        let used = if canonical(&entry.path) == here {
+            completed_here(repo, goal)
+        } else {
+            completed_here(&Repo::of(&Git::at(&entry.path)?.common_dir()?), goal)
+        };
+        if used {
+            return Err(Failure::usage(used_refusal(goal, &entry.path)));
+        }
+    }
+    Ok(())
+}
+
+// A later version of a goal, put from one of its repositories. One entry, this repository alone,
+// keeps the recorded list; a --repo list, of two or more, replaces it as far as next_repos allows.
+fn relist(
+    found: &RepoGoals,
+    repo: &Repo,
+    goal: &GoalName,
+    given: &GoalRepos,
+) -> Result<(), Failure> {
+    let old = judge_owner(found, goal)?;
+    if !given.is_several() {
+        return Ok(());
+    }
+    let known = |path: &Path| {
+        let path = canonical(path);
+        old.all().find(|entry| canonical(&entry.path) == path)
+    };
+    let given = given.map_paths(|entry| known(&entry.path).unwrap_or(entry).path.clone());
+    let added = given.all().filter(|entry| known(&entry.path).is_none());
+    free_in(found, repo, goal, added)?;
+    let started = read_logbook(&found.goals, goal)?
+        .iter()
+        .any(|logged| matches!(logged.entry, Entry::Started { .. }));
+    let next =
+        next_repos(&old, &given, started).ok_or_else(|| Failure::no(kept_refusal(goal, &old)))?;
+    if next != old {
+        set_repos(&found.goals, goal, &next)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn claim(found: &RepoGoals, repo: &Repo, goal: &GoalName) -> Result<(), Failure> {
+    claim_repos(found, repo, goal, &GoalRepos::one(found.here.clone()))
 }
 
 // The hard link of repos.toml is the claim: of two sessions that store one name at once exactly
 // one links it. A bare folder, which a crash can leave, is taken by the next claim; a folder with
 // a history and no repos.toml (the upgrade's mv before store repo) is not.
-pub(crate) fn claim(found: &RepoGoals, repo: &Repo, goal: &GoalName) -> Result<(), Failure> {
+pub(crate) fn claim_repos(
+    found: &RepoGoals,
+    repo: &Repo,
+    goal: &GoalName,
+    given: &GoalRepos,
+) -> Result<(), Failure> {
     let parts = repos_parts(goal);
     if exists(&store_file(&found.goals, &parts)) {
-        return judge_owner(found, goal);
+        return relist(found, repo, goal, given);
     }
     if let Some(by) = completed_in_user_folder(&found.goals, goal) {
         return Err(Failure::usage(used_refusal(goal, &by)));
     }
-    if completed_here(repo, goal) {
-        return Err(Failure::usage(used_refusal(goal, &found.here.path)));
-    }
+    free_in(found, repo, goal, given.all())?;
     if goal_has_history(&found.goals, goal) {
         return Err(Failure::usage(unrecorded_line(goal)));
     }
-    let text = repos_toml(&found.here).ok_or_else(|| not_utf8(&found.here.path))?;
-    match put_new(&found.goals, &parts, &text) {
+    match put_new(&found.goals, &parts, &file_text(given)?) {
         Ok(_path) => Ok(()),
-        Err(WriteNew::Exists) => judge_owner(found, goal),
+        Err(WriteNew::Exists) => relist(found, repo, goal, given),
         Err(WriteNew::Cannot(failure)) => Err(hinted(&found.goals)(failure)),
     }
 }
 
-// The main working copy of the repository becomes the goal's; the old file is replaced whole.
-pub(crate) fn set_repo(goals: &Goals, goal: &GoalName, git: &Git) -> Result<GoalRepo, Failure> {
+fn file_text(repos: &GoalRepos) -> Result<String, Failure> {
+    repos_toml(repos).ok_or_else(|| {
+        let odd = repos.all().find(|repo| repo.path.to_str().is_none());
+        not_utf8(&odd.unwrap_or(repos.first()).path)
+    })
+}
+
+// The whole list is written, so that no entry is lost; the old file is replaced whole.
+pub(crate) fn set_repos(goals: &Goals, goal: &GoalName, repos: &GoalRepos) -> Result<(), Failure> {
+    let file = store_file(goals, &repos_parts(goal));
+    write_text_atomic(&file, &file_text(repos)?).map_err(hinted(goals))
+}
+
+// The main working copy of the repository becomes the goal's. A file that cannot be read may
+// have listed several repositories, so it is kept beside the new one, at the path returned.
+pub(crate) fn set_repo(
+    goals: &Goals,
+    goal: &GoalName,
+    git: &Git,
+) -> Result<(GoalRepo, Option<PathBuf>), Failure> {
     let repo = this_repo(git)?;
-    let text = repos_toml(&repo).ok_or_else(|| not_utf8(&repo.path))?;
-    write_text_atomic(&store_file(goals, &repos_parts(goal)), &text).map_err(hinted(goals))?;
-    Ok(repo)
+    let kept = if recorded(goals, goal).is_ok() {
+        None
+    } else {
+        keep_beside(&store_file(goals, &repos_parts(goal))).map_err(hinted(goals))?
+    };
+    set_repos(goals, goal, &GoalRepos::one(repo.clone()))?;
+    Ok((repo, kept))
 }
 
 #[cfg(test)]

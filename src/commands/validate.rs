@@ -6,17 +6,19 @@ use crate::commands::setup::load_setup_table;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
-use crate::edge::goal_place::repo_goals;
+use crate::edge::goal_place::{RepoGoals, repo_facts, repo_goals};
 use crate::edge::records::{goal_dir, read_logbook, read_store_text};
 use crate::edge::store::versions;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::{Report, repos_report};
 use crate::pure::kinds::{kind, kind_names};
 use crate::pure::messages::GOAL_NAME;
 use crate::pure::review::ReceiptKind;
-use crate::pure::roadmap_delta::{entries, refusals};
+use crate::pure::roadmap::repo_problems;
+use crate::pure::roadmap_delta::{entries, in_first, refusals};
 use crate::pure::setup::HEAD;
-use crate::pure::store_path::OwnerFile;
+use crate::pure::store_path::{OwnerFile, roadmap_in};
 use crate::pure::template::{Context, Verdict, validate};
 
 pub(crate) const HIDDEN: bool = false;
@@ -79,7 +81,7 @@ fn goal_text(
             let goal = GoalName::parse(&given)
                 .ok_or_else(|| Failure::usage(format!("--goal \"{given}\": {GOAL_NAME}")))?;
             let found = repo_goals(git)?;
-            found.own(&goal)?;
+            found.own_or_shared(&goal)?;
             (newest_goal(found.goals(), &goal)?, Some(goal))
         }
     };
@@ -95,16 +97,36 @@ pub(crate) fn not_valid(label: &str, name: &str, problems: Vec<String>) -> Failu
     Failure::no(said)
 }
 
-// What a valid draft changes in the newest stored roadmap that the logbook says it may not. With
-// nothing stored there is nothing to compare, but a `split_into` is still held to the logbook.
-fn frozen_problems(
-    git: &Git,
-    goal: &GoalName,
-    label: &str,
-    text: &str,
-) -> Result<Vec<String>, Failure> {
+// A repository named wrongly, what a valid draft changes in the newest stored roadmap that the
+// logbook says it may not, and then what stops a repository of the goal from running a slice.
+fn stored_problems(git: &Git, goal: &GoalName, label: &str, text: &str) -> Result<Report, Failure> {
     let found = repo_goals(git)?;
-    found.own(goal)?;
+    found.own_or_shared(goal)?;
+    let repos = found.several(goal);
+    let mut problems: Vec<String> = roadmap_in(text)
+        .iter()
+        .flat_map(|roadmap| repo_problems(roadmap, repos))
+        .map(|problem| problem.to_string())
+        .collect();
+    problems.extend(frozen_problems(&found, goal, (label, text))?);
+    let report = match repos {
+        Some(repos) => repos_report(goal, &repo_facts(repos)?),
+        None => Report::default(),
+    };
+    problems.extend(report.problems);
+    Ok(Report {
+        problems,
+        warnings: report.warnings,
+    })
+}
+
+// With nothing stored there is nothing to compare, but a `split_into` is still held to the
+// logbook.
+fn frozen_problems(
+    found: &RepoGoals,
+    goal: &GoalName,
+    (label, text): (&str, &str),
+) -> Result<Vec<String>, Failure> {
     let goals = found.goals();
     let stored = match versions(goals, goal, OwnerFile::Roadmap).last() {
         None => Vec::new(),
@@ -114,6 +136,10 @@ fn frozen_problems(
             let kept = read_store_text(goals, &["goals".to_owned(), goal.to_string(), file])?;
             entries(&shown.display().to_string(), &kept).map_err(Failure::usage)?
         }
+    };
+    let stored = match found.several(goal) {
+        Some(repos) => in_first(stored, &repos.first().name),
+        None => stored,
     };
     let draft = match entries(label, text) {
         Ok(draft) => draft,
@@ -126,13 +152,23 @@ fn frozen_problems(
         .collect())
 }
 
-// The text of a draft held against its kind; the problems are the refusal.
 pub(crate) fn valid_text(
     git: &Git,
     name: &str,
     file: &OsStr,
     goal: &Goal<'_>,
 ) -> Result<(String, Verdict), Failure> {
+    checked_text(git, name, file, goal).map(|(text, verdict, _warnings)| (text, verdict))
+}
+
+// The text of a draft held against its kind; the problems are the refusal, and the warnings come
+// only with a valid draft.
+pub(crate) fn checked_text(
+    git: &Git,
+    name: &str,
+    file: &OsStr,
+    goal: &Goal<'_>,
+) -> Result<(String, Verdict, Vec<String>), Failure> {
     let spec = kind(name).ok_or_else(|| {
         Failure::usage(format!("unknown kind \"{name}\"; kinds: {}", kind_names()))
     })?;
@@ -145,15 +181,22 @@ pub(crate) fn valid_text(
     };
     match validate(spec, &ctx, &text) {
         Ok(verdict) => {
-            if let Some(stored) = &stored_goal {
-                let problems = frozen_problems(git, stored, &label, &text)?;
-                if !problems.is_empty() {
-                    return Err(not_valid(&label, name, problems));
-                }
+            let report = match &stored_goal {
+                Some(stored) => stored_problems(git, stored, &label, &text)?,
+                None => Report::default(),
+            };
+            if !report.problems.is_empty() {
+                return Err(not_valid(&label, name, report.problems));
             }
-            Ok((text, verdict))
+            Ok((text, verdict, report.warnings))
         }
         Err(problems) => Err(not_valid(&label, name, problems)),
+    }
+}
+
+pub(crate) fn warn(err: &mut dyn Write, warnings: &[String]) {
+    for warning in warnings {
+        writeln!(err, "shipit: {warning}").ok();
     }
 }
 
@@ -172,7 +215,7 @@ pub(crate) fn valid_line(out: &mut dyn Write, name: &str, verdict: &Verdict) {
 pub(crate) fn run(
     args: &[OsString],
     out: &mut dyn Write,
-    _err: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> Result<(), Failure> {
     // The setup comes first: a command that needs one stops without it whatever the arguments.
     let git = Git::find()?;
@@ -182,7 +225,8 @@ pub(crate) fn run(
     };
     let goal = goal_flag(flags)?.unwrap_or(Goal::Nothing);
     let name = name.to_string_lossy();
-    let (_text, verdict) = valid_text(&git, &name, file, &goal)?;
+    let (_text, verdict, warnings) = checked_text(&git, &name, file, &goal)?;
+    warn(err, &warnings);
     valid_line(out, &name, &verdict);
     if let Some(receipt) = ReceiptKind::parse(&name) {
         let target = match receipt {

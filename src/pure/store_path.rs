@@ -2,6 +2,7 @@ use std::fmt;
 
 use crate::pure::goal::GoalName;
 use crate::pure::messages::SLICE_NAME;
+use crate::pure::roadmap::Roadmap;
 use crate::pure::roadmap::SliceName;
 
 pub(crate) const REVIEW_KINDS: [&str; 3] = ["informed-review", "second-opinion", "review"];
@@ -135,11 +136,15 @@ pub(crate) fn put_kind(
     }
 }
 
-// The goal a roadmap names in its Slices block; None when it cannot be read.
-pub(crate) fn roadmap_goal(text: &str) -> Option<GoalName> {
+// The roadmap of the Slices block; None when it cannot be read.
+pub(crate) fn roadmap_in(text: &str) -> Option<Roadmap> {
     let block = crate::pure::block::toml_block(text, "## Slices").ok()??;
     let table = crate::pure::setup::toml_table(block.as_bytes()).ok()?;
-    Some(crate::pure::roadmap::parse_roadmap(&table).ok()?.goal)
+    crate::pure::roadmap::parse_roadmap(&table).ok()
+}
+
+pub(crate) fn roadmap_goal(text: &str) -> Option<GoalName> {
+    Some(roadmap_in(text)?.goal)
 }
 
 #[derive(Debug, PartialEq, Eq)]

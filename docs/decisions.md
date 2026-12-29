@@ -240,6 +240,12 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **All goals live in the user folder, and the session and agent records with them.**
   The goal, its roadmap, build plans, reviews, plan-review receipts and logbook are in `$XDG_DATA_HOME/shipit` (else `~/.local/share/shipit`), and each goal records its repository in `repos.toml`. One owner works in several repositories and parent folders, and a goal must outlive any one clone. A goal name is used once on the machine, except the name of a goal completed with 0.3.0 or earlier (see "A completed goal's name stays taken"); a moved repository is set with `shipit store repo`. Session and agent records are goal data: a session start in a ShipIt project makes the folder before it writes.
   - Ruled out: the goal in one "home" repository (it makes one repository special, needs links between repositories, and is lost with that clone); the goal in the parent folder (the owner starts in different parents); a copy in each repository (copies drift); only goals over several repositories in the user folder (two kinds of places).
+- **Once a slice of a goal has started, the goal's repositories stay as they are, and new ones can be added at the end.**
+  A started slice keeps its repository, and a goal that turns out to need one more repository can still get it. `shipit store repo` sets the path of one that moved.
+  - Ruled out: removing or renaming a repository of a started goal; a list that cannot change at all after the first start.
+- **`shipit store repo <path>` replaces a `repos.toml` it cannot read, as 0.3.2 did, and first keeps it as `repos.toml.bak`.**
+  A goal in one repository behaves as before: one command repairs the file, and the other commands say what 0.3.2 said. A hand edit can break a file that lists several repositories, and the copy gets the list back.
+  - Ruled out: keeping the file and refusing until it is corrected by hand or removed; replacing it with no copy.
 - **Plain `shipit status` in a ShipIt repository shows that repository's goals; `shipit status --all` lists all open goals from any folder.**
   The default is the repository the owner is in. In a git repository with no ShipIt setup, plain `shipit status` still stops.
   - Ruled out: plain `shipit status` inside a ShipIt repository listing the open goals of another repository that is still there.

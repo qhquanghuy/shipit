@@ -61,9 +61,18 @@ how = "a pull request to another repository, run from its session"
 ```
 
 The top level holds exactly `goal` and `slice` (required, at least one) and `proof` (optional). A slice has exactly the
-keys above and may also hold `split_into = ["alpha-a"]`: the slices that carry the work of a started slice split for being
+keys above and may also hold `repo = "backend"`, the repository of the slice (below), and `split_into = ["alpha-a"]`: the slices that carry the work of a started slice split for being
 over the cap; a proof step has `name`, `after`, `meets` and `how`. Names are unique across slices and proof steps. Indexes
 in paths start at 0 (`.slice[2].owns[0]`). Roadmap order is the slices, then the proof steps.
+
+**Repositories.** A goal can be stored with several repositories (docs/store.md, The repositories of a goal). Each slice
+of its roadmap then names its own with the key `repo`; a goal in one repository leaves the key out, and a proof step has
+none. A name holds letters, digits, `-`, `_` and `.`, and starts with a letter or digit. `shipit validate roadmap --goal`
+and `shipit store put roadmap` hold each name against the goal's list; with `--goal-file` and in `shipit format roadmap`
+only the form of the key is checked. For a goal over several, the two commands then read each repository, and refuse the
+roadmap while one cannot run a slice (docs/store.md, The repositories of a goal). The paths of `owns` and `split_into` are compared inside one repository: two
+parallel slices may own the same path in two repositories, and a part holds a path of the split slice only in the same
+repository. `shipit format roadmap` prints the key only where a slice has it.
 
 **Goal names.** A roadmap names its goal. A slice's branch is `slice/<goal>/<slice>`; it is derived, never written in the
 file. Inside a roadmap a plain `DW<n>` is an id of its own goal, and `<goal>:DW<n>` is accepted only when it names that
@@ -107,14 +116,20 @@ The rules that need the whole roadmap run only when every element is valid on it
 | `.slice[i].split_into[j]` | `"<name>" cannot be split into itself` |
 | `.slice[i].split_into[j]` | `no slice named "<name>"` |
 | `.slice[i].owns[j]` | `"<path>" is not owned by a slice it is split into` |
+| `.slice[i].repo` | `must be a repository name: letters, digits, "-", "_" and ".", starting with a letter or digit` |
+| `.slice[i].repo` | `the goal has no repository "<name>": <names>` |
+| `.slice[i].repo` | `must name the repository of the slice: <names>` |
+| `.slice[i].repo` | `leave it out: the goal is in one repository` |
+
+The last three `repo` messages need the goal's list (--goal): they are checked once the form is valid, and listed before those on frozen entries.
 
 `.meets[j]`, `.owns[j]` and `.split_into[j]` also say `"<item>" is listed twice` for a repeat (after the path is normalized). `.proof[i]`
 replaces `.slice[i]` for a proof step. A cycle is named from the first element, in order, that lies on one, along the
 shortest way back to itself, following `after`; for a proof step the path is `.proof`.
 
 **Parallel.** Two elements run in parallel when neither reaches the other through `after`, directly or through others.
-Two parallel slices may not own paths that overlap. The message names the earlier slice, at the later one's path. A slice with `split_into` is left out: each of its `owns` paths must be owned, itself or through a folder above it, by one
-of its parts, so the check guards them there.
+Two parallel slices of one repository may not own paths that overlap. The message names the earlier slice, at the later one's path. A slice with `split_into` is left out: each of its `owns` paths must be owned, itself or through a folder above it, by one
+of its parts in the same repository, so the check guards them there.
 
 **Waves.** An element with no `after` is in wave 1; any other is one wave after the latest of its `after`. The command
 prints the names of each wave, in roadmap order.
@@ -128,7 +143,8 @@ the entry above it; the lines before the first entry are no entry. An entry is t
 and whitespace aside), keys and values are; its place and its whitespace never count. Comment lines above, inside and below the table count; an end-of-line comment does not. A slice or proof step is started
 or shipped when the goal's logbook has a start or shipped entry for it. A shipped one cannot change or go; a started one
 cannot go, and may change only by gaining `split_into`, its comments and table otherwise equal; one that has not started may change,
-move or go. A slice may carry `split_into` only when the logbook says it has started and not shipped, or when its stored
+move or go. In a goal over several repositories a stored slice with no `repo` (the goal grew after its start) is read as
+naming the first one. A slice may carry `split_into` only when the logbook says it has started and not shipped, or when its stored
 entry already had the same list; a new list names only slices the newest stored roadmap does not have. A shipped
 slice's drift is noted by the plan review, not written into its entry. A split slice is closed: `shipit start` refuses it
 (`<slice> is split into <parts>: start one of its parts`), `shipit log <slice> shipped` refuses it (`<slice> is split into
@@ -142,6 +158,7 @@ clone, is not seen.
 |---|---|
 | `<what> <name> has shipped: its entry cannot change` | a shipped entry changed, `split_into` included |
 | `<what> <name> has started: its entry may only gain split_into` | a started entry changed otherwise |
+| `<what> <name> has started: its repo cannot change` | a started entry names another repository, or no longer names its own |
 | `<what> <name> has <state>: its entry cannot be removed` | no entry of that name in the draft; a rename counts |
 | `<file>: cannot tell the entries of the Slices block apart; write each header as a plain [[slice]] or [[proof]] line` | a header the reader cannot see as one, or an entry that is not one table; also, wrongly, a multi-line string whose last line starts with `#` right above a header |
 | `slice <name> cannot gain split_into: only a started slice that has not shipped splits, into slices the stored roadmap does not have` | a `split_into` the rule above refuses |

@@ -130,6 +130,11 @@ write_roadmap() {
   } >"$1"
 }
 
+# name_repos <draft>: alpha in backend, beta and gamma in frontend
+name_repos() {
+  sed -i -e '/^name = "alpha"$/a repo = "backend"' -e '/^name = "beta"$/a repo = "frontend"' -e '/^name = "gamma"$/a repo = "frontend"' "$1"
+}
+
 # bigger_goal: the goal fixture with a fourth done-when item that no slice meets.
 bigger_goal() {
   sed 's/^3\. The third item\./3. The third item.\n4. The fourth item./' "$SHIPIT_SRC/tests/fixtures/goal.md"
@@ -275,4 +280,204 @@ delta_repo() {
   [ "${stderr_lines[0]}" = 'shipit: d.md is not a valid roadmap:' ]
   [ "${#stderr_lines[@]}" -eq 2 ]
   [[ "${stderr_lines[1]}" == "  slice gamma cannot gain"* ]]
+}
+
+@test "validate: a roadmap over several repositories is refused by slice until each names its own, then stored" {
+  local a b c name repo g dir
+  make_slice_repo
+  c=$(pwd -P)
+  name=$(basename "$c")
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  for repo in "$a" "$b" "$c"; do
+    (cd "$repo" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  done
+  g="$SHIPIT_SRC/tests/fixtures/goal.md"
+  dir="$(user_folder)/goals/over"
+  cd "$a"
+  "$SHIPIT_BIN" store put goal "$g" --goal over --repo "backend=$a" --repo "frontend=$b" >/dev/null
+  write_roadmap bad.md
+  sed -i -e 's/^goal = "demo"/goal = "over"/' -e '/^name = "beta"$/a repo = "docs"' -e '/^name = "gamma"$/a repo = "backend"' bad.md
+  local want="shipit: bad.md is not a valid roadmap:
+  .slice[0].repo: must name the repository of the slice: backend, frontend
+  .slice[1].repo: the goal has no repository \"docs\": backend, frontend"
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap bad.md --goal over
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$want" ]
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap bad.md --goal over
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$want" ]
+  [ ! -e "$dir/roadmap.v1.md" ]
+  sed -e '/^name = "alpha"$/a repo = "backend"' -e 's/^repo = "docs"/repo = "frontend"/' bad.md >"$b/good.md"
+  cd "$b"
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap good.md --goal over
+  [ "$status" -eq 0 ]
+  [ "$output" = "stored $dir/roadmap.v1.md" ]
+  "$SHIPIT_BIN" store show roadmap --goal over | cmp - good.md
+  cd "$c"
+  cp "$g" "$(user_folder)/goals/demo/goal.v1.md"
+  logged_start alpha
+  "$SHIPIT_BIN" store put goal "$g" --goal demo --repo "$name=$c" --repo "frontend=$b" >/dev/null
+  write_roadmap grown.md
+  sed -i -e "/^name = \"alpha\"$/a repo = \"$name\"" -e '/^name = "beta"$/a repo = "frontend"' -e '/^name = "gamma"$/a repo = "frontend"' grown.md
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap grown.md --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "stored $(user_folder)/goals/demo/roadmap.v2.md" ]
+}
+
+@test "validate: a repository that is gone, named twice, without a setup or without the hooks is refused by name" {
+  local a b g dir
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  (cd "$a" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  (cd "$b" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  g="$SHIPIT_SRC/tests/fixtures/goal.md"
+  dir="$(user_folder)/goals/demo"
+  cd "$a"
+  "$SHIPIT_BIN" store put goal "$g" --goal demo --repo "backend=$a" --repo "frontend=$b" >/dev/null
+  write_roadmap road.md
+  name_repos road.md
+  # refused <line>
+  refused() {
+    run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
+    [ "$status" -eq 1 ] || { echo "exit $status: $stderr"; return 1; }
+    [ "$stderr" = "shipit: road.md is not a valid roadmap:
+  $1" ] || { echo "$stderr"; return 1; }
+  }
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "" ]
+
+  rm "$b/.git/hooks/pre-push"
+  refused "repository frontend ($b): no ShipIt pre-push hook in $b/.git/hooks/pre-push: run shipit init --hook-only there"
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap road.md --goal demo
+  [ "$status" -eq 1 ]
+  [ ! -e "$dir/roadmap.v1.md" ]
+  (cd "$b" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+
+  git -C "$b" rm -q .config/shipit.toml
+  git -C "$b" commit -q --no-verify -m "no setup"
+  refused "repository frontend ($b): no setup file at .config/shipit.toml (see docs/setup.md)"
+
+  mv "$b" "$b-away"
+  refused "repository frontend: no git working copy at $b; if it moved: shipit store repo frontend=<new path> --goal demo"
+
+  # listed <frontend's path>: repos.toml written by hand
+  listed() {
+    printf '[[repo]]\nname = "backend"\npath = "%s"\n\n[[repo]]\nname = "frontend"\npath = "%s"\n' "$a" "$1" >"$dir/repos.toml"
+  }
+  ln -s "$a" "$BATS_TEST_TMPDIR/link"
+  listed "$BATS_TEST_TMPDIR/link"
+  refused "backend and frontend are one repository ($a): a goal names a repository once"
+
+  # A plain folder inside another repository is no working copy.
+  b=$(cd "$(make_repo)" && pwd -P)
+  (cd "$b" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  mkdir "$b/inner"
+  listed "$b/inner"
+  refused "repository frontend: no git working copy at $b/inner; if it moved: shipit store repo frontend=<new path> --goal demo"
+}
+
+@test "validate: a hook in a tracked file is a warning, and a private setup counts as a setup" {
+  local a b c g hook
+  a=$(cd "$(make_repo)" && pwd -P)
+  (cd "$a" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  b="$BATS_TEST_TMPDIR/private"
+  git init -q -b main "$b"
+  git -C "$b" config user.name "ShipIt Test"
+  git -C "$b" config user.email "test@example.invalid"
+  git -C "$b" commit -q --allow-empty -m "first"
+  (cd "$b" && "$SHIPIT_BIN" init --private >/dev/null)
+  b=$(cd "$b" && pwd -P)
+  g="$SHIPIT_SRC/tests/fixtures/goal.md"
+  cd "$a"
+  "$SHIPIT_BIN" store put goal "$g" --goal demo --repo "backend=$a" --repo "frontend=$b" >/dev/null
+  write_roadmap road.md
+  name_repos road.md
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "" ]
+
+  c=$(cd "$(make_repo)" && pwd -P)
+  mkdir "$c/.githooks"
+  for hook in pre-push pre-commit; do
+    printf '#!/bin/sh\necho hi\n' >"$c/.githooks/$hook"
+    chmod +x "$c/.githooks/$hook"
+  done
+  git -C "$c" add .githooks
+  git -C "$c" commit -q -m "our hooks"
+  git -C "$c" config core.hooksPath .githooks
+  "$SHIPIT_BIN" store repo "frontend=$c" --goal demo >/dev/null
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "valid roadmap: ready-for-review" ]
+  local left="which ShipIt leaves to the project: see that it runs shipit"
+  [ "$stderr" = "shipit: repository frontend ($c): the ShipIt pre-push hook is not seen in $c/.githooks/pre-push, $left pre-push
+shipit: repository frontend ($c): the ShipIt pre-commit hook is not seen in $c/.githooks/pre-commit, $left pre-commit" ]
+
+  # A refusal prints its line alone, without the warnings.
+  sed 's/^goal = "demo"/goal = "other"/' road.md >other.md
+  run --separate-stderr "$SHIPIT_BIN" store put roadmap other.md --goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'shipit: other.md names another goal than "demo": a roadmap is put under the goal it names' ]
+}
+
+# over_two <backend> <frontend>: the goal demo over the two, and road.md, in the backend
+over_two() {
+  cd "$1"
+  "$SHIPIT_BIN" store put goal "$SHIPIT_SRC/tests/fixtures/goal.md" --goal demo --repo "backend=$1" --repo "frontend=$2" >/dev/null
+  write_roadmap road.md
+  name_repos road.md
+}
+
+@test "validate: a hooks path in the git folder is the clone's own, so a missing hook there is refused" {
+  local a b
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  (cd "$a" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  (cd "$b" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  over_two "$a" "$b"
+  git -C "$b" config core.hooksPath .git/hooks
+  rm "$b/.git/hooks/pre-push"
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
+  [ "$status" -eq 1 ] || { echo "exit $status: $stderr"; return 1; }
+  [ "$stderr" = "shipit: road.md is not a valid roadmap:
+  repository frontend ($b): no ShipIt pre-push hook in $b/.git/hooks/pre-push: run shipit init --hook-only there" ]
+}
+
+@test "validate: a hooks path in the project with no tracked hook file is refused" {
+  local a b
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  (cd "$a" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  git -C "$b" config core.hooksPath .githooks
+  over_two "$a" "$b"
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"repository frontend ($b): no ShipIt pre-push hook"* ]]
+}
+
+@test "validate: a lefthook entry that lefthook install never synced is no hook" {
+  local a b hook
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  (cd "$a" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  cd "$b"
+  printf 'pre-commit:\n  commands: {}\n' >lefthook.yml
+  printf 'lefthook-local.yml\n' >.gitignore
+  git add . && git commit -q -m lefthook
+  "$SHIPIT_BIN" init --hook-only >/dev/null
+  [ ! -e .git/hooks/pre-push ]
+  over_two "$a" "$b"
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"repository frontend ($b): no ShipIt pre-push hook"* ]]
+  # What `lefthook install` writes, as far as ShipIt reads it.
+  for hook in pre-push pre-commit; do
+    printf '#!/bin/sh\nlefthook run %s "$@"\n' "$hook" >"$b/.git/hooks/$hook"
+    chmod +x "$b/.git/hooks/$hook"
+  done
+  run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "" ]
 }

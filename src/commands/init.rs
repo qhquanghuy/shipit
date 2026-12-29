@@ -8,15 +8,14 @@ use crate::edge::check_env::under_recheck;
 use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
+use crate::edge::git_hooks::{embedded_file, git_succeeds, git_text, plan_hook};
 use crate::edge::machine::probe;
 use crate::edge::private_map::running_now;
 use crate::edge::private_stop::{
     apply_undo, bring_back, delete_stopped, goal_logs, read_record, recorded_file, stopped_base,
     stopped_dir,
 };
-use crate::edge::projectfiles::{
-    config_names, inside_project, is_executable, is_link, path_exists,
-};
+use crate::edge::projectfiles::{config_names, inside_project, is_link, path_exists};
 use crate::edge::records::write_text_atomic;
 use crate::edge::setup_file::{
     append_change, chosen, committed_at, committed_elsewhere, committed_label, load_chosen,
@@ -29,14 +28,12 @@ use crate::edge::write::{append_block, append_line, write_new};
 use crate::pure::base::BranchName;
 use crate::pure::failure::Failure;
 use crate::pure::hooks::{
-    GitHook, HookFacts, HookFile, HookStep, Manager, ManagerFacts, Texts, changes_a_project_file,
-    follow_up, hook_plan, hooks_file, is_lefthook_local, manager, merge_steps,
+    GitHook, HookStep, Manager, changes_a_project_file, follow_up, merge_steps,
 };
 use crate::pure::init::{
     Adoption, CI_FILE, CI_KEY, HookMode, InitFacts, PACK_KEY, SETTINGS_FILE, Settings,
-    SettingsFile, Start, TestCommand, choose_base, ci_job, embedded, hook_keys, init_plan,
-    next_lines, permission_list, permission_rules, starting_setup, test_check, test_command,
-    test_rule, tools_line,
+    SettingsFile, Start, TestCommand, choose_base, ci_job, init_plan, next_lines, permission_list,
+    permission_rules, starting_setup, test_check, test_command, test_rule, tools_line,
 };
 use crate::pure::messages::{NOT_UTF8, say};
 use crate::pure::private_init::{
@@ -215,20 +212,6 @@ fn private_mode(
     }))
 }
 
-fn git_text(git: &Git, args: &[&str]) -> Option<String> {
-    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    let bytes = git.output(&args).ok()?;
-    Some(
-        String::from_utf8_lossy(&bytes)
-            .trim_end_matches('\n')
-            .to_owned(),
-    )
-}
-
-fn embedded_file(key: &str) -> Result<&'static str, Failure> {
-    embedded(key).ok_or_else(|| Failure::usage(format!("the embedded file {key} is missing")))
-}
-
 fn write_ci_job(git: &Git, base: Option<BranchName>, out: &mut dyn Write) -> Result<(), Failure> {
     let base = match base {
         Some(base) => base,
@@ -307,88 +290,6 @@ fn settings_file(git: &Git) -> SettingsFile {
     } else {
         SettingsFile::Missing
     }
-}
-
-fn git_succeeds(git: &Git, args: &[&str]) -> bool {
-    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    git.output(&args).is_ok()
-}
-
-// A file that is there and cannot be read is not a missing one: nothing is planned to replace it.
-// A hook git runs directly needs its executable bit (`must_run`).
-fn read_hook(path: &Path, must_run: bool) -> HookFile {
-    match read_text(path) {
-        Ok(text) if must_run && !is_executable(path) => HookFile::NotExecutable(text),
-        Ok(text) => HookFile::Present(text),
-        Err(_why) if path_exists(path) => HookFile::Unreadable,
-        Err(_why) => HookFile::Missing,
-    }
-}
-
-fn hook_facts<'a>(git: &Git, roots: &[&Path], file: &'a str) -> HookFacts<'a> {
-    let path = Path::new(file);
-    HookFacts {
-        file,
-        inside_project: inside_project(path, roots),
-        tracked: git_succeeds(git, &["ls-files", "--error-unmatch", "--", file]),
-        hook: read_hook(path, true),
-    }
-}
-
-// Every fact is read here, before the first file is written.
-fn plan_hook(git: &Git, hook: GitHook) -> Result<(Manager, HookStep), Failure> {
-    let common = git.common_dir()?;
-    let roots = [git.top(), common.as_path()];
-    let name = hook.name();
-    let plain_file = git_text(
-        git,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            &format!("hooks/{name}"),
-        ],
-    )
-    .ok_or_else(|| Failure::usage(format!("cannot find the {name} hook of this repository")))?;
-    let hooks_file_path = git_text(git, &["config", "--type=path", "--get", "core.hooksPath"])
-        .filter(|value| !value.is_empty())
-        .map(|value| {
-            git.top()
-                .join(hooks_file(&value, hook))
-                .to_string_lossy()
-                .into_owned()
-        });
-    let top_files = config_names(git.top());
-    let locals: Vec<(String, HookFile)> = top_files
-        .iter()
-        .filter(|name| is_lefthook_local(name))
-        .map(|name| {
-            let hook = read_hook(&git.top().join(name), false);
-            (name.clone(), hook)
-        })
-        .collect();
-    let ignored: Vec<String> = ["lefthook-local.yml", ".lefthook-local.yml"]
-        .iter()
-        .filter(|name| git_succeeds(git, &["check-ignore", "--quiet", "--", name]))
-        .map(|name| (*name).to_owned())
-        .collect();
-    let found = manager(&ManagerFacts {
-        hooks_path: hooks_file_path
-            .as_deref()
-            .map(|file| hook_facts(git, &roots, file)),
-        plain: hook_facts(git, &roots, &plain_file),
-        top_files: &top_files,
-        lefthook_locals: &locals,
-        ignored: &ignored,
-    });
-    let [hook_key, lefthook_key, pre_commit_key] = hook_keys(hook);
-    let texts = Texts {
-        hook: embedded_file(hook_key)?,
-        lefthook: embedded_file(lefthook_key)?,
-        pre_commit: embedded_file(pre_commit_key)?,
-    };
-    let step = hook_plan(hook, &found, &texts);
-    Ok((found, step))
 }
 
 fn print_text(hook: GitHook, path: &str, reason: &str, text: &str, out: &mut dyn Write) {

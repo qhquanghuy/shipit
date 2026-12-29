@@ -919,6 +919,7 @@ mod tests {
     fn element(name: &str, meets: Vec<QualifiedDoneWhen>, split_into: Vec<SliceName>) -> Element {
         Element::Slice(Slice {
             name: slice(name),
+            repo: None,
             after: Vec::new(),
             meets,
             owns: Vec::new(),
