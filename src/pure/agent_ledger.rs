@@ -443,6 +443,23 @@ pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
     })
 }
 
+// `admitted_of` in the record of every repository, with the git folder that the line names: that of
+// the repository which judged the start.
+pub(crate) fn admitted_where(log: &str, agent: &str) -> Option<(PathBuf, Admitted)> {
+    #[derive(Deserialize)]
+    struct Tagged {
+        repo: PathBuf,
+        #[serde(flatten)]
+        line: Admitted,
+    }
+    let admitted = admitted_of(log, agent)?;
+    let tagged = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Tagged>(line).ok())
+        .find(|tagged| tagged.line == admitted)?;
+    Some((tagged.repo, admitted))
+}
+
 // The goal's agents, each with the admitted line `admitted_of` gives it, from one read of the
 // record: the record only grows, so a lookup per agent would cost its length each time.
 pub(crate) fn goal_runs(log: &str, goal: &str) -> Vec<(String, Option<Admitted>)> {

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::pure::agent_ledger::{Admitted, branch_line, one_named};
+use crate::pure::agent_ledger::{branch_line, one_named};
 use crate::pure::claude_hook::{HookInput, place_of};
 use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
@@ -88,15 +88,6 @@ fn work_of(goal: &str, slice: &str) -> Option<Work> {
         Some(slice) => Work::Slice(goal, slice),
         None => Work::Goal(goal),
     })
-}
-
-// What the start of an agent named, as its admitted line tells it: its stop has no prompt.
-pub(crate) fn named_then(admitted: &Admitted) -> Named<'static> {
-    let place = admitted.goal.as_deref().zip(admitted.slice.as_deref());
-    Named {
-        work: place.and_then(|(goal, slice)| work_of(goal, slice)),
-        line: Ok(None),
-    }
 }
 
 pub(crate) fn named_by(input: &HookInput) -> Named<'_> {

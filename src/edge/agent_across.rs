@@ -12,6 +12,7 @@ use crate::edge::records::{goal_names, load_goal};
 use crate::edge::setup_file::has_setup;
 use crate::pure::agent_across::{By, GoalIs, Named, Work, judged_by};
 use crate::pure::failure::Failure;
+use crate::pure::goal::GoalName;
 use crate::pure::goal_repo::{GoalRepos, REPOS_FILE, Whereabouts, goal_line, no_copy_line};
 use crate::pure::setup::{HEAD, SETUP_PATH};
 
@@ -89,6 +90,28 @@ fn same_as_line(line: Option<&str>, cwd: &Path, work: &Work, git: &Git) -> Resul
 
 fn same_repository(git: &Git, other: &Git) -> Result<bool, Failure> {
     Ok(canonical(&git.common_dir()?) == canonical(&other.common_dir()?))
+}
+
+// The repository that judged the start of an agent of the goal, by its git folder in the record:
+// `here` when it is that one, else the goal's.
+pub(crate) fn judged_then(
+    goal: &GoalName,
+    common: &Path,
+    here: Option<Git>,
+) -> Result<Git, Failure> {
+    let common = canonical(common);
+    let own = |git: &Git| git.common_dir().is_ok_and(|dir| canonical(&dir) == common);
+    if let Some(git) = here.filter(own) {
+        return Ok(git);
+    }
+    let repos = recorded(&user_goals()?, goal)?;
+    let found = repos.all().filter_map(working_copy).find(own);
+    found.ok_or_else(|| {
+        Failure::usage(format!(
+            "goal {goal} has no git working copy of {}",
+            common.display()
+        ))
+    })
 }
 
 // Nothing falls back to the session's folder or to the first repository: a start judged by the

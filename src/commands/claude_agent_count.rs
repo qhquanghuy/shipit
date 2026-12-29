@@ -1,8 +1,9 @@
 use std::cell::LazyCell;
 use std::ffi::OsString;
 use std::io::Write;
+use std::path::PathBuf;
 
-use crate::edge::agent_across::{Judged, judged};
+use crate::edge::agent_across::{Judged, judged, judged_then};
 use crate::edge::agent_store::{Ledger, append_record, lock_makers, remove_stale};
 use crate::edge::check_env::branch_name;
 use crate::edge::clock::now_utc;
@@ -17,10 +18,10 @@ use crate::edge::places::Repo;
 use crate::edge::records::{
     RunNotRecorded, append_run, append_session, run_without_folder, transcript_bytes,
 };
-use crate::pure::agent_across::{named_by, named_then};
+use crate::pure::agent_across::named_by;
 use crate::pure::agent_ledger::{
-    Admitted, Change, Entry, MakerRecord, admitted_of, on_failure, on_start, on_stop, reconcile,
-    record_line, seconds,
+    Change, Entry, MakerRecord, admitted_of, admitted_where, on_failure, on_start, on_stop,
+    reconcile, record_line, seconds,
 };
 use crate::pure::claude_hook::{
     HookInput, MAKER, call_kind, gate_role, group_of, other_shipit_notice, parse_input, safe_field,
@@ -116,39 +117,42 @@ fn note_project(input: &HookInput) -> Result<(), String> {
 }
 
 // The repository of the event: of the agent it tells of, else the session's folder. A stop has
-// only the agent's id, so the admitted line of this session says what its start named; an agent
-// whose goal is completed by then has no record to write.
+// only the agent's id, and the session can have moved since the start, so the admitted line says it.
 fn event_git(input: &HookInput) -> Result<Option<Git>, String> {
-    let place = if role_call(input) {
-        judged(&named_by(input), &input.cwd)?
-    } else {
-        match stopped(input)? {
-            Some(line) => judged(&named_then(&line), &input.cwd)?,
-            None => return Ok(input_folder(input)),
-        }
-    };
-    Ok(match place {
-        Judged::Here(_) => input_folder(input),
-        Judged::There(git) => Some(git).filter(shipit_project),
-    })
+    if role_call(input) {
+        return Ok(match judged(&named_by(input), &input.cwd)? {
+            Judged::Here(_) => input_folder(input),
+            Judged::There(git) => Some(git).filter(shipit_project),
+        });
+    }
+    let here = input_folder(input);
+    match stopped(input)? {
+        None => Ok(here),
+        Some((common, goal)) => judged_then(&goal, &common, here)
+            .map(Some)
+            .map_err(|failure| failure.message),
+    }
 }
 
-fn stopped(input: &HookInput) -> Result<Option<Admitted>, String> {
-    let (Some(agent), "SubagentStop") = (input.agent_id.as_deref(), input.event.as_str()) else {
+// The git folder and the goal of the agent that stopped, where a run is to be recorded: not for
+// one whose goal is completed by then. With no user folder there is no record at all.
+fn stopped(input: &HookInput) -> Result<Option<(PathBuf, GoalName)>, String> {
+    let (Some(agent), "SubagentStop", Some(user)) = (
+        input.agent_id.as_deref(),
+        input.event.as_str(),
+        user_folder(),
+    ) else {
         return Ok(None);
     };
-    let line = admitted_of(&all_records()?, agent)
-        .filter(|line| Some(line.session.as_str()) == input.session_id.as_deref());
-    let goal = line.as_ref().and_then(|line| line.goal.as_deref());
-    let completed = goal.and_then(GoalName::parse).is_some_and(|goal| {
-        user_folder().is_some_and(|user| {
-            matches!(
-                run_without_folder(&user, &goal),
-                Some(RunNotRecorded::Completed)
-            )
-        })
-    });
-    Ok(line.filter(|_| !completed))
+    let started = admitted_where(&all_records()?, agent)
+        .filter(|(_, line)| Some(line.session.as_str()) == input.session_id.as_deref())
+        .and_then(|(common, line)| Some((common, GoalName::parse(line.goal.as_deref()?)?)));
+    Ok(started.filter(|(_, goal)| {
+        !matches!(
+            run_without_folder(&user, goal),
+            Some(RunNotRecorded::Completed)
+        )
+    }))
 }
 
 // Found when a part of the event first needs it: the stop of an agent reads the whole record for
