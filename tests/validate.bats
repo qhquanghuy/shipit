@@ -131,6 +131,11 @@ write_roadmap() {
 }
 
 # bigger_goal: the goal fixture with a fourth done-when item that no slice meets.
+# <draft>: alpha in backend, beta and gamma in frontend
+name_repos() {
+  sed -i -e '/^name = "alpha"$/a repo = "backend"' -e '/^name = "beta"$/a repo = "frontend"' -e '/^name = "gamma"$/a repo = "frontend"' "$1"
+}
+
 bigger_goal() {
   sed 's/^3\. The third item\./3. The third item.\n4. The fourth item./' "$SHIPIT_SRC/tests/fixtures/goal.md"
 }
@@ -331,7 +336,7 @@ delta_repo() {
   cd "$a"
   "$SHIPIT_BIN" store put goal "$g" --goal demo --repo "backend=$a" --repo "frontend=$b" >/dev/null
   write_roadmap road.md
-  sed -i -e '/^name = "alpha"$/a repo = "backend"' -e '/^name = "beta"$/a repo = "frontend"' -e '/^name = "gamma"$/a repo = "frontend"' road.md
+  name_repos road.md
   # refused <line>
   refused() {
     run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
@@ -377,7 +382,7 @@ delta_repo() {
   cd "$a"
   "$SHIPIT_BIN" store put goal "$g" --goal demo --repo "backend=$a" --repo "frontend=$b" >/dev/null
   write_roadmap road.md
-  sed -i -e '/^name = "alpha"$/a repo = "backend"' -e '/^name = "beta"$/a repo = "frontend"' -e '/^name = "gamma"$/a repo = "frontend"' road.md
+  name_repos road.md
   run --separate-stderr "$SHIPIT_BIN" validate roadmap road.md --goal demo
   [ "$status" -eq 0 ]
   [ "$stderr" = "" ]
