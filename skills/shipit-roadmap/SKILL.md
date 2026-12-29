@@ -13,7 +13,7 @@ The main lead (the owner's session, "the lead" below) runs it. Terms: [vocabular
 One `roadmap`: `shipit template roadmap`, checked with `shipit validate roadmap <file> --goal <goal>`.
 ## Effects
 Drafts the goal and roadmap versions in `.shipit/td/<goal>` (made with mkdir -p, with a `.gitignore` of the one line `*`; never ask the owner for a folder); stores them with `shipit store put` once the owner approves (Store files). Also `shipit template`, `shipit validate`, `shipit status` and `git log`. Starts `shipit:scout`, `shipit:plan-reviewer` and `shipit:slice`. Runs `shipit receipt plan-review roadmap`.
-Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
+Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`. When your prompt or a `run:` line gives a path in another repository, use it as given: `cd` and `&&` before a command, `-C` for git, nothing else.
 A background agent's result comes back by itself: wait for it, never with `sleep`, `tail` or the Monitor tool. A slice lead starts every agent with `run_in_background: false`.
 Questions to the owner use the words of the [guide](../../docs/guide.md) and its glossary, and ask only what changes what is built.
 A `decision-point` is plain text, at most `owner.max_lines` lines: the label `[project · slice · phase]`, What, Context, Recommendation and Next (last), with a ```` ```example ```` block where it helps. It stands on its own, for an owner who has not read the build plan: what is being built, what happens today, what each choice changes; a step, a done-when id or a slice is named only with what it is.
@@ -44,7 +44,7 @@ Never: write code, commit, push, or begin a slice (its slice lead does).
 9. Run `shipit status`, then start `shipit:slice` for each slice the `main lead:` line names (How slices run).
 ## How slices run
 The main lead starts one `shipit:slice` for each slice of the wave; a single slice is a wave of one. It reads no build plan, diff or review of a slice.
-Start it with `run_in_background: true`, on the default of `agents.roles.slice_lead`, labelled `<goal>·<slice>·slice_lead·<model>:<effort>`, with the goal, slice and line `shipit-branch: slice/<goal>/<slice>` in the prompt.
+Start it with `run_in_background: true`, on the default of `agents.roles.slice_lead`, labelled `<goal>·<slice>·slice_lead·<model>:<effort>`, with the goal, slice and line `shipit-branch: slice/<goal>/<slice>` in the prompt. For a goal over several repositories start it from the parent folder: the label or that line names its slice, and so its repository.
 
 Its last message, read before the `main lead:` line (status does not see a stop), says how it ended:
 - **waiting on <agents>**: not ended. In this session start no other; when a result of its agents reaches you, pass it on to it, whole, with `SendMessage`. In a new or resumed session, start a new `shipit:slice`.
