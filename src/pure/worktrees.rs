@@ -200,6 +200,24 @@ pub(crate) fn held_worktrees(
         .collect()
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
+pub(crate) fn review_worktree(
+    _main_top: &Path,
+    _goal: &GoalName,
+    _slice: &SliceName,
+    _name: &str,
+) -> Result<PathBuf, String> {
+    Err(String::new())
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
+pub(crate) const fn review_of_worktree(
+    _main_top: &Path,
+    _path: &Path,
+) -> Option<(GoalName, SliceName)> {
+    None
+}
+
 const UNITS: [(&str, u64); 4] = [
     ("kB", 1_000),
     ("MB", 1_000_000),
@@ -675,6 +693,65 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn the_worktree_of_a_reviewer_is_read_back_from_its_path(
+            main in "/[a-z]{1,5}(/[a-z]{1,5}){0,2}",
+            goal in "[a-z][a-z0-9-]{0,8}",
+            slice in "[a-z][a-z0-9-]{0,8}",
+            name in "[a-z0-9_-][a-z0-9._-]{0,8}",
+            odd in prop_oneof![Just(""), Just(".x"), Just("a b"), Just("a+b"), Just("..")],
+        ) {
+            prop_assume!(slice != "roadmap");
+            let main = Path::new(&main);
+            let folder = main.join(".claude/worktrees/review").join(&goal).join(&slice);
+            let goal = GoalName::parse(&goal).expect("a goal name");
+            let slice = SliceName::parse(&slice).expect("a slice name");
+            let path = folder.join(&name);
+            prop_assert_eq!(review_worktree(main, &goal, &slice, &name), Ok(path.clone()));
+            prop_assert_eq!(review_of_worktree(main, &path), Some((goal.clone(), slice.clone())));
+            prop_assert!(review_worktree(main, &goal, &slice, odd).is_err());
+            let elsewhere = Path::new("/else/where");
+            for (top, other) in [
+                (main, folder.join(odd)),
+                (main, path.join("deeper")),
+                (main, slice_worktree(main, &goal, &slice)),
+                (main, main.join(".claude/worktrees/other").join(&name).join(&name).join(&name)),
+                (elsewhere, path),
+            ] {
+                prop_assert_eq!(review_of_worktree(top, &other), None, "{}", other.display());
+            }
+        }
+
+        #[test]
+        fn the_worktree_of_a_reviewer_is_removable_once_its_slice_has_shipped(
+            name in "[a-z0-9]{1,5}",
+            shipped in any::<bool>(),
+            branch in proptest::option::of(prop_oneof![Just("slice/g/a"), Just("feature")]),
+            (prunable, locked) in any::<(bool, bool)>(),
+        ) {
+            let slice = |name: &str| {
+                (GoalName::parse("g").expect("a goal name"), SliceName::parse(name).expect("a slice name"))
+            };
+            let listed = Listed {
+                path: PathBuf::from(format!("/r/.claude/worktrees/review/g/a/{name}")),
+                branch: branch.map(str::to_owned),
+                prunable,
+                locked,
+                head: None,
+            };
+            let (goal, own) = slice("a");
+            let wanted = (shipped && branch.is_none() && !prunable).then(|| Removable {
+                path: listed.path.clone(),
+                why: Why::SliceShipped(goal, own),
+                locked,
+            });
+            let gone = [slice("b"), slice(if shipped { "a" } else { "c" })];
+            prop_assert_eq!(
+                removable(&[listed], Path::new("/r"), &[], &gone),
+                wanted.into_iter().collect::<Vec<_>>()
+            );
+        }
 
         // Short segments from two letters, so that nesting and siblings such as /r/a and /r/ab
         // are drawn often.

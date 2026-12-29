@@ -153,6 +153,15 @@ pub(crate) fn path_in_prompt(prompt: &str, folder: &Path, session: &Path) -> boo
         .any(|rest| !rest.trim_start_matches('.').starts_with(in_name))
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
+pub(crate) const fn review_name<'a>(
+    _prompt: &'a str,
+    _parent: &Path,
+    _session: &Path,
+) -> Result<Option<&'a str>, &'static str> {
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -299,6 +308,42 @@ mod tests {
             // `./` before an absolute path leads to another folder.
             let named = format!("{before}{absolute}{after}");
             prop_assert_eq!(path_in_prompt(&named, &folder, elsewhere), before != "./");
+        }
+
+        #[test]
+        fn the_name_of_a_review_worktree_is_read_whole_from_the_prompt(
+            name in "[a-z0-9]([a-z0-9_.-]{0,6}[a-z0-9])?",
+            other in "[a-z0-9]([a-z0-9_.-]{0,6}[a-z0-9])?",
+            absolute in any::<bool>(),
+            end in prop_oneof![
+                Just(""), Just("."), Just(". Go on."), Just(", then"), Just("\""), Just("'"),
+                Just("`"), Just("\nMore."), Just("/"), Just("/reviewer-review.md"),
+            ],
+            none in prop_oneof![Just(""), Just("/"), Just("/.."), Just("."), Just("-2/r1"), Just("/ r1")],
+        ) {
+            let session = Path::new("/w/two words");
+            let parent = session.join("frontend/.claude/worktrees/review/demo/beta");
+            let shown = if absolute {
+                parent.display().to_string()
+            } else {
+                "frontend/.claude/worktrees/review/demo/beta".to_owned()
+            };
+            let read = |prompt: &str| review_name(prompt, &parent, session).map(|name| name.map(str::to_owned));
+            let once = format!("Work in {shown}/{name}{end}");
+            prop_assert_eq!(read(&once), Ok(Some(name.clone())));
+            let inside = format!("{once} Write {}/{name}/reviewer-review.md.", parent.display());
+            prop_assert_eq!(read(&inside), Ok(Some(name.clone())));
+            let two = format!("{once} Not in {shown}/{other}.");
+            let one = if other == name {
+                Ok(Some(name.clone()))
+            } else {
+                Err("the prompt names two review worktrees")
+            };
+            prop_assert_eq!(read(&two), one);
+            prop_assert_eq!(read(&format!("Work in {shown}{none}")), Ok(None));
+            // A name is never cut short: the rule for a plain name refuses it.
+            let odd = format!("{name}+x");
+            prop_assert_eq!(read(&format!("Work in {shown}/{odd}{end}")), Ok(Some(odd)));
         }
     }
 }
