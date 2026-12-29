@@ -10,7 +10,9 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_file::newest_goal;
-use crate::edge::goal_place::{claim, repo_goals, set_repo, user_goals};
+use crate::edge::goal_place::{
+    claim, claim_repos, given_repos, recorded, repo_goals, repository_at, set_repo, user_goals,
+};
 use crate::edge::places::Repo;
 use crate::edge::private_map::{
     PrivateMap, append_map_change, keep_by_hand, parse, read_bytes, running_now, write,
@@ -33,7 +35,7 @@ use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, once, take_value, unknown_argument};
 use crate::pure::goal::{GoalName, goal_items};
 use crate::pure::goal_pick::element_named;
-use crate::pure::goal_repo::unshipped_started;
+use crate::pure::goal_repo::{RepoName, repo_flag, unshipped_started};
 use crate::pure::logbook::{Entry, StoredVersion, is_shipped_by, stored_line};
 use crate::pure::map_record::{MapChange, map_changes, skip_changes};
 use crate::pure::messages::{NOT_TOML, NOT_UTF8, say};
@@ -49,11 +51,11 @@ use crate::pure::text::comma_list;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
-pub(crate) const USAGE: &str = "usage: shipit store put setup <draft> | shipit store put goal|roadmap|coverage-map <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store put coverage-map --skip <test> --goal <name> [--slice <name>] | shipit store show setup [--copy] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy] | shipit store repo <path> --goal <name>";
-pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store repo sets the repository of a goal, from any folder, once it holds the branches of the goal's started slices. shipit store put setup checks a draft and writes it as the private setup, and records the change, which shipit setup --changes lists; shipit store show setup prints the private setup, or with --copy puts it in the drafts folder as a draft. With a private setup, shipit store show coverage-map and shipit store put coverage-map read and write the slice's done-when map in the git folder. With --goal alone they read and write the private fold of a completed goal, .git/shipit/coverage/<goal>.toml; a put on the map of a shipped slice or on a fold is recorded in .git/shipit/coverage-changes.jsonl, and so is the owner's skip of a warning on one of their tests (--skip), which writes no map.";
+pub(crate) const USAGE: &str = "usage: shipit store put setup <draft> | shipit store put goal <draft> --goal <name> [--repo <name>=<path> --repo <name>=<path> ...] | shipit store put roadmap|coverage-map <draft> --goal <name> | shipit store put <kind> <draft> --goal <name> --slice <name> [--round <n>] | shipit store put coverage-map --skip <test> --goal <name> [--slice <name>] | shipit store show setup [--copy] | shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy] | shipit store repo [<name>=]<path> --goal <name>";
+pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store put goal with --repo, given once for each of two or more repositories, stores a goal over several; once a slice has started, a repository is only added after the others. shipit store repo sets the repository of a goal, or with <name>=<path> the path of that one in a goal over several, from any folder, once it holds the branches of its started slices. shipit store put setup checks a draft and writes it as the private setup, and records the change, which shipit setup --changes lists; shipit store show setup prints the private setup, or with --copy puts it in the drafts folder as a draft. With a private setup, shipit store show coverage-map and shipit store put coverage-map read and write the slice's done-when map in the git folder. With --goal alone they read and write the private fold of a completed goal, .git/shipit/coverage/<goal>.toml; a put on the map of a shipped slice or on a fold is recorded in .git/shipit/coverage-changes.jsonl, and so is the owner's skip of a warning on one of their tests (--skip), which writes no map.";
 pub(crate) const EXITS: [&str; 4] = [
     "stored, shown or copied",
-    "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, the file to show is not in the store, a slice that has not started, no fold of the goal, a skip on a slice that has not shipped or of a test its map does not list, or the setup in use is not private",
+    "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, the file to show is not in the store, a slice that has not started, no fold of the goal, a skip on a slice that has not shipped or of a test its map does not list, a list that changes the repositories of a started goal other than by adding one at the end, or the setup in use is not private",
     "usage, setup, goal, roadmap or slice error, a link on the way into the store, a write that failed, or a record of setup changes that cannot be read",
     "",
 ];
@@ -485,9 +487,16 @@ fn run_repo(args: &[OsString], out: &mut dyn Write) -> Result<(), Failure> {
             "no goal named \"{goal}\" in the store"
         )));
     }
+    if let Some(repos) = recorded(&goals, &goal).map_err(Failure::usage)?
+        && repos.is_several()
+    {
+        return Err(Failure::usage(format!(
+            "goal \"{goal}\" is over several repositories ({}): shipit store repo <name>=<path> --goal {goal}",
+            repos.names()
+        )));
+    }
     let path = Path::new(path);
-    let git = Git::at(path)
-        .map_err(|_why| Failure::usage(format!("{} is not a git repository", path.display())))?;
+    let git = repository_at(path)?;
     let has = |branch: &str| {
         ["refs/heads", "refs/remotes/origin"].iter().any(|refs| {
             git.commit_of(OsStr::new(&format!("{refs}/{branch}")))
@@ -568,6 +577,45 @@ fn run_show(git: &Git, args: &[OsString], out: &mut dyn Write) -> Result<(), Fai
     Ok(())
 }
 
+// The --repo values among the flags, and the other arguments.
+fn take_repos(args: &[OsString]) -> Result<(Vec<OsString>, Vec<&str>), Failure> {
+    let (verb_kind_draft, flags) = args.split_at(args.len().min(3));
+    let mut kept = verb_kind_draft.to_vec();
+    let mut repos = Vec::new();
+    let mut rest = flags.iter();
+    while let Some(flag) = rest.next() {
+        if flag == OsStr::new("--repo") {
+            repos.push(take_value("--repo", rest.next(), USAGE)?);
+        } else {
+            kept.push(flag.clone());
+        }
+    }
+    Ok((kept, repos))
+}
+
+fn repo_list(values: &[&str]) -> Result<Vec<(RepoName, PathBuf)>, Failure> {
+    let mut found: Vec<(RepoName, PathBuf)> = Vec::new();
+    for text in values {
+        let (name, path) = repo_flag(text).ok_or_else(|| {
+            Failure::usage(format!(
+                "--repo '{text}' is not <name>=<path>, the name in letters, digits, \"-\", \"_\" and \".\"; {USAGE}"
+            ))
+        })?;
+        if found.iter().any(|(other, _)| *other == name) {
+            return Err(Failure::usage(format!(
+                "--repo {name} given twice; {USAGE}"
+            )));
+        }
+        found.push((name, path));
+    }
+    if found.len() == 1 {
+        return Err(Failure::usage(
+            "--repo names each repository of a goal over several: give two or more, or none for a goal in one repository",
+        ));
+    }
+    Ok(found)
+}
+
 fn run_put(
     git: &Git,
     args: &[OsString],
@@ -575,10 +623,19 @@ fn run_put(
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     let (setup, _table) = load_setup_table(git, OsStr::new(HEAD))?;
-    let (kind, draft, given) = parse_put(args)?;
+    let (args, repos) = take_repos(args)?;
+    let (kind, draft, given) = parse_put(&args)?;
     let kind = kind.to_string_lossy();
-    match put_kind(&kind, given.slice.as_deref(), given.round.as_deref()).map_err(Failure::usage)? {
-        PutKind::Owner(owned) => put_owned(git, owned, draft, &given.goal, out),
+    let put =
+        put_kind(&kind, given.slice.as_deref(), given.round.as_deref()).map_err(Failure::usage)?;
+    if !repos.is_empty() && !matches!(put, PutKind::Owner(OwnerFile::Goal)) {
+        return Err(Failure::usage(format!(
+            "--repo is only for store put goal; {USAGE}"
+        )));
+    }
+    let repos = repo_list(&repos)?;
+    match put {
+        PutKind::Owner(owned) => put_owned(git, (owned, &repos), draft, &given.goal, out),
         PutKind::Placed(place) => put_placed(
             git,
             setup,
@@ -593,7 +650,7 @@ fn run_put(
 // as not recorded, which is the truth.
 fn put_owned(
     git: &Git,
-    owned: OwnerFile,
+    (owned, repos): (OwnerFile, &[(RepoName, PathBuf)]),
     draft: &OsStr,
     goal: &GoalName,
     out: &mut dyn Write,
@@ -606,7 +663,12 @@ fn put_owned(
             let text = read_text(Path::new(draft))?;
             goal_items(&text)
                 .map_err(|why| Failure::no(format!("{label} is not a valid goal:\n  {why}")))?;
-            claim(&found, &Repo::of(&git.common_dir()?), goal)?;
+            let repo = Repo::of(&git.common_dir()?);
+            if repos.is_empty() {
+                claim(&found, &repo, goal)?;
+            } else {
+                claim_repos(&found, &repo, goal, &given_repos(&found, repos)?)?;
+            }
             text
         }
         OwnerFile::Roadmap => {

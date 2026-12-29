@@ -35,41 +35,46 @@ impl fmt::Display for RepoName {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put goal --repo reads it in the next commit"
-    )
-)]
 pub(crate) fn repo_flag(text: &str) -> Option<(RepoName, PathBuf)> {
-    RepoName::parse(text).and(None)
+    let (name, path) = text.split_once('=')?;
+    let path = Some(path).filter(|path| !path.is_empty())?;
+    Some((RepoName::parse(name)?, PathBuf::from(path)))
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put goal --repo reads it in the next commit"
-    )
-)]
-pub(crate) fn same_repository(_repos: &[(&str, &Path)]) -> Option<String> {
-    None
+// Over canonical paths: the first repository that is named a second time.
+pub(crate) fn same_repository(repos: &[(&str, &Path)]) -> Option<String> {
+    repos.iter().enumerate().find_map(|(at, (name, path))| {
+        let (other, _) = repos.iter().skip(at + 1).find(|(_, other)| other == path)?;
+        Some(format!(
+            "{name} and {other} are one repository ({}): a goal names a repository once",
+            path.display()
+        ))
+    })
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "store put goal --repo reads it in the next commit"
+// The list to record, None when refused: once a slice has started, the list only grows at its end.
+pub(crate) fn next_repos(old: &GoalRepos, given: &GoalRepos, started: bool) -> Option<GoalRepos> {
+    let kept = given.all().take(old.all().count()).eq(old.all());
+    (!started || kept).then(|| given.clone())
+}
+
+pub(crate) fn kept_refusal(goal: &GoalName, old: &GoalRepos) -> String {
+    format!(
+        "goal \"{goal}\" has started slices: its repositories stay as they are and new ones go at the end; give --repo <name>=<path> for each of these first, in this order: {}; shipit store repo sets the path of one that moved",
+        comma_list(
+            old.all()
+                .map(|repo| format!("{}={}", repo.name, repo.path.display()))
+        )
     )
-)]
-pub(crate) fn next_repos(
-    _old: &GoalRepos,
-    _given: &GoalRepos,
-    _started: bool,
-) -> Option<GoalRepos> {
-    None
+}
+
+// A repos.toml that is there and cannot be read: a TOML error has several lines, one is kept.
+pub(crate) fn unreadable(goal: &GoalName, file: &Path, why: &str) -> String {
+    format!(
+        "{goal}: {} cannot be read: {}; correct it by hand (its form is in docs/store.md), or, for a goal in one repository, remove it and run shipit store repo <path> --goal {goal}",
+        file.display(),
+        why.lines().next().unwrap_or_default()
+    )
 }
 
 // The repositories of a goal: one or more, each name once. The first is the one of the goal's own
@@ -108,6 +113,18 @@ impl GoalRepos {
         std::iter::once(&self.first).chain(&self.rest)
     }
 
+    // The same names in the same order, each with the path that `path_of` gives it.
+    pub(crate) fn map_paths(&self, path_of: impl Fn(&GoalRepo) -> PathBuf) -> Self {
+        let entry = |repo: &GoalRepo| GoalRepo {
+            name: repo.name.clone(),
+            path: path_of(repo),
+        };
+        Self {
+            first: entry(&self.first),
+            rest: self.rest.iter().map(entry).collect(),
+        }
+    }
+
     pub(crate) fn is_several(&self) -> bool {
         !self.rest.is_empty()
     }
@@ -126,6 +143,8 @@ pub(crate) enum Whereabouts {
     Unrecorded,
     // A goal over several is run by no command yet; `here` when one of them is this repository.
     Several { repos: GoalRepos, here: bool },
+    // The line of a repos.toml that cannot be read.
+    Unreadable(String),
 }
 
 // A JSON string is a TOML basic string once U+007F, which JSON leaves raw, is escaped.
@@ -192,6 +211,7 @@ pub(crate) fn goal_line(goal: &GoalName, place: &Whereabouts) -> Option<String> 
             repo.path.display()
         )),
         Whereabouts::Unrecorded => Some(unrecorded_line(goal)),
+        Whereabouts::Unreadable(line) => Some(line.clone()),
         Whereabouts::Several { repos, here: _ } => Some(format!(
             "{goal} in {}: waits for a later version of ShipIt, which runs a goal over several repositories",
             repos.names()
@@ -219,9 +239,10 @@ pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String
             "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
             repos.names()
         )),
-        Whereabouts::Here | Whereabouts::Missing(_) | Whereabouts::Unrecorded => {
-            goal_line(goal, place)
-        }
+        Whereabouts::Here
+        | Whereabouts::Missing(_)
+        | Whereabouts::Unrecorded
+        | Whereabouts::Unreadable(_) => goal_line(goal, place),
     }
 }
 
