@@ -145,17 +145,28 @@ impl GoalRepos {
 
 // The repository of a slice. `started`: the goal's logbook holds a start of it, shipped or not; a
 // slice started before its goal grew names none and is in the first.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "store repo calls it with the code")
-)]
 pub(crate) fn slice_repo<'a>(
-    _goal: &GoalName,
+    goal: &GoalName,
     repos: &'a GoalRepos,
-    (_slice, _named): (&SliceName, Option<&RepoName>),
-    _started: bool,
+    (slice, named): (&SliceName, Option<&RepoName>),
+    started: bool,
 ) -> Result<&'a GoalRepo, String> {
-    Ok(repos.first())
+    match named {
+        Some(name) => repos
+            .all()
+            .find(|repo| repo.name == name.to_string())
+            .ok_or_else(|| {
+                format!(
+                    "slice \"{slice}\" is in repository \"{name}\", which goal \"{goal}\" does not have ({}): store a roadmap version that names one of them",
+                    repos.names()
+                )
+            }),
+        None if repos.is_several() && !started => Err(format!(
+            "slice \"{slice}\" names no repository of goal \"{goal}\" ({}): store a roadmap version that names one",
+            repos.names()
+        )),
+        None => Ok(repos.first()),
+    }
 }
 
 // Where a goal's repository is, seen from one folder.

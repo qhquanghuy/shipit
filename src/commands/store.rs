@@ -36,7 +36,9 @@ use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, once, take_value, unknown_argument};
 use crate::pure::goal::{GoalName, goal_items};
 use crate::pure::goal_pick::element_named;
-use crate::pure::goal_repo::{GoalRepo, GoalRepos, RepoName, repo_flag, unshipped_started};
+use crate::pure::goal_repo::{
+    GoalRepo, GoalRepos, RepoName, repo_flag, slice_repo, unshipped_started,
+};
 use crate::pure::logbook::{Entry, StoredVersion, is_shipped_by, stored_line};
 use crate::pure::map_record::{MapChange, map_changes, skip_changes};
 use crate::pure::messages::{NOT_TOML, NOT_UTF8, say};
@@ -573,13 +575,12 @@ fn set_one(
     let mut held = started_slices(goals, goal)?;
     if !held.is_empty() {
         let roadmap = load_goal(goals, goal)?;
-        // A slice with no `repo`, of a goal that grew after its start, is in the first one.
         held.retain(|slice| {
             let named = match element_named(&roadmap, slice) {
-                Some(Element::Slice(found)) => found.repo.as_ref().map(ToString::to_string),
+                Some(Element::Slice(found)) => found.repo.as_ref(),
                 Some(Element::Proof(_)) | None => None,
             };
-            named.unwrap_or_else(|| repos.first().name.clone()) == repo.name
+            slice_repo(goal, repos, (slice, named), true).is_ok_and(|held| held.name == repo.name)
         });
     }
     holds_branches(&git, &path, goal, &held)?;
