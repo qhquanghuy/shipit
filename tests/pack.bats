@@ -24,7 +24,7 @@ repo_with() {
   )" ]
   run --separate-stderr "$SHIPIT_BIN" pack extra
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: usage: shipit pack" ]
+  [ "$stderr" = "shipit: usage: shipit pack [--goal <name> [--slice <name>]]" ]
 }
 
 @test "pack: a domain pack this binary does not hold is refused, naming it" {

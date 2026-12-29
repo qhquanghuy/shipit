@@ -443,3 +443,52 @@ with_cap() {
   diff "$BATS_TEST_TMPDIR/inside/same" "$BATS_TEST_TMPDIR/outside/same"
   [ -z "$(git -C "$FRONTEND" for-each-ref 'refs/heads/slice')" ]
 }
+
+@test "across: pack prints the rules of the slice's repository, and of the first one for the goal, from a parent folder" {
+  local back front
+  two_repo_goal "$(fixture_with 'gate.check=[]' | sed '/^\[packs\]$/a addons = ["property-tests"]')"
+  back=$(cd "$BACKEND" && "$SHIPIT_BIN" pack)
+  front=$(cd "$FRONTEND" && "$SHIPIT_BIN" pack)
+  [ "$back" != "$front" ]
+  passes pack --goal demo --slice beta
+  [ "$output" = "$front" ]
+  passes pack --goal demo
+  [ "$output" = "$back" ]
+  ship pack
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ $stderr == "shipit: not inside a git repository;"* ]]
+  ship pack --goal demo --slice nope
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = 'shipit: no slice named "nope" in the roadmap of goal "demo"' ]
+  cd "$BACKEND"
+  passes pack --slice beta --goal demo
+  [ "$output" = "$front" ]
+  ship pack --slice beta
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: usage: shipit pack [--goal <name> [--slice <name>]]" ]
+}
+
+@test "across: a form is checked from a parent folder with no setup, and its next step names the goal" {
+  local refusal
+  two_repo_goal
+  draft_plan_review review.md
+  draft_plan plan.md
+  grep -v '^## Summary$' review.md >short.md
+  passes validate plan-review review.md
+  [ "$output" = "valid plan-review: approve (0 must fix, 0 nice to fix, 0 must answer)
+Next: shipit receipt plan-review <slice|roadmap> --from review.md --goal <goal>" ]
+  passes validate build-plan plan.md
+  [ "$output" = "valid build-plan: ready-for-review" ]
+  ship validate plan-review short.md
+  [ "$status" -eq 1 ]
+  refusal=$stderr
+  cp review.md short.md "$BACKEND"
+  cd "$BACKEND"
+  ship validate plan-review short.md
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "$refusal" ]
+  passes validate plan-review review.md
+  [ "${lines[1]}" = "Next: shipit receipt plan-review <slice|roadmap> --from review.md" ]
+}
