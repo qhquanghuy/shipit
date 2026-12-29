@@ -6,9 +6,8 @@ use toml::{Table, Value};
 
 use crate::pure::base::BranchName;
 use crate::pure::complete::{
-    IssueDraft, PullRequest, counted_titles, coverage_body, coverage_branch, coverage_commands,
-    coverage_state, coverage_title, decisions_text, folded_into, maps_noun, metrics_toml,
-    recorded_issues,
+    IssueDraft, PullRequest, counted_titles, coverage_branch, coverage_text, decisions_text,
+    folded_into, maps_noun, metrics_toml, recorded_issues,
 };
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_name, element_named};
@@ -456,41 +455,18 @@ pub(crate) fn finished_text(
             folder,
             pull_request,
         } => {
-            let folded = folded_into(goal, *maps, FOLDS);
-            let branch = coverage_branch(goal);
-            match pull_request {
-                PullRequest::Opened(address) => {
-                    format!("{made}; {folded} and committed on {branch}: pull request {address}")
-                }
-                PullRequest::Left { why, next } => {
-                    let urls: &[String] = match issues {
-                        Issues::Created(urls) => urls,
-                        Issues::Printed(_) => &[],
-                    };
-                    let title = coverage_title(goal, *maps);
-                    let body = coverage_body(goal, *maps, urls);
-                    let left: Vec<String> =
-                        coverage_commands(&branch, base.as_str(), *next, &title, &body)
-                            .iter()
-                            .map(|command| in_folder(folder, command))
-                            .collect();
-                    format!(
-                        "{made}; {folded}, {}, and no pull request is open ({why}); run each of these alone:\n{}",
-                        coverage_state(goal, *next),
-                        left.join("\n")
-                    )
-                }
-            }
+            let urls: &[String] = match issues {
+                Issues::Created(urls) => urls,
+                Issues::Printed(_) => &[],
+            };
+            let left_in = (base.as_str(), Some(*folder));
+            format!(
+                "{made}; {}",
+                coverage_text(goal, (*maps, urls), left_in, pull_request)
+            )
         }
     };
     format!("{}: {done}", repo_label(repo))
-}
-
-fn in_folder(folder: &str, command: &str) -> String {
-    command.strip_prefix("git ").map_or_else(
-        || format!("cd {folder} && {command}"),
-        |rest| format!("git -C {folder} {rest}"),
-    )
 }
 
 pub(crate) fn end_text(goal: &GoalName, repos: &GoalRepos, record: &Record) -> String {

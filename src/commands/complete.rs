@@ -791,14 +791,19 @@ pub(crate) fn run(
     if let Some(repos) = found.several(&goal) {
         return run_several(&stand, found.goals(), (&goal, repos, confirm), out);
     }
-    run_one(&stand.into_git(), loaded?, &found, (goal, confirm), out)
+    let outside = match &stand {
+        Stand::Inside(_) => None,
+        Stand::Outside(git) => Some(shown_from_here(git.top())),
+    };
+    let of = (goal, confirm, outside.as_deref());
+    run_one(&stand.into_git(), loaded?, &found, of, out)
 }
 
 fn run_one(
     git: &Git,
     loaded: Loaded,
     found: &RepoGoals,
-    (goal, confirm): (GoalName, bool),
+    (goal, confirm, outside): (GoalName, bool, Option<&str>),
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     let (head, private) = (loaded.setup, loaded.source == SetupSource::Private);
@@ -883,8 +888,9 @@ fn run_one(
     let pull_request = folded
         .as_ref()
         .map(|_| open_coverage_pr(git, &goal, &head.gate.base, maps_folded, &urls));
-    let base = head.gate.base.as_str();
-    let done = done_text(&goal, &urls, keep, maps_folded, base, pull_request.as_ref());
+    let left_in = (head.gate.base.as_str(), outside);
+    let pull_request = pull_request.as_ref();
+    let done = done_text(&goal, &urls, keep, maps_folded, left_in, pull_request);
     writeln!(out, "{done}").ok();
     Ok(())
 }

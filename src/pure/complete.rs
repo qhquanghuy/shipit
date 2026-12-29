@@ -552,29 +552,58 @@ pub(crate) fn done_text(
     urls: &[String],
     keep: bool,
     maps_folded: usize,
-    base: &str,
+    (base, folder): (&str, Option<&str>),
     pull_request: Option<&PullRequest>,
 ) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
     let line = done_line(goal, &made, keep);
-    let folded = folded_into(goal, maps_folded, ".shipit/coverage");
     match pull_request {
         None => line,
-        Some(PullRequest::Opened(url)) => format!(
-            "{line}; {folded} and committed on {}: pull request {url}",
-            coverage_branch(goal)
+        Some(pull_request) => format!(
+            "{line}; {}",
+            coverage_text(goal, (maps_folded, urls), (base, folder), pull_request)
         ),
-        Some(PullRequest::Left { why, next }) => {
-            let title = coverage_title(goal, maps_folded);
-            let body = coverage_body(goal, maps_folded, urls);
-            let commands = coverage_commands(&coverage_branch(goal), base, *next, &title, &body);
+    }
+}
+
+// `folder`: where the commands that are left run; None only when that is the repository shipit
+// stands in.
+pub(crate) fn coverage_text(
+    goal: &GoalName,
+    (maps, urls): (usize, &[String]),
+    (base, folder): (&str, Option<&str>),
+    pull_request: &PullRequest,
+) -> String {
+    let fold = folded_into(goal, maps, ".shipit/coverage");
+    let branch = coverage_branch(goal);
+    match pull_request {
+        PullRequest::Opened(url) => {
+            format!("{fold} and committed on {branch}: pull request {url}")
+        }
+        PullRequest::Left { why, next } => {
+            let title = coverage_title(goal, maps);
+            let body = coverage_body(goal, maps, urls);
+            let commands: Vec<String> = coverage_commands(&branch, base, *next, &title, &body)
+                .into_iter()
+                .map(|command| match folder {
+                    None => command,
+                    Some(folder) => in_folder(folder, &command),
+                })
+                .collect();
             format!(
-                "{line}; {folded}, {}, and no pull request is open ({why}); run each of these alone:\n{}",
+                "{fold}, {}, and no pull request is open ({why}); run each of these alone:\n{}",
                 coverage_state(goal, *next),
                 commands.join("\n")
             )
         }
     }
+}
+
+fn in_folder(folder: &str, command: &str) -> String {
+    command.strip_prefix("git ").map_or_else(
+        || format!("cd {folder} && {command}"),
+        |rest| format!("git -C {folder} {rest}"),
+    )
 }
 
 pub(crate) fn private_done_text(
@@ -837,7 +866,7 @@ pub(crate) fn coverage_commands(
 }
 
 // How far the fold got when the pull request stopped.
-pub(crate) fn coverage_state(goal: &GoalName, next: Step) -> String {
+fn coverage_state(goal: &GoalName, next: Step) -> String {
     let branch = coverage_branch(goal);
     match next {
         Step::Branch => "staged in this working copy".to_owned(),
@@ -1657,10 +1686,10 @@ mod tests {
             let urls = ["https://x/1".to_owned()];
             let opened = PullRequest::Opened("https://x/pull/1".to_owned());
             prop_assert_eq!(
-                done_text(&goal(), &urls, keep, n, "main", Some(&opened)),
+                done_text(&goal(), &urls, keep, n, ("main", None), Some(&opened)),
                 format!(
                     "{}; {count} folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://x/pull/1",
-                    done_text(&goal(), &urls, keep, 0, "main", None)
+                    done_text(&goal(), &urls, keep, 0, ("main", None), None)
                 )
             );
         }
@@ -1681,11 +1710,11 @@ mod tests {
     fn the_done_line_names_the_deleted_metrics_file_only_without_keep() {
         let urls = ["https://x/1".to_owned()];
         assert_eq!(
-            done_text(&goal(), &urls, true, 0, "main", None),
+            done_text(&goal(), &urls, true, 0, ("main", None), None),
             "goal demo completed: metrics/demo.toml kept, 1 issues created (https://x/1), goals/demo/ deleted"
         );
         assert_eq!(
-            done_text(&goal(), &urls, false, 0, "main", None),
+            done_text(&goal(), &urls, false, 0, ("main", None), None),
             "goal demo completed: 1 issues created (https://x/1), goals/demo/ and metrics/demo.toml deleted"
         );
     }
