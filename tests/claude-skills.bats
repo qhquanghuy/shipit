@@ -200,18 +200,6 @@ needed_commands() {
   done < <(command_spans "$1")
 }
 
-# covered <command> <rules file>: succeeds when an allow rule matches the command, as Claude Code matches: a `*` stands
-# for any text, and a last ` *` also for none, but only when it is the one `*` of the rule.
-covered() {
-  local command=$1 rule
-  while IFS= read -r rule; do
-    # shellcheck disable=SC2053
-    [[ $command == $rule ]] && return 0
-    [[ $rule == *' *' && ${rule% \*} != *'*'* && $command == "${rule% \*}" ]] && return 0
-  done <"$2"
-  return 1
-}
-
 # generated_rules: the Bash rules that `shipit init --test ./test.sh` writes into a fresh project, one per line,
 # and the rule for the project's program, which the docs tell the owner to add.
 generated_rules() {

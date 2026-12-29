@@ -348,3 +348,59 @@ $repo start m4" ]
     done
   done
 }
+
+@test "agents across: the printed rules allow the commands that status gives in a parent folder" {
+  local repo part rules="$BATS_TEST_TMPDIR/rules" said="$BATS_TEST_TMPDIR/said"
+  two_repo_goal
+  for repo in "$BACKEND" "$FRONTEND"; do
+    cd "$repo"
+    run --separate-stderr "$SHIPIT_BIN" init --rules-for "$PARENT"
+    [ "$status" -eq 0 ]
+    [ -z "$(git status --porcelain)" ]
+    sed -n 's/^Bash(\(.*\))$/\1/p' <<<"$output" >>"$rules"
+  done
+  run --separate-stderr "$SHIPIT_BIN" init --rules-for ../nowhere
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = 'shipit: --rules-for needs a folder that is there: ../nowhere' ]
+  cd "$PARENT"
+  # next_run: the command of beta's next step, as status prints it here.
+  next_run() {
+    st --goal demo
+    sed -n '/^demo\/beta /,/^demo\/gamma /s/^  run: //p' <<<"$output" >>"$said"
+  }
+  plan_ready beta
+  logged_start beta
+  worktree_of "$FRONTEND" demo beta
+  printf 'work\n' >"$FRONTEND/.shipit/wt/demo/beta/work"
+  git -C "$FRONTEND/.shipit/wt/demo/beta" add work
+  git -C "$FRONTEND/.shipit/wt/demo/beta" commit -q -m work
+  next_run
+  (cd "$FRONTEND/.shipit/wt/demo/beta" && "$SHIPIT_BIN" check >/dev/null)
+  next_run
+  "$SHIPIT_BIN" receipt informed-review beta --goal demo --author sonnet:high --by opus:high --result approve >/dev/null
+  "$SHIPIT_BIN" receipt test-drive beta --goal demo --author sonnet:high --by opus:medium --result pass >/dev/null
+  next_run
+  git -C "$FRONTEND" worktree add -q -b worktree-agent-a1 .claude/worktrees/agent-a1
+  printf '%s\n' '{"kind":"run","version":2,"session":"s1","agent":"a1","role":"maker","goal":"demo","slice":"beta","time":"2026-11-29T10:02:00Z"}' \
+    >"$(user_folder)/goals/demo/runs.jsonl"
+  st --goal demo --all
+  sed -n 's/^worktree .* its agent ended: //p' <<<"$output" | sed 's/, then /\n/' >>"$said"
+  [ "$(sed 's/ --from .*//' "$said")" = "cd frontend/.shipit/wt/demo/beta && shipit check
+shipit receipt informed-review beta
+git -C frontend push -u origin slice/demo/beta
+git -C frontend worktree remove $FRONTEND/.claude/worktrees/agent-a1 --force
+git -C frontend branch -d worktree-agent-a1" ]
+  echo 'git -C frontend/.claude/worktrees/review/demo/beta/r1-informed switch --detach slice/demo/beta' >>"$said"
+  while IFS= read -r part; do
+    covered "$part" "$rules" || {
+      echo "no rule for: $part"
+      return 1
+    }
+  done < <(sed 's/ && /\n/g' "$said")
+  for part in 'git -C frontend push origin main' \
+    'git -C frontend/.claude/worktrees/review/demo/beta/r1-informed commit -m x'; do
+    run covered "$part" "$rules"
+    [ "$status" -eq 1 ]
+  done
+}
