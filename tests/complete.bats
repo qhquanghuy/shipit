@@ -694,6 +694,23 @@ FOLDED
   [ "$(git status --porcelain)" = $'A  .shipit/coverage/demo.toml\nD  .shipit/coverage/demo/alpha.toml' ]
 }
 
+@test "complete: the commands it prints commit only the fold, from a subfolder too, and what else is staged stays staged" {
+  a_finished_goal
+  a_goal_file
+  commit_map demo alpha 'DW1 = ["one"]'
+  printf 'unfinished\n' >unfinished.txt
+  git add unfinished.txt
+  mkdir sub
+  cd sub
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  eval "$(grep '^git switch ' <<<"$output")"
+  eval "$(grep '^git commit ' <<<"$output")"
+  [ "$(git show --no-renames --name-only --format= plain/demo-coverage)" = ".shipit/coverage/demo.toml
+.shipit/coverage/demo/alpha.toml" ]
+  [ "$(git status --porcelain)" = "A  unfinished.txt" ]
+}
+
 @test "complete: a push that fails leaves the commit on its branch and prints the commands that are left" {
   a_finished_goal
   a_goal_file
@@ -1465,6 +1482,19 @@ repository frontend ($FRONTEND): 1 known issues printed above; 1 coverage map fo
   [ "$(sed -n 4p <<<"$output")" = "git -C backend push -u origin plain/demo-coverage" ]
   [[ $(sed -n 5p <<<"$output") == "cd backend && gh pr create --base main --head plain/demo-coverage "* ]]
   [[ $(sed -n 6p <<<"$output") == "repository frontend ($FRONTEND): "*": pull request https://example.invalid/pull/1" ]]
+}
+
+@test "complete: over several repositories, what the owner has staged stays out of the coverage pull request" {
+  two_finished
+  origins
+  fake_gh_across
+  printf 'unfinished\n' >"$FRONTEND/unfinished.txt"
+  git -C "$FRONTEND" add unfinished.txt
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  run git -C "$FRONTEND" show --no-renames --name-only --format= plain/demo-coverage
+  [ "$output" = ".shipit/coverage/demo.toml"$'\n'".shipit/coverage/demo/beta.toml" ]
+  [ "$(git -C "$FRONTEND" status --porcelain)" = "A  unfinished.txt" ]
 }
 
 @test "complete: over several repositories, the cleanup takes from each only its own slices" {
