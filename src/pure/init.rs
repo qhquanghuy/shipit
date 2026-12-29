@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde_json::json;
 
 use crate::pure::base::BranchName;
@@ -184,6 +186,15 @@ pub(crate) fn permission_rules(base: &BranchName, test: Option<&str>) -> Vec<Str
 pub(crate) fn permission_list(base: &BranchName, test: Option<&str>) -> String {
     let rules = permission_rules(base, test);
     format!("{:#}\n", json!({ "permissions": { "allow": rules } }))
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
+pub(crate) const fn rules_from(
+    _rules: &[String],
+    _repo: &Path,
+    _session: &Path,
+) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
 }
 
 pub(crate) const RECHECK_ON: &str = "recheck = true  # CI rechecks every pull request (shipit init --ci-job writes the job); false: no CI job";
@@ -459,11 +470,199 @@ mod tests {
         serde_json::to_value(&setup).expect("JSON")
     }
 
+    // How Claude Code matches: a `*` stands for any text, and a last ` *` also for none, but only
+    // when it is the one `*` of the rule.
+    fn allows(rule: &str, command: &str) -> bool {
+        fn matches(rule: &str, text: &str) -> bool {
+            match rule.split_once('*') {
+                None => rule == text,
+                Some((head, tail)) => text.strip_prefix(head).is_some_and(|rest| {
+                    (0..=rest.len())
+                        .filter_map(|at| rest.get(at..))
+                        .any(|rest| matches(tail, rest))
+                }),
+            }
+        }
+        let rule = rule
+            .strip_prefix("Bash(")
+            .and_then(|rule| rule.strip_suffix(')'));
+        rule.is_some_and(|rule| {
+            let bare = rule.strip_suffix(" *").filter(|head| !head.contains('*'));
+            matches(rule, command) || bare == Some(command)
+        })
+    }
+
+    const IN_REPOSITORY: [&str; 20] = [
+        "status --short",
+        "log -1",
+        "diff --stat",
+        "show HEAD",
+        "rev-parse HEAD",
+        "fetch origin",
+        "grep -n x",
+        "worktree add .shipit/wt/demo/beta slice/demo/beta",
+        "worktree list --porcelain",
+        "branch -d worktree-agent-a1",
+        "switch -c adopt/shipit",
+        "switch -c plain/x",
+        "switch slice/demo/beta",
+        "checkout slice/demo/beta",
+        "switch --detach abc",
+        "add x",
+        "commit -m x",
+        "push -u origin slice/demo/beta",
+        "push -u origin plain/x",
+        "push -u origin adopt/shipit",
+    ];
+    const READS: [&str; 9] = [
+        "status",
+        "status --short",
+        "diff",
+        "diff --stat",
+        "log",
+        "log -1",
+        "show",
+        "show HEAD",
+        "grep -n x",
+    ];
+    const IN_WORKTREE: [&str; 7] = [
+        "add x",
+        "commit -m x",
+        "rm x",
+        "mv x y",
+        "checkout slice/demo/old -- x",
+        "rebase --continue",
+        "rebase --abort",
+    ];
+
+    // A command in the repository, at least one for each rule, and its form from another folder,
+    // where `r` names the repository and `w` is its whole path. The ones of a reviewer's worktree
+    // that ShipIt makes have no form in the repository.
+    fn rows(
+        base: &BranchName,
+        test: Option<&str>,
+        r: &str,
+        w: &str,
+    ) -> Vec<(Option<String>, String)> {
+        let same = |command: &str| (Some(command.to_owned()), command.to_owned());
+        let git = |rest: &str| (Some(format!("git {rest}")), format!("git -C {r} {rest}"));
+        let work = |rest: &str| {
+            let there = format!("git -C {r}/.shipit/wt/demo/beta {rest}");
+            (Some(format!("git -C .shipit/wt/demo/beta {rest}")), there)
+        };
+        let review = |rest: &str| {
+            let there = format!("git -C {r}/.claude/worktrees/review/demo/beta/r1 {rest}");
+            (None, there)
+        };
+        let mut rows = vec![
+            same("shipit status --goal demo"),
+            same("gh pr create --title x"),
+            same("gh pr view 1"),
+            same("gh pr diff 1"),
+            (
+                Some("git worktree remove .claude/worktrees/agent-a1 --force".to_owned()),
+                format!("git -C {r} worktree remove {w}/.claude/worktrees/agent-a1 --force"),
+            ),
+            (
+                Some("cd .shipit/wt/demo/beta".to_owned()),
+                format!("cd {r}/.shipit/wt/demo/beta"),
+            ),
+            (
+                Some("mkdir -p .shipit/td/beta".to_owned()),
+                format!("mkdir -p {r}/.shipit/td/beta"),
+            ),
+            (
+                Some("mkdir -p .shipit/drive/beta".to_owned()),
+                format!("mkdir -p {r}/.shipit/drive/beta"),
+            ),
+            (
+                Some(".shipit/drive/beta/greet.sh x".to_owned()),
+                format!("{r}/.shipit/drive/beta/greet.sh x"),
+            ),
+            (
+                None,
+                format!("cd {r}/.claude/worktrees/review/demo/beta/r1"),
+            ),
+        ];
+        rows.extend(test.map(|test| same(&format!("{test} --one"))));
+        let switch = format!("switch {base}");
+        let forward = format!("merge --ff-only origin/{base}");
+        let rebase = format!("rebase origin/{base}");
+        rows.extend(
+            IN_REPOSITORY
+                .into_iter()
+                .chain([&*switch, &*forward])
+                .map(git),
+        );
+        rows.extend(
+            READS
+                .into_iter()
+                .chain(IN_WORKTREE)
+                .chain([&*rebase])
+                .map(work),
+        );
+        rows.extend(
+            READS
+                .into_iter()
+                .chain(["switch --detach slice/demo/beta"])
+                .map(review),
+        );
+        rows
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn the_rules_for_another_folder_allow_each_command_moved_there(
+            base in "[a-z][a-z0-9/-]{0,8}[a-z]".prop_filter_map("a branch name", |text| BranchName::parse(&text)),
+            test in proptest::option::of(prop_oneof![Just("cargo test"), Just("./test.sh")]),
+            session in "/[a-z]{1,4}(/[a-z.]{1,4}[a-z]){0,2}",
+            (name, other) in ("[a-z]{1,4}(/[a-z]{1,4})?", "[A-Z]{1,4}"),
+            below in any::<bool>(),
+            odd in prop_oneof![Just(' '), Just('('), Just('*'), Just('\'')],
+        ) {
+            let session = Path::new(&session);
+            // The repository's path as a command of the session names it, and whole.
+            let place = |name: &str| {
+                let whole = if below { session.join(name) } else { Path::new("/else/where").join(name) };
+                let shown = if below { name.to_owned() } else { whole.display().to_string() };
+                (whole, shown)
+            };
+            let rules = permission_rules(&base, test);
+            let (repo, shown) = place(&name);
+            let moved = rules_from(&rules, &repo, session).map_err(TestCaseError::fail)?;
+            let rows = rows(&base, test, &shown, &repo.display().to_string());
+            for (here, there) in &rows {
+                if let Some(here) = here {
+                    prop_assert!(rules.iter().any(|rule| allows(rule, here)), "{}", here);
+                }
+                prop_assert!(moved.iter().any(|rule| allows(rule, there)), "{}", there);
+            }
+            let commands = |rule: &&String| rule.starts_with("Bash(");
+            for rule in rules.iter().filter(commands) {
+                let named = rows.iter().filter_map(|(here, _)| here.as_ref()).any(|here| allows(rule, here));
+                prop_assert!(named, "no command of the table for {}", rule);
+            }
+            for rule in moved.iter().filter(commands) {
+                prop_assert!(rows.iter().any(|(_, there)| allows(rule, there)), "{}", rule);
+            }
+            prop_assert!(moved.contains(&PLUGIN_READ.to_owned()));
+            let (elsewhere, other) = place(&other);
+            for (_, there) in self::rows(&base, test, &other, &elsewhere.display().to_string()) {
+                let by = moved.iter().find(|rule| rule.starts_with("Bash(git ") && allows(rule, &there));
+                prop_assert_eq!(by, None, "{}", there);
+            }
+            prop_assert_eq!(rules_from(&rules, &repo, &repo), Ok(rules.clone()));
+            let odd = session.join(format!("a{odd}b"));
+            prop_assert_eq!(
+                rules_from(&rules, &odd, session),
+                Err(format!("the path {} cannot stand in a permission rule", odd.display()))
+            );
+        }
 
         #[test]
         fn starting_setup_parses_for_any_base(

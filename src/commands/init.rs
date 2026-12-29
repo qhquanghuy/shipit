@@ -1019,6 +1019,15 @@ mod tests {
                 vec!["--test", "x", "--ci-job"],
                 "--test cannot be given with --hook-only or --ci-job",
             ),
+            (vec!["--rules-for"], "--rules-for needs a folder"),
+            (
+                vec!["--rules-for", "..", "--base", "main"],
+                "--rules-for takes no other flag",
+            ),
+            (
+                vec!["--private", "--rules-for", ".."],
+                "--rules-for takes no other flag",
+            ),
             (vec!["--nope"], "unknown argument '--nope'"),
             (vec!["--base"], "--base needs a branch name"),
             (vec!["--base", "a", "--base", "b"], "--base given twice"),
