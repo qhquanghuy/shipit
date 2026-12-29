@@ -74,6 +74,11 @@ pub(crate) fn add_agent_worktree(git: &Git, path: &Path, name: &str) -> Result<P
     })
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the next commit"))]
+fn claim(_path: &Path) -> Result<(), Failure> {
+    Ok(())
+}
+
 // Git refuses a folder that is there, so two reviewers never share one.
 pub(crate) fn add_review_worktree(git: &Git, path: &Path, commit: &Oid) -> Result<(), Failure> {
     git.output(&[
@@ -143,6 +148,22 @@ mod tests {
     use crate::edge::testing::scratch;
 
     use super::*;
+
+    #[test]
+    fn one_start_claims_the_folder_of_a_reviewers_worktree() {
+        let dir = scratch("claim-review");
+        let path = dir.join("review/demo/beta/r1");
+        assert_eq!(claim(&path), Ok(()));
+        let refused = claim(&path).map_err(|failure| failure.message);
+        assert!(
+            refused.is_err_and(|why| why.starts_with(&format!(
+                "cannot make the worktree {} (its folder cannot be made: ",
+                path.display()
+            )))
+        );
+        assert!(path.is_dir());
+        fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn a_size_counts_every_file_below_the_folder_and_follows_no_link() {
