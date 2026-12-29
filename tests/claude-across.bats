@@ -354,6 +354,25 @@ $repo start m4" ]
   [[ ${lines[0]} == *'opus:high above sonnet:high (claimed: reviewer)' ]]
 }
 
+@test "agents across: the run of a goal in one repository is recorded when its agent stops while the session is in another repository" {
+  local prompt=$'shipit-branch: slice/solo/alpha\nWork in backend/.shipit/wt/solo/alpha.'
+  two_repo_goal
+  (cd "$BACKEND" && add_goal solo && plan_ready alpha solo)
+  worktree_of "$BACKEND" solo alpha
+  starts a1 "$PARENT" maker "$prompt" "$(as d sonnet)"
+  event SubagentStart "$PARENT" '{"agent_id": "g1", "agent_type": "shipit:maker"}'
+  returned PostToolUse a1 maker "$prompt" g1
+  event SubagentStop "$FRONTEND" '{"agent_id": "g1"}'
+  [ "$(wc -l <"$(user_folder)/goals/solo/runs.jsonl")" -eq 1 ]
+}
+
+@test "agents across: the stop of an agent in a folder of no project says nothing, also with no user folder" {
+  local plain
+  plain=$(mktemp -d "$BATS_TEST_TMPDIR/plain.XXXXXX")
+  unset HOME XDG_DATA_HOME
+  event SubagentStop "$plain" '{"agent_id": "a1", "agent_type": "general-purpose"}'
+}
+
 @test "agents across: a session that stays in the parent folder continues its agents, and one that left is refused" {
   local folder slice agent
   two_repo_goal
