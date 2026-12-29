@@ -1,23 +1,33 @@
 use crate::pure::goal::GoalName;
-use crate::pure::goal_repo::GoalRepos;
-use crate::pure::logbook::Logged;
-use crate::pure::roadmap::{Roadmap, SliceName};
+use crate::pure::goal_pick::element_named;
+use crate::pure::goal_repo::{GoalRepos, slice_repo};
+use crate::pure::logbook::{Entry, Logged, is_shipped_by};
+use crate::pure::roadmap::{Element, Roadmap, SliceName};
+
+fn was_started(entries: &[Logged], slice: &SliceName) -> bool {
+    entries
+        .iter()
+        .any(|logged| logged.slice == *slice && matches!(logged.entry, Entry::Started { .. }))
+}
 
 // The answer `shipit start` gives with the whole goal in hand, for a goal of which a repository
 // cannot be read. `here` is the name the goal gives the repository that holds the slice's branch.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "status calls it in the next commit")
-)]
 pub(crate) fn holds_a_place(
-    _goal: &GoalName,
-    _repos: &GoalRepos,
-    _roadmap: &Roadmap,
-    _entries: &[Logged],
-    _here: &str,
-    _slice: &SliceName,
+    (goal, repos): (&GoalName, &GoalRepos),
+    (roadmap, entries): (&Roadmap, &[Logged]),
+    here: &str,
+    slice: &SliceName,
 ) -> bool {
-    true
+    match element_named(roadmap, slice) {
+        None => true,
+        Some(Element::Proof(_)) => repos.first().name != here,
+        Some(Element::Slice(found)) => {
+            let started = was_started(entries, slice);
+            let home = slice_repo(goal, repos, (slice, found.repo.as_ref()), started);
+            let runs = found.split_into.is_empty() && !is_shipped_by(entries, slice);
+            runs || home.map_or(true, |home| home.name != here)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -28,8 +38,7 @@ mod tests {
 
     use super::*;
     use crate::pure::goal_repo::{GoalRepo, RepoName};
-    use crate::pure::logbook::Entry;
-    use crate::pure::roadmap::{Element, Proof, Slice};
+    use crate::pure::roadmap::{Proof, Slice};
 
     const NAMES: [&str; 5] = ["s0", "s1", "s2", "s3", "s4"];
 
@@ -172,10 +181,8 @@ mod tests {
             };
             prop_assert_eq!(
                 holds_a_place(
-                    &goal(),
-                    &repos(3),
-                    &roadmap(&all),
-                    &logbook(&all),
+                    (&goal(), &repos(3)),
+                    (&roadmap(&all), &logbook(&all)),
                     &format!("r{here}"),
                     &slice(NAMES[at]),
                 ),
