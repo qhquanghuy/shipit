@@ -627,6 +627,7 @@ check_status_named() {
   broken check_slice_roles agents/slice.md 's/shipit:planner/planner/g' "agents/slice.md: does not name shipit:planner"
   broken check_slice_roles skills/shipit-slice/SKILL.md 's/run_in_background: false/run_in_background: true/' "skills/shipit-slice/SKILL.md: starts an agent in the background"
   broken check_slice_roles agents/slice.md 's/waiting on <agents>/done/g' "agents/slice.md: does not name waiting on <agents>"
+  broken check_slice_roles agents/slice.md 's/ When it only says the agent was launched, end your turn.*same way again\.//' "agents/slice.md: does not name"
   broken check_slice_roles skills/shipit-roadmap/SKILL.md 's/agents\.roles\.slice_lead/agents.roles.planner/g' "skills/shipit-roadmap/SKILL.md: does not name agents.roles.slice_lead"
   appended check_slice_roles skills/shipit-roadmap/SKILL.md 'Start `shipit:maker`.' "skills/shipit-roadmap/SKILL.md: names shipit:maker, which a slice lead starts"
 }
