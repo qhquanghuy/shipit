@@ -193,8 +193,7 @@ fn fold_of(
 
 // `git rm` first, then the file, then `git add`: a failed `git add` leaves the maps removed in this
 // working copy and no advice to commit, since the rerun folds them again from HEAD.
-// `ending`: what is true of the store when git refuses.
-fn stage_fold(git: &Git, goal: &GoalName, text: &str, ending: &str) -> Result<(), Failure> {
+fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
     let dir = format!(".shipit/coverage/{goal}/");
     let file = format!(".shipit/coverage/{goal}.toml");
     git.output(&[
@@ -207,7 +206,7 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str, ending: &str) -> Result<()
     ])
     .map_err(|_why| {
         Failure::usage(format!(
-            "cannot stage the fold of goal {goal}: git rm failed; commit or restore the changes to the maps under {dir} that are not committed, or wait for the git command that holds the index, then run it again{ending}"
+            "cannot stage the fold of goal {goal}: git rm failed; commit or restore the changes to the maps under {dir} that are not committed, or wait for the git command that holds the index, then run it again; nothing in the store was changed"
         ))
     })?;
     write_text_atomic(&git.top().join(&file), text)?;
@@ -215,7 +214,7 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str, ending: &str) -> Result<()
         .map(|_staged| ())
         .map_err(|_why| {
             Failure::usage(format!(
-                "cannot stage the fold of goal {goal}: git add failed; take out the ignore rule that matches .shipit/coverage/{goal}.toml (git check-ignore -v .shipit/coverage/{goal}.toml names it), or wait for the git command that holds the index, then run it again{ending}"
+                "cannot stage the fold of goal {goal}: git add failed; take out the ignore rule that matches .shipit/coverage/{goal}.toml (git check-ignore -v .shipit/coverage/{goal}.toml names it), or wait for the git command that holds the index, then run it again; nothing in the store was changed"
             ))
         })
 }
@@ -555,20 +554,17 @@ impl Book<'_> {
     }
 }
 
-// The part of one repository, to its end: the fold, the record, the issues, the pull request. A
-// pull request that cannot be opened stops nothing, and its fold is not recorded, so that a rerun
-// tries it again.
-fn finish(book: &mut Book<'_>, ready: &Ready, out: &mut dyn Write) -> Result<(), Failure> {
-    let (goal, git) = (book.goal, &ready.git);
-    let fold = ready.folded.as_ref();
-    let maps = fold.map_or(0, |(count, _)| *count);
-    let staged = matches!(ready.work, Work::Stage { .. });
-    match (ready.work, fold) {
+fn begin_fold(goal: &GoalName, ready: &Ready, out: &mut dyn Write) -> Result<(), Failure> {
+    let git = &ready.git;
+    match (ready.work, ready.folded.as_ref()) {
         (Work::Stage { reset }, Some((_, folded))) => {
             if reset {
                 drop_empty_branch(git, goal)?;
             }
-            stage_fold(git, goal, &folded_toml(goal, folded), "")?;
+            stage_fold(git, goal, &folded_toml(goal, folded)).map_err(|why| Failure {
+                exit: why.exit,
+                message: without_store_line(&why.message),
+            })?;
         }
         (Work::Private, Some((_, folded))) => {
             write_fold(git, goal, &private_folded_toml(goal, folded))?;
@@ -591,6 +587,18 @@ fn finish(book: &mut Book<'_>, ready: &Ready, out: &mut dyn Write) -> Result<(),
             _,
         ) => {}
     }
+    Ok(())
+}
+
+// The part of one repository, to its end: the fold, the record, the issues, the pull request. A
+// pull request that cannot be opened stops nothing, and its fold is not recorded, so that a rerun
+// tries it again.
+fn finish(book: &mut Book<'_>, ready: &Ready, out: &mut dyn Write) -> Result<(), Failure> {
+    let (goal, git) = (book.goal, &ready.git);
+    let fold = ready.folded.as_ref();
+    let maps = fold.map_or(0, |(count, _)| *count);
+    let staged = matches!(ready.work, Work::Stage { .. });
+    begin_fold(goal, ready, out)?;
     let known = book.of(&ready.repo).cloned();
     let mut made = Made {
         name: ready.repo.name.clone(),
@@ -659,6 +667,12 @@ fn finish(book: &mut Book<'_>, ready: &Ready, out: &mut dyn Write) -> Result<(),
     };
     writeln!(out, "{}", finished_text(goal, &ready.repo, &issues, &end)).ok();
     Ok(())
+}
+
+// Not true once an earlier repository is recorded.
+fn without_store_line(message: &str) -> String {
+    let told = message.strip_suffix("; nothing in the store was changed");
+    told.unwrap_or(message).to_owned()
 }
 
 // `-d`, never `-D`: git itself refuses a branch with commits of its own.
@@ -838,12 +852,7 @@ fn run_one(
     }
 
     if let Some((_, folded)) = &folded {
-        stage_fold(
-            git,
-            &goal,
-            &folded_toml(&goal, folded),
-            "; nothing in the store was changed",
-        )?;
+        stage_fold(git, &goal, &folded_toml(&goal, folded))?;
     }
     if recorded.is_none() {
         write_completion(goals, &goal, &metrics_toml(&urls, here))?;

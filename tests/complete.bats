@@ -1367,6 +1367,20 @@ fold = \"https://example.invalid/pull/2\"" ]
   [ ! -e "$(user_folder)/goals/demo" ]
 }
 
+@test "complete: over several repositories, a stage that git refuses stops the run and names what is done" {
+  two_finished
+  origins
+  fake_gh_across
+  # A coverage branch with no commit of its own is made again.
+  git -C "$BACKEND" branch plain/demo-coverage
+  printf 'DW2 = ["two"]\n' >"$FRONTEND/.shipit/coverage/demo/beta.toml"
+  complete_goal demo --confirm
+  [ "$status" -eq 2 ]
+  [[ $output == "repository backend ($BACKEND): "*": pull request https://example.invalid/pull/1" ]]
+  [ "$stderr" = "shipit: repository frontend ($FRONTEND): cannot stage the fold of goal demo: git rm failed; commit or restore the changes to the maps under .shipit/coverage/demo/ that are not committed, or wait for the git command that holds the index, then run it again; done: backend; run shipit complete demo --confirm again, and it goes on from here" ]
+  [ "$(git -C "$BACKEND" rev-list --count main..plain/demo-coverage)" -eq 1 ]
+}
+
 @test "complete: over several repositories, a run killed while it opens a pull request goes on with the branch it made" {
   local before
   two_finished
