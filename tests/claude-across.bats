@@ -80,6 +80,32 @@ checked_beta() {
   )
 }
 
+# event <name> <folder> <json-object>: a bookkeeping event of the session in that folder. It never
+# stops the work, and nothing is told on stderr.
+event() {
+  run_hook claude-agent-count "$(hook_input "$(jq -cn --arg name "$1" --arg cwd "$2" --argjson fields "$3" \
+    '{hook_event_name: $name, cwd: $cwd} + $fields')")"
+  [ -z "$output$stderr" ] || {
+    echo "$1: $output$stderr"
+    return 1
+  }
+}
+
+# returned <name> <call> <role> <prompt> [<agent>]: the event at the return of that call in $PARENT,
+# whose agent, when given, was launched.
+returned() {
+  event "$1" "$PARENT" "$(agent_input "$PARENT" "shipit:$3" "$4" "$(as 'demo·beta·d·m' sonnet)" |
+    jq -c --arg call "$2" --arg agent "${5:-}" --arg path "$BATS_TEST_TMPDIR/s1.jsonl" \
+      'del(.hook_event_name) | .tool_use_id = $call | .transcript_path = $path
+       | if $agent == "" then . else .tool_response = {status: "async_launched", agentId: $agent} end')"
+}
+
+# message <folder> <agent>: the gate on a SendMessage call of the session in that folder.
+message() {
+  run_hook claude-message-gate "$(hook_input "$(jq -cn --arg cwd "$1" --arg to "$2" \
+    '{cwd: $cwd, tool_name: "SendMessage", tool_input: {to: $to, message: "Go on."}}')")"
+}
+
 # common <repository>: its git folder, as the records name it.
 common() {
   git -C "$1" rev-parse --path-format=absolute --git-common-dir
@@ -260,4 +286,65 @@ agents = 1"
   [[ $(reason) == *'the setup allows 1'* ]]
   [ "$(git -C "$FRONTEND" worktree list)" = "$before" ]
   [ ! -e "$FRONTEND/$folder/r2" ]
+}
+
+@test "agents across: the record lines of an agent name the slice's repository" {
+  local path=frontend/.shipit/wt/demo/beta prompt repo
+  prompt=$'shipit-branch: slice/demo/beta\nWork in '"$path."
+  two_repo_goal
+  repo=$(common "$FRONTEND")
+  checked_beta
+  maker m1 "$PARENT" "$path" '{"model":"sonnet","effort":"high"}'
+  [ "$(decision)" != deny ]
+  event SubagentStart "$PARENT" '{"agent_id": "a1", "agent_type": "shipit:maker"}'
+  returned PostToolUse m1 maker "$prompt" a1
+  maker m2 "$PARENT" "$path"
+  [[ $(reason) == *'is still running'* ]]
+  event SubagentStop "$PARENT" '{"agent_id": "a1"}'
+  jq -e '.agent == "a1" and .goal == "demo" and .slice == "beta" and .role == "maker"' "$(user_folder)/goals/demo/runs.jsonl"
+  [ "$(wc -l <"$(user_folder)/goals/demo/runs.jsonl")" -eq 1 ]
+  [ "$(jq -r .repo "$(user_folder)/sessions.jsonl")" = "$repo" ]
+  # A call that failed launched nothing, so the next maker does not wait for it.
+  maker m3 "$PARENT" "$path"
+  [ "$(decision)" != deny ]
+  returned PostToolUseFailure m3 maker "$prompt"
+  maker m4 "$PARENT" "$path"
+  [ "$(decision)" != deny ]
+  [ "$(jq -r '[.repo, .event, .call] | join(" ")' "$(user_folder)/shipit-makers.jsonl")" = "$repo admitted m1
+$repo start m1
+$repo run m1
+$repo admitted m3
+$repo start m3
+$repo failed m3
+$repo admitted m4
+$repo start m4" ]
+  # The stop of an agent whose goal is completed by then writes nothing and tells nothing.
+  mkdir -p "$(user_folder)/metrics"
+  : >"$(user_folder)/metrics/demo.toml"
+  mv "$(user_folder)/goals/demo" demo-goal
+  event SubagentStop "$PARENT" '{"agent_id": "a1"}'
+  [ ! -e "$(user_folder)/goals/demo" ]
+  mv demo-goal "$(user_folder)/goals/demo"
+  run --separate-stderr "$SHIPIT_BIN" receipt informed-review beta --goal demo --by opus:high --result approve
+  [ "$status" -eq 0 ]
+  [[ ${lines[0]} == *'opus:high above sonnet:high (claimed: reviewer)' ]]
+}
+
+@test "agents across: a session that stays in the parent folder continues its agents, and one that left is refused" {
+  local folder slice agent
+  two_repo_goal
+  for slice in alpha beta; do
+    starts "$slice" "$PARENT" planner 'Plan it.' "$(as "demo·$slice·planner·opus" opus)"
+    event SubagentStart "$PARENT" "{\"agent_id\": \"of-$slice\", \"agent_type\": \"shipit:planner\"}"
+  done
+  for folder in "$PARENT" "$BACKEND" "$PARENT"; do
+    for agent in of-alpha of-beta; do
+      message "$folder" "$agent"
+      if [[ $folder == "$PARENT" ]]; then
+        [ -z "$output" ]
+      else
+        [ "$(reason)" = "ShipIt: agent $agent works in $PARENT, and the session is now in $BACKEND. Run \"cd $PARENT\" alone in its own Bash call, then send the message again." ]
+      fi
+    done
+  done
 }
