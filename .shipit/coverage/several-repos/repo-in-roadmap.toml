@@ -3,7 +3,7 @@ text = "One goal with one roadmap and one approval holds slices in several repos
 tests = [
   "pure::goal_repo::tests::several_repositories_read_back_in_their_order_and_a_name_twice_is_refused",
   "start: a goal over several repositories is refused",
-  "status: a goal over several repositories is one line that says it waits for a later version",
+  "across: status shows each slice with its repository and next step from the parent folder and from each repository",
   "pure::goal_repo::tests::a_repo_flag_is_a_repository_name_and_the_path_after_the_first_equals_sign",
   "pure::goal_repo::tests::two_names_for_one_repository_are_found_wherever_they_stand",
   "pure::goal_repo::tests::changing_one_repository_keeps_every_other_entry",

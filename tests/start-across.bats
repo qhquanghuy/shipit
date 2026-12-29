@@ -18,6 +18,19 @@ passes() {
   }
 }
 
+# shows <text>: whole lines of $output, one after the other.
+shows() {
+  [[ $'\n'"$output"$'\n' == *$'\n'"$1"$'\n'* ]] || {
+    printf 'not shown:\n%s\nin:\n%s\n' "$1" "$output"
+    return 1
+  }
+}
+
+# lacks <pattern>: no line of $output has it.
+lacks() {
+  [ "$(grep -cE -- "$1" <<<"$output" || true)" = 0 ]
+}
+
 # files_of <folder>...: every file below, as text to compare.
 files_of() {
   find "$@" -type f -exec cksum {} + | sort
@@ -245,4 +258,95 @@ deleted the branch slice/demo/beta" ]
   ship check
   [ "$status" -eq 1 ]
   [[ $stderr == *"slice \"beta\" of goal \"demo\" is in repository frontend ($FRONTEND), not in this one"* ]]
+}
+
+@test "across: status shows each slice with its repository and next step from the parent folder and from each repository" {
+  local alpha beta where summary
+  two_repo_goal "$(fixture_with 'gate.check=[]')
+[review]
+full_paths = [\"src/beta.rs\"]"
+  plan_ready alpha
+  plan_ready beta
+  worktree_of "$FRONTEND" beta main
+  logged_start beta
+  mkdir -p "$FRONTEND/.shipit/td/beta"
+  echo 'Which one?' >"$FRONTEND/.shipit/td/beta/question.md"
+  alpha='demo/alpha (backend): build plan ready. Next: lead: start it with shipit start alpha --goal demo. Claims: plan-review claimed: author, reviewer.
+  run: shipit start alpha --goal demo'
+  beta='demo/beta (frontend): made. Next: run shipit check on slice/demo/beta. Claims: plan-review claimed: author, reviewer. Review estimate: full (risky path src/beta.rs).'
+  passes status --all
+  shows "$alpha
+$beta
+  worktree: frontend/.shipit/wt/demo/beta
+  run: cd frontend/.shipit/wt/demo/beta && shipit check"
+  grep -q '^  main lead: .*ask the owner: frontend/.shipit/td/beta/question.md' <<<"$output"
+  cd "$BACKEND"
+  passes status --all
+  where="$FRONTEND/.shipit/wt/demo/beta"
+  shows "$alpha
+$beta
+  worktree: $where
+  run: cd $where && shipit check"
+  cd "$FRONTEND"
+  passes status --all
+  shows "$alpha
+$beta
+  run: shipit check"
+  passes status --summary beta --goal demo
+  summary=$output
+  cd "$PARENT"
+  passes status --summary beta --goal demo
+  [ "$output" = "$summary" ]
+  passes status --goal demo --json
+  [ "$(jq -c '[.goals[0].slices[] | [.name, .repo]]' <<<"$output")" = '[["alpha","backend"],["beta","frontend"],["gamma","frontend"],["proof",null]]' ]
+  [ "$(jq '.goals[0].slices[3] | has("repo")' <<<"$output")" = false ]
+}
+
+@test "across: status in a repository the goal does not name shows it only with --all or --goal" {
+  two_repo_goal
+  worktree_of "$FRONTEND" beta main
+  logged_start beta
+  cd "$(make_repo)"
+  passes status
+  [[ $output != *demo* ]]
+  passes status --all
+  shows 'demo in backend, frontend: shipit status --goal demo'
+  passes status --goal demo
+  grep -q '^demo/beta (frontend): ' <<<"$output"
+  shows "  worktree: $FRONTEND/.shipit/wt/demo/beta"
+  passes log beta note --text one --goal demo
+  [ ! -e .git/shipit ]
+}
+
+@test "across: a repository that is gone or has no setup is named on the goal's line, and no slice reads as not started" {
+  local road
+  two_repo_goal
+  road="$(user_folder)/goals/demo/roadmap.v1.md"
+  (cd "$BACKEND" && add_goal other)
+  mv "$FRONTEND" moved
+  passes status
+  shows "demo: repository frontend: no git working copy at $FRONTEND; if it moved: shipit store repo frontend=<new path> --goal demo"
+  lacks '^demo/'
+  cd "$BACKEND"
+  passes status --all
+  shows "demo: repository frontend: no git working copy at $FRONTEND; if it moved: shipit store repo frontend=<new path> --goal demo"
+  lacks '^demo/'
+  grep -q '^other/alpha: planned\.' <<<"$output"
+  cd "$PARENT"
+  mv moved "$FRONTEND"
+  no_hooks "$FRONTEND"
+  git -C "$FRONTEND" rm -q .config/shipit.toml
+  git -C "$FRONTEND" commit -q -m "no setup"
+  passes status
+  grep -qF "demo: repository frontend ($FRONTEND): no setup file at .config/shipit.toml" <<<"$output"
+  lacks '^demo/'
+  git -C "$FRONTEND" reset -q --hard HEAD~1
+  # beta runs in a repository that the list no longer has.
+  git -C "$FRONTEND" branch slice/demo/beta main
+  logged_start beta
+  sed -i '/^name = "beta"$/{n;s/frontend/web/}' "$road"
+  passes status --all
+  grep -q '^goal demo: .*slice "beta" is in repository "web", which goal "demo" does not have (backend, frontend): store a roadmap version that names one of them' <<<"$output"
+  lacks '^demo/beta'
+  grep -q '^demo/alpha (backend): planned\.' <<<"$output"
 }
