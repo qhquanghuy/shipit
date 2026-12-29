@@ -436,7 +436,8 @@ with_cap() {
       (cd "$(user_folder)/goals/$goal" && find . -type f | sort)
       (cd "$BACKEND/.shipit/wt/$goal" && find . -type f -not -name .git | sort)
     } >"$dir/seen"
-    sed "s/$goal/GOAL/g" "$dir/seen" >"$dir/same"
+    # The two plans name their goals, so their keys differ.
+    sed -E "s/$goal/GOAL/g; s/[0-9a-f]{12,40}/KEY/g" "$dir/seen" >"$dir/same"
   done
   grep -qxF "started beta on slice/outside/beta; its worktree: $BACKEND/.shipit/wt/outside/beta" "$dir/seen"
   diff "$BATS_TEST_TMPDIR/inside/same" "$BATS_TEST_TMPDIR/outside/same"

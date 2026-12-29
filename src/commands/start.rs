@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
-use crate::edge::goal_place::StoredGoal;
+use crate::edge::goal_place::{StoredGoal, stand};
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::records::{
@@ -213,10 +213,11 @@ pub(crate) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let git = Git::find()?;
-    let Loaded { source, .. } = load_chosen(&git, OsStr::new(HEAD))?;
+    let stand = stand(args)?;
+    stand.gate()?;
     let (typed, flag_goal) = parse_args(args)?;
-    let site = site_of(git, err)?;
+    let Loaded { source, .. } = load_chosen(stand.git(), OsStr::new(HEAD))?;
+    let site = site_of(stand.into_git(), err)?;
     let found = &site.found;
     let (goals, names) = (found.goals(), found.names());
     let branch = site.git.current_branch();

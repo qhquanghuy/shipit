@@ -495,6 +495,23 @@ private_backend() {
   [ "$(find "$(user_folder)/goals" "$FRONTEND" -type f -exec cksum {} + | sort)" = "$kept" ]
 }
 
+@test "init moves a private setup of one repository of a goal over several and leaves the other repository and the goal as they are" {
+  local kept map
+  private_backend
+  map="$BATS_TEST_TMPDIR/map.toml"
+  printf 'DW1 = ["one"]\n' >"$map"
+  logged_start alpha
+  "$SHIPIT_BIN" store put coverage-map "$map" --goal demo --slice alpha >/dev/null
+  ship_entry alpha
+  kept=$(find "$(user_folder)/goals" "$FRONTEND" -type f -exec cksum {} + | sort)
+  "$SHIPIT_BIN" init >/dev/null
+  git add .config .claude
+  git commit -q --no-verify -m "adopt"
+  "$SHIPIT_BIN" init >/dev/null
+  cmp "$map" "$BACKEND/.shipit/coverage/demo/alpha.toml"
+  [ "$(find "$(user_folder)/goals" "$FRONTEND" -type f -exec cksum {} + | sort)" = "$kept" ]
+}
+
 @test "deinit --confirm removes only ShipIt's own agent worktrees: an unrecorded worktree, clean or dirty, a folder and a file in .claude/worktrees stay, and git status stays clean" {
   local repo top
   repo=$(private_repo)
