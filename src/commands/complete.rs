@@ -191,8 +191,6 @@ fn fold_of(
         .map_err(|gaps| Failure::no(maps_refusal(goal, &gaps)))
 }
 
-const STORE_UNCHANGED: &str = "; nothing in the store was changed";
-
 // `git rm` first, then the file, then `git add`: a failed `git add` leaves the maps removed in this
 // working copy and no advice to commit, since the rerun folds them again from HEAD.
 fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
@@ -208,7 +206,7 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
     ])
     .map_err(|_why| {
         Failure::usage(format!(
-            "cannot stage the fold of goal {goal}: git rm failed; commit or restore the changes to the maps under {dir} that are not committed, or wait for the git command that holds the index, then run it again{STORE_UNCHANGED}"
+            "cannot stage the fold of goal {goal}: git rm failed; commit or restore the changes to the maps under {dir} that are not committed, or wait for the git command that holds the index, then run it again; nothing in the store was changed"
         ))
     })?;
     write_text_atomic(&git.top().join(&file), text)?;
@@ -216,7 +214,7 @@ fn stage_fold(git: &Git, goal: &GoalName, text: &str) -> Result<(), Failure> {
         .map(|_staged| ())
         .map_err(|_why| {
             Failure::usage(format!(
-                "cannot stage the fold of goal {goal}: git add failed; take out the ignore rule that matches .shipit/coverage/{goal}.toml (git check-ignore -v .shipit/coverage/{goal}.toml names it), or wait for the git command that holds the index, then run it again{STORE_UNCHANGED}"
+                "cannot stage the fold of goal {goal}: git add failed; take out the ignore rule that matches .shipit/coverage/{goal}.toml (git check-ignore -v .shipit/coverage/{goal}.toml names it), or wait for the git command that holds the index, then run it again; nothing in the store was changed"
             ))
         })
 }
@@ -673,7 +671,7 @@ fn finish(book: &mut Book<'_>, ready: &Ready, out: &mut dyn Write) -> Result<(),
 
 // Not true once an earlier repository is recorded.
 fn without_store_line(message: &str) -> String {
-    let told = message.strip_suffix(STORE_UNCHANGED);
+    let told = message.strip_suffix("; nothing in the store was changed");
     told.unwrap_or(message).to_owned()
 }
 
