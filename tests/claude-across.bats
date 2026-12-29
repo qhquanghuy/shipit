@@ -1,0 +1,166 @@
+#!/usr/bin/env bats
+
+# The hooks of Claude Code for a session that stays in a parent folder, or in another repository
+# than the slice's.
+
+bats_require_minimum_version 1.5.0
+load helpers
+load slice-helpers
+load claude-helpers
+
+setup() {
+  export CLAUDE_PLUGIN_DATA="$BATS_TEST_TMPDIR/plugin-data"
+}
+
+# start <call> <folder> <role> <prompt> [<json-object>]: the agent gate on that start, with the
+# session in that folder; the object is merged into the tool input. $SESSION names the session.
+start() {
+  run_hook claude-agent-gate "$(agent_input "$2" "shipit:$3" "$4" "${5:-}" |
+    jq -c --arg id "$1" --arg session "${SESSION:-s1}" '.tool_use_id = $id | .session_id = $session')"
+}
+
+# as <label> <model>: the tool input of a start with that label and model.
+as() {
+  jq -cn --arg label "$1" --arg model "$2" '{description: $label, model: $model}'
+}
+
+starts() {
+  start "$@"
+  [ "$(decision)" != deny ] || {
+    printf 'refused: %s\n' "$(reason)"
+    return 1
+  }
+}
+
+# denied <text> <start args>: the start is refused, and the reason holds the text.
+denied() {
+  local text=$1
+  shift
+  start "$@"
+  [ "$(decision)" = deny ] || {
+    printf 'started, not refused with: %s\n' "$text"
+    return 1
+  }
+  [[ $(reason) == *"$text"* ]] || {
+    printf 'refused with: %s\nnot with: %s\n' "$(reason)" "$text"
+    return 1
+  }
+}
+
+# no_hooks <repository>: its git hooks go, since they run the installed shipit.
+no_hooks() {
+  rm -f "$1/.git/hooks/pre-push" "$1/.git/hooks/pre-commit"
+}
+
+# worktree_of <repository> <goal> <slice>: the slice's worktree, where `shipit start` makes it.
+worktree_of() {
+  no_hooks "$1"
+  git -C "$1" worktree add -q "$1/.shipit/wt/$2/$3" -b "slice/$2/$3" main
+}
+
+# common <repository>: its git folder, as the records name it.
+common() {
+  git -C "$1" rev-parse --path-format=absolute --git-common-dir
+}
+
+# records <event>: the repository and the call of each line of that event in the agent record.
+records() {
+  jq -r --arg event "$1" 'select(.event == $event) | [.repo, .call] | join(" ")' \
+    "$(user_folder)/shipit-makers.jsonl"
+}
+
+@test "agents across: models and the number of agents are those of the slice's repository" {
+  local folder prompt='Plan it.'
+  two_repo_goal "$(fixture_with 'gate.check=[]' 'agents.roles.planner.models=["sonnet"]' 'agents.roles.planner.default="sonnet:high"')
+[agents.parallel]
+agents = 1"
+  worktree_of "$FRONTEND" demo beta
+  denied '(agents.roles.planner.models: sonnet)' p1 "$PARENT" planner "$prompt" "$(as 'demo·beta·planner·opus' opus)"
+  starts p2 "$PARENT" planner "$prompt" "$(as 'demo·beta·planner·sonnet' sonnet)"
+  denied 'the setup allows 1' p3 "$PARENT" planner "$prompt" "$(as 'demo·beta·planner·sonnet' sonnet)"
+  denied '(agents.roles.planner.models: opus)' p4 "$PARENT" planner "$prompt" "$(as 'demo·alpha·planner·sonnet' sonnet)"
+  starts p5 "$PARENT" planner "$prompt" "$(as 'demo·alpha·planner·opus' opus)"
+  for folder in "$BACKEND" "$FRONTEND/.shipit/wt/demo/beta"; do
+    SESSION="s-${folder##*/}"
+    denied '(agents.roles.planner.models: sonnet)' p1 "$folder" planner "$prompt" "$(as 'demo·beta·planner·opus' opus)"
+    starts p2 "$folder" planner "$prompt" "$(as 'demo·beta·planner·sonnet' sonnet)"
+  done
+}
+
+@test "agents across: the person's settings for the slice's repository win from the parent folder" {
+  two_repo_goal
+  mkdir -p "$XDG_CONFIG_HOME/shipit"
+  printf '[project."%s".models]\nplanner = "sonnet:high"\n' "$FRONTEND" >"$XDG_CONFIG_HOME/shipit/user.toml"
+  starts p1 "$PARENT" planner 'Plan it.' "$(as 'demo·beta·planner·sonnet' sonnet)"
+  denied 'planner list' p2 "$PARENT" planner 'Plan it.' "$(as 'demo·alpha·planner·sonnet' sonnet)"
+}
+
+@test "agents across: a slice whose repository has no setup or is not known is refused" {
+  local beta
+  beta=$(as 'demo·beta·planner·opus' opus)
+  two_repo_goal
+  denied "the shipit-repo line names $BACKEND, and slice demo/beta is in $FRONTEND." \
+    p1 "$PARENT" planner 'shipit-repo: backend' "$beta"
+  denied "$PARENT/nowhere is not a git repository." p1 "$PARENT" planner 'shipit-repo: nowhere' "$beta"
+  denied 'the prompt names two repositories.' p1 "$PARENT" planner $'shipit-repo: backend\nshipit-repo: frontend' "$beta"
+  denied 'no slice named "nope" in the roadmap of goal "demo".' \
+    p1 "$PARENT" planner 'Plan it.' "$(as 'demo·nope·planner·opus' opus)"
+  denied 'name the slice: add a line "shipit-branch: <branch>" to the prompt of shipit:tester.' \
+    p1 "$PARENT" tester 'Drive it.' "$(as 'demo·beta·tester·opus' opus)"
+  denied 'the agent cannot start: no goal named "nope" in the store.' \
+    p1 "$PARENT" planner 'shipit-branch: slice/nope/beta' "$(as d opus)"
+  # A goal whose repos.toml lost the list of several has no slice whose repository is known.
+  (cd "$BACKEND" && add_goal solo)
+  sed -i '/^name = "beta"$/a repo = "frontend"' "$(user_folder)/goals/solo/roadmap.v1.md"
+  denied 'lists one repository: put the list of several back there' \
+    p1 "$PARENT" planner 'Plan it.' "$(as 'solo·beta·planner·opus' opus)"
+  mv "$FRONTEND" moved
+  denied "repository frontend: no git working copy at $FRONTEND; if it moved: shipit store repo frontend=<new path> --goal demo." \
+    p1 "$PARENT" planner 'Plan it.' "$beta"
+  mv moved "$FRONTEND"
+  no_hooks "$FRONTEND"
+  git -C "$FRONTEND" rm -q .config/shipit.toml
+  git -C "$FRONTEND" commit -q -m "no setup"
+  denied "the agent cannot start: no ShipIt setup in $FRONTEND." p1 "$PARENT" planner 'Plan it.' "$beta"
+  [ ! -e "$(user_folder)/shipit-makers.jsonl" ]
+}
+
+@test "agents across: goal work follows the first repository, and an agent with no goal the repository its line names" {
+  local roadmap
+  roadmap=$(as 'demo·roadmap·build_plan_reviewer·fable' fable)
+  two_repo_goal "$(fixture_with 'gate.check=[]' 'agents.roles.build_plan_reviewer.models=["opus"]' \
+    'agents.roles.build_plan_reviewer.default="opus:high"' 'agents.roles.scout.models=["sonnet", "opus"]' \
+    'agents.roles.scout.default="sonnet:medium"' 'agents.roles.scout.escalate_to="opus:medium"')"
+  starts r1 "$PARENT" plan-reviewer 'Review the roadmap.' "$roadmap"
+  starts r2 "$FRONTEND" plan-reviewer 'Review the roadmap.' "$roadmap"
+  denied "the shipit-repo line names $FRONTEND, and goal demo is in $BACKEND." \
+    r3 "$PARENT" plan-reviewer 'shipit-repo: frontend' "$roadmap"
+  denied '(agents.roles.scout.models: sonnet, opus)' c1 "$PARENT" scout 'shipit-repo: frontend' '{"model":"haiku"}'
+  starts c2 "$PARENT" scout 'shipit-repo: frontend' '{"model":"sonnet"}'
+  starts c3 "$BACKEND" scout "shipit-repo: $FRONTEND" '{"model":"sonnet"}'
+  denied "shipit:scout cannot start in $PARENT: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, or name the slice (shipit-branch: <branch>) or the repository (shipit-repo: <path>) in its prompt, then start it again." \
+    c4 "$PARENT" scout 'Look.' '{"model":"haiku"}'
+  # A repository with no setup is what it is to a session in it: a scout passes, a slice's role does not.
+  git init -q plain
+  starts c5 "$PARENT" scout 'shipit-repo: plain' '{"model":"haiku"}'
+  denied "shipit:planner cannot start in $PARENT/plain: it is not in a ShipIt project." \
+    c6 "$PARENT" planner 'shipit-repo: plain' '{"model":"opus"}'
+  [ "$(records admitted)" = "$(common "$BACKEND") r1
+$(common "$BACKEND") r2
+$(common "$FRONTEND") c2
+$(common "$FRONTEND") c3" ]
+}
+
+@test "agents across: a goal in one repository starts its agents from a parent folder with no cd" {
+  two_repo_goal
+  (cd "$BACKEND" && add_goal solo && plan_ready alpha solo)
+  worktree_of "$BACKEND" solo alpha
+  starts a1 "$PARENT" slice 'Run it.' "$(as 'solo·alpha·slice_lead·sonnet' sonnet)"
+  starts a2 "$PARENT" planner 'Plan it.' "$(as 'solo·alpha·planner·opus' opus)"
+  starts a3 "$PARENT" maker $'shipit-branch: slice/solo/alpha\nWork in backend/.shipit/wt/solo/alpha.' "$(as d sonnet)"
+  starts a4 "$PARENT" planner 'Cut the roadmap.' "$(as 'solo·roadmap·planner·opus' opus)"
+  [ "$(records admitted)" = "$(common "$BACKEND") a1
+$(common "$BACKEND") a2
+$(common "$BACKEND") a3
+$(common "$BACKEND") a4" ]
+}

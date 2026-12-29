@@ -251,7 +251,7 @@ starts() {
   mkdir "$parent"
   run_hook claude-agent-gate "$(agent_input "$parent" shipit:maker "Make it.")" "$parent"
   [ "$(decision)" = deny ]
-  [ "$(reason)" = "ShipIt: shipit:maker cannot start in $parent: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, then start it again." ]
+  [ "$(reason)" = "ShipIt: shipit:maker cannot start in $parent: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, or name the slice (shipit-branch: <branch>) or the repository (shipit-repo: <path>) in its prompt, then start it again." ]
   run_hook claude-agent-gate "$(agent_input "$parent" general-purpose "Look.")" "$parent"
   [ -z "$output" ]
   git init -q "$plain"
