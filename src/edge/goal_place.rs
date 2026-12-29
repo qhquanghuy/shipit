@@ -110,6 +110,10 @@ pub(crate) fn user_goals() -> Result<Goals, Failure> {
     user_folder().ok_or_else(|| Failure::usage(NO_USER_FOLDER))
 }
 
+fn no_goal(goal: &GoalName) -> Failure {
+    Failure::usage(format!("no goal named \"{goal}\" in the store"))
+}
+
 fn not_utf8(path: &Path) -> Failure {
     Failure::usage(format!("the path {} is not UTF-8", path.display()))
 }
@@ -169,9 +173,7 @@ pub(crate) fn stand(args: &[OsString]) -> Result<Stand, Failure> {
     let goal = goal_in(args).ok_or(outside)?;
     let goals = user_goals()?;
     if !goal_names(&goals).contains(&goal) {
-        return Err(Failure::usage(format!(
-            "no goal named \"{goal}\" in the store"
-        )));
+        return Err(no_goal(&goal));
     }
     let repos = recorded(&goals, &goal).map_err(|_why| Failure::usage(unrecorded_line(&goal)))?;
     let first = repos.first();
@@ -331,6 +333,13 @@ impl RepoGoals {
     pub(crate) fn own(&self, goal: &GoalName) -> Result<(), Failure> {
         let refusal = self.place(goal).and_then(|place| own_refusal(goal, place));
         refusal.map_or(Ok(()), |text| Err(Failure::usage(text)))
+    }
+
+    // `own` for a command that may load no goal: no loader refuses an unknown name after it.
+    pub(crate) fn own_stored(&self, goal: &GoalName) -> Result<(), Failure> {
+        self.own(goal)?;
+        self.place(goal)
+            .map_or_else(|| Err(no_goal(goal)), |_| Ok(()))
     }
 
     // `own`, but an unlisted goal passes: its goal and roadmap are stored and read here, and no

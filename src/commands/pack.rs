@@ -45,7 +45,7 @@ fn parse_args(args: &[OsString]) -> Result<Option<(GoalName, Option<String>)>, F
 // The repository whose rules the work follows: the slice's, or the first one for the goal's own.
 fn git_for(stand: Stand, goal: &GoalName, typed: Option<&str>) -> Result<Git, Failure> {
     let found = repo_goals(stand.git())?;
-    found.own(goal)?;
+    found.own_stored(goal)?;
     let Some(typed) = typed else {
         return goal_git(stand, &found, goal);
     };
