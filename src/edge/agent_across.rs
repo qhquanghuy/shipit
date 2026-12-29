@@ -39,12 +39,15 @@ fn stored(goal: &GoalName, inside: bool) -> Result<Option<GoalRepos>, Failure> {
     if !goal_names(&goals).contains(goal) {
         return Ok(None);
     }
+    let file = goal_dir(&goals, goal).join(REPOS_FILE);
+    if !exists(&file) {
+        return Err(refused(goal, &Whereabouts::Unrecorded));
+    }
     let repos = recorded(&goals, goal)?;
     // A slice can belong to a repository that a list of one lost, so no folder may judge it.
     let lost = !repos.is_several()
         && load_goal(&goals, goal).is_ok_and(|roadmap| !repo_problems(&roadmap, None).is_empty());
     if lost {
-        let file = goal_dir(&goals, goal).join(REPOS_FILE);
         return Err(refused(goal, &Whereabouts::Unlisted(file)));
     }
     Ok(Some(repos))
