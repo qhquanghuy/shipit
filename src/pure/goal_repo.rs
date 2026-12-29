@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::pure::goal::GoalName;
+use crate::pure::hooks::{GitHook, Installed};
 use crate::pure::logbook::{Entry, Logged, is_shipped_by};
 use crate::pure::quote::{json_string, shell_word_if_needed};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
+use crate::pure::setup_source::SetupSource;
 use crate::pure::text::comma_list;
 
 pub(crate) const REPOS_FILE: &str = "repos.toml";
@@ -161,6 +163,52 @@ pub(crate) enum Whereabouts {
     Several { repos: GoalRepos, here: bool },
     // The line of a repos.toml that cannot be read.
     Unreadable(String),
+}
+
+// What a roadmap over several repositories needs of one of them, read from its working copy.
+#[expect(dead_code, reason = "validate reads it in the next commit")]
+#[derive(Debug)]
+pub(crate) struct RepoFacts {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+    pub(crate) found: Found,
+}
+
+#[expect(dead_code, reason = "validate reads it in the next commit")]
+#[derive(Debug)]
+pub(crate) enum Found {
+    Gone,
+    // No hook is read without a setup; the error is the message of loading it.
+    There {
+        canonical: PathBuf,
+        setup: Result<Ready, String>,
+    },
+}
+
+#[expect(dead_code, reason = "validate reads it in the next commit")]
+#[derive(Debug)]
+pub(crate) struct Ready {
+    pub(crate) source: SetupSource,
+    pub(crate) hooks: Vec<(GitHook, Installed)>,
+}
+
+// The refusals and the warnings of the repositories of a goal.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "validate reads it in the next commit")
+)]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Report {
+    pub(crate) problems: Vec<String>,
+    pub(crate) warnings: Vec<String>,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "validate reads it in the next commit")
+)]
+pub(crate) fn repos_report(_goal: &GoalName, _repos: &[RepoFacts]) -> Report {
+    Report::default()
 }
 
 // A JSON string is a TOML basic string once U+007F, which JSON leaves raw, is escaped.
@@ -320,6 +368,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::hooks::tests::texts;
+    use crate::pure::hooks::{Gap, HookFile, Manager, hook_plan, installed};
 
     const CHARS: &str = "[a-z\"\\\\é \u{1}-\u{1f}\u{7f}]";
 
@@ -480,6 +530,118 @@ mod tests {
             let before = listed(&[repo("frontend"), repo("backend")]);
             prop_assert_eq!(next_repos(&one, &added, true), Some(added.clone()));
             prop_assert_eq!(next_repos(&one, &before, true), None);
+        }
+
+        // Each entry: 0 gone, 1 no setup, else there; its two hooks as `hook_drawn` names them.
+        #[test]
+        fn each_fault_of_a_repository_is_one_line_and_a_hook_of_the_project_only_warns(
+            drawn in proptest::collection::vec((0..4_u8, any::<bool>(), 0..4_u8, 0..4_u8), 1..4),
+            twice in any::<bool>(),
+        ) {
+            let goal = GoalName::parse("demo").expect("a goal name");
+            let line = GitHook::Push.guarded_line();
+            let gap = |shipit_adds: bool, reason: Option<&str>, file: &str, add: &str| {
+                Installed::Missing(Gap {
+                    file: file.to_owned(),
+                    reason: reason.map(str::to_owned),
+                    shipit_adds,
+                    add: add.to_owned(),
+                })
+            };
+            let hook_drawn = |kind: u8| match kind {
+                0 => Installed::Yes,
+                1 => gap(true, None, "f", line),
+                2 => gap(false, Some("why"), "f", line),
+                _ => Installed::ByProject("f".to_owned()),
+            };
+            let add_line = "add this line yourself, before any line that ends the hook or reads its input (a new file starts with #!/bin/sh and is executable):";
+            let both = twice && drawn.iter().take(2).filter(|entry| entry.0 != 0).count() == 2;
+            let mut expected = Report::default();
+            if both {
+                expected.problems.push("r0 and r1 are one repository (/r0): a goal names a repository once".to_owned());
+            }
+            let facts: Vec<RepoFacts> = drawn
+                .iter()
+                .enumerate()
+                .map(|(at, (state, private, push, commit))| {
+                    let (state, private) = (*state, *private);
+                    let there = format!("repository r{at} (/r{at})");
+                    let canonical = PathBuf::from(format!("/r{}", if at == 1 && both { 0 } else { at }));
+                    let found = match state {
+                        0 => {
+                            expected.problems.push(format!(
+                                "repository r{at}: no git working copy at /r{at}; if it moved: shipit store repo r{at}=<new path> --goal demo"
+                            ));
+                            Found::Gone
+                        }
+                        1 => {
+                            expected.problems.push(format!("{there}: no setup"));
+                            Found::There { canonical, setup: Err("no setup".to_owned()) }
+                        }
+                        _ => {
+                            let source = if private { SetupSource::Private } else { SetupSource::Committed };
+                            let hooks = vec![(GitHook::Push, *push), (GitHook::Commit, *commit)];
+                            for (hook, kind) in &hooks {
+                                let start = format!("{there}: no ShipIt {} hook in f", hook.name());
+                                match kind {
+                                    0 => {}
+                                    1 if !private => expected.problems.push(format!("{start}: run shipit init --hook-only there")),
+                                    1 => expected.problems.push(format!("{start}: {add_line} {line}")),
+                                    2 => expected.problems.push(format!("{start} (why): {add_line} {line}")),
+                                    _ => expected.warnings.push(format!(
+                                        "{there}: the ShipIt {0} hook is not seen in f, which ShipIt leaves to the project: see that it runs shipit {0}",
+                                        hook.name()
+                                    )),
+                                }
+                            }
+                            let hooks = hooks.into_iter().map(|(hook, kind)| (hook, hook_drawn(kind))).collect();
+                            Found::There { canonical, setup: Ok(Ready { source, hooks }) }
+                        }
+                    };
+                    RepoFacts { name: format!("r{at}"), path: PathBuf::from(format!("/r{at}")), found }
+                })
+                .collect();
+            prop_assert_eq!(repos_report(&goal, &facts), expected);
+
+            let said = |source: SetupSource, installed: Installed| {
+                let ready = Ready { source, hooks: vec![(GitHook::Push, installed)] };
+                let facts = RepoFacts {
+                    name: "b".to_owned(),
+                    path: PathBuf::from("/b"),
+                    found: Found::There { canonical: PathBuf::from("/b"), setup: Ok(ready) },
+                };
+                repos_report(&goal, &[facts]).problems
+            };
+            let here = "repository b (/b): no ShipIt pre-push hook in";
+            let write = gap(true, None, "/b/.git/hooks/pre-push", line);
+            prop_assert_eq!(
+                said(SetupSource::Committed, write),
+                vec![format!("{here} /b/.git/hooks/pre-push: run shipit init --hook-only there")]
+            );
+            let write = gap(true, None, "/b/.git/hooks/pre-push", line);
+            prop_assert_eq!(
+                said(SetupSource::Private, write),
+                vec![format!("{here} /b/.git/hooks/pre-push: {add_line} {line}")]
+            );
+            let outside = gap(false, Some("it is outside this project"), "/home/u/hooks/pre-push", line);
+            prop_assert_eq!(
+                said(SetupSource::Committed, outside),
+                vec![format!("{here} /home/u/hooks/pre-push (it is outside this project): {add_line} {line}")]
+            );
+            let lefthook = Manager::Lefthook {
+                main: "lefthook.yml".to_owned(),
+                local: Some(("lefthook-local.yml".to_owned(), HookFile::Present("pre-push:\n".to_owned()))),
+                other_local: false,
+                ignored: true,
+            };
+            let step = hook_plan(GitHook::Push, &lefthook, &texts(GitHook::Push));
+            let entry = "    pre-push:\n      commands:\n        shipit:\n          use_stdin: true\n          run: if command -v shipit >/dev/null 2>&1; then exec shipit pre-push {1} {2}; fi\n    # only one command receives git's input when several use use_stdin";
+            prop_assert_eq!(
+                said(SetupSource::Private, installed(GitHook::Push, &lefthook, &step)),
+                vec![format!(
+                    "{here} lefthook-local.yml (lefthook-local.yml already has a pre-push entry): add this entry yourself, then run lefthook install there:\n{entry}"
+                )]
+            );
         }
 
         #[test]
