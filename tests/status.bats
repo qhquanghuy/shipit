@@ -817,3 +817,37 @@ stray: no repository recorded; shipit store repo <path> --goal stray"
   [[ $output != *"unknown goal demo"* ]]
   [[ $output != *"no goal in the store"* ]]
 }
+
+@test "status: a goal over several repositories is one line that says it waits for a later version" {
+  local a b c line
+  a=$(cd "$(make_repo)" && pwd -P)
+  b=$(cd "$(make_repo)" && pwd -P)
+  c=$(cd "$(make_repo)" && pwd -P)
+  (cd "$a" && add_goal demo)
+  printf '\n[[repo]]\nname = "frontend"\npath = "%s"\n' "$b" >>"$(user_folder)/goals/demo/repos.toml"
+  line="demo in $(basename "$a"), frontend: waits for a later version of ShipIt, which runs a goal over several repositories"
+  cd "$a"
+  git branch slice/demo/alpha main
+  st
+  [ "$status" -eq 0 ]
+  [ "$(grep -cxF "$line" <<<"$output")" = 1 ]
+  [ "$(grep -cE '^demo/' <<<"$output" || true)" = 0 ]
+  [[ $output != *"unknown goal"* ]]
+  [[ $output == *"started: 1 of "* ]]
+  cd "$b"
+  st
+  [ "$status" -eq 0 ]
+  grep -qxF "$line" <<<"$output"
+  mkdir "$BATS_TEST_TMPDIR/plain"
+  cd "$BATS_TEST_TMPDIR/plain"
+  st
+  [ "$status" -eq 0 ]
+  [ "$output" = "$line" ]
+  cd "$c"
+  st
+  [ "$status" -eq 0 ]
+  [[ $output != *"demo"* ]]
+  st --all
+  [ "$status" -eq 0 ]
+  grep -qxF "$line" <<<"$output"
+}

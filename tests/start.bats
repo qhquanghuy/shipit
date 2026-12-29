@@ -467,3 +467,19 @@ WRAP
   st
   [[ $(the_line solo solo) == "solo/solo: build plan ready."* ]]
 }
+
+@test "start: a goal over several repositories is refused" {
+  make_slice_repo
+  plan_ready alpha
+  local b book before
+  b=$(cd "$(make_repo)" && pwd -P)
+  printf '\n[[repo]]\nname = "frontend"\npath = "%s"\n' "$b" >>"$(user_folder)/goals/demo/repos.toml"
+  book="$(user_folder)/goals/demo/logbook.jsonl"
+  before=$(cat "$book")
+  sh_start alpha --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: goal \"demo\" is over several repositories ($(basename "$PWD"), frontend): this version of ShipIt stores and checks its roadmap, and runs none of its slices" ]
+  [ -z "$(git branch --list slice/demo/alpha)" ]
+  [ ! -e .shipit/wt ]
+  [ "$(cat "$book")" = "$before" ]
+}
