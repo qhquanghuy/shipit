@@ -3,7 +3,6 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::commands::setup::load_setup_table;
 use crate::commands::status::judge_goals;
 use crate::commands::validate::{Goal, checked_text, valid_text, warn};
 use crate::edge::clock::now_utc;
@@ -27,7 +26,8 @@ use crate::edge::setup_file::{
     append_change, chosen, committed_label, keep_unwritten, private_hash, private_in_use,
     read_record, replace_private, unreadable_record,
 };
-use crate::edge::slice_git::{file_hash, load_policy};
+use crate::edge::site::{Sites, site_of};
+use crate::edge::slice_git::file_hash;
 use crate::edge::store::versions;
 use crate::pure::baseline::setup_changes;
 use crate::pure::branch::slice_branch;
@@ -45,7 +45,7 @@ use crate::pure::messages::{NOT_TOML, NOT_UTF8, say};
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::rules::invalid;
-use crate::pure::setup::{HEAD, read_setup, toml_table};
+use crate::pure::setup::{read_setup, toml_table};
 use crate::pure::setup_record::{ChangedBy, RecordedChange, fields_text};
 use crate::pure::setup_source::{PRIVATE_LABEL, SetupSource};
 use crate::pure::state::State;
@@ -839,19 +839,17 @@ fn put_placed(
             )));
         }
     }
-    let git = &slice_git(stand, &found, (&goal, &roadmap), slice)?;
-    let (text, _verdict) = valid_text(git, kind, draft, &Goal::Nothing)?;
+    let git = slice_git(stand, &found, (&goal, &roadmap), slice)?;
+    let (text, _verdict) = valid_text(&git, kind, draft, &Goal::Nothing)?;
     let parts: Vec<String> = ["goals".to_owned(), goal.to_string()]
         .into_iter()
         .chain(place.parts())
         .collect();
     let path = store_file(goals, &parts);
     let how = if place.replaceable() && exists(&path) {
-        let repo = Repo::of(&git.common_dir()?);
-        let (setup, _table) = load_setup_table(git, OsStr::new(HEAD))?;
-        let (policy, base_ref) = load_policy(git, setup, err)?;
-        let loaded = [(goal.clone(), roadmap)];
-        let judged = judge_goals(git, (goals, &repo), (&policy, &base_ref), &loaded)?;
+        let site = site_of(git, err)?;
+        let loaded = found.with_repos(vec![(goal.clone(), roadmap)]);
+        let judged = judge_goals(&Sites::one(&site), goals, &loaded)?;
         let started = judged
             .iter()
             .flat_map(|view| view.views.iter())

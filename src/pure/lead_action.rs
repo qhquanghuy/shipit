@@ -24,11 +24,20 @@ pub(crate) enum LeadAct {
     NewRoadmapText,
     Decide,
     LogShipped(String),
-    Ask(SliceName),
+    // The path of its question file, as it is shown.
+    Ask(String),
     Wait(String),
     Prove(SliceName, String),
     NameItems(SliceName, Vec<QualifiedDoneWhen>),
     SliceLeads(Vec<SliceName>),
+}
+
+// A slice whose question file holds text. By goal too: two goals may name a slice alike.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub(crate) goal: GoalName,
+    pub(crate) slice: SliceName,
+    pub(crate) path: String,
 }
 
 // Where a slice lead leaves the question for the owner, from the top of the main working copy.
@@ -53,7 +62,7 @@ impl fmt::Display for LeadAct {
                  continue its slice lead (shipit:slice), if none runs",
             ),
             Self::LogShipped(command) => f.write_str(command),
-            Self::Ask(slice) => write!(f, "ask the owner: {}", question_path(slice)),
+            Self::Ask(path) => write!(f, "ask the owner: {path}"),
             Self::Wait(command) => write!(f, "in the background, if none runs: {command}"),
             Self::Prove(slice, command) => {
                 write!(f, "show {slice} as the roadmap says, then {command}")
@@ -96,13 +105,16 @@ enum Turn {
 }
 
 // The first that fits: the order is the rule. A step with no command has no act.
-fn turn_of(goal: &GoalView, view: &View, asked: &[SliceName]) -> Turn {
+fn turn_of(goal: &GoalView, view: &View, asked: &[Asked]) -> Turn {
     let lead = &view.lead;
     let name = || view.name.clone();
     let command = view.command.clone();
     let turn = |act: Option<LeadAct>| act.map_or(Turn::Nothing, Turn::Act);
     let split = view.state == State::Split;
     let proof = matches!(lead.kind, Kind::Proof);
+    let question = asked
+        .iter()
+        .find(|asked| asked.goal == view.goal && asked.slice == view.name);
     let shut = lead.waits && (proof || view.state == State::BuildPlanReady);
     if view.state == State::Shipped || (split && lead.unnamed.is_empty()) || shut {
         Turn::Nothing
@@ -110,8 +122,8 @@ fn turn_of(goal: &GoalView, view: &View, asked: &[SliceName]) -> Turn {
         Turn::Act(LeadAct::Decide)
     } else if view.merged.is_some() {
         turn(command.map(LeadAct::LogShipped))
-    } else if asked.contains(&view.name) {
-        Turn::Act(LeadAct::Ask(name()))
+    } else if let Some(question) = question {
+        Turn::Act(LeadAct::Ask(question.path.clone()))
     } else if view.state == State::ReadyToShip && lead.pushed {
         turn(command.map(LeadAct::Wait))
     } else if proof {
@@ -136,7 +148,7 @@ fn roadmap_act(goal: &GoalView) -> Option<LeadAct> {
 
 // The acts of one goal and how many of the free places they take. A started slice holds its
 // place already; a goal whose roadmap has no counting approval starts no new slice.
-fn goal_acts(goal: &GoalView, asked: &[SliceName], free: usize) -> (Vec<LeadAct>, usize) {
+fn goal_acts(goal: &GoalView, asked: &[Asked], free: usize) -> (Vec<LeadAct>, usize) {
     if goal.unfinished.is_empty() {
         return (Vec::new(), 0);
     }
@@ -169,7 +181,7 @@ fn goal_acts(goal: &GoalView, asked: &[SliceName], free: usize) -> (Vec<LeadAct>
 }
 
 // The acts of each goal, in the order given: the free places go to the first goals first.
-pub(crate) fn lead_acts(goals: &[GoalView], asked: &[SliceName], free: u64) -> Vec<Vec<LeadAct>> {
+pub(crate) fn lead_acts(goals: &[GoalView], asked: &[Asked], free: u64) -> Vec<Vec<LeadAct>> {
     let free = usize::try_from(free).unwrap_or(usize::MAX);
     goals
         .iter()
@@ -352,12 +364,16 @@ mod tests {
         }
     }
 
-    fn asked(slices: &[Given]) -> Vec<SliceName> {
+    fn asked(slices: &[Given]) -> Vec<Asked> {
         slices
             .iter()
             .enumerate()
             .filter(|(_, given)| given.asked)
-            .map(|(index, _)| slice(index))
+            .map(|(index, _)| Asked {
+                goal: goal(),
+                slice: slice(index),
+                path: question_path(&slice(index)),
+            })
             .collect()
     }
 

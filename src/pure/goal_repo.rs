@@ -10,7 +10,7 @@ use crate::pure::quote::{json_string, shell_word_if_needed};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::toml_table;
 use crate::pure::setup_source::SetupSource;
-use crate::pure::text::comma_list;
+use crate::pure::text::{comma_list, plain};
 
 pub(crate) const REPOS_FILE: &str = "repos.toml";
 
@@ -342,6 +342,24 @@ fn parse_entry(entry: &toml::Value) -> Result<GoalRepo, String> {
 
 fn cd(path: &Path) -> String {
     format!("cd {}", shell_word_if_needed(&path.to_string_lossy()))
+}
+
+// One line of status for a setup that does not load, whatever the lines of its message.
+pub(crate) fn broken_line(repo: &GoalRepo, why: &str) -> String {
+    format!(
+        "repository {} ({}): {}",
+        repo.name,
+        repo.path.display(),
+        plain(why)
+    )
+}
+
+// A path as a shell word, relative to the folder it is read in when it lies below that.
+pub(crate) fn shown_path(path: &Path, from: Option<&Path>) -> String {
+    let below = from
+        .and_then(|from| path.strip_prefix(from).ok())
+        .filter(|below| !below.as_os_str().is_empty());
+    shell_word_if_needed(&below.unwrap_or(path).to_string_lossy())
 }
 
 // The line of a goal that is not shown in full here.

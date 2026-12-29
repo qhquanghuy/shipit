@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
+use std::path::PathBuf;
 
 use serde::{Serialize, Serializer};
 
@@ -9,6 +10,7 @@ use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::lead_action::{LeadAct, LeadFacts};
 use crate::pure::logbook::{Decision, Entry, Logged, closed, decisions};
+use crate::pure::next_command::push_command;
 use crate::pure::rank::rank_verdict;
 use crate::pure::receipt::Stale;
 use crate::pure::repo_path::RepoPath;
@@ -232,6 +234,9 @@ pub(crate) struct SlicePlace {
     // The repository's name, only when the goal has several.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) repo: Option<String>,
+    // Its main working copy: counts and free places go by it, never by the name.
+    #[serde(skip)]
+    pub(crate) top: PathBuf,
     // None where status stands in that repository.
     #[serde(skip)]
     pub(crate) folder: Option<Folder>,
@@ -1014,7 +1019,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
                 .work
                 .as_ref()
                 .is_some_and(|work| !work.pushed)
-                .then(|| Part::Lead(format!("git push -u origin {}", facts.branch)));
+                .then(|| Part::Lead(push_command(&facts.branch, facts.place.folder.as_ref())));
             Next(
                 push.into_iter()
                     .chain([
@@ -1437,23 +1442,37 @@ impl GoalView {
     }
 }
 
+// The name of a slice, with its repository when the goal has several.
+fn named(view: &View) -> String {
+    match &view.place.repo {
+        Some(repo) => format!("{} ({repo})", view.name),
+        None => view.name.to_string(),
+    }
+}
+
 // A merged slice says so and names the log of its merge; any other names its next command under
-// its line.
+// its line, after its worktree when that is in another repository.
 fn slice_lines(goal: &GoalName, view: &View, notes: &str) -> Vec<String> {
+    let slice = named(view);
     let dot = if notes.is_empty() { "" } else { "." };
     match (&view.merged, &view.command) {
         (Some(commit), Some(command)) => vec![format!(
-            "{goal}/{}: merged into the base at {}, not logged shipped. Next: lead: {command}",
-            view.name,
+            "{goal}/{slice}: merged into the base at {}, not logged shipped. Next: lead: {command}",
             short(commit)
         )],
         (None | Some(_), command) => {
             let line = format!(
-                "{goal}/{}: {}. Next: {}{dot}{notes}",
-                view.name, view.state, view.next
+                "{goal}/{slice}: {}. Next: {}{dot}{notes}",
+                view.state, view.next
             );
+            let worktree = view
+                .place
+                .folder
+                .as_ref()
+                .filter(|_| view.started)
+                .map(|folder| format!("  worktree: {}", folder.worktree));
             let run = command.as_ref().map(|command| format!("  run: {command}"));
-            [Some(line), run].into_iter().flatten().collect()
+            [Some(line), worktree, run].into_iter().flatten().collect()
         }
     }
 }
@@ -1529,8 +1548,8 @@ fn goal_lines(goal: &GoalView, lines: &mut Vec<String>) {
         .iter()
         .filter(|view| view.state == State::Shipped)
         .map(|view| match &view.merge_note {
-            Some(note) => format!("{} (merge not matched: {})", view.name, plain(note)),
-            None => view.name.to_string(),
+            Some(note) => format!("{} (merge not matched: {})", named(view), plain(note)),
+            None => named(view),
         })
         .collect();
     if !done.is_empty() {
@@ -3366,6 +3385,7 @@ mod tests {
             };
             let placed = lines(SlicePlace {
                 repo: several.then(|| "frontend".to_owned()),
+                top: PathBuf::new(),
                 folder: away.then(|| Folder {
                     worktree: "frontend/wt".to_owned(),
                     top: "frontend".to_owned(),
@@ -3451,7 +3471,10 @@ mod tests {
                 Open::NotShipped(name("beta")),
                 Open::NotShipped(name("gamma")),
             ],
-            acts: vec![LeadAct::ReviewRoadmap(goal()), LeadAct::Ask(name("beta"))],
+            acts: vec![
+                LeadAct::ReviewRoadmap(goal()),
+                LeadAct::Ask(".shipit/td/beta/question.md".to_owned()),
+            ],
         };
         let head = [
             "open findings: must fix 1, must answer 0, nice to fix 2 · started: 1 of 3",

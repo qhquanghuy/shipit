@@ -262,9 +262,9 @@ coverage`. It prints the map as compact JSON in number order: a bare item as its
 
 The two goal rows run for the slice under check when its goal, read from the user folder, has a goal version. `shipit check` on a slice branch reads the goal of the branch in three cases:
 
-- The goal is a goal of this repository and can be read: the map is compared with it. When this repository has no start mark for the slice (`<git common dir>/shipit/started/<goal>/<slice>`, which `shipit start` writes before it makes the branch), the mark is written first.
-- The goal cannot be read, and this repository started the slice: the check fails (exit 2) with `slice <goal>/<slice> was started in this repository, but its goal cannot be read: <why>`.
-- The goal cannot be read and this repository did not start the slice (a teammate's branch, a second clone): only the committed map is checked, and coverage says `shipit: coverage: this repository did not start slice <goal>/<slice> and its goal cannot be read here: only the committed map is checked`.
+- The goal is a goal of this repository and can be read, and the slice is in this repository: the map is compared with it. When this repository has no start mark for the slice (`<git common dir>/shipit/started/<goal>/<slice>`, which `shipit start` writes before it makes the branch), the mark is written first.
+- The goal cannot be read, or the slice is in another repository of it, and this repository started the slice: the check fails (exit 2) with `slice <goal>/<slice> was started in this repository, but its goal cannot be read: <why>`.
+- The same, and this repository did not start the slice (a teammate's branch, a second clone): only the committed map is checked, and coverage says `shipit: coverage: this repository did not start slice <goal>/<slice> and its goal cannot be read here: only the committed map is checked`.
 
 Without a user folder (`HOME` is not set) the check fails with `no user folder: HOME is not set`. A bare item has no text to compare; its id is still checked.
 

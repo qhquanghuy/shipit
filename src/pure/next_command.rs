@@ -30,7 +30,6 @@ pub(crate) struct Step<'a> {
     // The first review of this version that no receipt stands for.
     pub(crate) owed: Option<ReceiptKind>,
     // None where the command runs in the folder status stands in.
-    #[expect(dead_code, reason = "the check and the push read it with the code")]
     pub(crate) folder: Option<&'a Folder>,
 }
 
@@ -67,7 +66,10 @@ pub(crate) fn next_command(step: &Step<'_>) -> Option<String> {
         (Kind::Slice { .. }, State::BuildPlanReady) => {
             (!step.started && !step.waiting).then(|| format!("shipit start {slice} --goal {goal}"))
         }
-        (Kind::Slice { .. }, State::Made) => Some("shipit check".to_owned()),
+        (Kind::Slice { .. }, State::Made) => Some(step.folder.map_or_else(
+            || "shipit check".to_owned(),
+            |folder| format!("cd {} && shipit check", folder.worktree),
+        )),
         (Kind::Slice { .. }, State::Checked) => step.owed.map(|kind| {
             format!(
                 "shipit receipt {} {slice} --from <file> --goal {goal}",
@@ -77,9 +79,17 @@ pub(crate) fn next_command(step: &Step<'_>) -> Option<String> {
         (Kind::Slice { .. }, State::ReadyToShip) => Some(if step.pushed {
             format!("shipit wait {slice} --goal {goal}")
         } else {
-            format!("git push -u origin {}", step.branch)
+            push_command(step.branch, step.folder)
         }),
     }
+}
+
+// The folder is the repository's main working copy, which is there when the worktree is not.
+pub(crate) fn push_command(branch: &str, folder: Option<&Folder>) -> String {
+    folder.map_or_else(
+        || format!("git push -u origin {branch}"),
+        |folder| format!("git -C {} push -u origin {branch}", folder.top),
+    )
 }
 
 pub(crate) fn command_of(

@@ -191,7 +191,7 @@ pub(crate) fn stand(args: &[OsString]) -> Result<Stand, Failure> {
 
 // The main working copy of a goal's repository. `Git::at` climbs: a plain folder inside another
 // repository is no working copy.
-fn working_copy(repo: &GoalRepo) -> Option<Git> {
+pub(crate) fn working_copy(repo: &GoalRepo) -> Option<Git> {
     let git = Git::at(&repo.path).ok()?;
     let own = canonical(git.top()) == canonical(&repo.path);
     own.then(|| Git::at(&git.main_top().ok()?).ok()).flatten()
@@ -227,17 +227,36 @@ fn git_of(stand: Stand, goal: &GoalName, repo: &GoalRepo) -> Result<Git, Failure
     working_copy(repo).ok_or_else(|| Failure::usage(no_copy_line(goal, &repo.name, &repo.path)))
 }
 
-// Outside any repository: one line per goal, by name.
-pub(crate) fn open_goal_lines() -> Result<Vec<String>, Failure> {
+// Outside any repository: the goals over several, which have no one repository to go to, and one
+// line for each other goal; each by name.
+pub(crate) struct OpenGoals {
+    pub(crate) goals: Goals,
+    pub(crate) several: Vec<(GoalName, GoalRepos)>,
+    pub(crate) lines: Vec<String>,
+}
+
+pub(crate) fn open_goals() -> Result<OpenGoals, Failure> {
     let goals = user_goals()?;
-    let lines: Vec<String> = places(&goals, None)
-        .iter()
-        .filter_map(|(goal, place)| goal_line(goal, place))
-        .collect();
-    if lines.is_empty() {
-        return Ok(vec![format!("no open goal in {}", goals.dir().display())]);
+    let mut several = Vec::new();
+    let mut lines = Vec::new();
+    for (goal, place) in places(&goals, None) {
+        match place {
+            Whereabouts::Several { repos, .. } => several.push((goal, repos)),
+            Whereabouts::Here
+            | Whereabouts::Elsewhere(_)
+            | Whereabouts::Missing(_)
+            | Whereabouts::Unrecorded
+            | Whereabouts::Unlisted(_) => lines.extend(goal_line(&goal, &place)),
+        }
     }
-    Ok(lines)
+    if several.is_empty() && lines.is_empty() {
+        lines.push(format!("no open goal in {}", goals.dir().display()));
+    }
+    Ok(OpenGoals {
+        goals,
+        several,
+        lines,
+    })
 }
 
 impl RepoGoals {
@@ -370,6 +389,18 @@ impl RepoGoals {
             .map_err(Failure::usage)
     }
 
+    // Each goal with its repositories: this one for a goal in one repository.
+    pub(crate) fn with_repos(&self, loaded: Vec<(GoalName, Roadmap)>) -> Vec<StoredGoal> {
+        loaded
+            .into_iter()
+            .map(|(goal, roadmap)| {
+                let repos = self.several(&goal).cloned();
+                let repos = repos.unwrap_or_else(|| GoalRepos::one(self.here.clone()));
+                (goal, repos, roadmap)
+            })
+            .collect()
+    }
+
     pub(crate) fn several(&self, goal: &GoalName) -> Option<&GoalRepos> {
         if let Some(Whereabouts::Several { repos, .. }) = self.place(goal) {
             Some(repos)
@@ -378,6 +409,8 @@ impl RepoGoals {
         }
     }
 }
+
+pub(crate) type StoredGoal = (GoalName, GoalRepos, Roadmap);
 
 const fn is_here(place: &Whereabouts) -> bool {
     matches!(
