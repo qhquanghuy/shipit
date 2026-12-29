@@ -357,6 +357,14 @@ $repo start m4" ]
   done
 }
 
+@test "agents across: the printed rules allow the drafts folder of a session in a parent folder" {
+  local rules="$BATS_TEST_TMPDIR/rules"
+  two_repo_goal
+  (cd "$FRONTEND" && "$SHIPIT_BIN" init --rules-for "$PARENT") | sed -n 's/^Bash(\(.*\))$/\1/p' >"$rules"
+  covered 'mkdir -p frontend/.shipit/td/beta' "$rules"
+  covered 'mkdir -p .shipit/td/beta' "$rules"
+}
+
 @test "agents across: the printed rules allow the commands that status gives in a parent folder" {
   local repo part rules="$BATS_TEST_TMPDIR/rules" said="$BATS_TEST_TMPDIR/said"
   two_repo_goal
