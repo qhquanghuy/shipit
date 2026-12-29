@@ -13,7 +13,7 @@ ship() {
 passes() {
   ship "$@"
   [ "$status" -eq 0 ] || {
-    echo "shipit $*: exit $status: $stderr"
+    echo "shipit $*: exit $status: $stderr" >&2
     return 1
   }
 }
@@ -398,4 +398,47 @@ with_cap() {
   ship start alpha --goal front
   [ "$status" -eq 1 ]
   [ "$stderr" = 'shipit: front/alpha and demo/beta own overlapping paths (src/beta.rs): wait for demo/beta to ship' ]
+}
+
+@test "across: a goal in one repository takes its commands with --goal from a parent folder" {
+  local goal folder dir
+  two_repo_goal
+  no_hooks "$BACKEND"
+  draft_plan plan.md
+  draft_plan_review review.md
+  said() {
+    passes "$@"
+    echo "$output"
+  }
+  # The same goal twice, on other paths: one from inside its repository, one from the parent.
+  for goal in inside outside; do
+    (cd "$BACKEND" && add_goal "$goal")
+    ship_entry alpha "$goal"
+    folder=$BACKEND
+    if [[ $goal == outside ]]; then
+      folder=$PARENT
+      sed -i 's|"src/|"lib/|g; s|"docs/|"lib/docs/|g' "$(user_folder)/goals/$goal/roadmap.v1.md"
+    fi
+    cd "$folder"
+    dir="$BATS_TEST_TMPDIR/$goal"
+    mkdir "$dir"
+    sed "s/goal demo/goal $goal/" "$PARENT/plan.md" >"$dir/plan.md"
+    {
+      said store put build-plan "$dir/plan.md" --goal "$goal" --slice beta
+      said receipt plan-review beta --from "$PARENT/review.md" --author opus:high --by fable:high --goal "$goal"
+      said start beta --goal "$goal"
+      said log beta note --text one --goal "$goal"
+      said store show build-plan --goal "$goal" --slice beta
+      passes status --goal "$goal" --json
+      jq -c '.goals[0].slices[] | [.name, .state, .started, .branch]' <<<"$output"
+      jq -c 'del(.time)' "$(user_folder)/goals/$goal/logbook.jsonl"
+      git -C "$BACKEND" ls-tree -r "slice/$goal/beta"
+      (cd "$(user_folder)/goals/$goal" && find . -type f | sort)
+      (cd "$BACKEND/.shipit/wt/$goal" && find . -type f -not -name .git | sort)
+    } >"$dir/seen"
+    sed "s/$goal/GOAL/g" "$dir/seen" >"$dir/same"
+  done
+  grep -qxF "started beta on slice/outside/beta; its worktree: $BACKEND/.shipit/wt/outside/beta" "$dir/seen"
+  diff "$BATS_TEST_TMPDIR/inside/same" "$BATS_TEST_TMPDIR/outside/same"
+  [ -z "$(git -C "$FRONTEND" for-each-ref 'refs/heads/slice')" ]
 }
