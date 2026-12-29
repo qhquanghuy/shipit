@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use toml::{Table, Value};
 
-use crate::pure::complete::{metrics_toml, recorded_issues};
+use crate::pure::complete::{IssueDraft, metrics_toml, recorded_issues};
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_name, element_named};
 use crate::pure::goal_repo::{GoalRepo, GoalRepos, slice_repo, toml_string};
 use crate::pure::logbook::{Entry, Logged, is_shipped_by};
+use crate::pure::repo_path::RepoPath;
 use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
 use crate::pure::state::waiting_on;
 
@@ -297,6 +298,79 @@ pub(crate) fn recorded(table: &Table, repos: &GoalRepos) -> Option<Vec<Made>> {
         .iter()
         .all(|name| repos.all().any(|repo| repo.name == *name));
     (known && names.len() == made.len()).then_some(made)
+}
+
+// Whether the completion record stays: every repository of the goal has its say.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Record {
+    Kept,
+    KeptFor(Vec<String>),
+    Deleted,
+}
+
+// Each repository with its `metrics.keep`; None when it cannot be asked, and then it did not say
+// false, so the record stays.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn record_end(_says: &[(&str, Option<bool>)]) -> Record {
+    Record::Kept
+}
+
+// One repository of a dry run. `issues` are those still to make, `done` the fold of the record.
+#[expect(dead_code, reason = "the dry run reads it in the next commit")]
+pub(crate) struct Part<'a> {
+    pub(crate) repo: &'a GoalRepo,
+    pub(crate) private: bool,
+    pub(crate) issues: &'a [IssueDraft],
+    pub(crate) counts: (u64, u64),
+    pub(crate) maps: usize,
+    pub(crate) done: Option<&'a Fold>,
+    pub(crate) decisions: Option<(&'a RepoPath, Vec<String>)>,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn dry_run_head(_goal: &GoalName, _repos: &GoalRepos, _record: &Record) -> String {
+    String::new()
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn dry_run_part(_goal: &GoalName, _part: &Part<'_>) -> String {
+    String::new()
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the dry run over several repositories is the first caller"
+    )
+)]
+pub(crate) const fn dry_run_owner(_parts: &[Part<'_>]) -> String {
+    String::new()
 }
 
 #[cfg(test)]
@@ -675,5 +749,151 @@ mod tests {
             };
             prop_assert_eq!(recorded(&read(&one), &repos(3)), Some(vec![to_first]));
         }
+
+        #[test]
+        fn the_record_goes_only_when_every_repository_says_so(
+            drawn in prop_oneof![
+                proptest::collection::vec(Just(Some(false)), 1..5),
+                proptest::collection::vec(
+                    prop_oneof![Just(Some(true)), Just(Some(false)), Just(None)],
+                    1..5,
+                ),
+            ],
+        ) {
+            let says: Vec<(&str, Option<bool>)> = NAMES.into_iter().zip(drawn).collect();
+            let stay: Vec<String> = says
+                .iter()
+                .filter(|(_, keep)| *keep != Some(false))
+                .map(|(name, _)| (*name).to_owned())
+                .collect();
+            let expected = if stay.is_empty() {
+                Record::Deleted
+            } else if stay.len() == says.len() {
+                Record::Kept
+            } else {
+                Record::KeptFor(stay)
+            };
+            prop_assert_eq!(record_end(&says), expected);
+        }
+    }
+
+    fn two() -> GoalRepos {
+        let repo = |name: &str| GoalRepo {
+            name: name.to_owned(),
+            path: PathBuf::from(format!("/p/{name}")),
+        };
+        GoalRepos::of(vec![repo("backend"), repo("frontend")]).expect("names that differ")
+    }
+
+    fn a_problem() -> IssueDraft {
+        IssueDraft {
+            title: "demo/alpha: second-opinion F1: a problem".to_owned(),
+            body: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_dry_run_says_each_text_of_the_contract() {
+        let (goal, repos) = (goal(), two());
+        let first = "goal demo is complete, over several repositories (backend, frontend). Keeps: ";
+        for (record, end) in [
+            (Record::Kept, "metrics/demo.toml. Deletes: goals/demo/."),
+            (
+                Record::KeptFor(vec!["frontend".to_owned(), "tools".to_owned()]),
+                "metrics/demo.toml (metrics.keep is not false in frontend, tools). Deletes: goals/demo/.",
+            ),
+            (
+                Record::Deleted,
+                "nothing ([metrics] keep = false in every repository). Deletes: goals/demo/ and metrics/demo.toml.",
+            ),
+        ] {
+            assert_eq!(
+                dry_run_head(&goal, &repos, &record),
+                format!("{first}{end}")
+            );
+        }
+
+        let decisions = RepoPath::parse("docs/decisions.md").expect("a path");
+        let issue = [a_problem()];
+        let pull_request = Fold::Opened("https://example.invalid/pull/2".to_owned());
+        let part = || Part {
+            repo: repos.first(),
+            private: false,
+            issues: &[],
+            counts: (0, 0),
+            maps: 0,
+            done: None,
+            decisions: None,
+        };
+        let answer = "alpha second-opinion F2: owner: keep the name";
+        for (part, end) in [
+            (part(), "GitHub issues to create (0): none. Folds: nothing."),
+            (
+                Part {
+                    issues: &issue,
+                    counts: (2, 0),
+                    maps: 1,
+                    decisions: Some((&decisions, vec![answer.to_owned()])),
+                    ..part()
+                },
+                "GitHub issues to create (1; 2 joined, 0 fixed): demo/alpha: second-opinion F1: a problem. Folds: 1 coverage map into .shipit/coverage/demo.toml, in a pull request of its own. Owner decisions (1): alpha second-opinion F2: owner: keep the name.",
+            ),
+            (
+                Part {
+                    private: true,
+                    maps: 2,
+                    decisions: Some((&decisions, Vec::new())),
+                    ..part()
+                },
+                "Known issues to print (0): none. Folds: 2 coverage maps into .git/shipit/coverage/demo.toml. Owner decisions (0): none.",
+            ),
+            (
+                Part {
+                    done: Some(&pull_request),
+                    ..part()
+                },
+                "done before: pull request https://example.invalid/pull/2.",
+            ),
+            (
+                Part {
+                    done: Some(&Fold::Nothing),
+                    issues: &issue,
+                    ..part()
+                },
+                "done before: no coverage map to fold. GitHub issues to create (1): demo/alpha: second-opinion F1: a problem.",
+            ),
+            (
+                Part {
+                    private: true,
+                    done: Some(&Fold::Private),
+                    issues: &issue,
+                    ..part()
+                },
+                "done before: folded into .git/shipit/coverage/demo.toml. Known issues to print (1): demo/alpha: second-opinion F1: a problem.",
+            ),
+        ] {
+            assert_eq!(
+                dry_run_part(&goal, &part),
+                format!("repository backend (/p/backend): {end}")
+            );
+        }
+
+        let answers = |at: usize, lines: Vec<String>| Part {
+            repo: repos.all().nth(at).expect("a repository"),
+            decisions: Some((&decisions, lines)),
+            ..part()
+        };
+        assert_eq!(
+            dry_run_owner(&[answers(0, Vec::new()), part()]),
+            "Owner: confirm, then run it again with --confirm."
+        );
+        assert_eq!(
+            dry_run_owner(&[
+                answers(0, vec![answer.to_owned()]),
+                part(),
+                answers(1, vec![answer.to_owned()]),
+            ]),
+            "Owner: check that each owner decision is in docs/decisions.md of backend and in docs/decisions.md of frontend, then confirm, then run it again with --confirm."
+        );
     }
 }
