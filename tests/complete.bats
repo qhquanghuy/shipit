@@ -1196,3 +1196,46 @@ FOLDED
   # The goal is gone, so no rerun can print its known issues: they must have been told already.
   [[ $output == *"known issue: demo/alpha: second-opinion F1: a problem"* ]]
 }
+
+# two_finished: the goal demo over $BACKEND and $FRONTEND with everything shipped. Each repository has
+# one coverage map on main and one known issue: alpha's receipt k 1 in backend, beta's k 2 in
+# frontend. The git hooks go, since they run the installed shipit.
+two_finished() {
+  local slice repo
+  two_repo_goal
+  for slice in alpha beta gamma proof; do
+    ship_entry "$slice"
+  done
+  for repo in "$BACKEND" "$FRONTEND"; do
+    rm -f "$repo/.git/hooks/pre-push" "$repo/.git/hooks/pre-commit"
+  done
+  cd "$BACKEND"
+  commit_map demo alpha 'DW1 = ["one"]'
+  a_receipt second-opinion 1
+  log_issue alpha second-opinion 1 F1
+  cd "$FRONTEND"
+  commit_map demo beta 'DW2 = ["one"]'
+  a_receipt informed-review 2
+  log_issue beta informed-review 2 F1
+  cd "$PARENT"
+}
+
+@test "complete: over several repositories, the dry run lists the part of each and changes nothing" {
+  local before folder
+  two_finished
+  fake_gh_across
+  before=$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")
+  for folder in "$PARENT" "$FRONTEND"; do
+    cd "$folder"
+    complete_goal demo
+    [ "$status" -eq 0 ]
+    [ "$output" = "goal demo is complete, over several repositories (backend, frontend). Keeps: metrics/demo.toml. Deletes: goals/demo/.
+repository backend ($BACKEND): GitHub issues to create (1): demo/alpha: second-opinion F1: a problem. Folds: 1 coverage map into .shipit/coverage/demo.toml, in a pull request of its own.
+- receipt $BACKEND/.git/shipit/receipts/review/$(k 1)/second-opinion.json
+repository frontend ($FRONTEND): GitHub issues to create (1): demo/beta: informed-review F1: a problem. Folds: 1 coverage map into .shipit/coverage/demo.toml, in a pull request of its own.
+- receipt $FRONTEND/.git/shipit/receipts/review/$(k 2)/informed-review.json
+Owner: confirm, then run it again with --confirm." ]
+  done
+  [ "$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")" = "$before" ]
+  [ ! -s "$GH_LOG" ]
+}

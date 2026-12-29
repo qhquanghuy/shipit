@@ -279,6 +279,11 @@ two_repo_goal() {
   cd "$PARENT" || return 1
 }
 
+# files_of <folder>...: every file below, as text to compare.
+files_of() {
+  find "$@" -type f -exec cksum {} + | sort
+}
+
 # plain_commit <file>: a commit of one new file with no trailer.
 plain_commit() {
   printf '%s\n' "$1" >"$1"

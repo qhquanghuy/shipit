@@ -31,11 +31,6 @@ lacks() {
   [ "$(grep -cE -- "$1" <<<"$output" || true)" = 0 ]
 }
 
-# files_of <folder>...: every file below, as text to compare.
-files_of() {
-  find "$@" -type f -exec cksum {} + | sort
-}
-
 # other_setup: a setup for frontend with another base branch and another order of the models.
 other_setup() {
   fixture_with 'gate.check=[]' 'gate.base="trunk"' 'agents.order=["haiku", "opus", "sonnet", "fable"]'
