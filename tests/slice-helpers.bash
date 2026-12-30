@@ -63,6 +63,7 @@ files_part() {
   local commit=$1 paths
   shift
   paths=$(printf '"%s", ' "$@")
+  # shellcheck disable=SC2016 # the backticks are Markdown
   printf '## Files\n\n```toml\ncommit = "%s"\nfiles = [%s]\n```\n' "$commit" "${paths%, }"
 }
 

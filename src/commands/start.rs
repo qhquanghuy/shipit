@@ -10,12 +10,14 @@ use crate::edge::goal_place::{StoredGoal, repo_goals, slice_git, stand};
 use crate::edge::places::Goals;
 use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::records::{
-    append_logbook, build_plan_path, exists, load_goal, load_goals, mark_started, metrics_path, old_metrics_path,
-    old_used_path, read_logbook, used_path,
+    append_logbook, build_plan_path, exists, load_goal, load_goals, mark_started, metrics_path,
+    old_metrics_path, old_used_path, read_logbook, used_path,
 };
 use crate::edge::setup_file::{Loaded, load_chosen};
 use crate::edge::site::{Site, Sites, site_of};
-use crate::edge::slice_git::{changed_with_status, create_branch_at, create_branch_with_file, origin_branch_of};
+use crate::edge::slice_git::{
+    changed_with_status, create_branch_at, create_branch_with_file, origin_branch_of,
+};
 use crate::edge::worktrees::ensure_slice_worktree;
 use crate::edge::write;
 use crate::pure::base::BaseRef;

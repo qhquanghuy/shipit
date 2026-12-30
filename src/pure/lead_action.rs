@@ -473,16 +473,18 @@ mod tests {
             any::<bool>(),
         )
             .prop_map(|(drawn, proof)| {
-                let slices = drawn.into_iter().map(|[counts, waits, planned, asked]| Given {
-                    state: if counts {
-                        State::BuildPlanReady
-                    } else {
-                        State::Planned
-                    },
-                    planned: counts || planned,
-                    asked: asked && !counts,
-                    ..bare(waits)
-                });
+                let slices = drawn
+                    .into_iter()
+                    .map(|[counts, waits, planned, asked]| Given {
+                        state: if counts {
+                            State::BuildPlanReady
+                        } else {
+                            State::Planned
+                        },
+                        planned: counts || planned,
+                        asked: asked && !counts,
+                        ..bare(waits)
+                    });
                 let proof = proof.then(|| Given {
                     proof: true,
                     ..bare(true)
