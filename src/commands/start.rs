@@ -93,8 +93,9 @@ fn overlap_with_started(
     overlap_refusal(this, &started)
 }
 
-// Over several repositories each one counts its own starts, so that a start in one leaves the guard
-// on in the others. Only the name of a view is read: a shipped slice no longer reads as started.
+// Over several repositories each one counts its own starts for its remote branch and old files, so
+// that a start in one leaves that guard on in the others. Only the name of a view is read: a
+// shipped slice no longer reads as started.
 fn refuse_used_goal(
     site: &Site,
     (entries, views): (&[Logged], &[&View]),
@@ -108,13 +109,19 @@ fn refuse_used_goal(
                 .iter()
                 .any(|view| view.goal == *goal && view.name == *slice)
     };
-    let traces = NameTraces {
-        started: entries
+    let starts = || {
+        entries
             .iter()
-            .any(|logged| matches!(logged.entry, Entry::Started { .. }) && here(&logged.slice)),
+            .filter(|logged| matches!(logged.entry, Entry::Started { .. }))
+    };
+    // The record and the mark in the user folder are the whole goal's: a start anywhere claims them.
+    let unclaimed = starts().next().is_none();
+    let traces = NameTraces {
+        started: starts().any(|logged| here(&logged.slice)),
         branch: origin_branch_of(git, goal)?,
-        kept: exists(&metrics_path(goals, goal)) || exists(&old_metrics_path(repo, goal)),
-        marked: exists(&used_path(goals, goal)) || exists(&old_used_path(repo, goal)),
+        kept: unclaimed && exists(&metrics_path(goals, goal))
+            || exists(&old_metrics_path(repo, goal)),
+        marked: unclaimed && exists(&used_path(goals, goal)) || exists(&old_used_path(repo, goal)),
     };
     match used_by(goal, traces) {
         Some(used) => Err(Failure::usage(format!(
