@@ -19,6 +19,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   list is in [claude-code.md](claude-code.md#merging-pushing-and-tags).
   - Replaced: the ship gate's questions on a merge, a push to the base branch and a tag.
   - Ruled out: a separate login for agents, which cannot merge or tag, as a requirement. It stays optional hardening.
+- **The repository of the goal judges the start of an agent, except that a goal in one repository, started from inside another repository, is still judged by that folder.**
+  A goal over several repositories has no folder of its own, and a session with a goal in one repository must behave as before.
+  - Ruled out: the goal's repository from every folder (the first design), because it changes a goal in one repository; the session's folder for a goal over several.
 - **A rule a tool can enforce lives in the tool, not in prose.**
   Rules that live only in instructions get skipped. Rules a tool enforces do not.
   - Ruled out: long instruction files that agents skim.
@@ -158,6 +161,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **Slice leads and all other agents have separate limits.**
   A slice lead waits for the agents it starts. In one shared limit, slice leads could take every place and wait for each other forever.
   - Replaced: one limit for all agents of a session.
+- **The agents of a session are counted together, whatever repositories they work in, and each start is held against the limit of its own repository.**
+  The owner chose one count; the load is that of one machine and one person. The lowest limit can delay the others.
+  - Ruled out: a count for each repository.
 - **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
   With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
   - Ruled out: rebasing or force-pushing a reviewed branch.
@@ -279,6 +285,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   With `metrics.keep` false, `shipit complete` deletes the sums too, so it leaves a small mark that the name is used.
   A goal completed with 0.3.0 or earlier keeps its name only in its own repository.
   - Ruled out: reusing a goal name.
+- **The record of a finished goal over several repositories is deleted only when every repository says so.**
+  One repository that wants the record would lose it by the setup of another.
+  - Ruled out: the setup of the first repository decides.
 - **`shipit complete` cleans up in full and keeps only what is really needed.**
   A completed goal should leave no leftovers. This also deletes the `worktree-agent-<id>` branches of the goal's agents that hold no commit of their own; one with commits of its own is kept and named.
   - Ruled out: deleting an agent branch that has commits of its own.
