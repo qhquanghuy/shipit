@@ -1,19 +1,37 @@
 [DW1]
 text = "After the roadmap is approved, the build plans of all slices are written side by side."
-tests = []
+tests = [
+  "pure::lead_action::tests::before_the_first_start_every_slice_with_no_counting_build_plan_is_named_for_its_plan_only",
+  "status: before any slice starts, the main lead line names every slice with no build plan, also one that waits",
+  "skills: after the roadmap is approved, one slice lead for each slice writes its build plan only",
+]
 
 [DW2]
 text = "The planners share one facts file, written once by a scout."
-tests = []
+tests = [
+  "skills: one scout writes the facts file, and every planner gets it",
+]
 
 [DW3]
 text = "One reviewer checks that the build plans agree on what they need from each other."
-tests = []
+tests = [
+  "pure::lead_action::tests::when_every_build_plan_counts_the_line_names_the_cross_check_before_the_first_start",
+  "skills: one plan reviewer checks that all build plans agree before a slice is made",
+]
 
 [DW4]
 text = "The questions for the owner from all build plans come together, before any code."
-tests = []
+tests = [
+  "pure::lead_action::tests::before_the_first_start_a_question_is_an_ask_only_once_no_other_build_plan_is_left_to_write",
+  "skills: the questions of all build plans are asked together, before any code",
+]
 
 [DW5]
 text = "`shipit start` sees when files a build plan names have changed since its review, and a short update of that plan comes first."
-tests = []
+tests = [
+  "pure::plan_files::tests::a_build_plan_is_out_of_date_exactly_when_a_change_touches_a_file_it_names",
+  "start: refused when a file the build plan names changed since the plan was read, and started once the plan is updated",
+  "start: refused when the repository does not have the commit the build plan was read at",
+  "store put: a build plan read at a commit the repository does not have is refused",
+  "skills: a build plan whose files changed gets a short update before the start",
+]
