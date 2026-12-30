@@ -17,13 +17,13 @@ use crate::edge::claude_session::current_session;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::home::user_folder;
-use crate::edge::hook_process::shipit_project;
+use crate::edge::hook_process::{all_records, shipit_project};
 use crate::edge::records::sessions_path;
 use crate::pure::dispatch::{
     Described, Invocation, command_help, dispatch, unknown_command, usage,
 };
 use crate::pure::failure::Failure;
-use crate::pure::session::hooks_notice;
+use crate::pure::session::{gate_saw, hooks_notice};
 
 type Run = fn(&[OsString], &mut dyn Write, &mut dyn Write) -> Result<(), Failure>;
 
@@ -88,13 +88,14 @@ fn execute(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Resul
     }
 }
 
-// A session the record knows costs one git call and one read; the project test runs only for
-// an unknown session, so the notice speaks exactly where the hooks would act.
+// A session the record knows costs one git call and one read; the agent record is read, and the
+// project test runs, only for an unknown session, so the notice speaks exactly where the hooks would act.
 fn session_notice(name: &str) -> Option<&'static str> {
     let session = current_session(name)?;
     let git = Git::find().ok()?;
     let record = read_text(&sessions_path(&user_folder()?)).unwrap_or_default();
-    let notice = hooks_notice(&session, &record)?;
+    let notice = hooks_notice(&session, &record)
+        .filter(|_| !gate_saw(&session, &all_records().unwrap_or_default()))?;
     shipit_project(&git).then_some(notice)
 }
 

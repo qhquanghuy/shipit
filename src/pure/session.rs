@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use crate::pure::agent_ledger::admitted;
 use crate::pure::run_record::read_sessions;
 
 const JOINER: char = '·';
@@ -87,12 +88,13 @@ pub(crate) fn hooks_notice(session: &ClaudeSession, record: &str) -> Option<&'st
     (!read_sessions(record).contains_key(&session.0)).then_some(HOOKS_NOT_LOADED)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "main calls it in the next commit")
-)]
-pub(crate) fn gate_saw(_session: &ClaudeSession, _agent_record: &str) -> bool {
-    false
+// A session started in another folder is noted only when a role agent's call returns, after a
+// foreground agent ran all its commands. The gate's admitted line, written before, shows that the
+// hooks saw the session.
+pub(crate) fn gate_saw(session: &ClaudeSession, agent_record: &str) -> bool {
+    admitted(agent_record)
+        .iter()
+        .any(|line| line.session == session.0)
 }
 
 #[cfg(test)]

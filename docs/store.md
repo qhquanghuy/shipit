@@ -85,7 +85,7 @@ The goals and the session and agent records are in one folder of the user, share
   shipit-makers.jsonl.lock     its lock
 ```
 
-Every line starts with `"repo"`, the git common directory of its repository, and a command reads only the lines of its own repository; the notice that the hooks are not loaded reads every line of `sessions.jsonl`, since a session id is unique on the machine. A record is written while its lock file is held, so a completion that rewrites a record loses no line that another session appends.
+Every line starts with `"repo"`, the git common directory of its repository, and a command reads only the lines of its own repository; the notice that the hooks are not loaded reads every line of `sessions.jsonl` and `shipit-makers.jsonl`, since a session id is unique on the machine. A record is written while its lock file is held, so a completion that rewrites a record loses no line that another session appends.
 
 A session start (`startup` and `resume`) or the return of a role agent's call makes the folder, in a repository whose setup file is in the working tree or at HEAD, and an admitted agent start makes it when it is gone. A session is noted only when the user folder and the repository's store folder are both there.
 
@@ -392,7 +392,7 @@ With a private setup, `maps` holds the slice's own map, and the record also has 
 
 **When a run is recorded.** A role agent (one the agent gate admitted with a goal) is recorded at its stop. A foreground agent stops before its call returns, when no line pairs it with its call yet, so its call's return tells it when the agent's own transcript holds a reply; the return of a background agent's call comes at its launch, when it holds none. `shipit status` reads the lines to name the worktrees of agents that ended.
 
-**The sessions file.** `sessions.jsonl`, in the user folder, has `{"repo":…,"session":…,"transcript":…,"branch":…,"time":…}` for each session, appended at a session start (`startup` and `resume`) and at the return of a role agent's call. It is written only when the user folder and the repository's store folder exist and the hook input names `transcript_path`. The hook makes both folders at a session start (`startup` and `resume`) and at the return of a role agent's call, only in a repository whose setup file is in the working tree or at HEAD. The notice that a session is not in the record reads it.
+**The sessions file.** `sessions.jsonl`, in the user folder, has `{"repo":…,"session":…,"transcript":…,"branch":…,"time":…}` for each session, appended at a session start (`startup` and `resume`) and at the return of a role agent's call. It is written only when the user folder and the repository's store folder exist and the hook input names `transcript_path`. The hook makes both folders at a session start (`startup` and `resume`) and at the return of a role agent's call, only in a repository whose setup file is in the working tree or at HEAD. The notice that a session is not in the record reads it, and is not printed for a session that an `admitted` line of the agent record names.
 
 `shipit complete` deletes `runs.jsonl` with the goal's folder. Lines are only appended, never rewritten.
 
