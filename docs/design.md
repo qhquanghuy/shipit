@@ -75,8 +75,8 @@ A review also gives the reader of the change a **reading path**: one flow for ea
 change adds or alters, with the steps in call order, a risk word where care is needed, a link
 to each line, and a Mermaid diagram of the flow; the files on no path, grouped with a risk word; and **look here**, which opens with
 every test the change edited, removed or weakened, and then the spots the reviewer is least sure of.
-The path and the other files are written once, after the last round, by one more reader run, at
-both levels; the informed reviewer writes `none` there and spends its time on defects.
+The path and the other files are written after the last round, again after a later fix, by one more
+reader run, at both levels; the informed reviewer writes `none` there and spends its time on defects.
 
 Every review, and every report an agent gives, ends with three lists: **Verified** (checked by
 running something; each item names the command or test), **Inferred** (reasoned, not run) and

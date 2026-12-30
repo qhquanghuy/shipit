@@ -17,7 +17,7 @@ WORD_LIMITS=(
   skills/shipit/SKILL.md:1347
   skills/shipit-roadmap/SKILL.md:1708
   skills/shipit-slice/SKILL.md:2584
-  skills/shipit-review/SKILL.md:2291
+  skills/shipit-review/SKILL.md:2272
   skills/shipit-test-drive/SKILL.md:692
   agents/maker.md:837
   agents/model-scout.md:274

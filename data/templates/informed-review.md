@@ -13,7 +13,7 @@ One short paragraph: what the change does and why this outcome.
 One item per part the reader explained, starting `[matches] `, `[wrong] ` or `[unclear] `, then why, held against the goal and the build plan. A signal for you, not a gate. With no reader the one item is `[unclear] no reader`, because an empty part is refused.
 
 ## Reading path
-The single item `none`: a reader writes the path once, after the last round (`review`). Spend the time on defects.
+The single item `none`: a reader writes the path after the last round (`review`). Spend the time on defects.
 
 ## Other files
 The single item `none`, for the same reason.
