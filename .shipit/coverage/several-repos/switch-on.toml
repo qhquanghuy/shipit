@@ -1,11 +1,25 @@
 [DW3]
 text = "The whole goal runs from one session started in a parent folder that is no git repository: the session never moves, and makers, reviewers, push and pull request work in the slice's repository."
-tests = []
+tests = [
+  "several repositories: a goal runs from its parent folder to completed, each slice in its own repository",
+  "start: over several repositories, the branch, the map and the worktree are made in the slice's repository",
+  "start: over several repositories, a slice follows the base and the private setup of its own repository",
+  "start: over several repositories, a slice whose repository is gone or not named is refused and nothing is written",
+  "start: over several repositories, the first start in each one refuses a goal name that its remote has used",
+]
 
 [DW4]
 text = "Order holds across repositories: a slice that waits for another starts only when that one is merged on the base branch of its own repository. Slices that do not wait for each other run at the same time, also in different repositories."
-tests = []
+tests = [
+  "start: over several repositories, a slice waits for one in another repository, and the others run at the same time",
+  "several repositories: a goal runs from its parent folder to completed, each slice in its own repository",
+]
 
 [DW8]
 text = "A goal in one repository works as in 0.3.2: the same commands and flags."
-tests = []
+tests = [
+  "start: creates the branch from the base and logs it",
+  "start: the cap counts across goals",
+  "start: a goal name used on the remote is refused for its first slice, not for later ones",
+  "across: a goal in one repository takes its commands with --goal from a parent folder",
+]
