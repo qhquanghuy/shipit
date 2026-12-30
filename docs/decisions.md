@@ -149,13 +149,19 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A question stands on its own: it says what is being built, what happens today and what each choice changes, and names a build-plan step or a done-when id only with what it is.**
   The owner does not read build plans, so a question about "step 3" could not be answered without asking back.
   - Ruled out: the main lead explaining a slice lead's question in its own words. It has not read the build plan and would guess.
-- **The main lead starts one slice lead for each slice of a wave, and a new one takes the slice over before the first maker and before each fix round's maker. Each ends with one short message. A single slice is a wave of one.**
+- **The main lead starts one slice lead for each slice of a wave, after the build plans are written, and a new one takes the slice over before the first maker and before each fix round's maker. Each ends with one short message. A single slice is a wave of one.**
   A slice lead reads its whole history again at each call. Measured on 22 slice leads of this project: about 10.7M tokens each, nearly all re-reads; the context starts near 35-40k and passes 200k in long slices. Simulated on those logs: these two cuts save 32-39% of slice lead tokens, with 2 handovers for each slice. The main lead's own cost of waking at each handover (median context about 160k) is not in that number.
   The reports of planners, makers and reviewers filled the main lead's context: they were 41% of its text in the one goal that was measured. Now they stay with the slice lead. The owner does not pick how slices run.
   - Ruled out: a third cut, between make and review: it adds only about 1% and wakes the main lead once more.
   - Ruled out: one session per slice, which was too manual, and a choice of ways at the start of a goal, which cost a decision point.
   - Replaced: the lead ran every slice itself and started each maker and reviewer.
   - Replaced: the slice lead runs the whole slice.
+- **After the owner approves a roadmap of two or more slices, a slice lead for each slice writes its build plan, side by side; the owner gets the questions of all of them together, and one reviewer checks that they agree, before any code.** (lead's call)
+  With one build plan after another, a slice waited for the merge of the one before it to be planned, the owner was asked at each one, and a mismatch between two build plans showed only in code. A slice lead that writes a build plan makes no branch, so it takes no started place and never waits for a merge. The `main lead:` line holds the questions; that no slice is made before the check approves is held by the skill alone.
+  - Ruled out: the main lead starting the planners. Their reports would fill its context, and step 1 of `shipit-slice` holds the whole round already.
+- **The facts file and the report of the cross-check are drafts in `.shipit/td/<goal>/`.** (lead's call)
+  Both are read soon after they are written, by agents of the same goal. A lost facts file costs one scout run, a lost report one review.
+  - Ruled out: a new kind of store file, and a receipt for the cross-check: a new record bound to several build plans, more than the goal asks.
 - **A slice lead asks for foreground agents, waits when one is only launched (with `Poll`, else by ending its turn), and never continues an ended one; only the main lead asks for background agents.**
   An interactive session ignores `run_in_background: false`: the call returns at launch. The result comes back to a `Poll` inside the slice lead's turn, or wakes it after its turn ended (seen, docs/claude-code.md, Nested agents).
   - Ruled out: waiting with sleep or by reading output files, and ending as stopped or blocked while an agent still runs.
@@ -233,7 +239,7 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A build plan names, for each step, the interface, the tests by name with an example, the edge cases, the files to reuse, what must not change and the command that shows the step is done.**
   A maker on medium effort does worse with a thin build plan. At the full level the build plan reviewer checks this detail; its advice on the maker is under Models.
   - Ruled out: a build plan that holds the code itself.
-- **`shipit start` compares the files a build plan names since the commit they were read at, and a short update of the build plan comes before the start.**
+- **`shipit start` compares the files a build plan names since the commit they were read at, and a short update of the build plan comes before the start.** (lead's call)
   A build plan can be written long before its slice starts, and then says what was true then. In a chain each merge that changes a named file costs the next slice one planner run and, on a full slice, one plan review before its start; files such as `docs/formats.md` are named by nearly every slice, so this is the usual case. The update is short, and it replaces planning only after the merge, or making from an old build plan.
   - Ruled out: the paths a slice owns (too wide: they name what it may change, not what it relies on); the commit of the review (too late: a change between the reading and the review is missed).
 - **A build plan is reviewed only at the full level, read from the slice's owns before the work exists; a goal with one slice has no roadmap.** (owner's call)

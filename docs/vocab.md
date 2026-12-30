@@ -15,6 +15,8 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | slice | one piece complete end to end, under the cap, shippable alone; never a broken piece | one PR that leaves main releasable |
 | cap | size limit per slice; the domain pack says how size is measured | ≤ 60 changed files |
 | build plan | how one slice is made and how each part is checked | steps that name their tests and commands |
+| facts file | what several build plans of a goal need to know, written once by a scout before them | `.shipit/td/<goal>/facts.md` |
+| cross-check | one reviewer reads all build plans of a goal and checks that they agree, before any slice is made | `.shipit/td/<goal>/cross-check.md` |
 | make | doing the slice | implementing on a branch |
 | check | a script, pass/fail, no judgement; also the phase | `scripts/check`: size, fmt, clippy, tests |
 | receipt | record of a check, review or test drive: who, on exactly which version, result | stamp keyed by git tree hash |
@@ -47,8 +49,8 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 |---|---|---|
 | owner | sets the goal, answers decision points, ships; always a person | the user |
 | lead, main lead | runs the flow at the goal level, writes the roadmap, starts the slice leads, asks the owner | main session |
-| slice lead | runs one slice, or one phase of it, from build plan to open pull request and starts every agent it needs; never asks the owner | subagent `shipit:slice` |
-| scout | collects background facts | haiku agent |
+| slice lead | runs one slice, or one phase of it (its build plan only, before any code), from build plan to open pull request and starts every agent it needs; never asks the owner | subagent `shipit:slice` |
+| scout | collects background facts; writes the facts file of a goal | haiku agent |
 | planner | writes a build plan as a draft; for the roadmap, the lead is the planner | subagent `shipit:planner` |
 | maker | does make | sonnet, medium effort |
 | reviewer | informed review or second opinion; not ranked below whoever made the thing | Opus reviewing Sonnet |
