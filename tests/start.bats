@@ -478,7 +478,7 @@ plan_at() {
 nothing_started() {
   [ -z "$(git branch --list 'slice/*')" ]
   [ ! -e "$(store)/started" ]
-  [ ! -e "$(user_folder)/goals/demo/logbook.jsonl" ]
+  [ -z "$(jq -c 'select(.event == "started")' "$(user_folder)/goals/demo/logbook.jsonl")" ]
   [ ! -e .shipit/wt ]
 }
 

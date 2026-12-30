@@ -19,7 +19,6 @@ pub(crate) struct PlanFiles {
 
 impl PlanFiles {
     // The changed paths that are a named file, below it or a folder above it, in the order given.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
     pub(crate) fn touched(&self, changed: &[String]) -> Vec<String> {
         changed
             .iter()

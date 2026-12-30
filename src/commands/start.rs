@@ -4,17 +4,18 @@ use std::path::Path;
 
 use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
+use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::goal_place::{StoredGoal, repo_goals, slice_git, stand};
 use crate::edge::places::Goals;
 use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::records::{
-    append_logbook, exists, load_goal, load_goals, mark_started, metrics_path, old_metrics_path,
+    append_logbook, build_plan_path, exists, load_goal, load_goals, mark_started, metrics_path, old_metrics_path,
     old_used_path, read_logbook, used_path,
 };
 use crate::edge::setup_file::{Loaded, load_chosen};
 use crate::edge::site::{Site, Sites, site_of};
-use crate::edge::slice_git::{create_branch_at, create_branch_with_file, origin_branch_of};
+use crate::edge::slice_git::{changed_with_status, create_branch_at, create_branch_with_file, origin_branch_of};
 use crate::edge::worktrees::ensure_slice_worktree;
 use crate::edge::write;
 use crate::pure::base::BaseRef;
@@ -27,12 +28,15 @@ use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Logged, is_shipped_by, line};
 use crate::pure::overlap::{Owner, overlap_refusal};
+use crate::pure::plan_files::{PlanFiles, files_of};
+use crate::pure::receipt::Oid;
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, SliceName, splits};
 use crate::pure::setup::HEAD;
 use crate::pure::setup_source::SetupSource;
 use crate::pure::state::{StartFacts, View, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
+use crate::pure::text::comma_list;
 use crate::pure::worktrees::slice_worktree;
 
 // Anchored and ending in a slash: it never matches `.shipit/coverage/`.
@@ -41,11 +45,11 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is the base's tip with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there. With --goal it also runs from a folder outside any repository. A slice of a goal over several repositories is started in its own repository, by that repository's setup.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own, or when a file that its build plan names has changed on the base since the plan was read (a build plan that names no files starts with a note); fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is the base's tip with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there. With --goal it also runs from a folder outside any repository. A slice of a goal over several repositories is started in its own repository, by that repository's setup.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
-    "refused: a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, or a started slice owns overlapping paths",
-    "usage, setup, goal or roadmap error, or a goal name that is already used",
+    "refused: a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, a started slice owns overlapping paths, or a file its build plan names has changed",
+    "usage, setup, goal or roadmap error, a build plan whose list of files cannot be read, or a goal name that is already used",
     "",
 ];
 
@@ -153,6 +157,65 @@ fn skeleton_of(meets: &[QualifiedDoneWhen], items: &[(DoneWhen, String)]) -> Cov
             })
             .collect(),
     }
+}
+
+fn tip_of(git: &Git, base: &BaseRef) -> Result<Oid, Failure> {
+    git.commit_of(OsStr::new(&base.full()))
+        .ok_or_else(|| Failure::usage(format!("{base} is not a commit")))
+}
+
+// A build plan from before the Files part was asked for has nothing to compare: a note, no refusal.
+fn refuse_old_plan(
+    site: &Site,
+    (goal, slice): (&GoalName, &SliceName),
+    target: &Oid,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    let text = read_text(&build_plan_path(site.found.goals(), goal, slice))?;
+    let plan = files_of(&text).map_err(|problems| {
+        Failure::usage(format!(
+            "the build plan of {slice} has a Files part that cannot be read: {}",
+            problems.join("; ")
+        ))
+    })?;
+    let Some(plan) = plan else {
+        writeln!(
+            err,
+            "shipit: the build plan of {slice} names no files, so changes since its review are not looked for"
+        )
+        .ok();
+        return Ok(());
+    };
+    match plan_out_of_date(&site.git, (slice, &plan), target)? {
+        Some(why) => Err(Failure::no(why)),
+        None => Ok(()),
+    }
+}
+
+// The refusal, or None when the build plan is up to date with the target. The trees are compared,
+// so the commit it was read at need not be an ancestor of the target.
+fn plan_out_of_date(
+    git: &Git,
+    (slice, plan): (&SliceName, &PlanFiles),
+    target: &Oid,
+) -> Result<Option<String>, Failure> {
+    let commit = &plan.commit;
+    if git.commit_of(OsStr::new(commit.as_str())).is_none() {
+        return Ok(Some(format!(
+            "the build plan of {slice} was read at {commit}, which this repository does not have; update the build plan to {target} first (shipit-slice, step 2)"
+        )));
+    }
+    let changed: Vec<String> = changed_with_status(git, commit, OsStr::new(target.as_str()))?
+        .into_iter()
+        .map(|(_status, path)| path)
+        .collect();
+    let touched = plan.touched(&changed);
+    Ok((!touched.is_empty()).then(|| {
+        format!(
+            "files that the build plan of {slice} names changed since {commit}: {}; update the build plan to {target} first (shipit-slice, step 2)",
+            comma_list(&touched)
+        )
+    }))
 }
 
 fn log_start(
@@ -309,6 +372,8 @@ pub(crate) fn run(
     }
 
     refuse_used_goal(&site, (&entries, &views), &goal)?;
+    let target = tip_of(git, &site.base_ref)?;
+    refuse_old_plan(&site, (&goal, &slice), &target, err)?;
 
     let items = newest_goal_items(goals, &goal)
         .map_err(Failure::usage)?

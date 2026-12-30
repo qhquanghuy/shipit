@@ -340,6 +340,18 @@ are required, and there is no other key.
 | `.files` | `must be an array of paths`, `must list at least one path` |
 | `.files[i]` | `must be a path inside the repository, written like src/a.rs or docs/`, `"<item>" is listed twice` |
 
+`shipit start` is the last to read it: after its other refusals it compares the trees at `commit` and at the tip of the
+base, where the branch will be made, so a change made between the reading and the review is seen too. A changed path that
+is a listed one, below it or a folder above it stops the start. A stopped start writes nothing. The short update that
+follows is step 2 of the skill `shipit-slice`.
+
+| Exit | After `shipit: ` | When |
+|---|---|---|
+| 1 | `files that the build plan of <slice> names changed since <commit>: <paths>; update the build plan to <target> first (shipit-slice, step 2)` | a listed file changed; `<paths>` names each one, and `<target>` is the base's tip, the new `commit` |
+| 1 | `the build plan of <slice> was read at <commit>, which this repository does not have; update the build plan to <target> first (shipit-slice, step 2)` | no such commit in the slice's repository |
+| 2 | `the build plan of <slice> has a Files part that cannot be read: <problems>` | a stored build plan with a wrong block (a copy by hand) |
+| 0 | `the build plan of <slice> names no files, so changes since its review are not looked for` | a build plan with no such block, from an older ShipIt: a note, and the slice starts |
+
 ## Test lines
 
 `shipit coverage` reads the output of the test command, stdout and stderr together (nextest prints its `PASS` lines on stderr), line by line and keeps the name of each test that passed. Before a line is read, a Nix log prefix is read away: one word with no space in it, then `> ` (`demo-tests> `), once; a word with a space in it is no prefix, and the line is read whole. Then the spaces around the line are read away. A line counts in one of these forms:
