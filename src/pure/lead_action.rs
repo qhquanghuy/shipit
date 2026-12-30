@@ -154,14 +154,17 @@ fn turn_of(goal: &GoalView, first: bool, view: &View, asked: &[Asked]) -> Turn {
         && view.state == State::Planned
         && !view.started
         && (lead.waits || first);
-    let shut = lead.waits && (proof || view.state == State::BuildPlanReady);
+    let question = question_of(view, asked);
+    // The cross-check, before the first start, can send a stored build plan back to a question.
+    let ready = view.state == State::BuildPlanReady && !(first && question.is_some());
+    let shut = lead.waits && (proof || ready);
     if view.state == State::Shipped || (split && lead.unnamed.is_empty()) || shut {
         Turn::Nothing
     } else if goal.roadmap == RoadmapReview::NoRoadmap && !lead.planned && !view.started {
         Turn::Act(LeadAct::Decide)
     } else if view.merged.is_some() {
         turn(command.map(LeadAct::LogShipped))
-    } else if let Some(question) = question_of(view, asked) {
+    } else if let Some(question) = question {
         Turn::Act(LeadAct::Ask(question.path.clone()))
     } else if view.state == State::ReadyToShip && lead.pushed {
         turn(command.map(LeadAct::Wait))
