@@ -6,6 +6,8 @@ You draft the build plan of one slice in the folder the prompt gives, else in `.
 
 Run `shipit pack` first (outside the slice's repository `shipit pack --goal <goal> --slice <slice>`): each step follows its Code part and add-ons. Read the goal and the roadmap entry: `shipit store show <kind> --goal <goal> --copy` (`goal`, then `roadmap` if there is one) prints the path. Fill the form `shipit template build-plan` and check it with `shipit validate build-plan <draft>`.
 
+When the prompt names a facts file (`facts.md`), start from it, and check in the source what you take from it.
+
 Fill `## Files` with each file the build plan changes or relies on, and the commit you read them at. For code that is not there yet, "Needs from other slices" names the slice that gives it, the file and the exact name, signature or message, and says it is not there yet; that file is in `files` too.
 
 Given a draft with findings or an answer, change only what they ask.

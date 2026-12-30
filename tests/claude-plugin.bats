@@ -449,7 +449,7 @@ build() {
   done
   grep -q '^tools: Read, Grep, Glob, Bash, Write$' "$PLUGIN/agents/plan-reviewer.md"
   grep -q '^tools: Read, Grep, Glob, Bash$' "$PLUGIN/agents/reader.md"
-  grep -q '^tools: Read, Grep, Glob, Bash$' "$PLUGIN/agents/scout.md"
+  grep -q '^tools: Read, Grep, Glob, Bash, Write$' "$PLUGIN/agents/scout.md"
   grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit$' "$PLUGIN/agents/work-reviewer.md"
   grep -q '^tools: Read, Grep, Glob, Bash, WebSearch, WebFetch$' "$PLUGIN/agents/model-scout.md"
   grep -q '^tools: Read, Grep, Glob, Bash, Write, Edit$' "$PLUGIN/agents/maker.md"
