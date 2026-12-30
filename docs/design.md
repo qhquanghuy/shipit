@@ -57,7 +57,7 @@ functional.
 | build plan | Say how each part is verified before making. Fix interfaces; leave bodies to the maker. Reviewed first, by a model that does not rank below the planner's. |
 | make | Cheapest capable model, one task at a time, no review mid-way. Code is written for its reviewer. Use the machine's tools; never install globally. |
 | check | Tools enforce, not prose. Runs once per exact version and leaves a receipt. A slice cannot change its own checks; only a setup-only change may, and it touches only the setup file and the files the setup lists as setup files (the configs its check tools read), nothing else. |
-| review | Not ranked below the maker. At the light level one ranked review, the informed review; at the full level also the blind second opinion and the teach-back reader, which is a signal. One rule sets the level (Review levels, below). Findings are fixed or written down as known issues. |
+| review | Not ranked below the maker. At the light level one ranked review, the informed review; at the full level also the blind second opinion and the teach-back reader, which is a signal. A reader writes the reading path after the last round. One rule sets the level (Review levels, below). Findings are fixed or written down as known issues. |
 | test drive | Use it as its audience would, from the goal only, never the code. Checklist first, then exploration. |
 | fix rounds | Limited (2 by default); the build plan review has its own rounds under the same limit and takes no no-wait: its "no" goes to the owner directly. From round 2 each reviewer reads only its own earlier report and the fix diff. Past the limit, the reviewer who raised each open must-fix says whether it may wait as a known issue (`shipit log <slice> known-issue`) or not (`shipit log <slice> no-wait`); a no goes to the owner. |
 | recheck | Trust no receipt; run everything again where the maker has no control, except the runs of each named test at the commit that added it, which only the local check runs. |
@@ -69,12 +69,14 @@ The human reviewer reads the change, so the code must be simple to read. The rul
 part of the domain pack, with the add-ons the setup names in `packs.addons`; `shipit pack` prints them.
 
 A **reader** (a low-rank model) explains the change without seeing the build plan. The informed
-reviewer compares that explanation with the goal, or with what the pull request claims when there is no goal. It is a signal, not a gate. In a slice the reader runs at the full review level only.
+reviewer compares that explanation with the goal, or with what the pull request claims when there is no goal. It is a signal, not a gate. In a slice this teach-back runs at the full review level only.
 
 A review also gives the reader of the change a **reading path**: one flow for each entry point the
 change adds or alters, with the steps in call order, a risk word where care is needed, a link
 to each line, and a Mermaid diagram of the flow; the files on no path, grouped with a risk word; and **look here**, which opens with
 every test the change edited, removed or weakened, and then the spots the reviewer is least sure of.
+The path and the other files are written once, after the last round, by one more reader run, at
+both levels; the informed reviewer writes `none` there and spends its time on defects.
 
 Every review, and every report an agent gives, ends with three lists: **Verified** (checked by
 running something; each item names the command or test), **Inferred** (reasoned, not run) and
@@ -223,7 +225,7 @@ the packs in use and the limits on messages to the owner. `[agents.parallel]` na
 | `shipit-roadmap` | lead | goal with done-when | A reviewed roadmap: slices under the cap, their order (`after`), which need a test drive. Stops at a decision point for the owner, then starts a slice lead for each slice of a wave. |
 | `shipit-slice` | slice lead, one at a time per slice | roadmap, one slice | A slice ready to ship: build plan, its review, the work, receipts, known issues. Stops before ship. |
 | `shipit-test-drive` | tester | goal, done-when, the finished result | Findings and a test-drive result. The tester never sees how the work was made. |
-| `shipit-review` | owner, lead, or `shipit-slice` | a pull request or branch; the goal, done-when and build plan when there are any | A review: the reader's teach-back and where it differs from what the change claims, a reading order with the spots to look at first, findings, the correctness, security and performance answers, and the outcome. `shipit-slice` uses it for the informed review and the second opinion. Outside a ShipIt project it still runs and says which checks it skipped (rank, receipt, coverage). |
+| `shipit-review` | owner, lead, or `shipit-slice` | a pull request or branch; the goal, done-when and build plan when there are any | A review: the reader's teach-back (full level) and where it differs from what the change claims, a reading order with the spots to look at first, findings, the correctness, security and performance answers, and the outcome. `shipit-slice` uses it for the informed review and the second opinion. Outside a ShipIt project it still runs and says which checks it skipped (rank, receipt, coverage). |
 
 Each skill is written as a function: its inputs, its one output, the effects it may cause, and
 every outcome with what follows it.
@@ -249,7 +251,7 @@ the next phase only after it validates.
 | reviewer | review, or a review of a roadmap or a build plan | approve, approve after fixes, rework |
 | tester | test drive | pass, findings |
 | researcher | model advice | ready for the owner |
-| reader | explanation of the change, written without the build plan | understood, unclear |
+| reader | explanation of the change, written without the build plan; after the last round, the reading path | understood, unclear |
 
 A scout that returns `partial` or `not found` is asked once more with a narrower question and
 where it already looked. If that is still not enough, the question goes to the scout's `escalate_to`

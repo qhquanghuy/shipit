@@ -12,7 +12,7 @@ Start every agent, from `shipit:planner` on, with `run_in_background: false`, an
 
 Every start names the slice: a maker, a reviewer and a tester by the prompt line `shipit-branch: slice/<goal>/<slice>`, any other agent by that line or its label. The paths in a prompt are whole, as seen from your folder.
 
-Write each report whole and unchanged into `.shipit/td/<slice>`. Never edit a claim, the build plan or the code. Never store a file that the tool refused.
+Write each report whole and unchanged into `.shipit/td/<slice>`. A work reviewer's form is in its own file: give `shipit submit` that path. Never edit a claim, the build plan or the code. Never store a file that the tool refused.
 
 Write and edit files only with the Write and Edit tools, never with a command.
 

@@ -16,18 +16,18 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1347
   skills/shipit-roadmap/SKILL.md:1708
-  skills/shipit-slice/SKILL.md:2567
-  skills/shipit-review/SKILL.md:2035
+  skills/shipit-slice/SKILL.md:2584
+  skills/shipit-review/SKILL.md:2291
   skills/shipit-test-drive/SKILL.md:692
   agents/maker.md:837
   agents/model-scout.md:274
   agents/plan-reviewer.md:419
   agents/planner.md:375
-  agents/reader.md:216
+  agents/reader.md:267
   agents/scout.md:226
-  agents/slice.md:460
+  agents/slice.md:474
   agents/tester.md:150
-  agents/work-reviewer.md:697
+  agents/work-reviewer.md:729
 )
 MAX_LINE_WORDS=130
 
