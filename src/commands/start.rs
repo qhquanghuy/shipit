@@ -6,14 +6,14 @@ use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
 use crate::edge::goal_place::{StoredGoal, repo_goals, slice_git, stand};
-use crate::edge::places::{Goals, Repo};
+use crate::edge::places::Goals;
 use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::records::{
     append_logbook, exists, load_goal, load_goals, mark_started, metrics_path, old_metrics_path,
     old_used_path, read_logbook, used_path,
 };
 use crate::edge::setup_file::{Loaded, load_chosen};
-use crate::edge::site::{Sites, site_of};
+use crate::edge::site::{Site, Sites, site_of};
 use crate::edge::slice_git::{create_branch_at, create_branch_with_file, origin_branch_of};
 use crate::edge::worktrees::ensure_slice_worktree;
 use crate::edge::write;
@@ -25,7 +25,7 @@ use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, unknown_argument};
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
-use crate::pure::logbook::{Entry, is_shipped_by, line};
+use crate::pure::logbook::{Entry, Logged, is_shipped_by, line};
 use crate::pure::overlap::{Owner, overlap_refusal};
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, SliceName, splits};
@@ -93,15 +93,25 @@ fn overlap_with_started(
     overlap_refusal(this, &started)
 }
 
+// Over several repositories each one counts its own starts, so that a start in one leaves the guard
+// on in the others. Only the name of a view is read: a shipped slice no longer reads as started.
 fn refuse_used_goal(
-    git: &Git,
-    (goals, repo): (&Goals, &Repo),
+    site: &Site,
+    (entries, views): (&[Logged], &[&View]),
     goal: &GoalName,
 ) -> Result<(), Failure> {
+    let (git, repo, goals) = (&site.git, &site.repo, site.found.goals());
+    let several = site.found.several(goal).is_some();
+    let here = |slice: &SliceName| {
+        !several
+            || views
+                .iter()
+                .any(|view| view.goal == *goal && view.name == *slice)
+    };
     let traces = NameTraces {
-        started: read_logbook(goals, goal)?
+        started: entries
             .iter()
-            .any(|logged| matches!(logged.entry, Entry::Started { .. })),
+            .any(|logged| matches!(logged.entry, Entry::Started { .. }) && here(&logged.slice)),
         branch: origin_branch_of(git, goal)?,
         kept: exists(&metrics_path(goals, goal)) || exists(&old_metrics_path(repo, goal)),
         marked: exists(&used_path(goals, goal)) || exists(&old_used_path(repo, goal)),
@@ -291,7 +301,7 @@ pub(crate) fn run(
         return Err(Failure::no(why));
     }
 
-    refuse_used_goal(git, (goals, repo), &goal)?;
+    refuse_used_goal(&site, (&entries, &views), &goal)?;
 
     let items = newest_goal_items(goals, &goal)
         .map_err(Failure::usage)?
