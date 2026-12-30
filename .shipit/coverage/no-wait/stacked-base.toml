@@ -1,0 +1,3 @@
+[DW6]
+text = "A slice can start on the open branch of the slice it follows, and is checked and reviewed there with only its own changes."
+tests = []
