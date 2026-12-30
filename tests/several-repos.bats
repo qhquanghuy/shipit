@@ -3,6 +3,7 @@
 bats_require_minimum_version 1.5.0
 load helpers
 load slice-helpers
+load claude-helpers
 
 # ship <args>: run shipit, stdout in $output, stderr in $stderr.
 ship() {
@@ -65,6 +66,23 @@ merged() {
   git -C "$clone" merge -q --squash "origin/slice/demo/$1" >/dev/null
   git -C "$clone" commit -q -m "$1 (#1)"
   git -C "$clone" push -q origin main
+}
+
+# A foreground agent's commands run before its call returns, and only the return notes the session.
+@test "several repositories: a maker the gate admits from the parent folder is not told that the hooks are not loaded" {
+  two_repo_goal
+  plan_ready alpha
+  passes start alpha --goal demo
+  cd "$BACKEND/.shipit/wt/demo/alpha"
+  run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s1 "$SHIPIT_BIN" pre-commit
+  [[ $stderr == "shipit: notice: this Claude Code session is not in ShipIt's session record:"* ]]
+  export CLAUDE_PLUGIN_DATA="$BATS_TEST_TMPDIR/plugin-data"
+  run_hook claude-agent-gate "$(agent_input "$PARENT" shipit:maker \
+    $'shipit-branch: slice/demo/alpha\nWork in backend/.shipit/wt/demo/alpha.' '{"model":"sonnet","effort":"high"}')"
+  [ "$(decision)" != deny ]
+  run --separate-stderr env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s1 "$SHIPIT_BIN" pre-commit
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
 }
 
 @test "several repositories: a goal runs from its parent folder to completed, each slice in its own repository" {
