@@ -13,7 +13,7 @@ use crate::pure::goal_repo::toml_string;
 use crate::pure::logbook::{
     Decision, Entry, FixedNote, Logged, SameNote, fixed_notes, is_shipped_by, joined, same_notes,
 };
-use crate::pure::quote::shell_word;
+use crate::pure::quote::{shell_word, shell_word_if_needed};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::Stored;
 use crate::pure::roadmap::{Roadmap, SliceName, splits, unnamed_items};
@@ -178,7 +178,7 @@ fn is_fixed(members: &[&Known<'_>], fixed: &NotesOf<'_, FixedNote>) -> bool {
 
 // One draft for each group of the goal's known issues that no fix closed, and how many known
 // issues went into another's draft or were fixed.
-fn issue_drafts(
+pub(crate) fn issue_drafts(
     goal: &GoalName,
     entries: &[Logged],
     findings: &Findings,
@@ -385,7 +385,7 @@ const LEFTOVERS: &str = "After the issues it also removes what the lines below n
 const PRIVATE_LEFTOVERS: &str =
     "After printing the issues it also removes what the lines below that start with a dash name.";
 
-fn maps_noun(count: usize) -> String {
+pub(crate) fn maps_noun(count: usize) -> String {
     if count == 1 {
         "1 coverage map".to_owned()
     } else {
@@ -434,24 +434,37 @@ pub(crate) fn private_dry_run_text(
     )
 }
 
-// The words that differ between a committed and a private setup: what happens to the issues, the
-// leftovers sentence, and the folder of the fold.
-fn dry_run_with(
-    goal: &GoalName,
-    (titles, (joined, fixed), maps_folded): (&[&str], (u64, u64), usize),
-    ending: &Ending<'_>,
-    (issues_label, leftovers, fold_dir): (&str, &str, &str),
-) -> String {
-    let issue_count = if joined + fixed == 0 {
+pub(crate) fn counted_titles(titles: &[&str], (joined, fixed): (u64, u64)) -> String {
+    let count = if joined + fixed == 0 {
         titles.len().to_string()
     } else {
         format!("{}; {joined} joined, {fixed} fixed", titles.len())
     };
-    let issues = if titles.is_empty() {
+    let titles = if titles.is_empty() {
         "none".to_owned()
     } else {
         titles.join("; ")
     };
+    format!("({count}): {titles}")
+}
+
+pub(crate) fn decisions_text(lines: &[String]) -> String {
+    if lines.is_empty() {
+        " Owner decisions (0): none.".to_owned()
+    } else {
+        format!(" Owner decisions ({}): {}.", lines.len(), lines.join("; "))
+    }
+}
+
+// The words that differ between a committed and a private setup: what happens to the issues, the
+// leftovers sentence, and the folder of the fold.
+fn dry_run_with(
+    goal: &GoalName,
+    (titles, counts, maps_folded): (&[&str], (u64, u64), usize),
+    ending: &Ending<'_>,
+    (issues_label, leftovers, fold_dir): (&str, &str, &str),
+) -> String {
+    let issues = counted_titles(titles, counts);
     let (keeps, deletes) = if ending.keep {
         (format!("metrics/{goal}.toml."), format!("goals/{goal}/."))
     } else {
@@ -471,11 +484,9 @@ fn dry_run_with(
     let plain_owner = "Owner: confirm, then run it again with --confirm.".to_owned();
     let (decisions, owner) = match &ending.decisions {
         None => (String::new(), plain_owner),
-        Some((_path, lines)) if lines.is_empty() => {
-            (" Owner decisions (0): none.".to_owned(), plain_owner)
-        }
+        Some((_path, lines)) if lines.is_empty() => (decisions_text(lines), plain_owner),
         Some((path, lines)) => (
-            format!(" Owner decisions ({}): {}.", lines.len(), lines.join("; ")),
+            decisions_text(lines),
             format!(
                 "Owner: check that each owner decision is in {}, then confirm, then run it again with --confirm.",
                 path.as_str()
@@ -483,7 +494,7 @@ fn dry_run_with(
         ),
     };
     format!(
-        "goal {goal} is complete. Keeps: {keeps} {issues_label} ({issue_count}): {issues}. Deletes: {deletes} {leftovers}{folds}{decisions} {owner}"
+        "goal {goal} is complete. Keeps: {keeps} {issues_label} {issues}. Deletes: {deletes} {leftovers}{folds}{decisions} {owner}"
     )
 }
 
@@ -541,29 +552,56 @@ pub(crate) fn done_text(
     urls: &[String],
     keep: bool,
     maps_folded: usize,
-    base: &str,
+    (base, folder): (&str, Option<&str>),
     pull_request: Option<&PullRequest>,
 ) -> String {
     let made = format!("{} issues created ({})", urls.len(), comma_list(urls));
     let line = done_line(goal, &made, keep);
-    let folded = folded_into(goal, maps_folded, ".shipit/coverage");
     match pull_request {
         None => line,
-        Some(PullRequest::Opened(url)) => format!(
-            "{line}; {folded} and committed on {}: pull request {url}",
-            coverage_branch(goal)
+        Some(pull_request) => format!(
+            "{line}; {}",
+            coverage_text(goal, (maps_folded, urls), (base, folder), pull_request)
         ),
-        Some(PullRequest::Left { why, next }) => {
-            let title = coverage_title(goal, maps_folded);
-            let body = coverage_body(goal, maps_folded, urls);
-            let commands = coverage_commands(&coverage_branch(goal), base, *next, &title, &body);
+    }
+}
+
+// `folder`: where the commands that are left run; None only when that is the repository shipit
+// stands in.
+pub(crate) fn coverage_text(
+    goal: &GoalName,
+    (maps, urls): (usize, &[String]),
+    (base, folder): (&str, Option<&str>),
+    pull_request: &PullRequest,
+) -> String {
+    let fold = folded_into(goal, maps, ".shipit/coverage");
+    let branch = coverage_branch(goal);
+    match pull_request {
+        PullRequest::Opened(url) => {
+            format!("{fold} and committed on {branch}: pull request {url}")
+        }
+        PullRequest::Left { why, next } => {
+            let commands: Vec<String> = fold_commands(goal, (maps, urls), base, *next)
+                .into_iter()
+                .map(|command| match folder {
+                    None => command,
+                    Some(folder) => in_folder(folder, &command),
+                })
+                .collect();
             format!(
-                "{line}; {folded}, {}, and no pull request is open ({why}); run each of these alone:\n{}",
+                "{fold}, {}, and no pull request is open ({why}); run each of these alone:\n{}",
                 coverage_state(goal, *next),
                 commands.join("\n")
             )
         }
     }
+}
+
+fn in_folder(folder: &str, command: &str) -> String {
+    command.strip_prefix("git ").map_or_else(
+        || format!("cd {folder} && {command}"),
+        |rest| format!("git -C {folder} {rest}"),
+    )
 }
 
 pub(crate) fn private_done_text(
@@ -590,7 +628,7 @@ fn done_line(goal: &GoalName, made: &str, keep: bool) -> String {
     }
 }
 
-fn folded_into(goal: &GoalName, maps_folded: usize, fold_dir: &str) -> String {
+pub(crate) fn folded_into(goal: &GoalName, maps_folded: usize, fold_dir: &str) -> String {
     format!(
         "{} folded into {fold_dir}/{goal}.toml",
         maps_noun(maps_folded)
@@ -795,7 +833,39 @@ pub(crate) fn coverage_body(goal: &GoalName, maps: usize, issues: &[String]) -> 
     )
 }
 
-// The commands that do what is left, each to run alone.
+// The commit of a fold, the same words when shipit runs it and when it prints it. Only the paths of
+// the fold: what else the owner has staged stays out of the pull request. `:/` counts from the top of
+// the working copy, whatever folder the command runs in.
+pub(crate) fn fold_commit(goal: &GoalName, title: &str) -> [String; 6] {
+    [
+        "commit".to_owned(),
+        "-m".to_owned(),
+        title.to_owned(),
+        "--".to_owned(),
+        format!(":/.shipit/coverage/{goal}.toml"),
+        format!(":/.shipit/coverage/{goal}/"),
+    ]
+}
+
+fn fold_commands(
+    goal: &GoalName,
+    (maps, urls): (usize, &[String]),
+    base: &str,
+    from: Step,
+) -> Vec<String> {
+    let title = coverage_title(goal, maps);
+    let body = coverage_body(goal, maps, urls);
+    let words = fold_commit(goal, &title).map(|word| shell_word_if_needed(&word));
+    let commit = format!("git {}", words.join(" "));
+    commands_from(
+        from,
+        (&coverage_branch(goal), base),
+        commit,
+        (&title, &body),
+    )
+}
+
+// For the files `shipit init` took over, of any number of goals.
 pub(crate) fn coverage_commands(
     branch: &str,
     base: &str,
@@ -803,9 +873,20 @@ pub(crate) fn coverage_commands(
     title: &str,
     body: &str,
 ) -> Vec<String> {
+    let commit = format!("git commit -m {}", shell_word(title));
+    commands_from(from, (branch, base), commit, (title, body))
+}
+
+// The commands that do what is left, each to run alone.
+fn commands_from(
+    from: Step,
+    (branch, base): (&str, &str),
+    commit: String,
+    (title, body): (&str, &str),
+) -> Vec<String> {
     let all = [
         (Step::Branch, format!("git switch -c {branch}")),
-        (Step::Commit, format!("git commit -m {}", shell_word(title))),
+        (Step::Commit, commit),
         (Step::Push, format!("git push -u origin {branch}")),
         (
             Step::Pr,
@@ -826,7 +907,7 @@ pub(crate) fn coverage_commands(
 }
 
 // How far the fold got when the pull request stopped.
-pub(crate) fn coverage_state(goal: &GoalName, next: Step) -> String {
+fn coverage_state(goal: &GoalName, next: Step) -> String {
     let branch = coverage_branch(goal);
     match next {
         Step::Branch => "staged in this working copy".to_owned(),
@@ -1646,10 +1727,10 @@ mod tests {
             let urls = ["https://x/1".to_owned()];
             let opened = PullRequest::Opened("https://x/pull/1".to_owned());
             prop_assert_eq!(
-                done_text(&goal(), &urls, keep, n, "main", Some(&opened)),
+                done_text(&goal(), &urls, keep, n, ("main", None), Some(&opened)),
                 format!(
                     "{}; {count} folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://x/pull/1",
-                    done_text(&goal(), &urls, keep, 0, "main", None)
+                    done_text(&goal(), &urls, keep, 0, ("main", None), None)
                 )
             );
         }
@@ -1670,11 +1751,11 @@ mod tests {
     fn the_done_line_names_the_deleted_metrics_file_only_without_keep() {
         let urls = ["https://x/1".to_owned()];
         assert_eq!(
-            done_text(&goal(), &urls, true, 0, "main", None),
+            done_text(&goal(), &urls, true, 0, ("main", None), None),
             "goal demo completed: metrics/demo.toml kept, 1 issues created (https://x/1), goals/demo/ deleted"
         );
         assert_eq!(
-            done_text(&goal(), &urls, false, 0, "main", None),
+            done_text(&goal(), &urls, false, 0, ("main", None), None),
             "goal demo completed: 1 issues created (https://x/1), goals/demo/ and metrics/demo.toml deleted"
         );
     }

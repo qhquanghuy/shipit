@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use crate::pure::claude_hook::{GateRole, owner_note};
 use crate::pure::finding::Class;
-use crate::pure::goal::QualifiedDoneWhen;
+use crate::pure::goal::{GoalName, QualifiedDoneWhen};
 use crate::pure::logbook::{Entry, Logged};
 use crate::pure::model_order::Choice;
 use crate::pure::rank::effort_name;
@@ -73,6 +73,8 @@ pub(crate) struct Unfixed {
 pub(crate) struct SummaryInput {
     pub(crate) name: SliceName,
     pub(crate) state: String,
+    // None for a goal in one repository.
+    pub(crate) across: Option<Across>,
     pub(crate) map_path: String,
     pub(crate) done_when: Vec<(QualifiedDoneWhen, Confirmation)>,
     pub(crate) item_texts: BTreeMap<QualifiedDoneWhen, String>,
@@ -87,6 +89,67 @@ pub(crate) struct SummaryInput {
     pub(crate) setup: Vec<String>,
     pub(crate) review: Option<Risk>,
     pub(crate) rechecked: bool,
+}
+
+// What the summary says of a goal over several repositories.
+#[derive(Debug)]
+pub(crate) struct Across {
+    pub(crate) goal: GoalName,
+    pub(crate) repos: String,
+    pub(crate) here: String,
+    pub(crate) after: Vec<Before>,
+}
+
+// What the slice comes after: a proof step has no pull request. `repo` is None for a slice whose
+// repository is not known, `address` for a pull request that was not found.
+#[derive(Debug)]
+pub(crate) enum Before {
+    Slice {
+        slice: SliceName,
+        repo: Option<String>,
+        branch: String,
+        address: Option<String>,
+    },
+    Proof(SliceName),
+}
+
+impl Before {
+    fn text(&self) -> String {
+        match self {
+            Self::Slice {
+                slice,
+                repo,
+                branch,
+                address,
+            } => {
+                let home = repo.as_ref().map(|repo| format!(" in {repo}"));
+                let found = match address {
+                    Some(address) => address.clone(),
+                    None => format!("pull request not found (branch {branch})"),
+                };
+                format!("{slice}{}, {found}", home.unwrap_or_default())
+            }
+            Self::Proof(name) => format!("proof step {name}"),
+        }
+    }
+}
+
+fn across_text(across: &Across) -> String {
+    let before: Vec<String> = across.after.iter().map(Before::text).collect();
+    let before = if before.is_empty() {
+        "nothing".to_owned()
+    } else {
+        before.join("; ")
+    };
+    let first = format!(
+        "Goal {}, over several repositories ({}). This pull request is in {}.",
+        across.goal, across.repos, across.here
+    );
+    format!(
+        "{}\n{}\n\n",
+        plain(&first),
+        plain(&format!("Comes after: {before}"))
+    )
 }
 
 // The owner's models for one run: the notes of the slice's logbook, in logbook order.
@@ -288,6 +351,9 @@ pub(crate) fn summary_md(input: &SummaryInput) -> String {
         input.name,
         plain(&input.state)
     );
+    if let Some(across) = &input.across {
+        out.push_str(&across_text(across));
+    }
     if input.done_when.is_empty() {
         writeln!(out, "Done-when ({}): no done-when item", input.map_path).ok();
     } else {
@@ -444,6 +510,7 @@ mod tests {
         SummaryInput {
             name: slice("beta"),
             state: "ready to ship".to_owned(),
+            across: None,
             map_path: ".shipit/coverage/v1/beta.toml".to_owned(),
             done_when: vec![
                 (id("v1:DW1"), Confirmation::Tests(3)),
@@ -673,6 +740,42 @@ mod tests {
                 prop_assert_eq!(line, format!("Owner's model for one run: {}", parts.join("; ")));
             }
         }
+    }
+
+    #[test]
+    fn the_paragraph_of_several_repositories_says_what_comes_before() {
+        let before = |name: &str, repo: Option<&str>, address: Option<&str>| Before::Slice {
+            slice: slice(name),
+            repo: repo.map(str::to_owned),
+            branch: format!("slice/demo/{name}"),
+            address: address.map(str::to_owned),
+        };
+        let text = |after: Vec<Before>| {
+            across_text(&Across {
+                goal: GoalName::parse("demo").expect("a goal name"),
+                repos: "backend, frontend".to_owned(),
+                here: "frontend".to_owned(),
+                after,
+            })
+        };
+        let first = "Goal demo, over several repositories (backend, frontend). This pull request is in frontend.\nComes after: ";
+        assert_eq!(text(Vec::new()), format!("{first}nothing\n\n"));
+        let after = vec![
+            before(
+                "alpha",
+                Some("backend"),
+                Some("https://example.invalid/pull/7"),
+            ),
+            before("gamma", Some("frontend"), None),
+            before("delta", None, None),
+            Before::Proof(slice("backend-live")),
+        ];
+        assert_eq!(
+            text(after),
+            format!(
+                "{first}alpha in backend, https://example.invalid/pull/7; gamma in frontend, pull request not found (branch slice/demo/gamma); delta, pull request not found (branch slice/demo/delta); proof step backend-live\n\n"
+            )
+        );
     }
 
     #[test]

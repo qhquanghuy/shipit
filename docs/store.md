@@ -44,13 +44,13 @@ The goals, their records and the plan-review receipts are about a goal, which ca
   goals/<goal>/runs.jsonl                      appended by the agent hooks; one line per role agent that ended
   receipts/plan-review/<file hash>.json         review of a roadmap or a build plan
   metrics/<goal>.toml                          the completion record: the issues made for the goal's known issues, and its repository
-  used/<goal>                                  the path of the goal's repository: a used goal name that no metrics file keeps (metrics.keep = false)
+  used/<goal>                                  the path of the goal's repository: a used goal name that no metrics file keeps (metrics.keep = false; of a goal over several: in every repository)
 ```
 
 `shipit check` writes `receipts/check/`; `shipit receipt` writes the review, test-drive and
 plan-review receipts; `shipit receipt`, `shipit log` and `shipit start` append to the logbook of a
 goal; `shipit coverage` writes `receipts/coverage/`; the agent count (the hook `shipit claude-agent-count`) appends to `goals/<goal>/runs.jsonl` and, in the user folder, to `sessions.jsonl` and `shipit-makers.jsonl`; `shipit complete` first writes the folded coverage file in the working copy and stages it (Completion record), then writes `metrics/<goal>.toml` and then
-deletes the folder `goals/<goal>/` (with `metrics.keep = false` it then writes `used/<goal>` and deletes `metrics/<goal>.toml`). `shipit store put` puts a goal or roadmap version, recording it in the logbook, and the build plans, plan reviews and reviews (Store put). Later commands add files and never change this layout. Receipts are keyed by the work and not by a goal, so they
+deletes the folder `goals/<goal>/` (with `metrics.keep = false`, of a goal over several in every repository, it then writes `used/<goal>` and deletes `metrics/<goal>.toml`). `shipit store put` puts a goal or roadmap version, recording it in the logbook, and the build plans, plan reviews and reviews (Store put). Later commands add files and never change this layout. Receipts are keyed by the work and not by a goal, so they
 stay at the root of their folder. The coverage map of a slice is not here: it is committed in the project, at
 `.shipit/coverage/<goal>/<slice>.toml` and, once the goal completes, the folded file `.shipit/coverage/<goal>.toml`.
 
@@ -109,7 +109,7 @@ A command that names a goal over several repositories with `--goal` runs from an
 - `slice "<slice>" is in repository "<name>", which goal "<goal>" does not have (<a>, <b>): store a roadmap version that names one of them`
 - `slice "<slice>" names no repository of goal "<goal>" (<a>, <b>): store a roadmap version that names one`
 - `no slice named "<slice>" in the roadmap of goal "<goal>"`
-- `goal "<goal>" is over several repositories (<a>, <b>): this version of ShipIt stores and checks its roadmap, and runs none of its slices` (`shipit complete` and `shipit start`)
+- `goal "<goal>" is over several repositories (<a>, <b>): this version of ShipIt stores and checks its roadmap, and runs none of its slices` (`shipit start`)
 
 Some commands are about the folder they run in, whatever goal is named, and need a `cd <repository>` or the slice's worktree: `shipit check`, `verify`, `coverage`, `recheck`, `measure`, `lint`, `session-name`, `setup`, `store put setup`, `store show setup`, `init`, `deinit` and the git hooks. `shipit pack` prints the rules of the slice's repository with `--goal` and `--slice`, of the goal's first one with `--goal` alone, and of the folder's with neither. `shipit validate` of a form needs no repository and no `--goal`; `validate roadmap --goal` reads the goal's repositories.
 
@@ -117,7 +117,7 @@ Inside a git repository the setup of that repository is loaded first, for `--goa
 
 On the branch of a slice of another repository the coverage of `shipit check` fails with `slice "<slice>" of goal "<goal>" is in repository <name> (<path>), not in this one`, after the words on the goal that cannot be read; where the slice was not started here, the notice that only the committed map is checked stays.
 
-Outside any git repository a command with `--goal` stands in the first repository of the goal whose working copy is there, for a goal in one repository too, and a name that no goal has is refused: `no goal named "<goal>" in the store`. With no `--goal` it keeps the error `not inside a git repository; go to the project folder first: ...`.
+Outside any git repository a command with `--goal`, or `shipit complete <goal>`, stands in the first repository of the goal whose working copy is there, for a goal in one repository too, and a name that no goal has is refused: `no goal named "<goal>" in the store`. With no `--goal` it keeps the error `not inside a git repository; go to the project folder first: ...`.
 
 Inside a repository a command means the goals whose `repos.toml` names it. `--goal`, or the goal of a `slice/<goal>/<slice>` branch, that is the goal of another repository is refused, exit 2:
 
@@ -138,7 +138,7 @@ Outside any repository `shipit status` (and `shipit status --all`) shows each go
 - A slice's line names its repository: `<goal>/<slice> (<repository>): <state>. Next: ...`, and so do the line of a merged slice and the list of shipped ones; `--json` has it as `"repo"`. A proof step has none.
 - A started slice counts only in its own repository, against that repository's own `slices` limit. The first line then names each one, the repository stood in first: `· started: backend 0 of 3, frontend 2 of 1 (over the cap)`. `started` of `--json` stays the count of the repository stood in, or outside of the first one, whose `status_update_max_lines` counts there too.
 - For a slice of a repository that status does not stand in, commands name the folder: `cd <worktree> && shipit check` and `git -C <repository> push -u origin <branch>`, the line of a worktree to remove has `git -C <repository>` in each of its commands, with the whole path of the worktree, and a started slice has the line `  worktree: <path>` under its own. A path below the current folder is relative to it, any other is absolute. This holds for a goal in one repository shown from outside too. A command with `--goal` runs from any folder and names none.
-- A repository that is not there, or cannot be read (its setup does not load, or your personal settings do not fit it), makes the goal one line for each: `<goal>: repository <name>: no git working copy at <path>; if it moved: shipit store repo <name>=<new path> --goal <goal>`, or `<goal>: repository <name> (<path>): <why>`. No slice of it has a line, and its slice branches still count as started. With `--goal --json` that line is the error, exit 2.
+- A repository that is not there, or cannot be read (its setup does not load, or your personal settings do not fit it), makes the goal one line for each: `<goal>: repository <name>: no git working copy at <path>; if it moved: shipit store repo <name>=<new path> --goal <goal>`, or `<goal>: repository <name> (<path>): <why>`. No slice of it has a line, and its slice branches still count as started, as `shipit start` counts them: not the branch of a slice that has shipped or was split; all of them when the roadmap or the logbook cannot be read. With `--goal --json` that line is the error, exit 2.
 - A slice with no known repository has no line: the refusal above is on the goal's line, and its branch still counts as started where it is.
 - An unknown slice branch in a repository that status does not stand in ends with ` (in <path>)`.
 
@@ -277,6 +277,16 @@ No line names a private path, since the summary goes into the pull request. A sh
 
 The limits: a stored line typed into the logbook by hand cannot be told from one the tool wrote, and a slice started without `shipit start` has no start to compare with. A version copied by hand before the start is not recorded, so the span since start can begin at an older version and show that copy's changes as changes since start.
 
+The summary of a slice of a goal over several repositories names, right after its first line, the goal and what the slice comes after:
+
+```
+Goal demo, over several repositories (backend, frontend). This pull request is in frontend.
+Comes after: alpha in backend, https://example.invalid/pull/7
+
+```
+
+These are the names in the slice's `after` in the newest roadmap, in roadmap order, each once and joined by `; `; a split slice stands for its parts, and with none the line is `Comes after: nothing`. A proof step is `proof step <name>`. The address is asked from `gh` each time, in the working copy of that slice's repository: the first pull request of the branch `slice/<goal>/<slice>` that is open or merged and not from a fork. When none is found, or `gh`, its login, the network or the repository is not there, it is `<slice> in <repository>, pull request not found (branch slice/<goal>/<slice>)`; a slice with no known repository is `<slice>, pull request not found (branch slice/<goal>/<slice>)`. The summary never fails for it. For a goal in one repository there is no such paragraph and no `gh` runs.
+
 ## Store show
 
 `shipit store show <kind> --goal <name> [--slice <name>] [--round <n>] [--copy]` prints a store file on stdout,
@@ -403,7 +413,7 @@ repo = "/home/u/Projects/shipit"
 
 A file of 0.3.0 or earlier also holds tables of numbers (`[slices.<slice>]`, `[models.<slice>]`): they are not read, and the file is not rewritten. `[complete]`
 holds the addresses of the GitHub issues made for the goal's open known issues, in order, and `repo`, the path of the goal's repository, which keeps the name taken; it is written
-before anything is deleted, so a rerun after a failure creates only the missing ones. Until that rerun, once the file records an issue, `shipit log` refuses a known issue, a fix or a join that would change an issue the completion already made (its title or its place among the first ones) (`goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join`), so the rerun groups the made issues as the failed run did; a known issue that comes after them, such as one of a slice added later, is logged. A known issue or a join that goes into an issue already made keeps its title and is logged too, but the issue already on GitHub is not written again, so its `Also logged as` line lacks it. A goal name is
+before anything is deleted, so a rerun after a failure creates only the missing ones. Until that rerun, once the file records an issue, `shipit log` refuses a known issue, a fix or a join that would change an issue the completion already made (its title or its place among the first ones) (`goal <goal> has a half-done completion (metrics/<goal>.toml): rerun shipit complete <goal> --confirm before logging a known issue, a fix or a join`), so the rerun groups the made issues as the failed run did; a known issue that comes after them, such as one of a slice added later, is logged. Over several repositories only the issues made in the slice's own repository count; when a slice names a repository the goal does not have, nobody can tell which issues are whose, and the event is refused with that line, exit 2. A known issue or a join that goes into an issue already made keeps its title and is logged too, but the issue already on GitHub is not written again, so its `Also logged as` line lacks it. A goal name is
 never used again: `shipit store put goal` refuses a name that another repository uses or that a completion record or mark holds (Which goals a command means), and the first start of a goal (its logbook has no `started` entry) is refused when its name has a slice branch on the remote, a `metrics/<goal>.toml` or a `used/<goal>` (in the user folder, or in this repository for a goal completed before 0.3.1), and by nothing else. A record that names the goal (a session line, an admitted line of the agent record) never refuses it, whatever its time, since a lead may label an agent with a goal before the goal is stored. With `metrics.keep = false` (docs/setup.md) `shipit complete` writes the file `used/<goal>`, which holds the repository's path, after it deletes the goal's folder, then deletes this file, last. What stays of the goal is that mark and the joined coverage file in the repository; the name stays taken by the mark. If writing the mark fails, this file stays; if the last delete fails, both stay. The refusal, after `shipit: `: `goal "<goal>" is already used (<where>): pick another goal name; if the remote branches are new, fetch first`, where `<where>` is the remote branch, `metrics/<goal>.toml` or `used/<goal>`.
 
 **The fold.** For a goal with slice maps, `shipit complete <goal> --confirm` first folds them into the file `.shipit/coverage/<goal>.toml` (Folded coverage file in docs/formats.md). It reads the maps committed at HEAD and never the working tree. It removes the goal's slice maps with git, writes the file in the working copy and adds it to the index. This is the first effect, before the metrics file and the issues, so a failed stage leaves no half-done completion. The dry run shows it as `Folds: <n> coverage maps into .shipit/coverage/<goal>.toml.` (`1 coverage map` for one), and a fold that cannot be made is refused in the dry run too, before anything is written. A goal with no slice map folds nothing, and a folded file with no slice map left to fold is not folded again.
@@ -419,9 +429,87 @@ The command runs only on the base branch, with every commit of its base ref in i
 
 A failed write keeps `cannot write in <dir>`. A GitHub failure after the fold is staged leaves it staged, and its refusal ends `the coverage fold is staged in this working copy and nothing else was deleted: do not commit it before the rerun` (without a fold it ends `nothing was deleted`). Do not commit it before the rerun: the rerun stages the same change, and a commit would put the fold on the base branch, where the rerun finds no slice map, folds nothing and names no fold in its done line, so the plain pull request is easy to forget.
 
-**The pull request.** After the goal's folder is deleted and the leftovers are removed (below), a fold that was staged goes on a new branch `plain/<goal>-coverage` and into a plain pull request, when `gh` is on the PATH and logged in (`gh auth status`) and the repository has a remote `origin`: `git switch -c plain/<goal>-coverage`, `git commit` of the staged change with the title `Coverage <goal>: the <n> slice maps folded into .shipit/coverage/<goal>.toml (shipit complete <goal>)`, `git push -u origin plain/<goal>-coverage`, `gh pr create --base <base> --head plain/<goal>-coverage`, then `git switch <base>`. The done line ends `<n> coverage maps folded into .shipit/coverage/<goal>.toml and committed on plain/<goal>-coverage: pull request <address>`. Without `gh` or the remote, or when a step fails, the completion stays done (exit 0) and the done line says how far the fold got (`staged in this working copy`, `staged on the new branch ...` or `committed on plain/<goal>-coverage`) and why, and then prints, one per line, the commands that are left. The owner merges the pull request. A lost fold loses no proof: the maps stay committed and CI still reads them. But the fold cannot be made again, since the goal's folder is deleted.
+**The pull request.** After the goal's folder is deleted and the leftovers are removed (below), a fold that was staged goes on a new branch `plain/<goal>-coverage` and into a plain pull request, when `gh` is on the PATH and logged in (`gh auth status`) and the repository has a remote `origin`: `git switch -c plain/<goal>-coverage`, `git commit -m <title> -- ':/.shipit/coverage/<goal>.toml' ':/.shipit/coverage/<goal>/'` with the title `Coverage <goal>: the <n> slice maps folded into .shipit/coverage/<goal>.toml (shipit complete <goal>)`, `git push -u origin plain/<goal>-coverage`, `gh pr create --base <base> --head plain/<goal>-coverage`, then `git switch <base>`. The done line ends `<n> coverage maps folded into .shipit/coverage/<goal>.toml and committed on plain/<goal>-coverage: pull request <address>`. The commit takes only the fold: what else the owner has staged stays staged. Without `gh` or the remote, or when a step fails, the completion stays done (exit 0) and the done line says how far the fold got (`staged in this working copy`, `staged on the new branch ...` or `committed on plain/<goal>-coverage`) and why, and then prints, one per line, the commands that are left. Run from outside any repository, it names the repository's folder in each of them: `git -C <path> ...` and `cd <path> && gh ...`. The owner merges the pull request. A lost fold loses no proof: the maps stay committed and CI still reads them. But the fold cannot be made again, since the goal's folder is deleted.
 
 **A private completion.** With a private setup the fold is `.git/shipit/coverage/<goal>.toml`, made from the slices' maps in the git folder and the goal's earlier private fold first, on any branch; the completion record gets no issue address, no issue is opened and no pull request is made: the known issues are printed instead (docs/setup.md, A private slice). After the move to the team setup, `shipit init` writes the private folds and the maps of shipped and running slices as committed files (docs/setup.md, Moving to the team setup); the private maps stay in the git folder, and ShipIt removes nothing there.
+
+**A completion over several repositories.** `shipit complete <goal>` runs from any folder, as every command of such a goal (Which goals a command means). The maps, the fold, the known issues and the leftovers of a slice are its own repository's; the known issues of a proof step, and of a slice the roadmap no longer has, are the first one's. A repository other than the first that holds no slice is left alone: it is not checked and has no line. Only its `metrics.keep` counts: the record `metrics/<goal>.toml` goes only when every repository of the goal says `metrics.keep = false`, and one that cannot be asked did not say it.
+
+The dry run prints one line for the goal, one for each repository with its removals (Leftovers) below it, and the owner's line:
+
+```
+goal demo is complete, over several repositories (backend, frontend). Keeps: metrics/demo.toml. Deletes: goals/demo/.
+repository backend (/p/backend): GitHub issues to create (1): demo/alpha: second-opinion F1: a problem. Folds: 1 coverage map into .shipit/coverage/demo.toml, in a pull request of its own.
+- branch slice/demo/alpha
+repository frontend (/p/frontend): Known issues to print (0): none. Folds: 2 coverage maps into .git/shipit/coverage/demo.toml.
+- nothing else
+Owner: confirm, then run it again with --confirm.
+```
+
+A plan review is in the user folder, where every repository finds it: its line is printed once. The issues a private repository prints come after its removals. The parts that change:
+
+| When | Text |
+|---|---|
+| some say `metrics.keep = false`, not all | `Keeps: metrics/demo.toml (metrics.keep is not false in frontend). Deletes: goals/demo/.` (the names joined by `, `) |
+| every one says `false` | `Keeps: nothing ([metrics] keep = false in every repository). Deletes: goals/demo/ and metrics/demo.toml.` |
+| no map to fold, committed or private | `Folds: nothing.` |
+| joined or fixed known issues | the count: `(1; 2 joined, 0 fixed)` |
+| the repository's setup has `owner.decisions` | at the end of its line: ` Owner decisions (1): alpha second-opinion F2: owner: keep the name.` or ` Owner decisions (0): none.`, with the answers of its own slices |
+| a repository with answers | the last line: `Owner: check that each owner decision is in docs/decisions.md of backend and in docs/decisions.md of frontend, then confirm, then run it again with --confirm.` (only the repositories with answers) |
+| the record has the repository as done | `repository backend (/p/backend): done before: pull request https://example.invalid/pull/2.`; private: `done before: folded into .git/shipit/coverage/demo.toml.`; no map: `done before: no coverage map to fold.` |
+| the same, with issues still to make | then ` GitHub issues to create (1): ...` or ` Known issues to print (1): ...` |
+
+**The check of all.** The dry run and `--confirm` first check every repository that has work, and change nothing until all are ready. Every one that is not is named, exit 1 when each problem is a gap in the maps, else 2:
+
+```
+shipit: goal demo is not ready in every repository; this run changed nothing:
+repository backend (/p/backend): goal demo cannot be folded: DW1 names no test in .shipit/coverage/demo/alpha.toml: name its tests there, or take it out, in a plain pull request; nothing was changed
+repository frontend: no git working copy at /p/frontend; if it moved: shipit store repo frontend=<new path> --goal demo
+```
+
+The problems: no working copy; a setup that does not load; a slice whose repository the goal does not have, told alone, since then no known issue has a sure place; not on the base tip; a fold that cannot be made; more issues recorded than the goal has; and a coverage branch that ShipIt did not make: `the branch plain/<goal>-coverage is there and is not this fold: rename it (git branch -m plain/<goal>-coverage <new name>)`. A repository whose fold is recorded is not asked for its base or its maps again.
+
+**--confirm over several repositories.** The part of one repository runs to its end before the next one starts, in the order of the goal's list: the fold, its known issues, the coverage pull request with only its own issues, the record, and one line. Then once: the goal's folder goes, and the record too when every repository says `metrics.keep = false` (`used/<goal>` then holds the first one's path); then the leftovers of each repository, under a line `repository <name> (<path>):` when it has any; then the end:
+
+```
+repository backend (/p/backend): 1 issues created (https://example.invalid/issues/1); 1 coverage map folded into .shipit/coverage/demo.toml and committed on plain/demo-coverage: pull request https://example.invalid/pull/2
+repository frontend (/p/frontend): 0 known issues printed above; 2 coverage maps folded into .git/shipit/coverage/demo.toml
+repository backend (/p/backend):
+deleted branch slice/demo/alpha
+goal demo completed over several repositories (backend, frontend): metrics/demo.toml kept, goals/demo/ deleted
+```
+
+| When | Text |
+|---|---|
+| no map to fold | `...: 1 issues created (<address>); no coverage map to fold`; private: `...: 0 known issues printed above; no coverage map to fold` |
+| the pull request could not be opened | `...: 1 issues created (<address>); 1 coverage map folded into .shipit/coverage/demo.toml, committed on plain/demo-coverage, and no pull request is open (git push failed); run each of these alone:`, then the commands that are left, one per line, for that folder: `git -C <path> ...` and `cd <path> && gh ...`. The other repositories go on (exit 0) |
+| the record had it as done | `...: done before: pull request <address>`, `done before: folded into .git/shipit/coverage/demo.toml` or `done before: no coverage map to fold`; with new issues then `; 1 issues created (<address>)` or `; 1 known issues printed above` |
+| some say `metrics.keep = false`, not all | the end: `goal demo completed over several repositories (backend, frontend): metrics/demo.toml kept (metrics.keep is not false in frontend), goals/demo/ deleted` |
+| every one says `false` | the end: `goal demo completed over several repositories (backend, frontend): goals/demo/ and metrics/demo.toml deleted` |
+
+The record holds the addresses of all issues and the first repository's path, as for one repository, then one table for each repository, written after every change:
+
+```toml
+[complete]
+issues = ["https://example.invalid/issues/1"]
+repo = "/p/backend"
+
+[[complete.repository]]
+name = "backend"
+path = "/p/backend"
+issues = ["https://example.invalid/issues/1"]
+fold = "https://example.invalid/pull/2"
+
+[[complete.repository]]
+name = "frontend"
+path = "/p/frontend"
+issues = []
+fold = "private"
+```
+
+`fold` is there once the repository is done: the address of its pull request, `private` for a private fold, or `none` when it had no map to fold. A pull request that could not be opened leaves it out.
+
+**A run that stopped.** What stops the part of one repository (a failed issue, a stage that git refuses, a coverage branch that `git branch -d` does not delete) keeps the goal, with its exit code and its text for one repository, without the words `; nothing in the store was changed`, in this form: `repository <name> (<path>): <text>; done: <the names of the repositories with a fold in the record, or none>; run shipit complete <goal> --confirm again, and it goes on from here`. The rerun, from any folder, does only what is left: a repository with `fold` in the record makes only the known issues logged since; an issue in the record is not made again; a coverage branch with one commit on top of the base branch that holds this same fold is pushed and gets the pull request that is there, or a new one; one with no commit of its own is deleted and made again. A run killed while it stood on the coverage branch leaves that working copy there: the check then names the base branch to switch to. A private repository prints its known issues on every run until the goal is deleted.
 
 **Leftovers.** After the goal's folder is deleted `shipit complete --confirm` removes what the store says belongs to the goal, and says each removal in one line: the worktrees of its shipped slices (`.shipit/wt/<goal>/<slice>`) and of the agents its records name (`.claude/worktrees/agent-<id>`), only when clean (one with changes is listed as `kept, it has changes:` with the command that removes it); the local branches `slice/<goal>/<slice>` of its shipped slices (`git branch -D`; one a kept worktree holds stays); the branches `worktree-agent-<id>` of those agents, also when their worktree is already gone, when they hold no commit of their own, that is every commit of theirs is on the base ref or on a local branch that stays; another agent branch being judged is no branch that stays, so two of them on the same commit of their own are both kept (`git branch -D`; one with commits of its own is kept and named, one a kept worktree holds stays, and one git cannot check is kept); the drafts folders `.shipit/td/<name>` and `.shipit/drive/<name>` for the goal and its slices, except a name another goal's roadmap also holds (when the goals folder cannot be listed or another goal's roadmap cannot be read, only the goal's own drafts folders go); and the goal's lines in `shipit-makers.jsonl` (the calls whose admitted line or `slice/<goal>/…` branch names the goal) and in `sessions.jsonl` (a session only when every goal it names is this one, and never the session that runs the command, which `CLAUDE_CODE_SESSION_ID` names when `CLAUDECODE` is `1`: without its line the next command would say that the hooks are not loaded. That line then names no goal, so it stays unless the session later works for another goal and the completion of that goal removes it). Both files are in the user folder: only the lines of this repository go, read again under each file's lock. A file left with no line is removed. A line that is not a record, or is of another repository, is never touched. A file that cannot be locked, read or written stays and is said: `kept <file>: it cannot be written. <hint>`. When one of the two cannot be locked or read, both keep the goal's lines, and only the one that failed is named. Before those record lines, which go last, it removes the goal's start marks (`<git common dir>/shipit/started/<goal>/`), the goal's receipts, and the receipts of work that nothing still holds:
 

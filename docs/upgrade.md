@@ -176,3 +176,14 @@ After the update, `shipit --version` prints `shipit 0.3.2`. A committed setup ne
 
 - **A private setup**, to try ShipIt alone: `shipit init --private` changes no tracked file, `shipit init` moves it to the team setup, and `shipit deinit` stops it ([adopt.md](adopt.md), Try ShipIt privately). A committed setup always wins over a private one.
 - **Personal settings** in `~/.config/shipit/user.toml`: your models for the roles, your parallel caps and your message length ([setup.md](setup.md#personal-settings)). No check, receipt or CI reads it. A file of that name that is not valid stops `shipit status`, `shipit start`, `shipit setup` and the agent gate.
+
+## From 0.3.2 to the next version
+
+A goal in one repository needs nothing: its files, its setup and its commands stay as they are.
+
+**Before you store a goal over several repositories** (`shipit store put goal` with two or more `--repo`), end every running session of 0.3.2, move the plugin or the binary, and start the sessions again. The goals of all your projects are in one user folder, so a session of 0.3.2 in any project sees the new goal, and it cannot read its list of repositories:
+
+- Every command of 0.3.2 on that goal stops with exit 2: `shipit: <goal>: no repository recorded; shipit store repo <path> --goal <goal>`. `shipit status` prints that as the goal's line, and other goals are shown as before.
+- **Do not run the command that line names.** The `store repo` of 0.3.2 replaces the list of repositories with that one, and keeps no copy. After it 0.3.2 cannot read the roadmap (`.slice[0].repo: unknown key`).
+
+If it happened, write `goals/<goal>/repos.toml` in the user folder again by hand: one `[[repo]]` table with `name` and `path` for each repository, in the order you gave them ([store.md](store.md), Which goals a command means). Nothing else of the goal was changed.

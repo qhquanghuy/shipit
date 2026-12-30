@@ -31,11 +31,6 @@ lacks() {
   [ "$(grep -cE -- "$1" <<<"$output" || true)" = 0 ]
 }
 
-# files_of <folder>...: every file below, as text to compare.
-files_of() {
-  find "$@" -type f -exec cksum {} + | sort
-}
-
 # other_setup: a setup for frontend with another base branch and another order of the models.
 other_setup() {
   fixture_with 'gate.check=[]' 'gate.base="trunk"' 'agents.order=["haiku", "opus", "sonnet", "fable"]'
@@ -123,17 +118,6 @@ draft_plan() {
   passes store show build-plan --slice beta --goal demo --copy
   [ "$output" = "copied $FRONTEND/.shipit/td/beta/store/build-plan.md" ]
   [ ! -e .shipit ]
-}
-
-@test "across: complete refuses a goal over several repositories and changes nothing" {
-  local before
-  two_repo_goal
-  cd "$BACKEND"
-  before=$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")
-  ship complete demo --confirm
-  [ "$status" -eq 2 ]
-  [ "$stderr" = 'shipit: goal "demo" is over several repositories (backend, frontend): this version of ShipIt stores and checks its roadmap, and runs none of its slices' ]
-  [ "$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")" = "$before" ]
 }
 
 @test "across: receipts and the logbook follow the setup of the slice's repository" {

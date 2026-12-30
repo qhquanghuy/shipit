@@ -968,3 +968,41 @@ shared_file() {
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: logbook $book line 2 is not a logbook entry; fix that line by hand" ]
 }
+
+@test "log: over several repositories, a half-done completion guards only the issues of the slice's own repository" {
+  local slice repo key
+  two_repo_goal
+  # beta's known issue is the first of the whole goal, and the one made is alpha's.
+  for slice in beta alpha; do
+    repo=$BACKEND key=$(printf '%040d' 1)
+    [[ $slice == alpha ]] || { repo=$FRONTEND && key=$(printf '%040d' 2); }
+    mkdir -p "$repo/.git/shipit/receipts/review/$key" "$(user_folder)/metrics"
+    printf '{"kind":"second-opinion","version":1,"key":"%s","findings":[{"id":"F1","label":"issue","class":"must fix","perspectives":[],"text":"a problem"}]}\n' \
+      "$key" >"$repo/.git/shipit/receipts/review/$key/second-opinion.json"
+    logged_start "$slice"
+    printf '{"slice":"%s","event":"known-issue","kind":"second-opinion","key":"%s","finding":"F1","reason":"later","by":"opus:high","time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
+      "$slice" "$key" >>"$(user_folder)/goals/demo/logbook.jsonl"
+  done
+  cat >"$(user_folder)/metrics/demo.toml" <<RECORD
+[complete]
+issues = ["https://example.invalid/issues/1"]
+repo = "$BACKEND"
+
+[[complete.repository]]
+name = "backend"
+path = "$BACKEND"
+issues = ["https://example.invalid/issues/1"]
+fold = "https://example.invalid/pull/1"
+
+[[complete.repository]]
+name = "frontend"
+path = "$FRONTEND"
+issues = []
+RECORD
+  lg beta fixed --goal demo --kind second-opinion --finding F1 --by opus:high --text "fixed after the stop"
+  [ "$status" -eq 0 ]
+  [ "$output" = "logged fixed for beta" ]
+  lg alpha fixed --goal demo --kind second-opinion --finding F1 --by opus:high --text "fixed after the stop"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: goal demo has a half-done completion (metrics/demo.toml): rerun shipit complete demo --confirm before logging a known issue, a fix or a join" ]
+}

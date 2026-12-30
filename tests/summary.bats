@@ -109,3 +109,32 @@ load slice-helpers
   [ "$status" -eq 0 ]
   [[ $output == *"Known issues: none"* ]]
 }
+
+@test "summary: over several repositories, it names the goal and the pull requests before it, and no path of this machine" {
+  local calls
+  two_repo_goal
+  fake_gh_across
+  (cd "$BACKEND" && gh pr create --base main --head slice/demo/alpha >/dev/null)
+  run --separate-stderr "$SHIPIT_BIN" status --summary beta --goal demo
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1,6p <<<"$output")" = "### ShipIt: beta is planned
+
+Goal demo, over several repositories (backend, frontend). This pull request is in frontend.
+Comes after: alpha in backend, https://example.invalid/pull/1
+
+Done-when (.shipit/coverage/demo/beta.toml):" ]
+  [[ $output != *"$PARENT"* && $output != *"$HOME"* ]]
+  [ "$(sed -n 2p "$GH_LOG")" = "$BACKEND pr list --head slice/demo/alpha --state all --json url,state,isCrossRepository" ]
+  [ "$(wc -l <"$GH_LOG")" -eq 2 ]
+  GH_FAIL_AT=3 run --separate-stderr "$SHIPIT_BIN" status --summary beta --goal demo
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 4p <<<"$output")" = "Comes after: alpha in backend, pull request not found (branch slice/demo/alpha)" ]
+  # In a goal of one repository no gh runs.
+  cd "$BACKEND"
+  add_goal w2
+  calls=$(cat "$GH_LOG")
+  run --separate-stderr "$SHIPIT_BIN" status --summary beta --goal w2
+  [ "$status" -eq 0 ]
+  [[ $output != *"Comes after"* ]]
+  [ "$(cat "$GH_LOG")" = "$calls" ]
+}

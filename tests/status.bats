@@ -817,3 +817,27 @@ stray: no repository recorded; shipit store repo <path> --goal stray"
   [[ $output != *"unknown goal demo"* ]]
   [[ $output != *"no goal in the store"* ]]
 }
+
+@test "status: with a repository of the goal gone, status and start count the same started slices" {
+  two_repo_goal
+  mv "$FRONTEND" moved
+  cd "$BACKEND"
+  # The hooks run the installed shipit.
+  rm -f .git/hooks/pre-push .git/hooks/pre-commit
+  write_setup "$(fixture_with 'gate.check=[]')"$'\n\n[agents.parallel]\nslices = 1'
+  add_goal back
+  plan_ready alpha back
+  git branch slice/demo/alpha main
+  logged_start alpha
+  st --json
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.started | [.count, .cap]' <<<"$output")" = '[1,1]' ]
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal back
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'shipit: 1 slices are started and not shipped, in demo ([agents.parallel] slices = 1): ship one first' ]
+  ship_entry alpha
+  st --json
+  [ "$(jq -c '[.started.count, .started.cap, .unknown]' <<<"$output")" = '[0,1,[]]' ]
+  run --separate-stderr "$SHIPIT_BIN" start alpha --goal back
+  [ "$status" -eq 0 ]
+}

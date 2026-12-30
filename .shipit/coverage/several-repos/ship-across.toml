@@ -1,0 +1,55 @@
+[DW2]
+text = "Each slice keeps its own checks, review, receipts and pull request in its own repository, and follows that repository's setup: checks, size cap, risky paths, review level, base branch, models and number of agents."
+tests = [
+  "pure::ship_across::tests::a_branch_holds_a_place_unless_its_slice_shipped_or_was_split",
+  "status: with a repository of the goal gone, status and start count the same started slices",
+  "log: over several repositories, a half-done completion guards only the issues of the slice's own repository",
+]
+
+[DW4]
+text = "Order holds across repositories: a slice that waits for another starts only when that one is merged on the base branch of its own repository. Slices that do not wait for each other run at the same time, also in different repositories."
+tests = [
+  "pure::ship_across::tests::a_slice_comes_after_proof_steps_and_the_parts_of_a_split_slice_each_named_once",
+  "status: with a repository of the goal gone, status and start count the same started slices",
+  "across: wait from a parent folder ends the slice in its own repository",
+]
+
+[DW6]
+text = "`shipit complete` finishes the goal in every repository: it checks all of them first, then opens one pull request per repository, and a run that stopped goes on where it was."
+tests = [
+  "pure::ship_across::tests::every_draft_is_in_exactly_one_repository_and_no_other_repository_changes_it",
+  "pure::ship_across::tests::the_record_of_several_reads_back_and_keeps_the_name_for_the_first",
+  "pure::ship_across::tests::a_rerun_does_what_the_record_and_the_branch_leave_and_nothing_twice",
+  "pure::ship_across::tests::the_record_goes_only_when_every_repository_says_so",
+  "pure::ship_across::tests::the_dry_run_says_each_text_of_the_contract",
+  "pure::ship_across::tests::a_confirmed_run_says_each_text_of_the_contract",
+  "complete: over several repositories, the dry run lists the part of each and changes nothing",
+  "complete: over several repositories, every one that is not ready is named and nothing is changed",
+  "complete: over several repositories, each gets its own issues and pull request, and then the goal goes",
+  "complete: over several repositories, a run that stopped goes on where it was",
+  "complete: over several repositories, a run killed while it opens a pull request goes on with the branch it made",
+  "complete: over several repositories, a private one gets its private fold and printed issues, and no pull request",
+  "complete: over several repositories, one with no remote prints the commands for its folder and the others finish",
+  "complete: over several repositories, the cleanup takes from each only its own slices",
+  "complete: over several repositories, the record goes only when every repository has metrics.keep = false",
+]
+
+[DW7]
+text = "A teammate and CI see a normal ShipIt pull request: its summary names the goal and the pull requests it comes after, and no path on the owner's machine."
+tests = [
+  "pure::ship_across::tests::only_an_open_or_merged_pull_request_that_is_no_fork_is_taken",
+  "pure::summary::tests::the_paragraph_of_several_repositories_says_what_comes_before",
+  "summary: over several repositories, it names the goal and the pull requests before it, and no path of this machine",
+  "complete: over several repositories, each gets its own issues and pull request, and then the goal goes",
+]
+
+[DW8]
+text = "A goal in one repository works as in 0.3.2: the same commands and flags."
+tests = [
+  "complete: confirmed, it keeps only its record, makes the issues and deletes the rest",
+  "complete: a rerun after a failure creates only the missing issues",
+  "complete: --confirm commits the fold on plain/<goal>-coverage, pushes it and opens the pull request",
+  "complete: with a private setup it folds the maps into the git folder, prints the known issues, and opens no issue and no pull request",
+  "summary: lists every receipt, known issue and done-when item",
+  "status: shows every goal; status --goal shows one and still counts the cap over all goals",
+]
