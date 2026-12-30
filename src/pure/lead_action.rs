@@ -466,7 +466,7 @@ mod tests {
     }
 
     // A goal before its first start: two or more slices, none started, each with a build plan that
-    // counts or still planned. A planned one may have a question. Perhaps a proof step after them.
+    // counts or still planned. Any may have a question. Perhaps a proof step after them.
     fn unstarted() -> impl Strategy<Value = Vec<Given>> {
         (
             proptest::collection::vec(any::<[bool; 4]>(), 2..6),
@@ -482,7 +482,7 @@ mod tests {
                             State::Planned
                         },
                         planned: counts || planned,
-                        asked: asked && !counts,
+                        asked,
                         ..bare(waits)
                     });
                 let proof = proof.then(|| Given {
@@ -527,14 +527,19 @@ mod tests {
     }
 
     // Each row of the table by itself: when it fits, and what it says.
-    fn first_row(no_roadmap: bool, index: usize, given: &Given) -> Option<(usize, String)> {
+    fn first_row(
+        (no_roadmap, first): (bool, bool),
+        index: usize,
+        given: &Given,
+    ) -> Option<(usize, String)> {
         let split = given.state == State::Split;
+        let ready = given.state == State::BuildPlanReady && !(first && given.asked);
         let (name, command) = (slice(index), command(index));
         [
             (
                 given.state == State::Shipped
                     || (split && !given.unnamed)
-                    || (given.waits && (given.proof || given.state == State::BuildPlanReady)),
+                    || (given.waits && (given.proof || ready)),
                 String::new(),
             ),
             (
@@ -586,18 +591,19 @@ mod tests {
             if finished {
                 shown.unfinished = Vec::new();
             }
-            let rows: Vec<(usize, String, &Given)> = slices
-                .iter()
-                .enumerate()
-                .filter_map(|(index, given)| {
-                    first_row(no_roadmap, index, given).map(|(row, text)| (row, text, given))
-                })
-                .collect();
             let whole = |given: &&Given| !given.proof && given.state != State::Split;
             let first = slices.iter().filter(whole).count() > 1
                 && !slices.iter().any(|given| {
                     !given.proof && (given.started || given.state == State::Shipped)
                 });
+            let rows: Vec<(usize, String, &Given)> = slices
+                .iter()
+                .enumerate()
+                .filter_map(|(index, given)| {
+                    first_row((no_roadmap, first), index, given)
+                        .map(|(row, text)| (row, text, given))
+                })
+                .collect();
             let to_write = |given: &Given| first && !given.proof && given.state == State::Planned;
             let held = slices.iter().any(|given| to_write(given) && !given.asked);
             let mut wanted: Vec<String> = (1..7)
