@@ -1,0 +1,19 @@
+[DW1]
+text = "After the roadmap is approved, the build plans of all slices are written side by side."
+tests = []
+
+[DW2]
+text = "The planners share one facts file, written once by a scout."
+tests = []
+
+[DW3]
+text = "One reviewer checks that the build plans agree on what they need from each other."
+tests = []
+
+[DW4]
+text = "The questions for the owner from all build plans come together, before any code."
+tests = []
+
+[DW5]
+text = "`shipit start` sees when files a build plan names have changed since its review, and a short update of that plan comes first."
+tests = []
