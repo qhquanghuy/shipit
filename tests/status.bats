@@ -423,6 +423,18 @@ PLAN_LEADS="start or continue the slice lead (shipit:slice) for the build plan o
   lead_line "once the build plans agree (shipit-roadmap, step 9), $SLICE_LEADS alpha"
 }
 
+@test "status: before the first start a question of a stored build plan that waits is an ask" {
+  make_slice_repo
+  roadmap_ready
+  plan_ready alpha
+  plan_ready beta
+  plan_ready gamma
+  mkdir -p .shipit/td/beta
+  printf 'Which of the two?\n' >.shipit/td/beta/question.md
+  st
+  [[ "$(sed -n 3p <<<"$output")" == *"ask the owner: .shipit/td/beta/question.md"* ]]
+}
+
 @test "status: the free places go to the goals in order, and --goal shows the same main lead line" {
   make_slice_repo
   write_setup "$(fixture_with 'gate.check=[]'; printf '\n[agents.parallel]\nslices = 4\n')"
