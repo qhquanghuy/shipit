@@ -398,6 +398,31 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
   [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS beta, gamma" ]
 }
 
+PLAN_LEADS="start or continue the slice lead (shipit:slice) for the build plan only, if none runs:"
+
+@test "status: before any slice starts, the main lead line names every slice with no build plan, also one that waits" {
+  make_slice_repo
+  roadmap_ready
+  # lead_line <acts>: the whole main lead line of goal demo.
+  lead_line() {
+    st
+    [ "$(sed -n 3p <<<"$output")" = "  main lead: $1" ] || {
+      echo "$output"
+      return 1
+    }
+  }
+  lead_line "$PLAN_LEADS alpha, beta, gamma"
+  mkdir -p .shipit/td/beta
+  printf 'Which of the two?\n' >.shipit/td/beta/question.md
+  lead_line "$PLAN_LEADS alpha, gamma"
+  plan_ready alpha
+  plan_ready gamma
+  lead_line "ask the owner: .shipit/td/beta/question.md"
+  : >.shipit/td/beta/question.md
+  plan_ready beta
+  lead_line "once the build plans agree (shipit-roadmap, step 9), $SLICE_LEADS alpha"
+}
+
 @test "status: the free places go to the goals in order, and --goal shows the same main lead line" {
   make_slice_repo
   write_setup "$(fixture_with 'gate.check=[]'; printf '\n[agents.parallel]\nslices = 4\n')"
