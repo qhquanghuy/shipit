@@ -9,6 +9,7 @@ use crate::edge::clock::now_utc;
 use crate::edge::files::read_text;
 use crate::edge::git::Git;
 use crate::edge::git_hooks::{embedded_file, git_succeeds, git_text, plan_hook};
+use crate::edge::goal_place::canonical;
 use crate::edge::machine::probe;
 use crate::edge::private_map::running_now;
 use crate::edge::private_stop::{
@@ -33,7 +34,7 @@ use crate::pure::hooks::{
 use crate::pure::init::{
     Adoption, CI_FILE, CI_KEY, HookMode, InitFacts, PACK_KEY, SETTINGS_FILE, Settings,
     SettingsFile, Start, TestCommand, choose_base, ci_job, init_plan, next_lines, permission_list,
-    permission_rules, starting_setup, test_check, test_command, test_rule, tools_line,
+    permission_rules, rules_from, starting_setup, test_check, test_command, test_rule, tools_line,
 };
 use crate::pure::messages::{NOT_UTF8, say};
 use crate::pure::private_init::{
@@ -47,7 +48,7 @@ use crate::pure::private_stop::{
 };
 use crate::pure::red_green::test_command as check_test;
 use crate::pure::rules::invalid;
-use crate::pure::setup::{HEAD, SETUP_PATH, parse_setup, toml_table};
+use crate::pure::setup::{HEAD, SETUP_PATH, Setup, parse_setup, toml_table};
 use crate::pure::setup_record::{ChangedBy, RecordedChange};
 use crate::pure::setup_source::{Elsewhere, PRIVATE_LABEL, SetupSource};
 use crate::pure::team_move::{
@@ -56,12 +57,12 @@ use crate::pure::team_move::{
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
-pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --private [--base <branch>] [--test <command>] | shipit init --private --restore | shipit init --private --fresh [--base <branch>] [--test <command>] | shipit init --ci-job [--base <branch>]";
-pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file. With a private setup in use, plain init moves it to the team setup: it copies it to .config/shipit.toml with gate.recheck = true (false with --no-recheck), writes the permission list, takes the .shipit/ line out of .git/info/exclude and goes on as an adoption. Once a committed setup counts, plain init on the base branch of the main working copy takes over what the private setup left: it writes the private folds and the maps of shipped slices as committed files and stages them for one plain pull request, whose commands it prints, and writes each running slice's map into its worktree.";
+pub(crate) const USAGE: &str = "usage: shipit init [--base <branch>] [--no-hook | --hook-only] [--no-recheck] [--test <command>] | shipit init --private [--base <branch>] [--test <command>] | shipit init --private --restore | shipit init --private --fresh [--base <branch>] [--test <command>] | shipit init --ci-job [--base <branch>] | shipit init --rules-for <folder>";
+pub(crate) const SUMMARY: &str = "Writes the starting setup and the permission list (.claude/settings.json) and adds the pre-push and pre-commit hooks without ever overwriting a file; --ci-job writes the CI job and reads the setup's base when --base is not given; --no-recheck writes gate.recheck = false and offers no CI job; --test <command> writes the check as shipit coverage -- <command>; --private writes the setup to .git/shipit/setup.toml and changes no tracked file. With a private setup in use, plain init moves it to the team setup: it copies it to .config/shipit.toml with gate.recheck = true (false with --no-recheck), writes the permission list, takes the .shipit/ line out of .git/info/exclude and goes on as an adoption. Once a committed setup counts, plain init on the base branch of the main working copy takes over what the private setup left: it writes the private folds and the maps of shipped slices as committed files and stages them for one plain pull request, whose commands it prints, and writes each running slice's map into its worktree. --rules-for <folder>, run in a repository, prints the permission rules that a session started in that folder needs for this repository, one per line, and writes nothing.";
 pub(crate) const EXITS: [&str; 4] = [
     "written, or printed what to add",
     "a file exists that init never overwrites, a committed setup refuses --private, a private setup refuses --base, --test, --hook-only and --ci-job, or the move to the team setup or the take-over is refused",
-    "usage error, the base cannot be told, or the take-over cannot stage its files",
+    "usage error, the base cannot be told, the take-over cannot stage its files, or --rules-for names a folder that is not there, or finds no setup or a path that no rule can hold",
     "",
 ];
 
@@ -92,6 +93,7 @@ struct Init {
     recheck: bool,
     test: Option<TestCommand>,
     private: Option<Private>,
+    rules_for: Option<PathBuf>,
 }
 
 fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
@@ -100,6 +102,7 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
     let mut private = false;
     let (mut restore, mut fresh) = (false, false);
     let mut test: Option<TestCommand> = None;
+    let mut rules_for: Option<PathBuf> = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         if arg == "--base" {
@@ -119,6 +122,11 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
             if test.replace(command).is_some() {
                 return Err(Failure::usage(format!("--test given twice; {USAGE}")));
             }
+        } else if arg == "--rules-for" {
+            let folder = rest.next().filter(|folder| !folder.is_empty());
+            let folder = folder
+                .ok_or_else(|| Failure::usage(format!("--rules-for needs a folder; {USAGE}")))?;
+            rules_for = Some(PathBuf::from(folder));
         } else if arg == "--no-hook" {
             no_hook = true;
         } else if arg == "--hook-only" {
@@ -139,6 +147,11 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
                 arg.to_string_lossy()
             )));
         }
+    }
+    if rules_for.is_some() && args.len() > 2 {
+        return Err(Failure::usage(format!(
+            "--rules-for takes no other flag; {USAGE}"
+        )));
     }
     if private && (no_hook || hook_only || ci_job || no_recheck) {
         return Err(Failure::usage(format!(
@@ -182,6 +195,7 @@ fn parse_args(args: &[OsString]) -> Result<Init, Failure> {
         recheck: !no_recheck,
         test,
         private,
+        rules_for,
     })
 }
 
@@ -210,6 +224,28 @@ fn private_mode(
     } else {
         Private::Init
     }))
+}
+
+fn tested(setup: &Setup) -> Option<&str> {
+    let check = &setup.gate.check;
+    check
+        .iter()
+        .find_map(|command| check_test(command.as_str()))
+}
+
+fn print_rules(git: &Git, folder: &Path, out: &mut dyn Write) -> Result<(), Failure> {
+    // Only a folder has a `.`.
+    if !path_exists(&folder.join(".")) {
+        return Err(Failure::usage(format!(
+            "--rules-for needs a folder that is there: {}",
+            folder.display()
+        )));
+    }
+    let setup = load_chosen(git, OsStr::new(HEAD))?.setup;
+    let rules = permission_rules(&setup.gate.base, tested(&setup));
+    let moved = rules_from(&rules, &canonical(&git.main_top()?), &canonical(folder));
+    print_lines(&moved.map_err(Failure::usage)?, out);
+    Ok(())
 }
 
 fn write_ci_job(git: &Git, base: Option<BranchName>, out: &mut dyn Write) -> Result<(), Failure> {
@@ -720,12 +756,8 @@ fn run_move(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> 
     let private = String::from_utf8(bytes)
         .map_err(|_why| Failure::usage(say(NOT_UTF8, &[("path", &PRIVATE_LABEL)])))?;
     let team = team_setup(&private, init.recheck).map_err(Failure::no)?;
-    let base = setup.gate.base;
-    let test = setup
-        .gate
-        .check
-        .iter()
-        .find_map(|command| check_test(command.as_str()));
+    let test = tested(&setup);
+    let base = &setup.gate.base;
     let settings = settings_file(git);
     let steps = init_plan(
         &InitFacts {
@@ -743,7 +775,7 @@ fn run_move(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> 
         None
     };
     let exclude = shipit_exclude(git)?;
-    let maps = !take_over(git, &base, false)?.carries.is_empty();
+    let maps = !take_over(git, base, false)?.carries.is_empty();
     let born = git.commit_of(OsStr::new(HEAD)).is_some();
 
     write_new(&git.top().join(SETUP_PATH), &team, false, SETUP_EXISTS)?;
@@ -754,7 +786,7 @@ fn run_move(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> 
     .ok();
     if steps.write_settings {
         let exists = format!("{SETTINGS_FILE} already exists; init never overwrites it");
-        let list = permission_list(&base, test);
+        let list = permission_list(base, test);
         write_new(&git.top().join(SETTINGS_FILE), &list, false, &exists)?;
         writeln!(out, "wrote {SETTINGS_FILE}").ok();
     }
@@ -769,15 +801,15 @@ fn run_move(git: &Git, init: &Init, out: &mut dyn Write) -> Result<(), Failure> 
         writeln!(out, "{line}").ok();
     }
     let adoption = Adoption {
-        start: start_of(git, &base, born),
+        start: start_of(git, base, born),
         wrote_check: test.is_some(),
         recheck: init.recheck,
         settings: Settings::of(settings, test.and_then(test_rule).is_some()),
         other_files,
     };
-    print_lines(&next_lines(&base, &adoption), out);
+    print_lines(&next_lines(base, &adoption), out);
     if maps {
-        writeln!(out, "{}", run_again_line(&base)).ok();
+        writeln!(out, "{}", run_again_line(base)).ok();
     }
     Ok(())
 }
@@ -837,6 +869,9 @@ pub(crate) fn run(
 ) -> Result<(), Failure> {
     let init = parse_args(args)?;
     let git = Git::find()?;
+    if let Some(folder) = &init.rules_for {
+        return print_rules(&git, folder, out);
+    }
     match init.private {
         Some(Private::Init) => return run_private(&git, &init, false, out),
         Some(Private::Fresh) => return run_private(&git, &init, true, out),
@@ -945,6 +980,7 @@ mod tests {
                 recheck: true,
                 test: TestCommand::parse("cargo nextest run"),
                 private: None,
+                rules_for: None,
             })
         );
         assert_eq!(
@@ -956,6 +992,7 @@ mod tests {
                 recheck: true,
                 test: None,
                 private: None,
+                rules_for: None,
             })
         );
         assert_eq!(
@@ -967,6 +1004,7 @@ mod tests {
                 recheck: false,
                 test: None,
                 private: None,
+                rules_for: None,
             })
         );
         assert_eq!(
@@ -978,6 +1016,7 @@ mod tests {
                 recheck: false,
                 test: None,
                 private: None,
+                rules_for: None,
             })
         );
         assert_eq!(
@@ -989,6 +1028,7 @@ mod tests {
                 recheck: true,
                 test: None,
                 private: None,
+                rules_for: None,
             })
         );
         assert_eq!(
@@ -1000,6 +1040,7 @@ mod tests {
                 recheck: true,
                 test: None,
                 private: None,
+                rules_for: None,
             })
         );
     }
@@ -1018,6 +1059,15 @@ mod tests {
             (
                 vec!["--test", "x", "--ci-job"],
                 "--test cannot be given with --hook-only or --ci-job",
+            ),
+            (vec!["--rules-for"], "--rules-for needs a folder"),
+            (
+                vec!["--rules-for", "..", "--base", "main"],
+                "--rules-for takes no other flag",
+            ),
+            (
+                vec!["--private", "--rules-for", ".."],
+                "--rules-for takes no other flag",
             ),
             (vec!["--nope"], "unknown argument '--nope'"),
             (vec!["--base"], "--base needs a branch name"),

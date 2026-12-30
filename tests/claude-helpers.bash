@@ -53,3 +53,15 @@ agent_input() {
   hook_input "$(jq -cn --arg cwd "$1" --arg type "$2" --arg prompt "$3" --argjson extra "$extra" \
     '{cwd: $cwd, tool_name: "Agent", tool_input: ({subagent_type: $type, prompt: $prompt, description: "d"} + $extra), permission_mode: "auto"}')"
 }
+
+# covered <command> <rules file>: succeeds when an allow rule matches the command, as Claude Code matches: a `*` stands
+# for any text, and a last ` *` also for none, but only when it is the one `*` of the rule.
+covered() {
+  local command=$1 rule
+  while IFS= read -r rule; do
+    # shellcheck disable=SC2053
+    [[ $command == $rule ]] && return 0
+    [[ $rule == *' *' && ${rule% \*} != *'*'* && $command == "${rule% \*}" ]] && return 0
+  done <"$2"
+  return 1
+}

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::pure::agent_ledger::{Admitted, Group, branch_line, safe_id};
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::shown_path;
 use crate::pure::model_order::{Choice, Model, Order};
 use crate::pure::rank::effort_name;
 use crate::pure::roadmap::SliceName;
@@ -224,6 +225,21 @@ pub(crate) fn reviewer_not_isolated(input: &HookInput) -> bool {
     started_as(input, WORK_REVIEWER) && !isolated(input)
 }
 
+// `folder`: the slice's review folder, as the session names it.
+pub(crate) fn review_place(folder: &str) -> String {
+    format!(
+        "ShipIt: start shipit:work-reviewer without isolation: this session is not in the slice's repository. Name a new worktree in its prompt, {folder}/<name>: ShipIt makes it at the checked commit (docs/claude-code.md, The gates)."
+    )
+}
+
+pub(crate) fn review_of_no_slice(role: &str, cwd: &Path, repository: &Path) -> String {
+    format!(
+        "ShipIt: {role} cannot start in {}: with no slice there is no checked commit to make its worktree at. Run \"cd {}\" alone in its own Bash call, then start it again.",
+        cwd.display(),
+        shown_path(repository, None)
+    )
+}
+
 pub(crate) const MAKER: &str = "shipit:maker";
 
 pub(crate) const MAKER_ISOLATED: &str = "ShipIt: start shipit:maker without isolation: it works in the slice's worktree, which its prompt names, and a line \"shipit-branch: <slice branch>\" names the slice (docs/claude-code.md, Parallel makers).";
@@ -339,12 +355,14 @@ pub(crate) enum FolderKind {
 }
 
 // A role that works on a slice needs a project. The others also serve a repository with no setup,
-// where `shipit-review` reviews a change.
+// where `shipit-review` reviews a change. The folder judges a goal in one repository whatever the
+// prompt names, so no line of the prompt helps there and the refusal tells of none.
 pub(crate) fn outside_refusal(
     agent_type: &str,
     role: GateRole,
     kind: FolderKind,
     cwd: &Path,
+    by_folder: bool,
 ) -> Option<String> {
     let refused = match (kind, role) {
         (FolderKind::NoRepository, _)
@@ -363,9 +381,14 @@ pub(crate) fn outside_refusal(
             | GateRole::ModelScout,
         ) => false,
     };
+    let lines = if by_folder {
+        ""
+    } else {
+        " or name the slice (shipit-branch: <branch>) or the repository (shipit-repo: <path>) in its prompt,"
+    };
     refused.then(|| {
         format!(
-            "ShipIt: {agent_type} cannot start in {}: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call, then start it again.",
+            "ShipIt: {agent_type} cannot start in {}: it is not in a ShipIt project. Run \"cd <project folder>\" alone in its own Bash call,{lines} then start it again.",
             cwd.display()
         )
     })
@@ -1371,11 +1394,12 @@ mod tests {
                 FolderKind::Repository,
                 FolderKind::Project,
             ]),
+            by_folder in any::<bool>(),
         ) {
             let on_a_slice = ["slice_lead", "planner", "maker", "tester"].contains(&role.key());
             let refused = kind == FolderKind::NoRepository
                 || kind == FolderKind::Repository && on_a_slice;
-            let answer = outside_refusal("shipit:x", role, kind, Path::new("/r"));
+            let answer = outside_refusal("shipit:x", role, kind, Path::new("/r"), by_folder);
             prop_assert_eq!(answer.is_some(), refused);
         }
 

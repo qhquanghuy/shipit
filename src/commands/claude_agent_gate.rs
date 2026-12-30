@@ -1,22 +1,25 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::commands::setup::load_setup_table;
 use crate::commands::verify::verify_at;
+use crate::edge::agent_across::{Judged, judged};
 use crate::edge::agent_store::{Ledger, RecordLock, append_record, lock_makers};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
-use crate::edge::goal_place::owned_goal;
+use crate::edge::goal_place::{canonical, owned_goal};
 use crate::edge::hook_process::{
-    base_names, exists, folder_kind, gate_folder, record_text, run_gate, slice_notes,
+    base_names, exists, folder_kind, gate_folder, record_text, run_gate, shipit_project,
+    slice_notes,
 };
 use crate::edge::personal::in_use;
 use crate::edge::setup_file::has_setup;
 use crate::edge::slice_git::load_policy;
-use crate::edge::worktrees::list;
+use crate::edge::worktrees::{add_review_worktree, drop_review_worktree, list};
+use crate::pure::agent_across::{GoalIs, Work, named_by, path_in_prompt, review_name};
 use crate::pure::agent_ledger::{
     Admitted, Change, Entry, Group, MakerRecord, admit, admitted, branch_line, live_calls,
     live_maker_branches, record_line, running_maker_branches, seconds, up,
@@ -25,18 +28,22 @@ use crate::pure::base::BranchName;
 use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::claude_hook::{
     Answer, GateRole, HookInput, MAKER, MAKER_ISOLATED, Place, REVIEWER_ISOLATION, Target, Verdict,
-    agent_call, below_maker, blind_review_unnamed, call_kind, gate_role, group_of, isolated,
-    label_context, label_of, label_role, lead_running, maker_running, outside_refusal,
-    owner_note_left, place_of, review_target, reviewer_not_isolated, role_list, role_refusal,
-    safe_field, start_verdict,
+    WORK_REVIEWER, agent_call, below_maker, blind_review_unnamed, call_kind, gate_role, group_of,
+    isolated, label_context, label_of, label_role, lead_running, maker_running, outside_refusal,
+    owner_note_left, place_of, review_of_no_slice, review_place, review_target,
+    reviewer_not_isolated, role_list, role_refusal, safe_field, start_verdict,
 };
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::goal::GoalName;
+use crate::pure::goal_repo::shown_path;
 use crate::pure::rank::{effort_name, highest_maker};
+use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::{Effort, HEAD, SETUP_PATH, Setup};
 use crate::pure::user_folder::repo_record;
-use crate::pure::worktrees::{MakerPlace, maker_place, place_text, slice_worktree};
+use crate::pure::worktrees::{
+    MakerPlace, maker_place, place_text, review_folder, review_worktree, slice_worktree,
+};
 
 pub(crate) const HIDDEN: bool = true;
 pub(crate) const NEEDS_SETUP: bool = false;
@@ -71,10 +78,8 @@ fn name_the_slice(role: &str) -> String {
     )
 }
 
-fn name_the_worktree(goal: &GoalName, slice: &SliceName) -> String {
-    format!(
-        "ShipIt: name the slice's worktree: add its path .shipit/wt/{goal}/{slice} to the prompt of {MAKER}."
-    )
+fn name_the_worktree(path: &str) -> String {
+    format!("ShipIt: name the slice's worktree: add its path {path} to the prompt of {MAKER}.")
 }
 
 fn not_a_slice_branch(branch: &str) -> String {
@@ -193,7 +198,7 @@ fn note_left(git: &Git, place: &Place, role: GateRole, model: &str) -> Result<bo
 // owner's model for one run, as the base setup and the slice's logbook say; the call's effort is
 // never checked. An agent that is no role is not judged here. The call is never changed: a wrong
 // description is only told.
-fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
+fn role_gate(git: &Git, input: &HookInput, from: Option<&Path>) -> Result<Option<Start>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
     };
@@ -211,7 +216,8 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
     let line = branch_line(text("prompt").unwrap_or_default())
         .ok()
         .flatten();
-    let place = place_of(line, git.current_branch().as_deref(), description);
+    let session_branch = from.map_or_else(|| git.current_branch(), |_other| None);
+    let place = place_of(line, session_branch.as_deref(), description);
     let list = match (role, place.as_ref()) {
         (GateRole::Reader, Some(place)) => {
             let record = record_text(git).map_err(|why| deny(cannot_start(why)))?;
@@ -262,7 +268,12 @@ fn role_gate(git: &Git, input: &HookInput) -> Result<Option<Start>, Answer> {
 // prompt names the slice branch too, and that branch is the Ok of an admitted maker. It starts
 // without isolation: Claude Code cannot tell the worktree hook which slice a new worktree is for.
 // No other working copy may hold the branch, or the maker could not switch to it.
-fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<String>, Answer> {
+fn maker_gate(
+    git: &Git,
+    input: &HookInput,
+    role: GateRole,
+    from: Option<&Path>,
+) -> Result<Option<String>, Answer> {
     let Some(tool_input) = input.tool_input.as_ref() else {
         return Ok(None);
     };
@@ -283,12 +294,21 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
             let place = named_branch(git, branch, &base_names(git))
                 .and_then(|_full| parse_slice_branch(branch))
                 .ok_or_else(|| deny(not_a_slice_branch(branch)))?;
-            let top = git
-                .main_top()
-                .map_err(|failure| deny(cannot_start(failure.message)))?;
+            let top = main_top(git)?;
             let slice_path = slice_worktree(&top, &place.0, &place.1);
-            if !prompt.contains(&format!(".shipit/wt/{}/{}", place.0, place.1)) {
-                return Err(deny(name_the_worktree(&place.0, &place.1)));
+            // From another folder the short path would lead nowhere.
+            let (named, path) = match from {
+                None => {
+                    let short = format!(".shipit/wt/{}/{}", place.0, place.1);
+                    (prompt.contains(&short), short)
+                }
+                Some(session) => (
+                    path_in_prompt(prompt, &slice_path, session),
+                    shown_path(&slice_path, from),
+                ),
+            };
+            if !named {
+                return Err(deny(name_the_worktree(&path)));
             }
             let listed = list(git).map_err(|failure| deny(cannot_start(failure.message)))?;
             let found = maker_place(&listed, branch, &slice_path);
@@ -308,6 +328,11 @@ fn maker_gate(git: &Git, input: &HookInput, role: GateRole) -> Result<Option<Str
 
 fn cannot_start(why: impl std::fmt::Display) -> String {
     format!("ShipIt: the agent cannot start: {why}.")
+}
+
+fn main_top(git: &Git) -> Result<PathBuf, Answer> {
+    git.main_top()
+        .map_err(|failure| deny(cannot_start(failure.message)))
 }
 
 // The proof of an admitted start. It is read later as proof, so a line that cannot be written
@@ -342,6 +367,7 @@ fn admit_start(
     input: &HookInput,
     start: Option<&Start>,
     maker_branch: Option<&str>,
+    whose: Option<&Path>,
 ) -> Result<(), String> {
     let session = safe_field(input.session_id.as_deref(), "session_id").map_err(cannot_start)?;
     let call = safe_field(input.tool_use_id.as_deref(), "tool_use_id").map_err(cannot_start)?;
@@ -353,7 +379,7 @@ fn admit_start(
         .ok_or_else(|| cannot_start("the ledger is missing"))?;
     let held = ledger.locked().map_err(cannot_start)?;
     let entries = held.entries();
-    admit(&entries, group, now, cap)?;
+    admit(&entries, group, now, cap, whose)?;
     // A record that cannot be read leaves no maker starting or running; the append that follows
     // refuses. Makers of one message are told apart by their start lines, as the ones still
     // starting; the launched ones are running.
@@ -426,14 +452,109 @@ fn append_start(
 }
 
 // A session can start in a parent folder of its projects, where no other gate judges a role.
-fn outside_answer(input: &HookInput) -> Option<Answer> {
+fn outside_answer(input: &HookInput, folder: &Path, goal: GoalIs) -> Option<Answer> {
     let agent_type = call_kind(input)?;
     let role = gate_role(agent_type, None)?;
-    outside_refusal(agent_type, role, folder_kind(&input.cwd), &input.cwd).map(deny)
+    let by_folder = goal == GoalIs::One;
+    outside_refusal(agent_type, role, folder_kind(folder), folder, by_folder).map(deny)
+}
+
+fn judge(input: &HookInput) -> Result<Judged, Answer> {
+    let role = call_kind(input).and_then(|kind| gate_role(kind, None));
+    if role.is_none() {
+        return Ok(Judged::Here(GoalIs::Unknown));
+    }
+    judged(&named_by(input), &input.cwd).map_err(|why| deny(cannot_start(why)))
+}
+
+// The branch of the other repository's main working copy says nothing about this start, so what
+// the folder's gates read from it, the prompt has to name.
+fn answer_there(git: &Git, input: &HookInput) -> Answer {
+    if let Some(answer) = outside_answer(input, git.top(), GoalIs::Unknown) {
+        return answer;
+    }
+    if !shipit_project(git) {
+        return Answer::Pass;
+    }
+    if let Target::Gated { role, branch: None } | Target::LineOnSlice(role) = review_target(input) {
+        let of_slice = matches!(named_by(input).work, Some(Work::Slice(..)));
+        return deny(if of_slice || role != WORK_REVIEWER {
+            name_the_slice(&role)
+        } else {
+            review_of_no_slice(&role, &input.cwd, git.top())
+        });
+    }
+    if let Some(answer) = review_gate(git, input) {
+        return answer;
+    }
+    let session = canonical(&input.cwd);
+    match review_tree(git, input, &session).and_then(|tree| Ok((tree, main_top(git)?))) {
+        Ok((tree, top)) => start_answer(git, input, Some(&session), tree.as_ref(), Some(&top)),
+        Err(answer) => answer,
+    }
+}
+
+// The worktree of a reviewer, to be made at the commit whose receipt was judged.
+struct ReviewTree {
+    path: PathBuf,
+    commit: Oid,
+}
+
+// Claude Code isolates an agent only in a worktree of the session's repository, so ShipIt makes
+// the one of a reviewer of another repository, where its prompt says.
+fn review_tree(git: &Git, input: &HookInput, session: &Path) -> Result<Option<ReviewTree>, Answer> {
+    if call_kind(input) != Some(WORK_REVIEWER) {
+        return Ok(None);
+    }
+    let refused = |why: String| deny(cannot_start(why));
+    let prompt = input
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("prompt"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let branch = branch_line(prompt)
+        .map_err(|why| refused(why.to_owned()))?
+        .unwrap_or_default();
+    // The review gate has refused a base branch already.
+    let (Some((goal, slice)), Some(commit)) = (
+        parse_slice_branch(branch),
+        named_branch(git, branch, &[]).and_then(|full| git.commit_of(OsStr::new(&full))),
+    ) else {
+        return Err(deny(not_a_slice_branch(branch)));
+    };
+    let top = main_top(git)?;
+    let folder = review_folder(&top, &goal, &slice);
+    let name = review_name(prompt, &folder, session).map_err(|why| refused(why.to_owned()))?;
+    let Some(name) = name.filter(|_| !isolated(input)) else {
+        return Err(deny(review_place(&shown_path(&folder, Some(session)))));
+    };
+    let path = review_worktree(&top, &goal, &slice, name).map_err(refused)?;
+    if exists(&path) {
+        return Err(refused(format!(
+            "{} is there already: give the reviewer a new name",
+            path.display()
+        )));
+    }
+    Ok(Some(ReviewTree { path, commit }))
 }
 
 fn decide(input: &Result<HookInput, String>) -> Answer {
-    if let Some(answer) = input.as_ref().ok().and_then(outside_answer) {
+    let goal = match input.as_ref().map(|input| (input, judge(input))) {
+        Ok((_, Err(answer))) => return answer,
+        Ok((input, Ok(Judged::There(git)))) => return answer_there(&git, input),
+        Ok((_, Ok(Judged::Here(goal)))) => goal,
+        Err(_why) => GoalIs::Unknown,
+    };
+    answer_here(input, goal)
+}
+
+fn answer_here(input: &Result<HookInput, String>, goal: GoalIs) -> Answer {
+    if let Some(answer) = input
+        .as_ref()
+        .ok()
+        .and_then(|input| outside_answer(input, &input.cwd, goal))
+    {
         return answer;
     }
     let Some(git) = gate_folder(input) else {
@@ -454,22 +575,48 @@ fn decide(input: &Result<HookInput, String>) -> Answer {
     if !agent_call(input) {
         return Answer::Pass;
     }
-    let start = match role_gate(&git, input) {
+    // Whose limit it is goes without saying for a goal in the one repository the session is in.
+    let whose = (goal == GoalIs::Several).then(|| main_top(&git));
+    match whose.transpose() {
+        Ok(whose) => start_answer(&git, input, None, None, whose.as_deref()),
+        Err(answer) => answer,
+    }
+}
+
+fn start_answer(
+    git: &Git,
+    input: &HookInput,
+    from: Option<&Path>,
+    tree: Option<&ReviewTree>,
+    whose: Option<&Path>,
+) -> Answer {
+    let start = match role_gate(git, input, from) {
         Ok(start) => start,
         Err(answer) => return answer,
     };
     let recorded = match start
         .as_ref()
-        .map_or(Ok(None), |start| maker_gate(&git, input, start.role))
+        .map_or(Ok(None), |start| maker_gate(git, input, start.role, from))
     {
         Ok(branch) => branch,
         Err(answer) => return answer,
     };
-    match admit_start(&git, input, start.as_ref(), recorded.as_deref()) {
+    // Before the ledger's lock is taken: a long checkout must not hold up the other starts.
+    if let Some(tree) = tree
+        && let Err(failure) = add_review_worktree(git, &tree.path, &tree.commit)
+    {
+        return deny(cannot_start(failure.message));
+    }
+    match admit_start(git, input, start.as_ref(), recorded.as_deref(), whose) {
         Ok(()) => start
             .and_then(|start| start.told)
             .map_or(Answer::Pass, Answer::Warn),
-        Err(text) => deny(text),
+        Err(text) => {
+            if let Some(tree) = tree {
+                drop_review_worktree(git, &tree.path);
+            }
+            deny(text)
+        }
     }
 }
 

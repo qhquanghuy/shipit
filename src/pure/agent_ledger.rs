@@ -256,7 +256,15 @@ pub(crate) fn live_calls(entries: &[Entry], now: i64) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn admit(entries: &[Entry], group: Group, now: i64, cap: u64) -> Result<(), String> {
+// The count is of all the session's agents, which can work in several repositories, so the refusal
+// then says whose limit it is.
+pub(crate) fn admit(
+    entries: &[Entry],
+    group: Group,
+    now: i64,
+    cap: u64,
+    whose: Option<&Path>,
+) -> Result<(), String> {
     let running = live(entries.iter().filter(|entry| entry.group() == group), now);
     if u64::try_from(running).is_ok_and(|running| running < cap) {
         return Ok(());
@@ -265,8 +273,11 @@ pub(crate) fn admit(entries: &[Entry], group: Group, now: i64, cap: u64) -> Resu
         Group::SliceLead => ("slice leads", "slices"),
         Group::Other => ("agents", "agents"),
     };
+    let whose = whose
+        .map(|repository| format!(" of the repository {}", repository.display()))
+        .unwrap_or_default();
     Err(format!(
-        "ShipIt: {running} {agents} are already running in this session; the setup allows {cap} ([agents.parallel] {key}). Wait for one to finish, then start it again."
+        "ShipIt: {running} {agents} are already running in this session; the setup allows {cap} ([agents.parallel] {key}{whose}). Wait for one to finish, then start it again."
     ))
 }
 
@@ -432,6 +443,23 @@ pub(crate) fn admitted_of(log: &str, agent: &str) -> Option<Admitted> {
     })
 }
 
+// `admitted_of` in the record of every repository, with the git folder that the line names: that of
+// the repository which judged the start.
+pub(crate) fn admitted_where(log: &str, agent: &str) -> Option<(PathBuf, Admitted)> {
+    #[derive(Deserialize)]
+    struct Tagged {
+        repo: PathBuf,
+        #[serde(flatten)]
+        line: Admitted,
+    }
+    let admitted = admitted_of(log, agent)?;
+    let tagged = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Tagged>(line).ok())
+        .find(|tagged| tagged.line == admitted)?;
+    Some((tagged.repo, admitted))
+}
+
 // The goal's agents, each with the admitted line `admitted_of` gives it, from one read of the
 // record: the record only grows, so a lookup per agent would cost its length each time.
 pub(crate) fn goal_runs(log: &str, goal: &str) -> Vec<(String, Option<Admitted>)> {
@@ -580,30 +608,49 @@ pub(crate) fn up(log: &str, session: &str, entries: &[Entry], now: i64) -> Vec<A
         .collect()
 }
 
-// The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
-// first word after the colon, a trailing full stop dropped. Two different names, or an empty one,
-// are refused in the review gate's own words.
-pub(crate) fn branch_line(prompt: &str) -> Result<Option<&str>, &'static str> {
+// The one value that the lines of a prompt with this mark give, cut out of each line by the caller.
+pub(crate) fn one_named<'a>(
+    prompt: &'a str,
+    mark: &str,
+    cut: impl Fn(&'a str) -> &'a str,
+    (none, two): (&'static str, &'static str),
+) -> Result<Option<&'a str>, &'static str> {
     let mut named: Vec<&str> = Vec::new();
     for line in prompt.lines() {
-        let Some(rest) = line.trim().strip_prefix(BRANCH_LINE) else {
+        let Some(rest) = line.trim().strip_prefix(mark) else {
             continue;
         };
-        let word = rest
-            .split_whitespace()
-            .next()
-            .map(|word| word.trim_end_matches('.'))
-            .filter(|word| !word.is_empty())
-            .ok_or("the shipit-branch line names no branch")?;
-        if !named.contains(&word) {
-            named.push(word);
+        let value = cut(rest);
+        if value.is_empty() {
+            return Err(none);
+        }
+        if !named.contains(&value) {
+            named.push(value);
         }
     }
     match named.as_slice() {
         [] => Ok(None),
-        [branch] => Ok(Some(branch)),
-        [_, _, ..] => Err("the prompt names two branches"),
+        [value] => Ok(Some(value)),
+        [_, _, ..] => Err(two),
     }
+}
+
+// The branch a prompt names with `shipit-branch:` lines, read as the review gate reads them: the
+// first word after the colon, a trailing full stop dropped. Two different names, or an empty one,
+// are refused in the review gate's own words.
+pub(crate) fn branch_line(prompt: &str) -> Result<Option<&str>, &'static str> {
+    one_named(
+        prompt,
+        BRANCH_LINE,
+        |rest| {
+            let word = rest.split_whitespace().next().unwrap_or_default();
+            word.trim_end_matches('.')
+        },
+        (
+            "the shipit-branch line names no branch",
+            "the prompt names two branches",
+        ),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -725,7 +772,7 @@ mod tests {
             caps in (1_usize..6, 1_usize..6),
         ) {
             for (group, cap) in [(Group::SliceLead, caps.0), (Group::Other, caps.1)] {
-                let admitted = admit(&entries, group, now, u64::try_from(cap).expect("a small cap"));
+                let admitted = admit(&entries, group, now, u64::try_from(cap).expect("a small cap"), None);
                 prop_assert_eq!(admitted.is_ok(), live_of(&entries, group, now) < cap);
             }
         }
@@ -1366,12 +1413,25 @@ mod tests {
             })
         };
         assert_eq!(
-            admit(&two(Group::Other), Group::Other, 5, 2),
+            admit(&two(Group::Other), Group::Other, 5, 2, None),
             Err("ShipIt: 2 agents are already running in this session; the setup allows 2 ([agents.parallel] agents). Wait for one to finish, then start it again.".to_owned())
         );
         assert_eq!(
-            admit(&two(Group::SliceLead), Group::SliceLead, 5, 2),
+            admit(&two(Group::SliceLead), Group::SliceLead, 5, 2, None),
             Err("ShipIt: 2 slice leads are already running in this session; the setup allows 2 ([agents.parallel] slices). Wait for one to finish, then start it again.".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_cap_message_names_the_repository_whose_limit_it_is() {
+        let entries = [Entry::Running {
+            group: Group::Other,
+            agent_id: "a".to_owned(),
+            at: 0,
+        }];
+        assert_eq!(
+            admit(&entries, Group::Other, 5, 1, Some(Path::new("/w/front end"))),
+            Err("ShipIt: 1 agents are already running in this session; the setup allows 1 ([agents.parallel] agents of the repository /w/front end). Wait for one to finish, then start it again.".to_owned())
         );
     }
 

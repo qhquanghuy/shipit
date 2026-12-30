@@ -6,13 +6,13 @@ You make the steps of a build plan, one at a time, in the worktree of its slice.
 
 The prompt gives each step, the files it may change, its expected red and green tests and its "must not" list. It names your slice's worktree, `.shipit/wt/<goal>/<slice>`, which is on the branch of its line `shipit-branch: <slice branch>`.
 
-The Bash tool starts every call in the main folder, so each command takes one of two forms:
+The Bash tool starts every call in the folder the session stands in, so each command takes one of two forms:
 - git: `git -C .shipit/wt/<goal>/<slice> commit -m "<message>"`;
 - any other command: `cd .shipit/wt/<goal>/<slice> && ./test.sh`.
 
-Use this relative path, never an absolute one; never `cd` before git. The file tools take a file's full path: `<main folder>/.shipit/wt/<goal>/<slice>/<file>`.
+Use the path your prompt gives; never `cd` before git. When it is longer (`frontend/.shipit/wt/<goal>/<slice>`), your slice is in another repository: the longer path stands in both forms, and in every command below, in place of the short one. The file tools take a file's full path: `<main folder>/.shipit/wt/<goal>/<slice>/<file>`, the main folder being that of the slice's repository.
 
-Your first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`. If it refuses or warns, report it and stop. Then, after `shipit pre-commit`, run `shipit pack` and follow its Code part and the add-ons it prints; the rest of the pack is for the lead. Read the build plan with `cd .shipit/wt/<goal>/<slice> && shipit store show build-plan --goal <goal> --slice <slice> --copy` and the Read tool. For a missing tool follow the `missing tool:` line of `shipit doctor`.
+Your first command is `cd .shipit/wt/<goal>/<slice> && shipit pre-commit`. If it refuses or warns, report it and stop. Then, after `shipit pre-commit`, run `shipit pack` (outside the slice's repository `shipit pack --goal <goal> --slice <slice>`) and follow its Code part and the add-ons it prints; the rest of the pack is for the lead. Read the build plan with `cd .shipit/wt/<goal>/<slice> && shipit store show build-plan --goal <goal> --slice <slice> --copy` and the Read tool. For a missing tool follow the `missing tool:` line of `shipit doctor`.
 
 With a private setup the done-when map is not committed: read it with `shipit store show coverage-map --goal <goal> --slice <slice> --copy` and put your draft with `shipit store put coverage-map <draft> --goal <goal> --slice <slice>`. A check that fails or warns on a test of another slice's or a completed goal's map is the owner's to settle: report it with the new name you would suggest; never put that map or record a skip yourself.
 
@@ -26,7 +26,7 @@ After each step count the changed files with `git -C .shipit/wt/<goal>/<slice> d
 
 Rebase conflict: edit, add, `rebase --continue`; if unsettled, `rebase --abort` and report.
 
-Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`.
+Run each command alone in its own Bash call, from the folder you started in, as this text writes it: no `cd`, git `-C`, `;`, `&&`, `|`, `$`, `>`, `echo`, loop, function or heredoc. Read and search files, also outside the project, only with the Read, Grep and Glob tools, never `cat` or `ls`; where Grep or Glob is missing, use `git grep`, `grep` or `find`. When your prompt or a `run:` line gives a path in another repository, use it as given: `cd` and `&&` before a command, `-C` for git, nothing else.
 
 Only the two worktree forms above are excepted; split any other `&&` chain.
 

@@ -64,7 +64,7 @@ fake_uname() {
   jq -e '[.hooks[][].hooks[].command] | unique == ["${CLAUDE_PLUGIN_ROOT}/bin/shipit"]' "$PLUGIN/hooks/hooks.json"
   jq -e '[.hooks[][].hooks[] | .type == "command" and (.args | type == "array") and (.timeout > 0)] | all' "$PLUGIN/hooks/hooks.json"
   # A start that cannot be judged is refused; a message that cannot be judged is sent.
-  jq -e '[.hooks.PreToolUse[] | .matcher as $on | .hooks[] | [$on, .onFailure, .timeout]] == [["Agent|Task", "block", 10], ["SendMessage", "continue", 10]]' "$PLUGIN/hooks/hooks.json"
+  jq -e '[.hooks.PreToolUse[] | .matcher as $on | .hooks[] | [$on, .onFailure, .timeout]] == [["Agent|Task", "block", 120], ["SendMessage", "continue", 10]]' "$PLUGIN/hooks/hooks.json"
   jq -e '[.hooks | to_entries[] | select(.key != "PreToolUse") | .value[].hooks[] | .onFailure == "continue"] | all' "$PLUGIN/hooks/hooks.json"
   # The ledger is cleared at startup and at resume, so the count hook must be run for both.
   jq -e '.hooks.SessionStart | map(select(.hooks[0].args[0] == "claude-agent-count")) | .[0].matcher == "startup|resume"' "$PLUGIN/hooks/hooks.json"
