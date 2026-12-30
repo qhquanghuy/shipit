@@ -1,0 +1,11 @@
+[DW3]
+text = "The whole goal runs from one session started in a parent folder that is no git repository: the session never moves, and makers, reviewers, push and pull request work in the slice's repository."
+tests = []
+
+[DW4]
+text = "Order holds across repositories: a slice that waits for another starts only when that one is merged on the base branch of its own repository. Slices that do not wait for each other run at the same time, also in different repositories."
+tests = []
+
+[DW8]
+text = "A goal in one repository works as in 0.3.2: the same commands and flags."
+tests = []
