@@ -5,11 +5,11 @@ use std::path::Path;
 use crate::commands::status::{judge_goals, newest_goal_items, stray_branches};
 use crate::edge::clock::now_utc;
 use crate::edge::git::Git;
-use crate::edge::goal_place::{StoredGoal, stand};
+use crate::edge::goal_place::{StoredGoal, repo_goals, slice_git, stand};
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::{map_label, read_map_bytes, write_map};
 use crate::edge::records::{
-    append_logbook, exists, load_goals, mark_started, metrics_path, old_metrics_path,
+    append_logbook, exists, load_goal, load_goals, mark_started, metrics_path, old_metrics_path,
     old_used_path, read_logbook, used_path,
 };
 use crate::edge::setup_file::{Loaded, load_chosen};
@@ -41,7 +41,7 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is the base's tip with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there. With --goal it also runs from a folder outside any repository. A goal over several repositories is refused: this version starts no slice of it.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is the base's tip with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there. With --goal it also runs from a folder outside any repository. A slice of a goal over several repositories is started in its own repository, by that repository's setup.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
     "refused: a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, or a started slice owns overlapping paths",
@@ -216,25 +216,18 @@ pub(crate) fn run(
     let stand = stand(args)?;
     stand.gate()?;
     let (typed, flag_goal) = parse_args(args)?;
-    let Loaded { source, .. } = load_chosen(stand.git(), OsStr::new(HEAD))?;
-    let site = site_of(stand.into_git(), err)?;
-    let found = &site.found;
-    let (goals, names) = (found.goals(), found.names());
-    let branch = site.git.current_branch();
-    let goal = which_goal(flag_goal.as_ref(), branch.as_deref(), &names)?;
-    found.own_single(&goal)?;
-    let loaded = found.with_repos(load_goals(goals, &names)?);
-    let (_, _, roadmap) = loaded
-        .iter()
-        .find(|(name, _, _)| *name == goal)
-        .ok_or_else(|| Failure::usage(format!("no goal named \"{goal}\" in the store")))?;
+    let found = repo_goals(stand.git())?;
+    let branch = stand.git().current_branch();
+    let goal = which_goal(flag_goal.as_ref(), branch.as_deref(), &found.names())?;
+    found.own(&goal)?;
+    let roadmap = load_goal(found.goals(), &goal)?;
     let unknown_slice = || {
         Failure::usage(format!(
             "no slice named \"{typed}\" in the roadmap of goal \"{goal}\""
         ))
     };
     let slice = SliceName::parse(&typed).ok_or_else(unknown_slice)?;
-    let (after, meets, owns) = match element_named(roadmap, &slice).ok_or_else(unknown_slice)? {
+    let (after, meets, owns) = match element_named(&roadmap, &slice).ok_or_else(unknown_slice)? {
         Element::Slice(found) => (&found.after, &found.meets, &found.owns),
         Element::Proof(_) => {
             return Err(Failure::usage(format!(
@@ -243,6 +236,13 @@ pub(crate) fn run(
         }
     };
 
+    // From here on only the slice's repository is read: its setup, base, store and branches.
+    let git = slice_git(stand, &found, (&goal, &roadmap), &slice)?;
+    let Loaded { source, .. } = load_chosen(&git, OsStr::new(HEAD))?;
+    let site = site_of(git, err)?;
+    let found = &site.found;
+    let goals = found.goals();
+    let loaded = found.with_repos(load_goals(goals, &found.names())?);
     let judged = judge_goals(&Sites::one(&site), goals, &loaded)?;
     let (unknown, away, _leftovers) = stray_branches(&site, &judged, &[])?;
     let views: Vec<_> = judged.iter().flat_map(|goal| goal.views.iter()).collect();
@@ -250,7 +250,7 @@ pub(crate) fn run(
         .iter()
         .find(|view| view.goal == goal && view.name == slice)
         .ok_or_else(unknown_slice)?;
-    let splits = splits(roadmap);
+    let splits = splits(&roadmap);
     // By the logbook: a slice this one follows may be in another repository, which has no view here.
     let entries = read_logbook(goals, &goal)?;
     let names = roadmap.elements.iter().map(element_name);

@@ -109,7 +109,6 @@ A command that names a goal over several repositories with `--goal` runs from an
 - `slice "<slice>" is in repository "<name>", which goal "<goal>" does not have (<a>, <b>): store a roadmap version that names one of them`
 - `slice "<slice>" names no repository of goal "<goal>" (<a>, <b>): store a roadmap version that names one`
 - `no slice named "<slice>" in the roadmap of goal "<goal>"`
-- `goal "<goal>" is over several repositories (<a>, <b>): this version of ShipIt stores and checks its roadmap, and runs none of its slices` (`shipit start`)
 
 Some commands are about the folder they run in, whatever goal is named, and need a `cd <repository>` or the slice's worktree: `shipit check`, `verify`, `coverage`, `recheck`, `measure`, `lint`, `session-name`, `setup`, `store put setup`, `store show setup`, `init`, `deinit` and the git hooks. `shipit pack` prints the rules of the slice's repository with `--goal` and `--slice`, of the goal's first one with `--goal` alone, and of the folder's with neither. `shipit validate` of a form needs no repository and no `--goal`; `validate roadmap --goal` reads the goal's repositories.
 
