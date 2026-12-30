@@ -185,7 +185,7 @@ A goal in one repository needs nothing for that: its files, its setup and its co
 
 **A build plan names its files.** A new build plan needs the part `## Files` ([formats.md](formats.md#files-a-build-plan-names)): `shipit store put build-plan` refuses one without it, and `shipit start` refuses a slice when one of those files has changed since the build plan was read. A build plan already in the store without the part still starts, with a note.
 
-**Build plans come before code.** For a goal of two or more slices of which none has started, the `main lead:` line of `shipit status` first names every slice with no build plan, also one that waits for another, "for the build plan only", and shows no question before each of them has a build plan or a question of its own.
+**Build plans come before code.** For a goal of two or more slices of which none has started, the `main lead:` line of `shipit status` first names every slice with no build plan, also one that waits for another, "for the build plan only", and shows no question before each of them has a build plan or a question of its own. For a goal with a started slice, the line now names in the same way each slice with no build plan that waits for another.
 
 **Before you store a goal over several repositories** (`shipit store put goal` with two or more `--repo`), end every running session of 0.3.2, move the plugin or the binary, and start the sessions again. The goals of all your projects are in one user folder, so a session of 0.3.2 in any project sees the new goal, and it cannot read its list of repositories:
 
