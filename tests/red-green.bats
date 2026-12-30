@@ -136,6 +136,19 @@ run_check() {
   [[ $output != *"red-green: running"* ]]
 }
 
+@test "red-green: a test that the slice below added is older than the stacked slice" {
+  red_repo
+  git branch -q -m slice/demo/alpha
+  step "test and code" "tests.txt=sums two numbers" "done.txt=sums two numbers"
+  git checkout -q -b slice/demo/beta
+  stands_on beta alpha
+  step "code" "code.txt=some code"
+  commit_map demo beta 'DW2 = ["sums two numbers"]'
+  run_check
+  [ "$status" -eq 0 ]
+  [[ $output == *"red-green demo/beta: 0 of 1 named tests failed at the commit that added them; 1 older than the slice"* ]]
+}
+
 @test "red-green: a test named like an older one is run at the commit that added it" {
   red_repo
   step "a second test of the old name" "tests.txt=keeps the old"

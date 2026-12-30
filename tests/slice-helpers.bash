@@ -78,6 +78,26 @@ make_work() {
   git commit -q -m "work on $1"
 }
 
+# stands_on <slice> <below> [commit]: the record that <slice> of goal demo was made on the open branch
+# of <below> at <commit> (default: the head of that branch).
+stands_on() {
+  local dir
+  dir="$(store)/stands-on/demo"
+  mkdir -p "$dir"
+  printf 'branch = "slice/demo/%s"\ncommit = "%s"\n' \
+    "$2" "${3:-$(git rev-parse "slice/demo/$2")}" >"$dir/$1.toml"
+}
+
+# stacked_pair [path=value]...: make_slice_repo with these values, then slice/demo/alpha with two new
+# files from main and slice/demo/beta, made on it and recorded, with one new file; left on beta.
+stacked_pair() {
+  make_slice_repo "$@"
+  make_work slice/demo/alpha 2
+  git checkout -q -b slice/demo/beta
+  stands_on beta alpha
+  plain_commit beta-1
+}
+
 # rec <args>: run shipit receipt, stdout in $output, stderr in $stderr.
 rec() {
   run --separate-stderr "$SHIPIT_BIN" receipt "$@"
