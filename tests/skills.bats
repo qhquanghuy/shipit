@@ -16,18 +16,18 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 WORD_LIMITS=(
   skills/shipit/SKILL.md:1347
   skills/shipit-roadmap/SKILL.md:1708
-  skills/shipit-slice/SKILL.md:2567
-  skills/shipit-review/SKILL.md:2035
+  skills/shipit-slice/SKILL.md:2584
+  skills/shipit-review/SKILL.md:2272
   skills/shipit-test-drive/SKILL.md:692
   agents/maker.md:837
   agents/model-scout.md:274
   agents/plan-reviewer.md:419
   agents/planner.md:375
-  agents/reader.md:216
+  agents/reader.md:267
   agents/scout.md:226
-  agents/slice.md:460
+  agents/slice.md:474
   agents/tester.md:150
-  agents/work-reviewer.md:697
+  agents/work-reviewer.md:729
 )
 MAX_LINE_WORDS=130
 
@@ -751,6 +751,10 @@ check_status_named() {
   printf 'x\n' >"$copy/agents/extra.md"
   run check_word_limits "$copy"
   [[ $output == *"agents/extra.md: no word limit"* ]]
+}
+
+@test "skills: a review outside a slice may have a fix round, so its path waits for the last one" {
+  run ! grep -F 'Outside a slice there is one round' "$SHIPIT_SRC/skills/shipit-review/SKILL.md"
 }
 
 @test "skills: no list item is joined into the line before it" {

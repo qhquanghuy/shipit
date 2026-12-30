@@ -118,6 +118,10 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   A review receipt is keyed by the change, so a fix is a new version and each reviewer owes a receipt for it; a short review of the fix costs less, and `shipit check` still runs every test.
   - Ruled out: a full review every round; a reviewer judging the other's finding; a receipt on a version no reviewer saw.
 
+- **A work reviewer writes its form once, to a file that the lead submits; the reading path is written after the last round, by a reader run.**
+  A second copy of the form as the final message cost 40 seconds to 2 minutes each time. The path describes code that a fix round changes, and the owner reads only the merged one. A later fix means a new path.
+  - Replaced: the reviewer's whole form as its final message; the reading path in every informed review.
+
 ## Models
 
 - **The maker starts on the model and effort the review of the build plan advises, else on its role's default; it is raised after that only on evidence (two failed checks or one shown must-fix): effort first, then the next model.**

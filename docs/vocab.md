@@ -20,7 +20,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | receipt | record of a check, review or test drive: who, on exactly which version, result | stamp keyed by git tree hash |
 | informed review | review that knows the goal and build plan | code review with context |
 | second opinion | review that sees only the work | fresh code review |
-| light, full | the two review levels: light is the informed review; full adds the second opinion and the reader | a small diff is light; a risky one is full |
+| light, full | the two review levels: light is the informed review; full adds the second opinion and the reader's teach-back | a small diff is light; a risky one is full |
 | risky | one rule decides it: a risky path, more than `[review] light_max_files` files (default 10), a mapped test edited or removed, or a lock file changed; a risky slice is reviewed at the full level | a change to the setup file |
 | test drive | using the result as its audience would, knowing only goal and done-when; never sees the code | fresh agent in a temp dir with binary, docs, seed data |
 | finding | one problem reported by a review or test drive | |
@@ -53,7 +53,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | maker | does make | sonnet, medium effort |
 | reviewer | informed review or second opinion; not ranked below whoever made the thing | Opus reviewing Sonnet |
 | tester | does the test drive | fresh isolated agent |
-| reader | teach-back: explains the diff without the plan, as a signal for the informed reviewer | haiku agent, ranked below the maker |
+| reader | teach-back: explains the diff without the plan, as a signal for the informed reviewer; after the last round, writes the reading path | haiku agent, ranked below the maker |
 
 ## Four rules
 1. Someone else confirms your work, never ranked below you.

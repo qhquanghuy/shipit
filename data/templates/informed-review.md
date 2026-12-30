@@ -13,10 +13,10 @@ One short paragraph: what the change does and why this outcome.
 One item per part the reader explained, starting `[matches] `, `[wrong] ` or `[unclear] `, then why, held against the goal and the build plan. A signal for you, not a gate. With no reader the one item is `[unclear] no reader`, because an empty part is refused.
 
 ## Reading path
-The way through the change: one flow for each entry point it adds or alters (a hook event, an API handler, a command), under a `### Flow: <entry point>` heading, or the single item `none`. One item per step, in call order from the entry inward: the function or type in a code span, what it takes, what it returns, what it calls next, where it is (`<file>:<line>`, or a diff link `https://github.com/<owner>/<repo>/pull/<n>/files#diff-<sha256 of the path>R<line>`), and, where it needs care, `risk: high`, `risk: medium` or `risk: low` with why. Each flow ends with its Mermaid `sequenceDiagram` in a `mermaid` fence, drawn from the same steps.
+The single item `none`: a reader writes the path after the last round (`review`). Spend the time on defects.
 
 ## Other files
-The changed files on no path, or the single item `none`. One item per group: the files, then `risk: high`, `risk: medium` or `risk: low` with why.
+The single item `none`, for the same reason.
 
 ## Look here
 First every changed test, one item each: was it edited, removed or weakened, and does it still prove what it proved? A weakening is a must-fix finding unless the build plan says why. Then the two or three spots you are least sure of. Each item says where (`<file>:<line>` or a diff link), then why.
