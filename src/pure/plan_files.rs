@@ -20,9 +20,12 @@ pub(crate) struct PlanFiles {
 impl PlanFiles {
     // The changed paths that are a named file, below it or a folder above it, in the order given.
     #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-    #[expect(clippy::unused_self, reason = "a stub, filled in the next commit")]
-    pub(crate) fn touched(&self, _changed: &[String]) -> Vec<String> {
-        Vec::new()
+    pub(crate) fn touched(&self, changed: &[String]) -> Vec<String> {
+        changed
+            .iter()
+            .filter(|path| self.files.iter().any(|file| file.touches(path.as_bytes())))
+            .cloned()
+            .collect()
     }
 }
 
