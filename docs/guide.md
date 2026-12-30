@@ -59,13 +59,15 @@ Each slice ends as a pull request: changed types and interfaces first, then a re
 - **Inferred**: reasoned, not run. This is your list to check. If it is long, look hard.
 - **Unverifiable**: could not be checked here, and why.
 
-You read the pull request and merge it; the lead has `shipit wait <slice>` running, which finds the merge, logs the slice as shipped, brings the local base up to it, and removes the slice's worktree and branch. When every slice has shipped, the lead shows the dry run of `shipit complete <goal>` in a decision point; then you run `shipit complete <goal> --confirm`, the release of the goal. It also opens the pull request of the coverage fold.
+You read the pull request and merge it; the lead has `shipit wait <slice>` running, which finds the merge, logs the slice as shipped, brings the local base up to it, and removes the slice's worktree and branch. When every slice has shipped, the lead shows the dry run of `shipit complete <goal>` in a decision point; then you run `shipit complete <goal> --confirm`, the release of the goal. It also opens the pull request of the coverage fold. Over several repositories each slice's pull request is in its slice's repository, and there is one coverage pull request in each repository: all of them are yours to merge.
 
 A change that meets no done-when item of a goal goes as a plain pull request on a branch `plain/<name>`: no goal, roadmap or build plan. You merge it.
 
 ## Slices and sessions
 
 Start the lead in the project folder with `claude -n "$(shipit session-name <goal>)"`; to start in a folder above your projects, see docs/claude-code.md, A parent folder. A goal, over several repositories or in one, runs from a folder above them that is in no repository, and the session stays there; `shipit init --rules-for <that folder>`, run once in each repository, prints the permission rules it needs. This session is the main lead. It starts one slice lead for each slice of a wave, and they run at the same time; a single slice is a wave of one (docs/claude-code.md, How slices run). A slice lead starts the planner, the makers and the reviewers of its slice, and tells the main lead only: ready, next phase (a fresh slice lead takes over the slice before the work starts and before each fix round; you do nothing), blocked with a question for you, or stopped (before that it may say that it is waiting on its agents). You talk only to the main lead, and you answer decision points and nothing else.
+
+To ask for a goal over several repositories, name the repositories in your first message. What stays per repository: the setup (its checks, base branch and line limit), the git hooks, the permission rules and the cap on running slices. That cap counts the started slices of each repository, but the slice leads of a session are counted together (docs/claude-code.md, The gates).
 
 At adoption, at the start of each goal, and whenever you ask, a `shipit:model-scout` reads current models and prices on the web and gives advice with sources. You pick; the lead writes your pick into the setup as a setup-only pull request.
 

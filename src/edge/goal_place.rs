@@ -24,7 +24,7 @@ use crate::pure::goal_pick::element_named;
 use crate::pure::goal_repo::{
     Found, GoalRepo, GoalRepos, REPOS_FILE, Ready, RepoFacts, RepoName, Whereabouts, goal_line,
     kept_refusal, next_repos, no_copy_line, old_goals_refusal, own_refusal, parse_repos,
-    repos_toml, runs_no_slice, same_repository, slice_repo, unrecorded_line, used_refusal,
+    repos_toml, same_repository, slice_repo, unrecorded_line, used_refusal,
 };
 use crate::pure::hooks::{GitHook, installed};
 use crate::pure::logbook::Entry;
@@ -349,14 +349,6 @@ impl RepoGoals {
             return Ok(());
         }
         self.own(goal)
-    }
-
-    // `own` for the commands that run no slice of a goal over several yet.
-    pub(crate) fn own_single(&self, goal: &GoalName) -> Result<(), Failure> {
-        self.own(goal)?;
-        self.several(goal).map_or(Ok(()), |repos| {
-            Err(Failure::usage(runs_no_slice(goal, repos)))
-        })
     }
 
     // A check judges the folder it runs in, so it never goes to the slice's repository.

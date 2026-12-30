@@ -42,6 +42,8 @@ flowchart TD
 
 ShipIt asks only what you alone can decide, with a recommendation.
 
+One goal can change several repositories, with a pull request for each slice in its own ([guide](docs/guide.md#slices-and-sessions)).
+
 ## What the tool enforces
 
 - **No receipt, no review.** A slice's reviewer starts only with a receipt.

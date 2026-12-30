@@ -3,6 +3,7 @@
 bats_require_minimum_version 1.5.0
 load helpers
 load slice-helpers
+load private-helpers
 
 # cap_setup <n>: the setup with [agents.parallel] slices = <n>, committed on main.
 cap_setup() {
@@ -468,18 +469,126 @@ WRAP
   [[ $(the_line solo solo) == "solo/solo: build plan ready."* ]]
 }
 
-@test "start: a goal over several repositories is refused" {
-  make_slice_repo
+# across_goal: two_repo_goal with no git hooks, since they run the installed shipit, and a gamma that
+# waits for nothing.
+across_goal() {
+  two_repo_goal "$@"
+  rm -f "$BACKEND/.git/hooks/pre-push" "$BACKEND/.git/hooks/pre-commit" \
+    "$FRONTEND/.git/hooks/pre-push" "$FRONTEND/.git/hooks/pre-commit"
+  sed -i '/^name = "gamma"$/,/^meets/s/^after = .*/after = []/' "$(user_folder)/goals/demo/roadmap.v1.md"
+}
+
+@test "start: over several repositories, the branch, the map and the worktree are made in the slice's repository" {
+  local refs before
+  across_goal
   plan_ready alpha
-  local b book before
-  b=$(cd "$(make_repo)" && pwd -P)
-  printf '\n[[repo]]\nname = "frontend"\npath = "%s"\n' "$b" >>"$(user_folder)/goals/demo/repos.toml"
-  book="$(user_folder)/goals/demo/logbook.jsonl"
-  before=$(cat "$book")
+  plan_ready gamma
+  refs=$(git -C "$FRONTEND" for-each-ref)
+  before=$(files_of "$FRONTEND")
   sh_start alpha --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "started alpha on slice/demo/alpha; its worktree: $BACKEND/.shipit/wt/demo/alpha" ]
+  [ "$(git -C "$BACKEND" show slice/demo/alpha:.shipit/coverage/demo/alpha.toml)" = $'[DW1]\ntext = "The first item."\ntests = []' ]
+  [ "$(git -C "$BACKEND/.shipit/wt/demo/alpha" symbolic-ref HEAD)" = refs/heads/slice/demo/alpha ]
+  grep -qxF '/.shipit/wt/' "$BACKEND/.git/info/exclude"
+  grep -qxF '/.claude/worktrees/' "$BACKEND/.git/info/exclude"
+  [ -e "$BACKEND/.git/shipit/started/demo/alpha" ]
+  [ "$(git -C "$FRONTEND" for-each-ref)" = "$refs" ]
+  [ "$(files_of "$FRONTEND")" = "$before" ]
+  [ "$(ls -A "$PARENT")" = $'backend\nfrontend' ]
+  cd "$BACKEND"
+  refs=$(git for-each-ref)
+  before=$(files_of "$BACKEND")
+  sh_start gamma
+  [ "$status" -eq 0 ]
+  [ "$output" = "started gamma on slice/demo/gamma; its worktree: $FRONTEND/.shipit/wt/demo/gamma" ]
+  [ "$(git -C "$FRONTEND/.shipit/wt/demo/gamma" symbolic-ref HEAD)" = refs/heads/slice/demo/gamma ]
+  [ "$(git for-each-ref)" = "$refs" ]
+  [ "$(files_of "$BACKEND")" = "$before" ]
+}
+
+@test "start: over several repositories, a slice follows the base and the private setup of its own repository" {
+  across_goal
+  git -C "$FRONTEND" rm -q .config/shipit.toml
+  git -C "$FRONTEND" commit -q -m "no committed setup"
+  git -C "$FRONTEND" branch -m main trunk
+  (cd "$FRONTEND" && private_setup "$(fixture_with 'gate.check=[]' 'gate.base="trunk"')")
+  plan_ready gamma
+  sh_start gamma --goal demo
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$FRONTEND" rev-parse slice/demo/gamma)" = "$(git -C "$FRONTEND" rev-parse trunk)" ]
+  [ -f "$FRONTEND/.git/shipit/coverage/demo/gamma.toml" ]
+  [ -z "$(git -C "$BACKEND" for-each-ref 'refs/heads/slice')" ]
+}
+
+@test "start: over several repositories, a slice whose repository is gone or not named is refused and nothing is written" {
+  local road before
+  across_goal
+  road="$(user_folder)/goals/demo/roadmap.v1.md"
+  plan_ready alpha
+  plan_ready gamma
+  cp "$road" "$BATS_TEST_TMPDIR/whole.md"
+  mv "$FRONTEND" "$BATS_TEST_TMPDIR/moved"
+  before=$(files_of "$(user_folder)" "$BACKEND" "$BATS_TEST_TMPDIR/moved")
+  sh_start gamma --goal demo
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: goal \"demo\" is over several repositories ($(basename "$PWD"), frontend): this version of ShipIt stores and checks its roadmap, and runs none of its slices" ]
-  [ -z "$(git branch --list slice/demo/alpha)" ]
-  [ ! -e .shipit/wt ]
-  [ "$(cat "$book")" = "$before" ]
+  [ "$stderr" = "shipit: repository frontend: no git working copy at $FRONTEND; if it moved: shipit store repo frontend=<new path> --goal demo" ]
+  [ "$(files_of "$(user_folder)" "$BACKEND" "$BATS_TEST_TMPDIR/moved")" = "$before" ]
+  mv "$BATS_TEST_TMPDIR/moved" "$FRONTEND"
+  sed -i '/^name = "gamma"$/{n;d}' "$road"
+  before=$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")
+  sh_start gamma --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: slice "gamma" names no repository of goal "demo" (backend, frontend): store a roadmap version that names one' ]
+  [ "$(files_of "$(user_folder)" "$BACKEND" "$FRONTEND")" = "$before" ]
+  cp "$BATS_TEST_TMPDIR/whole.md" "$road"
+  mv "$FRONTEND" "$BATS_TEST_TMPDIR/moved"
+  sh_start alpha --goal demo
+  [ "$status" -eq 0 ]
+}
+
+@test "start: over several repositories, the first start in each one refuses a goal name that its remote has used" {
+  across_goal
+  plan_ready alpha
+  plan_ready beta
+  plan_ready gamma
+  git -C "$FRONTEND" update-ref refs/remotes/origin/slice/demo/old main
+  sh_start alpha --goal demo
+  [ "$status" -eq 0 ]
+  sh_start gamma --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'shipit: goal "demo" is already used (origin/slice/demo/old): pick another goal name; if the remote branches are new, fetch first' ]
+  [ -z "$(git -C "$FRONTEND" branch --list slice/demo/gamma)" ]
+  git -C "$FRONTEND" update-ref -d refs/remotes/origin/slice/demo/old
+  sh_start gamma --goal demo
+  [ "$status" -eq 0 ]
+  ship_entry gamma
+  ship_entry alpha
+  git -C "$FRONTEND" update-ref refs/remotes/origin/slice/demo/gamma slice/demo/gamma
+  sh_start beta --goal demo
+  [ "$status" -eq 0 ]
+}
+
+@test "start: over several repositories, a slice waits for one in another repository, and the others run at the same time" {
+  across_goal
+  (cd "$BACKEND" && cap_setup 1)
+  (cd "$FRONTEND" && cap_setup 1)
+  sed -i '/^name = "gamma"$/,/^owns/s|^owns = .*|owns = ["src/alpha.rs", "docs/alpha/"]|' "$(user_folder)/goals/demo/roadmap.v1.md"
+  plan_ready alpha
+  plan_ready beta
+  plan_ready gamma
+  sh_start alpha --goal demo
+  [ "$status" -eq 0 ]
+  sh_start gamma --goal demo
+  [ "$status" -eq 0 ]
+  sh_start beta --goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: wait for alpha to ship" ]
+  ship_entry alpha
+  sh_start beta --goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: 1 slices are started and not shipped, in demo ([agents.parallel] slices = 1): ship one first" ]
+  ship_entry gamma
+  sh_start beta --goal demo
+  [ "$status" -eq 0 ]
 }

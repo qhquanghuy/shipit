@@ -390,13 +390,6 @@ pub(crate) fn unrecorded_line(goal: &GoalName) -> String {
     format!("{goal}: no repository recorded; shipit store repo <path> --goal {goal}")
 }
 
-pub(crate) fn runs_no_slice(goal: &GoalName, repos: &GoalRepos) -> String {
-    format!(
-        "goal \"{goal}\" is over several repositories ({}): this version of ShipIt stores and checks its roadmap, and runs none of its slices",
-        repos.names()
-    )
-}
-
 // Why a command in this repository may not take the goal; None when it may: a goal over several is
 // taken anywhere, and the command goes to the repository it needs.
 pub(crate) fn own_refusal(goal: &GoalName, place: &Whereabouts) -> Option<String> {

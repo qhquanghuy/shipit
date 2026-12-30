@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use crate::pure::agent_ledger::admitted;
 use crate::pure::run_record::read_sessions;
 
 const JOINER: char = '·';
@@ -87,6 +88,15 @@ pub(crate) fn hooks_notice(session: &ClaudeSession, record: &str) -> Option<&'st
     (!read_sessions(record).contains_key(&session.0)).then_some(HOOKS_NOT_LOADED)
 }
 
+// A session started in another folder is noted only when a role agent's call returns, after a
+// foreground agent ran all its commands. The gate's admitted line, written before, shows that the
+// hooks saw the session.
+pub(crate) fn gate_saw(session: &ClaudeSession, agent_record: &str) -> bool {
+    admitted(agent_record)
+        .iter()
+        .any(|line| line.session == session.0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -94,6 +104,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::pure::agent_ledger::{Admitted, MakerRecord, record_line};
     use crate::pure::run_record::{SessionLine, session_text};
 
     fn part() -> impl Strategy<Value = String> {
@@ -183,6 +194,34 @@ mod tests {
             }
             let expected = (!ids.contains(&id)).then_some(HOOKS_NOT_LOADED);
             prop_assert_eq!(hooks_notice(&ClaudeSession(id), &record), expected);
+        }
+
+        #[test]
+        fn the_gate_saw_a_session_iff_an_admitted_line_names_it(
+            sessions in proptest::collection::vec("s[1-4]", 0..4),
+            junk in proptest::collection::vec(".{0,20}", 0..4),
+            id in "s[1-4]",
+        ) {
+            let mut record = String::new();
+            for session in &sessions {
+                record.push_str(&record_line(&MakerRecord::Admitted(Admitted {
+                    session: session.clone(),
+                    call: "t1".to_owned(),
+                    role: "maker".to_owned(),
+                    model: "sonnet".to_owned(),
+                    effort: None,
+                    label: "d".to_owned(),
+                    goal: None,
+                    slice: None,
+                    owner_model: false,
+                    time: "2026-12-30T00:00:00Z".to_owned(),
+                })));
+            }
+            for line in &junk {
+                record.push_str(&line.replace('\n', " "));
+                record.push('\n');
+            }
+            prop_assert_eq!(gate_saw(&ClaudeSession(id.clone()), &record), sessions.contains(&id));
         }
 
         #[test]

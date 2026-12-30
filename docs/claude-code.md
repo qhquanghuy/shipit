@@ -334,7 +334,7 @@ The makers of the slices of a wave run at the same time: the main lead starts on
 
 A slice lead never continues a maker or a reviewer with `SendMessage`: it starts a new one with what it needs.
 
-**The record.** The agent hooks write one append-only file, `<user folder>/shipit-makers.jsonl` (docs/store.md, The user folder), shared by every repository on the machine. Every line is one JSON object that starts with `"repo"`, the git common directory of its repository, and a command reads only its repository's lines. The repository is the one that judged the start: for a slice its own, from whatever folder the agent was started and wherever the session is when it stops. The notice that the hooks are not loaded reads every line of `sessions.jsonl`: a session id is unique on the machine. A line is written whole, under the record's lock, so parallel writers never mix:
+**The record.** The agent hooks write one append-only file, `<user folder>/shipit-makers.jsonl` (docs/store.md, The user folder), shared by every repository on the machine. Every line is one JSON object that starts with `"repo"`, the git common directory of its repository, and a command reads only its repository's lines. The repository is the one that judged the start: for a slice its own, from whatever folder the agent was started and wherever the session is when it stops. The notice that the hooks are not loaded reads every line of `sessions.jsonl` and, for a session not there, of this file, since a session id is unique on the machine: an `admitted` line of the session, written before its agent starts, stops the notice. A line is written whole, under the record's lock, so parallel writers never mix:
 
 | Line | Written by | When |
 |---|---|---|
