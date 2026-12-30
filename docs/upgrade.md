@@ -181,7 +181,9 @@ After the update, `shipit --version` prints `shipit 0.3.2`. A committed setup ne
 
 A goal can now run over several repositories ([guide.md](guide.md#slices-and-sessions)).
 
-A goal in one repository needs nothing: its files, its setup and its commands stay as they are.
+A goal in one repository needs nothing for that: its files, its setup and its commands stay as they are.
+
+**A build plan names its files.** A new build plan needs the part `## Files` ([formats.md](formats.md#files-a-build-plan-names)): `shipit store put build-plan` refuses one without it, and `shipit start` refuses a slice when one of those files has changed since the build plan was read. A build plan already in the store without the part still starts, with a note.
 
 **Before you store a goal over several repositories** (`shipit store put goal` with two or more `--repo`), end every running session of 0.3.2, move the plugin or the binary, and start the sessions again. The goals of all your projects are in one user folder, so a session of 0.3.2 in any project sees the new goal, and it cannot read its list of repositories:
 

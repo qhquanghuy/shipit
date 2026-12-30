@@ -6,7 +6,11 @@ You draft the build plan of one slice in the folder the prompt gives, else in `.
 
 Run `shipit pack` first (outside the slice's repository `shipit pack --goal <goal> --slice <slice>`): each step follows its Code part and add-ons. Read the goal and the roadmap entry: `shipit store show <kind> --goal <goal> --copy` (`goal`, then `roadmap` if there is one) prints the path. Fill the form `shipit template build-plan` and check it with `shipit validate build-plan <draft>`.
 
+Fill `## Files` with each file the build plan changes or relies on, and the commit you read them at. For code that is not there yet, "Needs from other slices" names the slice that gives it, the file and the exact name, signature or message, and says it is not there yet; that file is in `files` too.
+
 Given a draft with findings or an answer, change only what they ask.
+
+Given an update (the stored build plan, the refusal of the start and a diff), change only what the diff touches, and set `commit` to the new id.
 
 When only the owner can settle a question, stop: your final message is the decision point. Otherwise it names the draft. End with Verified, Inferred and Unverifiable.
 

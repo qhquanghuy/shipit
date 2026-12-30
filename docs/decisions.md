@@ -233,6 +233,9 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
 - **A build plan names, for each step, the interface, the tests by name with an example, the edge cases, the files to reuse, what must not change and the command that shows the step is done.**
   A maker on medium effort does worse with a thin build plan. At the full level the build plan reviewer checks this detail; its advice on the maker is under Models.
   - Ruled out: a build plan that holds the code itself.
+- **`shipit start` compares the files a build plan names since the commit they were read at, and a short update of the build plan comes before the start.**
+  A build plan can be written long before its slice starts, and then says what was true then. In a chain each merge that changes a named file costs the next slice one planner run and, on a full slice, one plan review before its start; files such as `docs/formats.md` are named by nearly every slice, so this is the usual case. The update is short, and it replaces planning only after the merge, or making from an old build plan.
+  - Ruled out: the paths a slice owns (too wide: they name what it may change, not what it relies on); the commit of the review (too late: a change between the reading and the review is missed).
 - **A build plan is reviewed only at the full level, read from the slice's owns before the work exists; a goal with one slice has no roadmap.** (owner's call)
   The plan review helps only before the make, and a full diff already gets the full work review. The one slice of a goal with no roadmap is light before the work exists; the lead raises it when its build plan names a risky path or more files than `review.light_max_files`.
   - Ruled out: a plan review owed again when the diff is judged full; a roadmap for a goal of one slice.
