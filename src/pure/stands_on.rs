@@ -1,10 +1,12 @@
 use toml::Table;
 
 use crate::pure::base::BranchName;
+use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
+use crate::pure::messages::{BRANCH_BELOW, FULL_COMMIT};
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
-use crate::pure::rules::Parsed;
+use crate::pure::rules::{Parsed, Problems, at, shape};
 
 // The slice that another one was made on before its merge, and the commit it had then.
 #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
@@ -16,8 +18,35 @@ pub(crate) struct Below {
 }
 
 #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-pub(crate) const fn parse_below(_table: &Table, _of: (&GoalName, &SliceName)) -> Parsed<Below> {
-    Err(Vec::new())
+pub(crate) fn parse_below(table: &Table, (goal, own): (&GoalName, &SliceName)) -> Parsed<Below> {
+    let mut problems = Problems::default();
+    problems.add(shape("", table, &["branch", "commit"], &[]));
+    let below = problems.take(at(
+        table,
+        "branch",
+        "",
+        |value| {
+            let branch = value.as_str()?;
+            let (of, slice) = parse_slice_branch(branch)?;
+            (of == *goal && slice != *own).then_some((slice, BranchName::parse(branch)?))
+        },
+        BRANCH_BELOW,
+    ));
+    let commit = problems.take(at(
+        table,
+        "commit",
+        "",
+        |value| value.as_str().and_then(Oid::parse),
+        FULL_COMMIT,
+    ));
+    problems.finish(|| {
+        let (slice, branch) = below?;
+        Some(Below {
+            slice,
+            branch,
+            commit: commit?,
+        })
+    })
 }
 
 #[cfg(test)]

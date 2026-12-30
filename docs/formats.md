@@ -352,6 +352,25 @@ follows is step 2 of the skill `shipit-slice`.
 | 2 | `the build plan of <slice> has a Files part that cannot be read: <problems>` | a stored build plan with a wrong block (a copy by hand) |
 | 0 | `the build plan of <slice> names no files, so changes since its review are not looked for` | a build plan with no such block, from an older ShipIt: a note, and the slice starts |
 
+## What a slice stands on
+
+A slice made on the open branch of another slice (a stacked slice) has a record of it, a whole TOML file in the git
+common directory: `shipit/stands-on/<goal>/<slice>.toml`, one for each such slice. Every working copy sees it, and it
+outlives the branch below. A slice with no record stands on the base.
+
+```toml
+branch = "slice/demo/alpha"                          # the branch of the slice below, of the same goal
+commit = "0c83f7d44d8ff4e7206d81cb0b5071dd0fc45010"  # its head when this slice was made on it
+```
+
+Both keys are required and no other is known. The slice's own changes are those since `commit` ([check.md](check.md), The base).
+
+| Path | Message |
+|---|---|
+| `.<key>` | `unknown key`, `missing` (shared) |
+| `.branch` | `must be the branch of another slice of this goal` |
+| `.commit` | `must be a full commit id` |
+
 ## Test lines
 
 `shipit coverage` reads the output of the test command, stdout and stderr together (nextest prints its `PASS` lines on stderr), line by line and keeps the name of each test that passed. Before a line is read, a Nix log prefix is read away: one word with no space in it, then `> ` (`demo-tests> `), once; a word with a space in it is no prefix, and the line is read whole. Then the spaces around the line are read away. A line counts in one of these forms:
