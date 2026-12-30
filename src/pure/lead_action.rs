@@ -582,7 +582,23 @@ mod tests {
                             unnamed: false,
                         })
                         .collect();
-                    let mut goal = goal_of(reviewed(), &given);
+                    // One slice more, shipped in none of the three: the goal is past its first start.
+                    let shipped = Given {
+                        state: State::Shipped,
+                        proof: false,
+                        waits: false,
+                        started: false,
+                        planned: true,
+                        merged: false,
+                        asked: false,
+                        pushed: false,
+                        unnamed: false,
+                    };
+                    let all: Vec<Given> = given.into_iter().chain([shipped]).collect();
+                    let mut goal = goal_of(reviewed(), &all);
+                    for view in &mut goal.views {
+                        view.place.top = PathBuf::from("/shipped");
+                    }
                     for (view, (repo, _)) in goal.views.iter_mut().zip(slices) {
                         view.place.top = tops[*repo].clone();
                     }

@@ -381,6 +381,7 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
 @test "status: a question file with text is an ask for the main lead, an emptied one is not" {
   make_slice_repo
   roadmap_ready
+  ship_entry alpha
   mkdir -p .shipit/td/beta
   printf 'Which of the two?\n' >.shipit/td/beta/question.md
   git worktree add -q --detach "$BATS_TEST_TMPDIR/linked"
@@ -389,12 +390,12 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
     cd "$folder"
     st
     [ "$status" -eq 0 ]
-    [ "$(sed -n 3p <<<"$output")" = "  main lead: ask the owner: .shipit/td/beta/question.md; $SLICE_LEADS alpha" ]
+    [ "$(sed -n 3p <<<"$output")" = "  main lead: ask the owner: .shipit/td/beta/question.md; $SLICE_LEADS gamma" ]
   done
   cd "$top"
   printf ' \n' >.shipit/td/beta/question.md
   st
-  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS alpha" ]
+  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS beta, gamma" ]
 }
 
 @test "status: the free places go to the goals in order, and --goal shows the same main lead line" {
@@ -404,11 +405,12 @@ SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
   sed -i 's/^after = \["alpha"\]$/after = []/' "$(user_folder)"/goals/{demo,w2}/roadmap.v1.md
   roadmap_ready demo
   roadmap_ready w2
+  ship_entry alpha w2
   git branch slice/demo/alpha main
   st --all
-  [ "$(grep '^  main lead: ' <<<"$output")" = "  main lead: $SLICE_LEADS alpha, beta, gamma"$'\n'"  main lead: $SLICE_LEADS alpha" ]
+  [ "$(grep '^  main lead: ' <<<"$output")" = "  main lead: $SLICE_LEADS alpha, beta, gamma"$'\n'"  main lead: $SLICE_LEADS beta" ]
   st --goal w2
-  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS alpha" ]
+  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS beta" ]
 }
 
 @test "status: the roadmap receipt command of the main lead line runs as printed when the planner has no recorded run" {
