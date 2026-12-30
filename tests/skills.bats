@@ -753,6 +753,10 @@ check_status_named() {
   [[ $output == *"agents/extra.md: no word limit"* ]]
 }
 
+@test "skills: a review outside a slice may have a fix round, so its path waits for the last one" {
+  run ! grep -F 'Outside a slice there is one round' "$SHIPIT_SRC/skills/shipit-review/SKILL.md"
+}
+
 @test "skills: no list item is joined into the line before it" {
   run git -C "$SHIPIT_SRC" grep -n -E '[^ ]   - ' -- skills agents
   [ "$status" -eq 1 ]
