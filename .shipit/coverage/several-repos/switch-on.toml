@@ -6,6 +6,7 @@ tests = [
   "start: over several repositories, a slice follows the base and the private setup of its own repository",
   "start: over several repositories, a slice whose repository is gone or not named is refused and nothing is written",
   "start: over several repositories, the first start in each one refuses a goal name that its remote has used",
+  "complete: a goal over several that gains a repository and a slice after a stopped --confirm starts that slice",
 ]
 
 [DW4]

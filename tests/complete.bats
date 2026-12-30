@@ -1558,3 +1558,33 @@ goal demo completed over several repositories (backend, frontend): metrics/demo.
   [ "$status" -eq 2 ]
   [ "$stderr" = "shipit: goal \"demo\" is already used ($BACKEND): pick another goal name" ]
 }
+
+@test "complete: a goal over several that gains a repository and a slice after a stopped --confirm starts that slice" {
+  local slice third road repo
+  two_finished
+  for slice in alpha beta gamma; do logged_start "$slice" rule; done
+  origins
+  fake_gh_across
+  # The 4th call is the issue of frontend: backend is done, and metrics/demo.toml is written.
+  GH_FAIL_AT=4 complete_goal demo --confirm
+  [ "$status" -eq 1 ]
+  third="$PARENT/docs"
+  mv "$(make_repo)" "$third"
+  (cd "$third" && write_setup "$(fixture_with 'gate.check=[]')" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  road="$BATS_TEST_TMPDIR/road.md"
+  {
+    printf '## Form\n\n```toml\nkind = "roadmap"\noutcome = "ready-for-review"\ninput = "a goal"\n```\n\n'
+    sed '/^\[\[proof\]\]$/i [[slice]]\nname = "delta"\nrepo = "docs"\nafter = []\nmeets = []\nowns = ["delta.txt"]\ntest_drive = false\n' \
+      "$(user_folder)/goals/demo/roadmap.v1.md"
+    printf '\n## Goal\nThe demo goal.\n\n## Shared contracts\n- none\n\n## Owner decisions\n- none\n\n## Risks\n- none\n'
+  } >"$road"
+  "$SHIPIT_BIN" store put goal "$SHIPIT_SRC/tests/fixtures/goal.md" --goal demo \
+    --repo "backend=$BACKEND" --repo "frontend=$FRONTEND" --repo "docs=$third"
+  for repo in "$BACKEND" "$FRONTEND"; do
+    (cd "$repo" && "$SHIPIT_BIN" init --hook-only >/dev/null)
+  done
+  "$SHIPIT_BIN" store put roadmap "$road" --goal demo
+  plan_ready delta
+  run --separate-stderr "$SHIPIT_BIN" start delta --goal demo
+  [ "$status" -eq 0 ]
+}
