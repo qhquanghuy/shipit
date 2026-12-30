@@ -322,6 +322,12 @@ Name the skill and the project in the first message, for example `/shipit:shipit
 - A session that was already running when the plugin gained this hook does not have it.
 - A session that was never in a project leaves no run records there.
 
+The next three were seen in live headless sessions with the hooks on (Claude Code 2.1.358), in manual permission mode (`default`), with the rules of `shipit init --rules-for` given by `--settings`.
+
+- In a repository that is not below the parent folder, Claude Code refused `cd <its worktree> && ...`, in the main session and in a reviewer: it `may only change directories to the allowed working directories`. A permission rule did not lift this. A maker runs its tests and `shipit check` in that form (Parallel makers); a maker was not run there. So start the session in a folder above all the repositories.
+- A reviewer in such a repository was also refused a file read in its worktree: `Path is outside allowed working directories`.
+- A reviewer of a repository below the parent folder that wrote its worktree path in full was refused `git -C <path> log`: the printed `git` rules of that repository hold the path from the parent folder.
+
 ## Parallel makers
 
 The makers of the slices of a wave run at the same time: the main lead starts one slice lead for each slice, and each slice lead starts the makers of its own slice, one after the other. A slice has one worktree, at `.shipit/wt/<goal>/<slice>` under the top of the main working copy: `shipit start` makes it. A maker is started without isolation and its prompt names that worktree, because the worktree hook is given only the name `agent-<id>`: it cannot tell which slice a new worktree is for when starts overlap. A git hook checks the commits made in the worktree against the slice branch.
@@ -540,8 +546,10 @@ Known, and not caught:
   slice lead that the agent cap then refuses, because the count of the gate is of the whole session (The gates, Agent cap);
 - in a parent folder an agent that is no ShipIt role is not judged, though it is counted once the session
   has a count;
-- the rules of `shipit init --rules-for`, a repository that is not below the parent folder, and the
-  worktree of a reviewer outside its repository were not measured in a live session with the hooks on;
+- in a parent folder the rules of `shipit init --rules-for` do not cover every command in manual mode
+  (A parent folder, Known gaps of a parent folder). Not measured in a live session: a maker in a
+  repository that is not below the parent folder, auto mode there, and, from a parent folder, the slice
+  push, `gh pr create` and the worktree removal;
 - an agent gate that hangs blocks the start until Claude Code stops the hook after 120 seconds;
 - a reviewer's worktree whose start failed after the gate made it stays until the lead frees it, and
   `shipit status` names it only once the slice has shipped;
