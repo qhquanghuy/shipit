@@ -64,7 +64,7 @@ pub(crate) const KINDS: &[Spec] = &[
         checks: &[],
         findings: None,
         none_allowed: &[],
-        embedded: Embedded::CoverageMap,
+        embedded: Embedded::BuildPlan,
         contradicts: &[],
     },
     Spec {

@@ -63,7 +63,7 @@ pub(crate) struct Contradiction {
 pub(crate) enum Embedded {
     Nothing,
     Roadmap,
-    CoverageMap,
+    BuildPlan,
 }
 
 #[derive(Debug)]
@@ -810,7 +810,7 @@ pub(crate) fn validate(spec: &Spec, ctx: &Context<'_>, text: &str) -> Result<Ver
     let (names, embedded) = match spec.embedded {
         Embedded::Nothing => (None, Vec::new()),
         Embedded::Roadmap => roadmap_problems(ctx.file, text, ctx.goal),
-        Embedded::CoverageMap => (None, map_problems(ctx.file, text)),
+        Embedded::BuildPlan => (None, map_problems(ctx.file, text)),
     };
     let loose = loose_findings(spec, &all);
     let prose = prose_lines(&all);
@@ -912,6 +912,13 @@ mod tests {
 
     const COVERAGE_BLOCK: [&str; 3] = ["```toml", "DW1 = [\"a_test\", \"another test\"]", "```"];
 
+    const FILES_BLOCK: [&str; 4] = [
+        "```toml",
+        "commit = \"1111111111111111111111111111111111111111\"",
+        "files = [\"src/a.rs\"]",
+        "```",
+    ];
+
     fn lines_of(block: &[&str]) -> Vec<String> {
         block.iter().map(|line| (*line).to_owned()).collect()
     }
@@ -936,7 +943,8 @@ mod tests {
     fn sample(spec: &Spec, outcome: &str, part: &str, seed: u64) -> Vec<String> {
         match (spec.embedded, part) {
             (Embedded::Roadmap, "Slices") => return lines_of(&ROADMAP_BLOCK),
-            (Embedded::CoverageMap, "Done-when coverage") => return lines_of(&COVERAGE_BLOCK),
+            (Embedded::BuildPlan, "Done-when coverage") => return lines_of(&COVERAGE_BLOCK),
+            (Embedded::BuildPlan, "Files") => return lines_of(&FILES_BLOCK),
             _ => {}
         }
         if spec.flows.contains(&part) {
@@ -2098,6 +2106,17 @@ mod tests {
             let text = render(spec, rule.outcome, seed, &parts);
             prop_assert!(validate(spec, &ctx(), &text).is_ok());
         }
+    }
+
+    // Only the wiring: the rules of the block are proven where it is parsed.
+    #[test]
+    fn a_build_plan_is_held_to_its_files_block() {
+        let spec = spec_of("build-plan");
+        let text = filled(spec, "ready-for-review", 0).replace(&"1".repeat(40), "1111111");
+        assert_eq!(
+            problems_of(spec, &text),
+            [".commit: must be a full commit id"]
+        );
     }
 
     // An empty part is one problem, not two.
