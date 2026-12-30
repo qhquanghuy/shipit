@@ -34,6 +34,12 @@ pub(crate) fn parse_plan_files(table: &Table) -> Parsed<PlanFiles> {
     })
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+#[expect(clippy::unnecessary_wraps, reason = "a stub, filled in the next commit")]
+pub(crate) fn files_of(_text: &str) -> Result<Option<PlanFiles>, Vec<String>> {
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -80,6 +86,25 @@ mod tests {
         #[test]
         fn a_files_block_is_read_as_it_is_written(commit in a_commit(), files in some_paths()) {
             prop_assert_eq!(parse_plan_files(&table(&block(&commit, &files))), Ok(plan_files(&commit, &files)));
+        }
+
+        // A build plan with no such part was written before the part was asked for.
+        #[test]
+        fn the_files_of_a_build_plan_are_its_list_none_or_the_problems_of_its_block(
+            commit in a_commit(),
+            files in some_paths(),
+        ) {
+            let plan = |part: &str| format!("## Architecture\nwords\n\n{part}## Steps\n1. Make it.\n");
+            let short: String = commit.chars().take(7).collect();
+            let with = |commit: &str| {
+                plan(&format!("{FILES}\n\n```toml\n{}```\n\n", block(commit, &files)))
+            };
+            prop_assert_eq!(files_of(&with(&commit)), Ok(Some(plan_files(&commit, &files))));
+            prop_assert_eq!(files_of(&plan("")), Ok(None));
+            prop_assert_eq!(
+                files_of(&with(&short)),
+                Err(vec![".commit: must be a full commit id".to_owned()])
+            );
         }
 
         #[test]
