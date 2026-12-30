@@ -128,6 +128,18 @@ put() {
   [ ! -e "$S/build-plan.md" ]
 }
 
+@test "store put: a build plan read at a commit the repository does not have is refused" {
+  make_slice_repo
+  local gone=1111111111111111111111111111111111111111
+  S="$(user_folder)/goals/demo/slices/alpha"
+  draft_plan plan.md
+  sed -i "s/^commit = .*/commit = \"$gone\"/" plan.md
+  put build-plan plan.md --goal demo --slice alpha
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: plan.md: the build plan was read at $gone, which this repository does not have" ]
+  [ ! -e "$S/build-plan.md" ]
+}
+
 # draft_roadmap <file> [goal]: the validate fixture's roadmap, wrapped as the roadmap kind's output,
 # naming <goal> (default demo).
 draft_roadmap() {
