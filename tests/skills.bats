@@ -767,6 +767,40 @@ check_status_named() {
   broken check_stays_small data/templates/roadmap.md 's/stays small/stays little/g' "data/templates/roadmap.md: no stays small line"
 }
 
+# step_of <file> <n>: the numbered step n under "## Steps", with the lines below it.
+step_of() {
+  section "$1" Steps | awk -v n="$2. " '/^[0-9]+\. / { on = index($0, n) == 1 } on'
+}
+
+# names_each <label> <text> <phrase>...: prints a line for each phrase the text does not hold.
+names_each() {
+  local label=$1 text=$2 phrase bad=0
+  shift 2
+  for phrase in "$@"; do
+    grep -qF -- "$phrase" <<<"$text" || { echo "$label: does not name $phrase"; bad=1; }
+  done
+  return "$bad"
+}
+
+# check_short_update: a start refused for changed files does not stop the slice: step 2 has the build plan updated and,
+# on a full slice, what changed in it reviewed; the planner and the plan reviewer know both ends of it.
+check_short_update() {
+  local root=$1 bad=0
+  five_skills "$root" || return 1
+  names_each "shipit-slice step 2" "$(step_of "$(skill_file "$root" shipit-slice)" 2)" \
+    'the short update, not **stopped**' '`shipit:planner`' 'sets `commit` to the new id' '`shipit:plan-reviewer` reads only what changed' || bad=1
+  names_each agents/planner.md "$(cat "$root/agents/planner.md")" '`## Files`' 'not there yet' 'an update' || bad=1
+  names_each agents/plan-reviewer.md "$(cat "$root/agents/plan-reviewer.md")" '`## Files`' 'an update' || bad=1
+  return "$bad"
+}
+
+@test "skills: a build plan whose files changed gets a short update before the start" {
+  holds check_short_update
+  broken check_short_update skills/shipit-slice/SKILL.md 's/the short update, not \*\*stopped\*\*/end as **stopped**/' "shipit-slice step 2: does not name the short update, not **stopped**"
+  broken check_short_update skills/shipit-slice/SKILL.md '/^2\. /,/^3\. /s/`shipit:plan-reviewer` reads only what changed/nobody reads it/' "shipit-slice step 2: does not name \`shipit:plan-reviewer\` reads only what changed"
+  broken check_short_update agents/planner.md 's/^Given an update/Given one/' "agents/planner.md: does not name an update"
+}
+
 # check_merges_last: a slice that merges last ends as stopped while it waits, and every list of reasons to stop says so; the pack names the line.
 check_merges_last() {
   local root=$1 file bad=0
