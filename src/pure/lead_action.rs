@@ -33,9 +33,7 @@ pub(crate) enum LeadAct {
     NameItems(SliceName, Vec<QualifiedDoneWhen>),
     SliceLeads(Vec<SliceName>),
     // The slices to make first, held until the build plans of the goal agree.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
     FirstLeads(Vec<SliceName>),
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
     PlanLeads(Vec<SliceName>),
 }
 
@@ -122,19 +120,40 @@ enum Turn {
     Nothing,
     Act(LeadAct),
     SliceLead,
+    PlanLead,
+}
+
+fn slices_of(goal: &GoalView) -> impl Iterator<Item = &View> {
+    goal.views
+        .iter()
+        .filter(|view| !matches!(view.lead.kind, Kind::Proof))
+}
+
+// No slice has started or shipped, and there are two or more to make: their build plans come
+// first, side by side. A proof step never counts, shown or not: it has no build plan.
+fn before_first_start(goal: &GoalView) -> bool {
+    let whole = slices_of(goal).filter(|view| view.state != State::Split);
+    slices_of(goal).all(|view| !view.started && view.state != State::Shipped) && whole.count() > 1
+}
+
+fn question_of<'a>(view: &View, asked: &'a [Asked]) -> Option<&'a Asked> {
+    asked
+        .iter()
+        .find(|asked| asked.goal == view.goal && asked.slice == view.name)
 }
 
 // The first that fits: the order is the rule. A step with no command has no act.
-fn turn_of(goal: &GoalView, view: &View, asked: &[Asked]) -> Turn {
+fn turn_of(goal: &GoalView, first: bool, view: &View, asked: &[Asked]) -> Turn {
     let lead = &view.lead;
     let name = || view.name.clone();
     let command = view.command.clone();
     let turn = |act: Option<LeadAct>| act.map_or(Turn::Nothing, Turn::Act);
     let split = view.state == State::Split;
     let proof = matches!(lead.kind, Kind::Proof);
-    let question = asked
-        .iter()
-        .find(|asked| asked.goal == view.goal && asked.slice == view.name);
+    let to_plan = goal.roadmap != RoadmapReview::NoRoadmap
+        && view.state == State::Planned
+        && !view.started
+        && (lead.waits || first);
     let shut = lead.waits && (proof || view.state == State::BuildPlanReady);
     if view.state == State::Shipped || (split && lead.unnamed.is_empty()) || shut {
         Turn::Nothing
@@ -142,7 +161,7 @@ fn turn_of(goal: &GoalView, view: &View, asked: &[Asked]) -> Turn {
         Turn::Act(LeadAct::Decide)
     } else if view.merged.is_some() {
         turn(command.map(LeadAct::LogShipped))
-    } else if let Some(question) = question {
+    } else if let Some(question) = question_of(view, asked) {
         Turn::Act(LeadAct::Ask(question.path.clone()))
     } else if view.state == State::ReadyToShip && lead.pushed {
         turn(command.map(LeadAct::Wait))
@@ -150,6 +169,8 @@ fn turn_of(goal: &GoalView, view: &View, asked: &[Asked]) -> Turn {
         turn(command.map(|command| LeadAct::Prove(name(), command)))
     } else if split {
         Turn::Act(LeadAct::NameItems(name(), lead.unnamed.clone()))
+    } else if to_plan {
+        Turn::PlanLead
     } else if lead.waits {
         Turn::Nothing
     } else {
@@ -178,7 +199,9 @@ fn take_place(free: &mut BTreeMap<PathBuf, u64>, view: &View) -> bool {
 }
 
 // The acts of one goal, which take their places from `free`. A started slice holds its place
-// already; a goal whose roadmap has no counting approval starts no new slice.
+// already; a goal whose roadmap has no counting approval starts no new slice. A build plan takes no
+// place, so it never waits for a merge. Before the first start the questions wait until each build
+// plan still to write has one of its own, and no slice is made while one is not written.
 fn goal_acts(goal: &GoalView, asked: &[Asked], free: &mut BTreeMap<PathBuf, u64>) -> Vec<LeadAct> {
     if goal.unfinished.is_empty() {
         return Vec::new();
@@ -186,12 +209,22 @@ fn goal_acts(goal: &GoalView, asked: &[Asked], free: &mut BTreeMap<PathBuf, u64>
     let roadmap = roadmap_act(goal);
     let starts = roadmap.is_none();
     let mut acts: Vec<LeadAct> = roadmap.into_iter().collect();
+    let first = before_first_start(goal);
+    let to_write: Vec<&View> = slices_of(goal)
+        .filter(|view| first && view.state == State::Planned)
+        .collect();
+    let held = to_write
+        .iter()
+        .any(|view| question_of(view, asked).is_none());
     let mut leads: Vec<&View> = Vec::new();
+    let mut plans: Vec<SliceName> = Vec::new();
     for view in &goal.views {
-        match turn_of(goal, view, asked) {
+        match turn_of(goal, first, view, asked) {
+            Turn::Act(LeadAct::Ask(_)) if held => {}
             Turn::Nothing => {}
             Turn::Act(act) => acts.push(act),
             Turn::SliceLead => leads.push(view),
+            Turn::PlanLead => plans.push(view.name.clone()),
         }
     }
     let (started, new): (Vec<&View>, Vec<&View>) = leads.into_iter().partition(|view| view.started);
@@ -200,14 +233,21 @@ fn goal_acts(goal: &GoalView, asked: &[Asked], free: &mut BTreeMap<PathBuf, u64>
     let new = planned
         .into_iter()
         .chain(bare)
-        .filter(|view| starts && take_place(free, view));
+        .filter(|view| starts && to_write.is_empty() && take_place(free, view));
     let names: Vec<SliceName> = started
         .into_iter()
         .chain(new)
         .map(|view| view.name.clone())
         .collect();
     if !names.is_empty() {
-        acts.push(LeadAct::SliceLeads(names));
+        acts.push(if first {
+            LeadAct::FirstLeads(names)
+        } else {
+            LeadAct::SliceLeads(names)
+        });
+    }
+    if starts && !plans.is_empty() {
+        acts.push(LeadAct::PlanLeads(plans));
     }
     acts.sort_by_key(LeadAct::place);
     acts
@@ -522,7 +562,7 @@ mod tests {
         .enumerate()
         .find(|(_, (fits, _))| *fits)
         .map(|(row, (_, text))| (row, text))
-        .filter(|(row, _)| *row > 0 && !(*row == 7 && given.waits))
+        .filter(|(row, _)| *row > 0)
     }
 
     proptest! {
@@ -551,22 +591,38 @@ mod tests {
                     first_row(no_roadmap, index, given).map(|(row, text)| (row, text, given))
                 })
                 .collect();
+            let whole = |given: &&Given| !given.proof && given.state != State::Split;
+            let first = slices.iter().filter(whole).count() > 1
+                && !slices.iter().any(|given| {
+                    !given.proof && (given.started || given.state == State::Shipped)
+                });
+            let to_write = |given: &Given| first && !given.proof && given.state == State::Planned;
+            let held = slices.iter().any(|given| to_write(given) && !given.asked);
             let mut wanted: Vec<String> = (1..7)
+                .filter(|row| !(held && *row == 3))
                 .flat_map(|row| rows.iter().filter(move |found| found.0 == row))
                 .map(|found| found.1.clone())
                 .collect();
+            let (plan, make): (Vec<_>, Vec<_>) =
+                rows.iter().filter(|found| found.0 == 7).partition(|(_, _, given)| {
+                    !given.started && given.state == State::Planned && (given.waits || first)
+                });
             let leads = |of: fn(&Given) -> bool| {
-                rows.iter()
-                    .filter(move |found| found.0 == 7 && of(found.2))
-                    .map(|found| found.1.clone())
+                make.iter().filter(move |found| of(found.2)).map(|found| found.1.clone())
             };
             let names: Vec<String> = leads(|given| given.started)
                 .chain(leads(|given| !given.started && given.planned))
                 .chain(leads(|given| !given.started && !given.planned))
                 .collect();
-            if !names.is_empty() {
+            let lead = "start or continue the slice lead (shipit:slice)";
+            if !names.is_empty() && !slices.iter().any(to_write) {
+                let when = if first { "once the build plans agree (shipit-roadmap, step 9), " } else { "" };
+                wanted.push(format!("{when}{lead}, if none runs: {}", names.join(", ")));
+            }
+            if !plan.is_empty() && !no_roadmap {
+                let names: Vec<String> = plan.iter().map(|found| found.1.clone()).collect();
                 wanted.push(format!(
-                    "start or continue the slice lead (shipit:slice), if none runs: {}",
+                    "{lead} for the build plan only, if none runs: {}",
                     names.join(", ")
                 ));
             }
@@ -686,6 +742,17 @@ mod tests {
                 let (waiting, new): (Vec<&View>, Vec<&View>) =
                     new.into_iter().partition(|view| view.lead.waits);
                 prop_assert!(!waiting.iter().any(named));
+                // Before its first start a goal makes none and takes no place: every slice is to plan.
+                let first = started.is_empty() && goal.views.len() > 1;
+                let (to_plan, new) =
+                    if first { (goal.views.iter().collect(), Vec::new()) } else { (waiting, new) };
+                prop_assert!(!to_plan.iter().any(named));
+                let for_plan = |view: &&&View| {
+                    acts.iter().any(|act| {
+                        matches!(act, LeadAct::PlanLeads(names) if names.contains(&view.name))
+                    })
+                };
+                prop_assert_eq!(to_plan.iter().filter(for_plan).count(), to_plan.len());
                 let (taken, passed): (Vec<&View>, Vec<&View>) = new.iter().partition(|view| named(view));
                 prop_assert_eq!(taken.len(), new.len().min(left));
                 left -= taken.len();
@@ -726,14 +793,8 @@ mod tests {
                     // One slice more, shipped in none of the three: the goal is past its first start.
                     let shipped = Given {
                         state: State::Shipped,
-                        proof: false,
-                        waits: false,
-                        started: false,
                         planned: true,
-                        merged: false,
-                        asked: false,
-                        pushed: false,
-                        unnamed: false,
+                        ..bare(false)
                     };
                     let all: Vec<Given> = given.into_iter().chain([shipped]).collect();
                     let mut goal = goal_of(reviewed(), &all);
@@ -803,7 +864,11 @@ mod tests {
             let goals = [goal_of(roadmap, &slices), goal_of(reviewed(), &next)];
             let wanted: Vec<Vec<String>> = full
                 .iter()
-                .map(|acts| std::iter::once(said.to_owned()).chain(texts(acts)).collect())
+                .map(|acts| {
+                    // The one act that names slices with no branch when no place is free.
+                    let kept = acts.iter().filter(|act| !matches!(act, LeadAct::PlanLeads(_)));
+                    std::iter::once(said.to_owned()).chain(kept.map(ToString::to_string)).collect()
+                })
                 .chain(alone.iter().map(|acts| texts(acts)))
                 .collect();
             let given = lead_acts(&goals, &asked, &places(free));
