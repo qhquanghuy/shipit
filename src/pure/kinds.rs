@@ -51,6 +51,7 @@ pub(crate) const KINDS: &[Spec] = &[
             parts: &[
                 "Goal",
                 "Architecture",
+                "Files",
                 "Global constraints",
                 "Done-when coverage",
                 "Review focus",
@@ -64,7 +65,7 @@ pub(crate) const KINDS: &[Spec] = &[
         checks: &[],
         findings: None,
         none_allowed: &[],
-        embedded: Embedded::CoverageMap,
+        embedded: Embedded::BuildPlan,
         contradicts: &[],
     },
     Spec {

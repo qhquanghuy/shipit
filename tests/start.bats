@@ -469,6 +469,67 @@ WRAP
   [[ $(the_line solo solo) == "solo/solo: build plan ready."* ]]
 }
 
+# plan_at <commit>: a reviewed build plan of alpha that names src/alpha.rs and docs/alpha, read at <commit>.
+plan_at() {
+  reviewed_plan alpha "$(files_part "$1" src/alpha.rs docs/alpha/)"
+}
+
+# nothing_started: goal demo has no slice branch, start mark, start entry or worktree.
+nothing_started() {
+  [ -z "$(git branch --list 'slice/*')" ]
+  [ ! -e "$(store)/started" ]
+  [ -z "$(jq -c 'select(.event == "started")' "$(user_folder)/goals/demo/logbook.jsonl")" ]
+  [ ! -e .shipit/wt ]
+}
+
+@test "start: refused when a file the build plan names changed since the plan was read, and started once the plan is updated" {
+  make_slice_repo
+  local old new
+  old=$(git rev-parse HEAD)
+  plan_at "$old"
+  mkdir src
+  touch src/alpha.rs src/other.rs
+  git add src
+  git commit -q -m "a named file and another one"
+  new=$(git rev-parse HEAD)
+  sh_start alpha
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ "$stderr" = "shipit: files that the build plan of alpha names changed since $old: src/alpha.rs; update the build plan to $new first (shipit-slice, step 2)" ]
+  nothing_started
+  plan_at "$new"
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
+
+@test "start: refused when the repository does not have the commit the build plan was read at" {
+  make_slice_repo
+  local gone=1111111111111111111111111111111111111111
+  plan_at "$gone"
+  sh_start alpha
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: the build plan of alpha was read at $gone, which this repository does not have; update the build plan to $(git rev-parse HEAD) first (shipit-slice, step 2)" ]
+  nothing_started
+}
+
+@test "start: a build plan with no list of files starts with a note" {
+  make_slice_repo
+  reviewed_plan alpha "the plan"
+  sh_start alpha
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "shipit: the build plan of alpha names no files, so changes since its review are not looked for" ]
+}
+
+@test "start: a stored build plan whose list of files cannot be read stops the start" {
+  make_slice_repo
+  plan_at a0e4914
+  sh_start alpha
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: the build plan of alpha has a Files part that cannot be read: .commit: must be a full commit id" ]
+  nothing_started
+}
+
 # across_goal: two_repo_goal with no git hooks, since they run the installed shipit, and a gamma that
 # waits for nothing.
 across_goal() {

@@ -230,7 +230,7 @@ fn parse_shared(
     })
 }
 
-fn parse_owns(value: &Value, path: &str) -> Parsed<Vec<RepoPath>> {
+pub(crate) fn parse_owns(value: &Value, path: &str) -> Parsed<Vec<RepoPath>> {
     if value.as_array().is_some_and(Vec::is_empty) {
         return fail(path, OWNS_NONE);
     }

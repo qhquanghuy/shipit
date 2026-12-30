@@ -6,7 +6,8 @@ load slice-helpers
 
 # draft_plan <file> [text]: a valid build plan for slice alpha of goal demo; [text] is its Goal part.
 draft_plan() {
-  cat >"$1" <<'PLAN'
+  {
+    cat <<'PLAN'
 ## Form
 
 ```toml
@@ -20,6 +21,10 @@ input = "slice alpha of goal demo"
 
 ## Architecture
 One file.
+
+PLAN
+    files_part "$(git rev-parse HEAD)" docs/not-made.md
+    cat <<'PLAN'
 
 ## Global constraints
 none
@@ -43,6 +48,7 @@ none
 ## Decisions for the owner
 none
 PLAN
+  } >"$1"
   sed -i "s/^@TEXT@\$/${2-Alpha works.}/" "$1"
 }
 
@@ -119,6 +125,18 @@ put() {
   put build-plan bad.md --goal demo --slice alpha
   [ "$status" -eq 1 ]
   [[ $stderr == "shipit: bad.md is not a valid build-plan:"* ]]
+  [ ! -e "$S/build-plan.md" ]
+}
+
+@test "store put: a build plan read at a commit the repository does not have is refused" {
+  make_slice_repo
+  local gone=1111111111111111111111111111111111111111
+  S="$(user_folder)/goals/demo/slices/alpha"
+  draft_plan plan.md
+  sed -i "s/^commit = .*/commit = \"$gone\"/" plan.md
+  put build-plan plan.md --goal demo --slice alpha
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: plan.md: the build plan was read at $gone, which this repository does not have" ]
   [ ! -e "$S/build-plan.md" ]
 }
 

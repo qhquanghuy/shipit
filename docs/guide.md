@@ -31,6 +31,16 @@ A goal that one slice meets gets no roadmap. In Claude Code you type `/shipit:sh
 The lead joins small slices into one, so a roadmap holds few slices; a slice that stays small says why in one line, and the roadmap review checks it.
 Each slice gets the review of its level: light (one informed review) or full (a reader that explains the change, an informed review and a blind second opinion), see `docs/design.md`, Review levels.
 
+After you approve a roadmap of two or more slices, no code is written yet. Agents write the build plan of every slice at the same time, and you get their questions together, once all are written. Then one reviewer checks that the build plans fit each other, and the work starts. For example, two slices of a shop have a question each:
+
+```
+2 questions from the build plans; nothing starts before both are answered.
+[shop · refunds · build plan] does the money go back at once, or after a person checks it? …
+[shop · emails · build plan] is the refund email sent in English only, or in the customer's language? …
+```
+
+A build plan can wait a while for its slice to start. When a file it names has changed by then, `shipit start` refuses, and an agent updates the build plan first; you do nothing.
+
 ## Who does the work
 
 Each agent has a role, and the screen shows it (`shipit:maker`, `shipit:work-reviewer`, `shipit:tester` and the others in [claude-code.md](claude-code.md)).
@@ -65,7 +75,7 @@ A change that meets no done-when item of a goal goes as a plain pull request on 
 
 ## Slices and sessions
 
-Start the lead in the project folder with `claude -n "$(shipit session-name <goal>)"`; to start in a folder above your projects, see docs/claude-code.md, A parent folder. A goal, over several repositories or in one, runs from a folder above them that is in no repository, and the session stays there; `shipit init --rules-for <that folder>`, run once in each repository, prints the permission rules it needs. This session is the main lead. It starts one slice lead for each slice of a wave, and they run at the same time; a single slice is a wave of one (docs/claude-code.md, How slices run). A slice lead starts the planner, the makers and the reviewers of its slice, and tells the main lead only: ready, next phase (a fresh slice lead takes over the slice before the work starts and before each fix round; you do nothing), blocked with a question for you, or stopped (before that it may say that it is waiting on its agents). You talk only to the main lead, and you answer decision points and nothing else.
+Start the lead in the project folder with `claude -n "$(shipit session-name <goal>)"`; to start in a folder above your projects, see docs/claude-code.md, A parent folder. A goal, over several repositories or in one, runs from a folder above them that is in no repository, and the session stays there; `shipit init --rules-for <that folder>`, run once in each repository, prints the permission rules it needs. This session is the main lead. It starts one slice lead for each slice of a wave, and they run at the same time; a single slice is a wave of one (docs/claude-code.md, How slices run). A slice lead starts the planner, the makers and the reviewers of its slice, and tells the main lead only: build plan ready, ready, next phase (a fresh slice lead takes over the slice before the work starts and before each fix round; you do nothing), blocked with a question for you, or stopped (before that it may say that it is waiting on its agents). You talk only to the main lead, and you answer decision points and nothing else.
 
 To ask for a goal over several repositories, name the repositories in your first message. What stays per repository: the setup (its checks, base branch and line limit), the git hooks, the permission rules and the cap on running slices. That cap counts the started slices of each repository, but the slice leads of a session are counted together (docs/claude-code.md, The gates).
 

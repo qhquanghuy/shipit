@@ -54,7 +54,7 @@ functional.
 |---|---|
 | goal | The owner's words are the source. Done-when is written before any work and is checkable. Ask only what changes the build. |
 | roadmap | Slices are complete, never broken pieces; each fits the cap and one session. Plan what runs in parallel; parallel slices only add files. Mark which slices need a test drive. |
-| build plan | Say how each part is verified before making. Fix interfaces; leave bodies to the maker. Reviewed first, by a model that does not rank below the planner's. |
+| build plan | Say how each part is verified before making. Fix interfaces; leave bodies to the maker. Reviewed first, by a model that does not rank below the planner's. With two or more slices, all are written side by side from one facts file, and one reviewer checks that they agree, before any code. `shipit start` refuses a slice when a file its build plan names has changed since; a short update comes first. |
 | make | Cheapest capable model, one task at a time, no review mid-way. Code is written for its reviewer. Use the machine's tools; never install globally. |
 | check | Tools enforce, not prose. Runs once per exact version and leaves a receipt. A slice cannot change its own checks; only a setup-only change may, and it touches only the setup file and the files the setup lists as setup files (the configs its check tools read), nothing else. |
 | review | Not ranked below the maker. At the light level one ranked review, the informed review; at the full level also the blind second opinion and the teach-back reader, which is a signal. A reader writes the reading path after the last round. One rule sets the level (Review levels, below). Findings are fixed or written down as known issues. |
@@ -222,7 +222,7 @@ the packs in use and the limits on messages to the owner. `[agents.parallel]` na
 | Skill | Started by | Input | Output |
 |---|---|---|---|
 | `shipit` | owner or lead | none | Explains the flow, rules, roles and terms. Routes to the others. |
-| `shipit-roadmap` | lead | goal with done-when | A reviewed roadmap: slices under the cap, their order (`after`), which need a test drive. Stops at a decision point for the owner, then starts a slice lead for each slice of a wave. |
+| `shipit-roadmap` | lead | goal with done-when | A reviewed roadmap: slices under the cap, their order (`after`), which need a test drive. Stops at a decision point for the owner, then has a slice lead for each slice write its build plan, asks the owner their questions together, has one reviewer check that the build plans agree, and starts a slice lead for each slice of a wave. |
 | `shipit-slice` | slice lead, one at a time per slice | roadmap, one slice | A slice ready to ship: build plan, its review, the work, receipts, known issues. Stops before ship. |
 | `shipit-test-drive` | tester | goal, done-when, the finished result | Findings and a test-drive result. The tester never sees how the work was made. |
 | `shipit-review` | owner, lead, or `shipit-slice` | a pull request or branch; the goal, done-when and build plan when there are any | A review: the reader's teach-back (full level) and where it differs from what the change claims, a reading order with the spots to look at first, findings, the correctness, security and performance answers, and the outcome. `shipit-slice` uses it for the informed review and the second opinion. Outside a ShipIt project it still runs and says which checks it skipped (rank, receipt, coverage). |
@@ -245,9 +245,9 @@ the next phase only after it validates.
 
 | Role | Output | Outcomes |
 |---|---|---|
-| scout | report | found, partial, not found |
+| scout | report, or the facts file its prompt names | found, partial, not found |
 | planner | build plan (the lead plans the roadmap) | ready for review, or a decision point for the owner |
-| slice lead | one short message | ready, next phase, blocked, stopped |
+| slice lead | one short message | build plan ready, ready, next phase, blocked, stopped |
 | reviewer | review, or a review of a roadmap or a build plan | approve, approve after fixes, rework |
 | tester | test drive | pass, findings |
 | researcher | model advice | ready for the owner |

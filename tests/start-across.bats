@@ -81,11 +81,13 @@ draft_roadmap() {
   } >"$1"
 }
 
-# draft_plan <file>: a valid build plan of beta.
+# draft_plan <file> <repository>: a valid build plan of beta, read at the HEAD of <repository>.
 draft_plan() {
   {
     printf '## Form\n\n```toml\nkind = "build-plan"\noutcome = "ready-for-review"\ninput = "slice beta of goal demo"\n```\n'
     printf '\n## %s\nnone\n' Goal Architecture 'Global constraints'
+    printf '\n'
+    files_part "$(git -C "$2" rev-parse HEAD)" docs/not-made.md
     printf '\n## Done-when coverage\nBeta meets DW2.\n\n```toml\nDW2 = ["beta works"]\n```\n'
     printf '\n## Steps\n1. Make it.\n'
     printf '\n## %s\nnone\n' 'Review focus' 'Needs from other slices' 'Decisions for the owner'
@@ -97,7 +99,7 @@ draft_plan() {
   two_repo_goal
   dir="$(user_folder)/goals/demo"
   draft_roadmap road.md
-  draft_plan plan.md
+  draft_plan plan.md "$FRONTEND"
   rm -r "$dir"
   cp "$SHIPIT_SRC/tests/fixtures/goal.md" goal.md
   passes store put goal goal.md --goal demo --repo backend=backend --repo "frontend=$FRONTEND"
@@ -419,7 +421,7 @@ with_cap() {
   local goal folder dir
   two_repo_goal
   no_hooks "$BACKEND"
-  draft_plan plan.md
+  draft_plan plan.md "$BACKEND"
   draft_plan_review review.md
   said() {
     passes "$@"
@@ -499,7 +501,7 @@ with_cap() {
   local refusal
   two_repo_goal
   draft_plan_review review.md
-  draft_plan plan.md
+  draft_plan plan.md "$FRONTEND"
   grep -v '^## Summary$' review.md >short.md
   passes validate plan-review review.md
   [ "$output" = "valid plan-review: approve (0 must fix, 0 nice to fix, 0 must answer)

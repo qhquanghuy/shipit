@@ -58,6 +58,15 @@ write_build_plan() {
   printf '%s\n' "$2" >"$dir/build-plan.md"
 }
 
+# files_part <commit> <path>...: the Files part of a build plan, read at <commit>.
+files_part() {
+  local commit=$1 paths
+  shift
+  paths=$(printf '"%s", ' "$@")
+  # shellcheck disable=SC2016 # the backticks are Markdown
+  printf '## Files\n\n```toml\ncommit = "%s"\nfiles = [%s]\n```\n' "$commit" "${paths%, }"
+}
+
 # make_work <branch> <count>: a new branch from main with <count> new files in one commit.
 make_work() {
   local i
@@ -106,10 +115,23 @@ st() {
   run --separate-stderr "$SHIPIT_BIN" status "$@"
 }
 
-# plan_ready <slice> [goal]: a build plan for the slice with a counting plan review.
+# reviewed_plan <slice> <text> [goal]: the build plan of a slice with a counting plan review.
+reviewed_plan() {
+  write_build_plan "$1" "$2" "${3:-demo}"
+  "$SHIPIT_BIN" receipt plan-review "$1" --goal "${3:-demo}" --author opus:high --by fable:high --result approve >/dev/null
+}
+
+# plan_ready <slice> [goal]: a build plan for the slice with a counting plan review. It names a file
+# that no test makes, read at the HEAD of the goal's repository; in a goal over several, where the
+# slice decides the repository, it is an older plan that names no files.
 plan_ready() {
-  write_build_plan "$1" "the plan of ${2:-demo}/$1" "${2:-demo}"
-  "$SHIPIT_BIN" receipt plan-review "$1" --goal "${2:-demo}" --author opus:high --by fable:high --result approve >/dev/null
+  local text top
+  text="the plan of ${2:-demo}/$1"
+  top=$(sed -n 's/^path = "\(.*\)"$/\1/p' "$(user_folder)/goals/${2:-demo}/repos.toml")
+  if [[ $top != *$'\n'* ]]; then
+    text+=$'\n\n'$(files_part "$(git -C "$top" rev-parse HEAD)" docs/not-made.md)
+  fi
+  reviewed_plan "$1" "$text" "${2:-demo}"
 }
 
 # ship_entry <slice> [goal]: a shipped line in the goal's logbook, as the owner's merge leaves it.

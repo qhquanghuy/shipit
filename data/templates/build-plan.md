@@ -12,6 +12,14 @@ What the slice makes true, in one or two sentences, and which done-when items it
 ## Architecture
 How the change is built: the types, the modules and where the effects sit. Name each file the slice adds or changes.
 
+## Files
+The files the build plan changes or relies on, one by one, in one toml block under this heading; also a file that is not there yet and that an earlier slice adds. `commit` is what `git rev-parse HEAD` prints in the folder the files were read in: `shipit start` refuses the slice when one of them has changed since.
+
+```toml
+commit = "a0e4914eef201b7017629170ff994c38e9aedf03"
+files = ["src/a.rs", "docs/a.md"]
+```
+
 ## Global constraints
 Rules for every step: the project's own, the files the slice may not touch, the exit codes and messages a contract fixes.
 

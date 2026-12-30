@@ -14,18 +14,18 @@ SKILL_NAMES=(shipit shipit-roadmap shipit-slice shipit-test-drive shipit-review)
 # One limit for each skill and role file: its words when the limit was set, plus at most about 5%. A file
 # over its limit is cut, not given a higher limit; a new duty may raise it.
 WORD_LIMITS=(
-  skills/shipit/SKILL.md:1347
-  skills/shipit-roadmap/SKILL.md:1708
-  skills/shipit-slice/SKILL.md:2584
+  skills/shipit/SKILL.md:1363
+  skills/shipit-roadmap/SKILL.md:2132
+  skills/shipit-slice/SKILL.md:2862
   skills/shipit-review/SKILL.md:2272
   skills/shipit-test-drive/SKILL.md:692
   agents/maker.md:837
   agents/model-scout.md:274
-  agents/plan-reviewer.md:419
-  agents/planner.md:375
+  agents/plan-reviewer.md:529
+  agents/planner.md:483
   agents/reader.md:267
-  agents/scout.md:226
-  agents/slice.md:474
+  agents/scout.md:298
+  agents/slice.md:513
   agents/tester.md:150
   agents/work-reviewer.md:729
 )
@@ -765,6 +765,117 @@ check_status_named() {
 @test "skills: a small slice that stays small says why, and the skill, the form and the plan reviewer name that line" {
   holds check_stays_small
   broken check_stays_small data/templates/roadmap.md 's/stays small/stays little/g' "data/templates/roadmap.md: no stays small line"
+}
+
+# step_of <file> <n>: the numbered step n under "## Steps", with the lines below it.
+step_of() {
+  section "$1" Steps | awk -v n="$2. " '/^[0-9]+\. / { on = index($0, n) == 1 } on'
+}
+
+# names_each <label> <text> <phrase>...: prints a line for each phrase the text does not hold.
+names_each() {
+  local label=$1 text=$2 phrase bad=0
+  shift 2
+  for phrase in "$@"; do
+    grep -qF -- "$phrase" <<<"$text" || { echo "$label: does not name $phrase"; bad=1; }
+  done
+  return "$bad"
+}
+
+# check_short_update: a start refused for changed files does not stop the slice: step 2 has the build plan updated and,
+# on a full slice, what changed in it reviewed; the planner and the plan reviewer know both ends of it.
+check_short_update() {
+  local root=$1 bad=0
+  five_skills "$root" || return 1
+  names_each "shipit-slice step 2" "$(step_of "$(skill_file "$root" shipit-slice)" 2)" \
+    'the short update, not **stopped**' '`shipit:planner`' 'sets `commit` to the new id' '`shipit:plan-reviewer` reads only what changed' || bad=1
+  names_each agents/planner.md "$(cat "$root/agents/planner.md")" '`## Files`' 'not there yet' 'an update' || bad=1
+  names_each agents/plan-reviewer.md "$(cat "$root/agents/plan-reviewer.md")" '`## Files`' 'an update' || bad=1
+  return "$bad"
+}
+
+@test "skills: a build plan whose files changed gets a short update before the start" {
+  holds check_short_update
+  broken check_short_update skills/shipit-slice/SKILL.md 's/the short update, not \*\*stopped\*\*/end as **stopped**/' "shipit-slice step 2: does not name the short update, not **stopped**"
+  broken check_short_update skills/shipit-slice/SKILL.md '/^2\. /,/^3\. /s/`shipit:plan-reviewer` reads only what changed/nobody reads it/' "shipit-slice step 2: does not name \`shipit:plan-reviewer\` reads only what changed"
+  broken check_short_update agents/planner.md 's/^Given an update/Given one/' "agents/planner.md: does not name an update"
+}
+
+# check_plans_first: the roadmap skill has one slice lead for each slice, also one that waits, write its build plan
+# only, and the slice lead ends there.
+check_plans_first() {
+  local root=$1 bad=0
+  five_skills "$root" || return 1
+  names_each "shipit-roadmap step 9" "$(step_of "$(skill_file "$root" shipit-roadmap)" 9 | grep -- '- Build plans:')" \
+    '`shipit:slice` for each slice, also for one that waits' '"build plan only"' '`agents.parallel.slices`' || bad=1
+  names_each "shipit-slice outcomes" "$(section "$(skill_file "$root" shipit-slice)" Outcomes)" '- **build plan ready**:' || bad=1
+  names_each "shipit-slice step 1" "$(step_of "$(skill_file "$root" shipit-slice)" 1)" 'end here as **build plan ready**' || bad=1
+  names_each agents/slice.md "$(cat "$root/agents/slice.md")" '- **build plan ready**:' || bad=1
+  return "$bad"
+}
+
+@test "skills: after the roadmap is approved, one slice lead for each slice writes its build plan only" {
+  holds check_plans_first
+  broken check_plans_first skills/shipit-roadmap/SKILL.md 's/, also for one that waits//' "shipit-roadmap step 9: does not name"
+  broken check_plans_first skills/shipit-slice/SKILL.md 's/end here as \*\*build plan ready\*\*/go on/' "shipit-slice step 1: does not name end here as **build plan ready**"
+  broken check_plans_first agents/slice.md '/^- \*\*build plan ready\*\*:/d' "agents/slice.md: does not name - **build plan ready**:"
+}
+
+# check_facts_file: one scout, which can write, makes the facts file, and the planner of each slice gets it.
+check_facts_file() {
+  local root=$1 facts='.shipit/td/<goal>/facts.md' bad=0
+  five_skills "$root" || return 1
+  names_each "shipit-roadmap step 9" "$(step_of "$(skill_file "$root" shipit-roadmap)" 9 | grep -- '- Facts:')" \
+    'one `shipit:scout`' "$facts" || bad=1
+  names_each "shipit-slice step 1" "$(step_of "$(skill_file "$root" shipit-slice)" 1)" "$facts" || bad=1
+  names_each agents/planner.md "$(cat "$root/agents/planner.md")" 'facts.md' || bad=1
+  has_tool "$root/agents/scout.md" Write || { echo "agents/scout.md: cannot write the facts file"; bad=1; }
+  return "$bad"
+}
+
+@test "skills: one scout writes the facts file, and every planner gets it" {
+  holds check_facts_file
+  broken check_facts_file skills/shipit-roadmap/SKILL.md '/^   - Facts:/d' "shipit-roadmap step 9: does not name one"
+  broken check_facts_file agents/scout.md '/^tools:/s/, Write//' "agents/scout.md: cannot write the facts file"
+  broken check_facts_file agents/planner.md 's/facts\.md/facts/g' "agents/planner.md: does not name facts.md"
+}
+
+# check_cross_check: one plan reviewer reads all build plans before a slice is made.
+check_cross_check() {
+  local root=$1 bad=0
+  five_skills "$root" || return 1
+  names_each "shipit-roadmap step 9" "$(step_of "$(skill_file "$root" shipit-roadmap)" 9)" \
+    'one `shipit:plan-reviewer`' '.shipit/td/<goal>/cross-check.md' 'No slice is made before the cross-check approves' || bad=1
+  names_each agents/plan-reviewer.md "$(cat "$root/agents/plan-reviewer.md")" 'all build plans of a goal' || bad=1
+  return "$bad"
+}
+
+@test "skills: one plan reviewer checks that all build plans agree before a slice is made" {
+  holds check_cross_check
+  broken check_cross_check skills/shipit-roadmap/SKILL.md '/No slice is made before/d' "shipit-roadmap step 9: does not name No slice is made before the cross-check approves"
+  broken check_cross_check agents/plan-reviewer.md 's/all build plans of a goal/a build plan/' "agents/plan-reviewer.md: does not name all build plans of a goal"
+}
+
+# check_questions_together: the questions of the build plans come after the last build plan and before the cross-check,
+# and the two other texts that say to ask at once name that hold.
+check_questions_together() {
+  local root=$1 roadmap order bad=0
+  five_skills "$root" || return 1
+  roadmap=$(skill_file "$root" shipit-roadmap)
+  order=$(step_of "$roadmap" 9 | grep -oE '^   - (Build plans|Questions|Cross-check):' | tr -d '\n')
+  [[ $order == '   - Build plans:   - Questions:   - Cross-check:' ]] || { echo "shipit-roadmap step 9: the questions are not between the build plans and the cross-check"; bad=1; }
+  names_each "shipit-roadmap step 9" "$(step_of "$roadmap" 9 | grep -- '- Questions:')" \
+    'Ask nothing while a build plan is being written' 'together, before any code' || bad=1
+  names_each "shipit-roadmap blocked" "$(section "$roadmap" 'How slices run' | grep -- '- \*\*blocked\*\*:')" 'before the first start waits for step 9' || bad=1
+  names_each "shipit step 4" "$(step_of "$(skill_file "$root" shipit)" 4)" 'before the first start waits for `shipit-roadmap` step 9' || bad=1
+  return "$bad"
+}
+
+@test "skills: the questions of all build plans are asked together, before any code" {
+  holds check_questions_together
+  broken check_questions_together skills/shipit-roadmap/SKILL.md '/^   - Questions:/d' "shipit-roadmap step 9: the questions are not between the build plans and the cross-check"
+  broken check_questions_together skills/shipit-roadmap/SKILL.md '/^- \*\*blocked\*\*:/s/waits for step 9/is asked/' "shipit-roadmap blocked: does not name before the first start waits for step 9"
+  broken check_questions_together skills/shipit/SKILL.md '/^4\. /s/waits for `shipit-roadmap` step 9/is asked/' "shipit step 4: does not name before the first start waits for"
 }
 
 # check_merges_last: a slice that merges last ends as stopped while it waits, and every list of reasons to stop says so; the pack names the line.
