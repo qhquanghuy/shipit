@@ -12,7 +12,9 @@ use crate::pure::kinds::form;
 use crate::pure::markdown::{Kind, Line, lines};
 use crate::pure::markdown_parts::{bold_marker, code_spans, heading, list_item};
 use crate::pure::messages::{FILE_PROBLEM, NO_BLOCK, NOT_TOML, say};
+use crate::pure::plan_files::{FILES, parse_plan_files};
 use crate::pure::roadmap::{Element, meets_problems, parse_roadmap};
+use crate::pure::rules::Parsed;
 use crate::pure::setup::toml_table;
 use crate::pure::text::comma_list;
 
@@ -177,13 +179,24 @@ fn roadmap_problems(
     (Some(names), problems)
 }
 
-fn map_problems(file: &str, text: &str) -> Vec<String> {
-    match block_table(file, text, COVERAGE) {
+fn block_problems<T>(
+    file: &str,
+    text: &str,
+    heading: &str,
+    parse: impl FnOnce(&Table) -> Parsed<T>,
+) -> Vec<String> {
+    match block_table(file, text, heading) {
         Err(why) => vec![why],
-        Ok(table) => parse_map(&table).err().map_or_else(Vec::new, |problems| {
+        Ok(table) => parse(&table).err().map_or_else(Vec::new, |problems| {
             problems.iter().map(ToString::to_string).collect()
         }),
     }
+}
+
+fn plan_problems(file: &str, text: &str) -> Vec<String> {
+    let map = block_problems(file, text, COVERAGE, parse_map);
+    let files = block_problems(file, text, FILES, parse_plan_files);
+    map.into_iter().chain(files).collect()
 }
 
 pub(crate) fn header(file: &str, text: &str) -> Result<Header, Vec<String>> {
@@ -810,7 +823,7 @@ pub(crate) fn validate(spec: &Spec, ctx: &Context<'_>, text: &str) -> Result<Ver
     let (names, embedded) = match spec.embedded {
         Embedded::Nothing => (None, Vec::new()),
         Embedded::Roadmap => roadmap_problems(ctx.file, text, ctx.goal),
-        Embedded::BuildPlan => (None, map_problems(ctx.file, text)),
+        Embedded::BuildPlan => (None, plan_problems(ctx.file, text)),
     };
     let loose = loose_findings(spec, &all);
     let prose = prose_lines(&all);

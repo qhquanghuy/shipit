@@ -1,20 +1,37 @@
 use toml::Table;
 
+use crate::pure::messages::FULL_COMMIT;
 use crate::pure::receipt::Oid;
 use crate::pure::repo_path::RepoPath;
-use crate::pure::rules::Parsed;
+use crate::pure::roadmap::parse_owns;
+use crate::pure::rules::{Parsed, Problems, at, present, shape};
+
+pub(crate) const FILES: &str = "## Files";
 
 // The files a build plan changes or relies on, and the commit its planner read them at.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlanFiles {
     pub(crate) commit: Oid,
     pub(crate) files: Vec<RepoPath>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-pub(crate) fn parse_plan_files(_table: &Table) -> Parsed<PlanFiles> {
-    Err(Vec::new())
+pub(crate) fn parse_plan_files(table: &Table) -> Parsed<PlanFiles> {
+    let mut problems = Problems::default();
+    problems.add(shape("", table, &["commit", "files"], &[]));
+    let commit = problems.take(at(
+        table,
+        "commit",
+        "",
+        |value| value.as_str().and_then(Oid::parse),
+        FULL_COMMIT,
+    ));
+    let files = problems.take(present(table, "files", |value| parse_owns(value, ".files")));
+    problems.finish(|| {
+        Some(PlanFiles {
+            commit: commit?,
+            files: files?,
+        })
+    })
 }
 
 #[cfg(test)]

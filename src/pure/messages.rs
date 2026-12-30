@@ -69,6 +69,8 @@ messages! {
     MAP_NONE = "must list at least one test name";
     NAME_HAS_ID = "a test name must not carry a done-when id";
 
+    FULL_COMMIT = "must be a full commit id";
+
     FINDING_REFUSED = "finding \"<finding>\": <why>";
     ONE_LINE = "a finding is one line, without control characters";
     BAD_START = "must start with issue, suggestion, question or nitpick, then \": \"";

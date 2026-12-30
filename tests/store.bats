@@ -6,7 +6,8 @@ load slice-helpers
 
 # draft_plan <file> [text]: a valid build plan for slice alpha of goal demo; [text] is its Goal part.
 draft_plan() {
-  cat >"$1" <<'PLAN'
+  {
+    cat <<'PLAN'
 ## Form
 
 ```toml
@@ -20,6 +21,10 @@ input = "slice alpha of goal demo"
 
 ## Architecture
 One file.
+
+PLAN
+    files_part "$(git rev-parse HEAD)" docs/not-made.md
+    cat <<'PLAN'
 
 ## Global constraints
 none
@@ -43,6 +48,7 @@ none
 ## Decisions for the owner
 none
 PLAN
+  } >"$1"
   sed -i "s/^@TEXT@\$/${2-Alpha works.}/" "$1"
 }
 

@@ -51,6 +51,7 @@ pub(crate) const KINDS: &[Spec] = &[
             parts: &[
                 "Goal",
                 "Architecture",
+                "Files",
                 "Global constraints",
                 "Done-when coverage",
                 "Review focus",

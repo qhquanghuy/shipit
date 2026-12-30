@@ -58,6 +58,14 @@ write_build_plan() {
   printf '%s\n' "$2" >"$dir/build-plan.md"
 }
 
+# files_part <commit> <path>...: the Files part of a build plan, read at <commit>.
+files_part() {
+  local commit=$1 paths
+  shift
+  paths=$(printf '"%s", ' "$@")
+  printf '## Files\n\n```toml\ncommit = "%s"\nfiles = [%s]\n```\n' "$commit" "${paths%, }"
+}
+
 # make_work <branch> <count>: a new branch from main with <count> new files in one commit.
 make_work() {
   local i
