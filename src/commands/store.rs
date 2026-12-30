@@ -42,6 +42,7 @@ use crate::pure::goal_repo::{
 use crate::pure::logbook::{Entry, StoredVersion, is_shipped_by, stored_line};
 use crate::pure::map_record::{MapChange, map_changes, skip_changes};
 use crate::pure::messages::{NOT_TOML, NOT_UTF8, say};
+use crate::pure::plan_files::{PlanFiles, files_of};
 use crate::pure::review::tool;
 use crate::pure::roadmap::{Element, SliceName};
 use crate::pure::rules::invalid;
@@ -58,7 +59,7 @@ pub(crate) const USAGE: &str = "usage: shipit store put setup <draft> | shipit s
 pub(crate) const SUMMARY: &str = "Puts a checked build plan, plan review or review into the store at the place docs/store.md names. A build plan and its plan review are replaced only while the slice is not started; a review is never replaced; a link on the way is refused. A goal or roadmap version is put as the next version and recorded in the goal's logbook; shipit store show prints a goal, roadmap, build plan, plan review or review from the store, or with --copy puts a copy in the drafts folder, from any working copy; shipit store put goal with --repo, given once for each of two or more repositories, stores a goal over several; once a slice has started, a repository is only added after the others. shipit store repo sets the repository of a goal, or with <name>=<path> the path of that one in a goal over several, from any folder, once it holds the branches of its started slices. shipit store put setup checks a draft and writes it as the private setup, and records the change, which shipit setup --changes lists; shipit store show setup prints the private setup, or with --copy puts it in the drafts folder as a draft. With a private setup, shipit store show coverage-map and shipit store put coverage-map read and write the slice's done-when map in the git folder. With --goal alone they read and write the private fold of a completed goal, .git/shipit/coverage/<goal>.toml; a put on the map of a shipped slice or on a fold is recorded in .git/shipit/coverage-changes.jsonl, and so is the owner's skip of a warning on one of their tests (--skip), which writes no map.";
 pub(crate) const EXITS: [&str; 4] = [
     "stored, shown or copied",
-    "refused: the draft is not valid, a roadmap of another goal, its place in the store is taken, the file to show is not in the store, a slice that has not started, no fold of the goal, a skip on a slice that has not shipped or of a test its map does not list, a list that changes the repositories of a started goal other than by adding one at the end, or the setup in use is not private",
+    "refused: the draft is not valid, a build plan read at a commit the repository does not have, a roadmap of another goal, its place in the store is taken, the file to show is not in the store, a slice that has not started, no fold of the goal, a skip on a slice that has not shipped or of a test its map does not list, a list that changes the repositories of a started goal other than by adding one at the end, or the setup in use is not private",
     "usage, setup, goal, roadmap or slice error, a link on the way into the store, a write that failed, or a record of setup changes that cannot be read",
     "",
 ];
@@ -819,6 +820,21 @@ fn put_owned(
     Ok(())
 }
 
+// `shipit start` compares the files with that commit, so one that is not here could never be read.
+fn refuse_unknown_commit(git: &Git, draft: &OsStr, text: &str) -> Result<(), Failure> {
+    let label = draft.to_string_lossy();
+    let plan = files_of(text)
+        .map_err(|problems| Failure::no(format!("{label}: {}", problems.join("; "))))?;
+    match plan {
+        Some(PlanFiles { commit, .. }) if git.commit_of(OsStr::new(commit.as_str())).is_none() => {
+            Err(Failure::no(format!(
+                "{label}: the build plan was read at {commit}, which this repository does not have"
+            )))
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
 fn put_placed(
     stand: Stand,
     (kind, draft): (&str, &OsStr),
@@ -845,6 +861,10 @@ fn put_placed(
     }
     let git = slice_git(stand, &found, (&goal, &roadmap), slice)?;
     let (text, _verdict) = valid_text(Some(&git), kind, draft, &Goal::Nothing)?;
+    match &place {
+        Place::BuildPlan(_) => refuse_unknown_commit(&git, draft, &text)?,
+        Place::PlanReview(_) | Place::Review { .. } => {}
+    }
     let parts: Vec<String> = ["goals".to_owned(), goal.to_string()]
         .into_iter()
         .chain(place.parts())

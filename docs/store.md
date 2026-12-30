@@ -218,6 +218,7 @@ Exit 2: `shipit: coverage-map takes no --round; <usage>` (`--copy` with put is a
 Rules:
 
 - The draft is checked as `shipit validate <kind> <draft>` checks it, and nothing is written when it is not valid.
+- The `commit` under `## Files` of a build plan must be a commit of the slice's repository, because `shipit start` compares the files with it (docs/formats.md, Files a build plan names). A build plan already in the store is not looked at again.
 - The slice must be a slice of the goal's newest roadmap, not a proof step.
 - A goal draft needs numbered done-when items. A roadmap draft is checked as `shipit validate roadmap <draft> --goal <goal>` checks it, and must name that goal in its Slices block.
 - Anyone may put a goal or roadmap version, because nothing tells the owner's `!` command from an agent's call (the same file descriptors and environment). An agent puts one only after the owner approves it in chat (the roadmap skill).
@@ -227,7 +228,7 @@ Rules:
 - A build plan or a plan review is replaced with an atomic rename only while the slice is not started (shown by `shipit status` as planned or build plan ready). At the full level a replaced build plan needs a new plan review, because the receipt is keyed by the file's hash; a light slice's build plan needs none. A replaced plan review is not tracked: no receipt or status reads the file.
 - After the start, a changed build plan is the lead's copy by hand. The old plan-review receipt no longer matches the new version, so a full slice needs a new plan review (`shipit status` shows it); a light one needs none.
 
-It prints `stored <path>` or `replaced <path>`, with the absolute path, on stdout. Exit 0 stored, 1 refused (the draft is not valid, a roadmap of another goal, or the place is taken), 2 usage, setup, goal, roadmap or slice error, a link on the way, or a write, hash or append that failed.
+It prints `stored <path>` or `replaced <path>`, with the absolute path, on stdout. Exit 0 stored, 1 refused (the draft is not valid, a build plan read at a commit the repository does not have, a roadmap of another goal, or the place is taken), 2 usage, setup, goal, roadmap or slice error, a link on the way, or a write, hash or append that failed.
 
 The refusals, each after `shipit: `:
 
@@ -244,6 +245,7 @@ The refusals, each after `shipit: `:
 - `<level> is a symbolic link; the store holds no links`
 - `<path> exists; a store file is never replaced`
 - `<draft> is not a valid goal:`, then one problem per line
+- `<draft>: the build plan was read at <commit>, which this repository does not have`
 - `<draft> names another goal than "<goal>": a roadmap is put under the goal it names`
 - `no goal "<goal>" in the store` (a roadmap put, and no goal version is stored); exit 2
 - `cannot append to <path>`; exit 2

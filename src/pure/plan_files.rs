@@ -1,10 +1,12 @@
 use toml::Table;
 
+use crate::pure::block::toml_block;
 use crate::pure::messages::FULL_COMMIT;
 use crate::pure::receipt::Oid;
 use crate::pure::repo_path::RepoPath;
 use crate::pure::roadmap::parse_owns;
 use crate::pure::rules::{Parsed, Problems, at, present, shape};
+use crate::pure::setup::toml_table;
 
 pub(crate) const FILES: &str = "## Files";
 
@@ -34,10 +36,15 @@ pub(crate) fn parse_plan_files(table: &Table) -> Parsed<PlanFiles> {
     })
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-#[expect(clippy::unnecessary_wraps, reason = "a stub, filled in the next commit")]
-pub(crate) fn files_of(_text: &str) -> Result<Option<PlanFiles>, Vec<String>> {
-    Ok(None)
+// None: a build plan from before the part was asked for.
+pub(crate) fn files_of(text: &str) -> Result<Option<PlanFiles>, Vec<String>> {
+    let Some(block) = toml_block(text, FILES).map_err(|why| vec![why])? else {
+        return Ok(None);
+    };
+    let table = toml_table(block.as_bytes()).map_err(|why| vec![why])?;
+    parse_plan_files(&table)
+        .map(Some)
+        .map_err(|problems| problems.iter().map(ToString::to_string).collect())
 }
 
 #[cfg(test)]
@@ -45,7 +52,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::setup::toml_table;
 
     fn a_path() -> impl Strategy<Value = String> {
         "[a-z]{1,4}(/[a-z]{1,4}){0,2}(\\.rs)?"
