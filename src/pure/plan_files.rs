@@ -17,6 +17,15 @@ pub(crate) struct PlanFiles {
     pub(crate) files: Vec<RepoPath>,
 }
 
+impl PlanFiles {
+    // The changed paths that are a named file, below it or a folder above it, in the order given.
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+    #[expect(clippy::unused_self, reason = "a stub, filled in the next commit")]
+    pub(crate) fn touched(&self, _changed: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+}
+
 pub(crate) fn parse_plan_files(table: &Table) -> Parsed<PlanFiles> {
     let mut problems = Problems::default();
     problems.add(shape("", table, &["commit", "files"], &[]));
@@ -111,6 +120,36 @@ mod tests {
                 files_of(&with(&short)),
                 Err(vec![".commit: must be a full commit id".to_owned()])
             );
+        }
+
+        #[test]
+        fn a_build_plan_is_out_of_date_exactly_when_a_change_touches_a_file_it_names(
+            commit in a_commit(),
+            files in some_paths(),
+            drawn in proptest::collection::vec((a_path(), 0..4_usize, 0..5_usize), 0..6),
+        ) {
+            // Of any path only a few would touch: the others are a named one, below it or above it.
+            let changed: Vec<String> = drawn
+                .into_iter()
+                .map(|(path, how, which)| {
+                    let named = files.get(which % files.len()).expect("one path");
+                    match how {
+                        0 => named.clone(),
+                        1 => format!("{named}/{path}"),
+                        2 => named.split('/').next().expect("a first part").to_owned(),
+                        _ => path,
+                    }
+                })
+                .collect();
+            let inside = |path: &str, folder: &str| {
+                path.split('/').take(folder.split('/').count()).eq(folder.split('/'))
+            };
+            let wanted: Vec<String> = changed
+                .iter()
+                .filter(|path| files.iter().any(|file| inside(path, file) || inside(file, path)))
+                .cloned()
+                .collect();
+            prop_assert_eq!(plan_files(&commit, &files).touched(&changed), wanted);
         }
 
         #[test]
