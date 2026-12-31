@@ -8,7 +8,7 @@ use crate::pure::merged::was_reviewed;
 use crate::pure::review::{Stored, check_base};
 use crate::pure::roadmap::SliceName;
 use crate::pure::stands_on::Followed;
-use crate::pure::state::{Counts, Facts, Kind, State, View, is_shipped};
+use crate::pure::state::{Counts, Facts, Kind, Splits, State, View, is_shipped};
 
 pub(crate) fn short(text: &str) -> String {
     text.get(..12).unwrap_or(text).to_owned()
@@ -93,6 +93,16 @@ pub(crate) fn merge_is_looked_for(fact: &Facts) -> bool {
         && was_reviewed(&fact.entries)
 }
 
+// What a slice still to be made follows, when one open slice alone holds it back: only then may it be
+// made on that one.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+pub(crate) const fn held_by_one<'a>(
+    _fact: &'a Facts,
+    (_carried, _splits): (&[SliceName], &'a Splits),
+) -> Option<Vec<&'a SliceName>> {
+    None
+}
+
 // What a slice of the repository at `top` may take from one that it follows.
 pub(crate) fn followed(fact: &Facts, seen: Option<&View>, top: &Path) -> Followed {
     let here = fact.place.top == top;
@@ -127,7 +137,7 @@ mod tests {
     use crate::pure::finding::Class;
     use crate::pure::goal::GoalName;
     use crate::pure::logbook::{Entry, Logged};
-    use crate::pure::state::{Kind, Plan, SlicePlace, Work};
+    use crate::pure::state::{Kind, Plan, SlicePlace, Work, carried};
     use crate::pure::testing::name;
 
     fn config() -> ProptestConfig {
@@ -357,6 +367,40 @@ mod tests {
                 merge_is_looked_for(&fact),
                 !proof && !split && !shipped && reviewed
             );
+        }
+
+        #[test]
+        fn a_slice_may_be_made_on_another_only_when_it_is_to_be_made_and_one_slice_holds_it_back(
+            [proof, made, split, shipped, alpha_split] in any::<[bool; 5]>(),
+            shipped_before in any::<[bool; 4]>(),
+            after in proptest::sample::subsequence(vec![slice("alpha"), slice("gamma"), slice("omega")], 0..=3),
+        ) {
+            let mut fact = facts("beta", None, made.then_some((None, "tree")), shipped);
+            if proof {
+                fact.kind = Kind::Proof;
+            }
+            if split {
+                fact.parts = vec![slice("beta-a")];
+            }
+            fact.after.clone_from(&after);
+            let parts = vec![slice("alpha-a"), slice("alpha-b")];
+            let splits = if alpha_split { vec![(slice("alpha"), parts.clone())] } else { Vec::new() };
+            let follows: Vec<SliceName> = after
+                .iter()
+                .flat_map(|name| {
+                    if alpha_split && *name == slice("alpha") { parts.clone() } else { vec![name.clone()] }
+                })
+                .collect();
+            let done: Vec<SliceName> = follows
+                .iter()
+                .zip(shipped_before)
+                .filter(|(_, done)| *done)
+                .map(|(name, _)| name.clone())
+                .collect();
+            let to_make = !(proof || made || split || shipped);
+            let wanted = (to_make && follows.len() == done.len() + 1)
+                .then(|| follows.iter().collect::<Vec<_>>());
+            prop_assert_eq!(held_by_one(&fact, (&carried(&done, &splits), &splits)), wanted);
         }
 
         #[test]
