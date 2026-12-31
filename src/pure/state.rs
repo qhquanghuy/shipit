@@ -1986,18 +1986,29 @@ mod tests {
         fn a_slice_that_stands_on_another_waits_for_its_merge_and_then_only_moves(
             drawn in given(),
             pushed in any::<bool>(),
-            split in any::<bool>(),
+            shape in 0..3_u8,
             merged in any::<[bool; 2]>(),
+            // A newer roadmap may no longer let it follow alpha, or let it follow one more slice.
+            after in proptest::sample::subsequence(vec![name("alpha"), name("gamma")], 0..=2),
         ) {
-            let parts = if split { vec![name("alpha-a"), name("alpha-b")] } else { vec![name("alpha")] };
-            let shipped: Vec<SliceName> =
-                parts.iter().zip(merged).filter(|(_, done)| *done).map(|(part, _)| part.clone()).collect();
+            let halves = vec![name("alpha-a"), name("alpha-b")];
+            let (parts, splits) = match shape {
+                0 => (vec![name("alpha")], Vec::new()),
+                1 => (halves.clone(), vec![(name("alpha"), halves)]),
+                // A hand-made loop of splits never ships.
+                _ => (vec![name("alpha")], vec![(name("alpha"), vec![name("alpha")])]),
+            };
+            let shipped: Vec<SliceName> = parts
+                .iter()
+                .zip(merged)
+                .filter(|(_, done)| *done && shape != 2)
+                .map(|(part, _)| part.clone())
+                .collect();
             let left: Vec<&SliceName> = parts.iter().filter(|part| !shipped.contains(part)).collect();
-            let splits = if split { vec![(name("alpha"), parts.clone())] } else { Vec::new() };
             let carried = carried(&shipped, &splits);
             let look = |stands_on: Option<Below>| {
                 let mut facts = facts(&Given { made: true, shipped: false, ..drawn });
-                facts.after = vec![name("alpha")];
+                facts.after.clone_from(&after);
                 facts.work = facts.work.map(|work| Work { pushed, stands_on, ..work });
                 let setup = setup_with(&[]);
                 let policy =
