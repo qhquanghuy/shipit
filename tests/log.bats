@@ -274,6 +274,16 @@ shared_file() {
   [ "$(jq -r 'select(.event == "shipped" and .slice == "beta") | .matched' "$(user_folder)/goals/demo/logbook.jsonl")" = true ]
 }
 
+@test "log: a merge that also brings the slice below is not the reviewed change of the slice that stands on it" {
+  edited_pair
+  review_beta
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta, with alpha in it"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"HEAD is not the merge of beta's reviewed change into main"* ]]
+}
+
 @test "log: a conflict is refused even when the squash keeps the file as git printed it, then passes with --unmatched --note" {
   make_slice_repo
   shared_file
