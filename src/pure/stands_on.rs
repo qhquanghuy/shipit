@@ -111,6 +111,12 @@ pub(crate) enum BelowMerge {
     OnBase,
 }
 
+// Each part of the slice below, or that one alone: its merge, and whether the base holds it.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+pub(crate) const fn merge_below(_parts: &[(Option<Oid>, bool)]) -> BelowMerge {
+    BelowMerge::NotShipped
+}
+
 // Where the slice's branch is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sits {
@@ -384,6 +390,27 @@ mod tests {
                 _ => None,
             };
             prop_assert_eq!(made_on(&all), wanted);
+        }
+
+        #[test]
+        fn a_split_slice_below_is_merged_only_with_all_its_parts(
+            drawn in proptest::collection::vec(proptest::option::weighted(0.8, any::<bool>()), 0..=4),
+        ) {
+            let merge = |index: usize| oid(char::from(b'a' + u8::try_from(index).expect("few parts")));
+            let parts: Vec<(Option<Oid>, bool)> = drawn
+                .iter()
+                .enumerate()
+                .map(|(index, on_base)| (on_base.map(|_| merge(index)), *on_base == Some(true)))
+                .collect();
+            let wanted = if drawn.is_empty() || drawn.contains(&None) {
+                BelowMerge::NotShipped
+            } else {
+                drawn
+                    .iter()
+                    .position(|on_base| *on_base == Some(false))
+                    .map_or(BelowMerge::OnBase, |index| BelowMerge::NotOnBase(merge(index)))
+            };
+            prop_assert_eq!(merge_below(&parts), wanted);
         }
 
         #[test]
