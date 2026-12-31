@@ -1,7 +1,7 @@
 use toml::Table;
 
 use crate::pure::base::{BaseRef, BranchName};
-use crate::pure::branch::parse_slice_branch;
+use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::goal::GoalName;
 use crate::pure::messages::{BRANCH_BELOW, FULL_COMMIT};
 use crate::pure::receipt::Oid;
@@ -83,7 +83,7 @@ pub(crate) enum Move {
     Forget,
 }
 
-#[expect(dead_code, reason = "read by a later commit")]
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 #[derive(Debug)]
 pub(crate) struct MoveFacts<'a> {
     pub(crate) of: (&'a GoalName, &'a SliceName),
@@ -94,15 +94,49 @@ pub(crate) struct MoveFacts<'a> {
     pub(crate) pushed: bool,
 }
 
+// A slice below that went in by a merge commit or a fast-forward is on the base with its own
+// commits; after a squash only its merge is.
 #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-pub(crate) const fn sits(_holds_below: bool, _below_on_base: bool, _holds_merge: bool) -> Sits {
-    Sits::Elsewhere
+pub(crate) const fn sits(holds_below: bool, below_on_base: bool, holds_merge: bool) -> Sits {
+    match (holds_below, below_on_base, holds_merge) {
+        (true, true, _) | (false, _, true) => Sits::OnBase,
+        (true, false, _) => Sits::OnBelow,
+        (false, _, false) => Sits::Elsewhere,
+    }
 }
 
 #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-#[expect(clippy::unnecessary_wraps, reason = "a stub: a later commit refuses")]
-pub(crate) const fn next_move(_facts: &MoveFacts<'_>) -> Result<Move, String> {
-    Ok(Move::Forget)
+pub(crate) fn next_move(facts: &MoveFacts<'_>) -> Result<Move, String> {
+    let (goal, slice) = facts.of;
+    let (below, base) = (&facts.below.slice, facts.base);
+    match &facts.merge {
+        BelowMerge::NotShipped => {
+            return Err(format!(
+                "{slice} stands on {below}, which has not shipped: the owner merges it first"
+            ));
+        }
+        BelowMerge::NotOnBase(merge) => {
+            return Err(format!(
+                "the merge of {below} ({merge}) is not on {base}: run git fetch origin first"
+            ));
+        }
+        BelowMerge::OnBase => {}
+    }
+    let record = record_label(goal, slice);
+    match (facts.sits, facts.pushed) {
+        (Sits::OnBase, _) => Ok(Move::Forget),
+        (Sits::Elsewhere, _) => Err(format!(
+            "{slice} holds neither {} nor the merge of {below}: its record is out of date; delete \
+             {record} if {slice} stands on {base}",
+            facts.below.commit
+        )),
+        (Sits::OnBelow, true) => Err(format!(
+            "{} was pushed, and a pushed branch is never rewritten; once the owner has brought it \
+             up to date with {base}, delete {record}",
+            slice_branch(goal, slice)
+        )),
+        (Sits::OnBelow, false) => Ok(Move::Rebase),
+    }
 }
 
 #[cfg(test)]
@@ -110,7 +144,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::branch::slice_branch;
     use crate::pure::setup::toml_table;
     use crate::pure::testing::{name, oid};
 
