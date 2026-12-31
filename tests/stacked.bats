@@ -152,6 +152,16 @@ push_beta() {
   [ "$status" -eq 0 ]
 }
 
+@test "stacked: with the record deleted, a check of the stacked slice no longer counts" {
+  stacked_pair gate.max_files=1 'gate.check=[]'
+  check_here
+  rm "$(store)/stands-on/demo/beta.toml"
+  run "$SHIPIT_BIN" verify
+  [ "$status" -eq 1 ]
+  push_beta
+  [ "$status" -eq 1 ]
+}
+
 @test "stacked: a listed file that the slice below changed is not the upper slice's change" {
   make_slice_repo
   printf 'deny\n' >deny.toml
