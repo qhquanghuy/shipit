@@ -21,6 +21,7 @@ use crate::edge::records::{
 };
 use crate::edge::red_memo::memo_dir;
 use crate::edge::slice_git::slice_branches;
+use crate::edge::stands_on::records_dir;
 use crate::edge::store::check_receipt_dir;
 use crate::edge::worktrees::{list as list_worktrees, size};
 use crate::pure::base::BranchName;
@@ -462,7 +463,7 @@ fn other_goals(goals: &Goals, goal: &GoalName) -> Result<Vec<GoalName>, String> 
 }
 
 fn marks(repo: &Repo, goal: &GoalName) -> Vec<PathBuf> {
-    [started_dir(repo, goal)]
+    [started_dir(repo, goal), records_dir(repo, goal)]
         .into_iter()
         .filter(|dir| own_folder(dir))
         .collect()

@@ -22,12 +22,12 @@ use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::stands_on::{Below, parse_below, record_label, to_toml};
 
+pub(crate) fn records_dir(repo: &Repo, goal: &GoalName) -> PathBuf {
+    repo.dir().join("stands-on").join(goal.to_string())
+}
+
 fn record_file(git: &Git, goal: &GoalName, slice: &SliceName) -> Result<PathBuf, Failure> {
-    Ok(Repo::of(&git.common_dir()?)
-        .dir()
-        .join("stands-on")
-        .join(goal.to_string())
-        .join(format!("{slice}.toml")))
+    Ok(records_dir(&Repo::of(&git.common_dir()?), goal).join(format!("{slice}.toml")))
 }
 
 // None: the slice stands on the base. A record that cannot be read is never read as that: the
