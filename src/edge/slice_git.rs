@@ -197,8 +197,9 @@ fn local_attributes(git: &Git) -> bool {
 // does not carry can settle a conflict. The three merge settings are git's defaults, pinned so
 // that the owner's config cannot change the answer. A conflict is no tree: the owner's hand
 // resolution goes through --unmatched --note. --write-tree leaves the merged blobs and trees as
-// loose objects that nothing references, so git gc removes them.
-pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Merged {
+// loose objects that nothing references, so git gc removes them. With `from` the change is the one
+// since that commit, not since the newest one that both share.
+pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid, from: Option<&Oid>) -> Merged {
     if merge_base(git, onto, tip).is_none() {
         return Merged::NoMergeBase;
     }
@@ -206,30 +207,31 @@ pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Merged {
         return Merged::LocalAttributes;
     }
     let attr_source = format!("--attr-source={onto}");
-    let merged = git
-        .output(&[
-            OsStr::new(&attr_source),
-            OsStr::new("-c"),
-            OsStr::new("core.attributesFile=/dev/null"),
-            OsStr::new("-c"),
-            OsStr::new("merge.renames=true"),
-            OsStr::new("-c"),
-            OsStr::new("merge.directoryRenames=conflict"),
-            OsStr::new("-c"),
-            OsStr::new("merge.renormalize=false"),
-            OsStr::new("merge-tree"),
-            OsStr::new("--write-tree"),
-            OsStr::new("--no-messages"),
-            OsStr::new(onto.as_str()),
-            OsStr::new(tip.as_str()),
-        ])
-        .ok()
-        .and_then(|bytes| {
-            String::from_utf8_lossy(&bytes)
-                .lines()
-                .next()
-                .and_then(Oid::parse)
-        });
+    let from = from.map(|from| format!("--merge-base={from}"));
+    let args: Vec<&OsStr> = [
+        OsStr::new(&attr_source),
+        OsStr::new("-c"),
+        OsStr::new("core.attributesFile=/dev/null"),
+        OsStr::new("-c"),
+        OsStr::new("merge.renames=true"),
+        OsStr::new("-c"),
+        OsStr::new("merge.directoryRenames=conflict"),
+        OsStr::new("-c"),
+        OsStr::new("merge.renormalize=false"),
+        OsStr::new("merge-tree"),
+        OsStr::new("--write-tree"),
+        OsStr::new("--no-messages"),
+    ]
+    .into_iter()
+    .chain(from.as_deref().map(OsStr::new))
+    .chain([OsStr::new(onto.as_str()), OsStr::new(tip.as_str())])
+    .collect();
+    let merged = git.output(&args).ok().and_then(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .next()
+            .and_then(Oid::parse)
+    });
     merged.map_or(Merged::Conflict, Merged::Tree)
 }
 

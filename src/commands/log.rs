@@ -31,7 +31,9 @@ use crate::pure::log_rules::{
 };
 use crate::pure::logbook::{Entry, Logged, closed, is_shipped_by, line};
 use crate::pure::receipt::Oid;
-use crate::pure::review::{ReceiptKind, Verdict, counts, read_receipt, stored_findings, tool};
+use crate::pure::review::{
+    ReceiptKind, Verdict, counts, read_receipt, reviewed_from, stored_findings, tool,
+};
 use crate::pure::roadmap::{Roadmap, SliceName};
 use crate::pure::setup::{HEAD, Setup, toml_table};
 use crate::pure::ship_across::{entries_of, homes, recorded};
@@ -425,16 +427,19 @@ fn judged(is: bool) -> Judged {
 // revert of the revert) is no match either: merging the reviewed commit onto its parent gives the
 // parent's own tree, not the commit's, so the owner ships it with --unmatched. The patch id
 // only stands in for a reviewed commit that is missing: it drops whitespace and reads context,
-// so it is wrong in both directions. A private slice's key also holds its map's hash, so the patch
-// id never stands in for it: it is reviewed in its own clone, where the reviewed commit is.
+// so it is wrong in both directions. A slice that stood on another one and was put on the base after
+// its review is asked once more, from the commit it was reviewed from: seen from the base the change
+// also holds the slice below, which the base has by another commit. A private slice's key also holds
+// its map's hash, so the patch id never stands in for it: it is reviewed in its own clone, where the
+// reviewed commit is.
 fn is_the_reviewed_change(
     git: &Git,
     base_ref: &BaseRef,
     commit: &Oid,
-    (key, reviewed): (&str, &str),
+    (key, reviewed, from): (&str, &str, Option<&Oid>),
 ) -> Result<Judged, Failure> {
     if let Some(here) = reviewed_here(git, reviewed) {
-        return matches_by_trees(git, base_ref, commit, &here);
+        return matches_by_trees(git, base_ref, commit, (&here, from));
     }
     on_the_base_line(git, base_ref, commit)?;
     Ok(if matches_by_patch_id(git, commit, key)? {
@@ -450,7 +455,7 @@ fn matches_by_trees(
     git: &Git,
     base_ref: &BaseRef,
     commit: &Oid,
-    reviewed: &Oid,
+    (reviewed, from): (&Oid, Option<&Oid>),
 ) -> Result<Judged, Failure> {
     if commit == reviewed {
         let fast_forward = git
@@ -467,9 +472,19 @@ fn matches_by_trees(
     };
     let own = git.tree_of(OsStr::new(commit.as_str()))?;
     let before = git.tree_of(OsStr::new(first.as_str()))?;
-    Ok(match merged_tree(git, &first, reviewed) {
-        Merged::Tree(merged) => judged(merged == own && merged != before),
-        Merged::Conflict => Judged::NoMatch,
+    let is_it = |merged: &Oid| *merged == own && *merged != before;
+    let moved = || {
+        from.filter(|from| !git.is_ancestor(from, &first))
+            .is_some_and(
+                |from| match merged_tree(git, &first, reviewed, Some(from)) {
+                    Merged::Tree(merged) => is_it(&merged),
+                    Merged::Conflict | Merged::NoMergeBase | Merged::LocalAttributes => false,
+                },
+            )
+    };
+    Ok(match merged_tree(git, &first, reviewed, None) {
+        Merged::Tree(merged) => judged(is_it(&merged) || moved()),
+        Merged::Conflict => judged(moved()),
         Merged::NoMergeBase => Judged::Cannot(format!(
             "this clone lacks the history that joins {first} and the reviewed commit {reviewed} \
              (a shallow clone?): fetch the full history and try again"
@@ -648,6 +663,19 @@ fn review_counts(
     })
 }
 
+// Both kinds of a review share their key, and either may be the one of the reviewed commit.
+fn reviewed_from_receipts(
+    (goals, repo): (&Goals, &Repo),
+    key: &str,
+    reviewed: &str,
+) -> Option<Oid> {
+    let key = Oid::parse(key)?;
+    [ReceiptKind::InformedReview, ReceiptKind::SecondOpinion]
+        .into_iter()
+        .filter_map(|kind| read_json(&receipt_path(goals, repo, kind, &key)))
+        .find_map(|docs| reviewed_from(docs.first()?, reviewed))
+}
+
 fn shipped_merge(
     (git, places, policy, base_ref): (&Git, (&Goals, &Repo), &Setup, &BaseRef),
     (slice, entries): (&SliceName, &[Logged]),
@@ -683,7 +711,9 @@ fn shipped_merge(
             counting.ok_or_else(|| Failure::no(format!("{slice} has no review that counts")))?;
         let refusal =
             format!("{typed} is not the merge of {slice}'s reviewed change into {base_ref}");
-        match is_the_reviewed_change(git, base_ref, &commit, counted)? {
+        let (key, reviewed) = counted;
+        let from = reviewed_from_receipts(places, key, reviewed);
+        match is_the_reviewed_change(git, base_ref, &commit, (key, reviewed, from.as_ref()))? {
             Judged::Match => {}
             Judged::NoMatch => return Err(Failure::no(refusal)),
             Judged::Cannot(cause) => return Err(Failure::no(format!("{refusal}: {cause}"))),
