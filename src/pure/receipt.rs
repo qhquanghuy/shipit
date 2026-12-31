@@ -7,6 +7,7 @@ use crate::pure::goal::GoalName;
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::Cap;
 use crate::pure::setup_source::SetupSource;
+use crate::pure::stands_on::Below;
 
 // The documents of a receipt file: more or fewer than one make it invalid, so all are read.
 pub(crate) fn json_values(bytes: &[u8]) -> Option<Vec<Value>> {
@@ -80,12 +81,15 @@ pub(crate) struct MapUsed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stale {
     Setup,
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+    Record,
 }
 
 impl Stale {
     pub(crate) const fn reason(self) -> &'static str {
         match self {
             Self::Setup => "the private setup changed after this check",
+            Self::Record => "the record of what the slice stands on changed after this check",
         }
     }
 }
@@ -258,6 +262,7 @@ pub(crate) fn judged_receipt(
     tree: &Oid,
     now: Option<&SetupUsed>,
     map_now: impl Fn(&GoalName, &SliceName) -> Option<Oid>,
+    _below_now: impl Fn(&GoalName, &SliceName) -> Option<Below>,
 ) -> Counted {
     let Ok(map) = docs.and_then(<[_]>::first).map_or(Ok(None), recorded_map) else {
         return Counted::Missing;
@@ -309,7 +314,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::pure::testing::{cap, oid};
+    use crate::pure::testing::{cap, name, oid};
 
     proptest! {
         #![proptest_config(ProptestConfig {
@@ -514,7 +519,55 @@ mod tests {
                 MapKeys::None | MapKeys::Map(_) => state,
             };
             prop_assert_eq!(
-                judged_receipt(Some(&docs), &oid('a'), now.as_ref(), map_hash_now),
+                judged_receipt(Some(&docs), &oid('a'), now.as_ref(), map_hash_now, |_goal, _slice| None),
+                expected
+            );
+        }
+
+        #[test]
+        fn a_receipt_counted_from_a_record_counts_only_while_that_record_says_the_same(
+            slice in proptest::sample::select(vec![
+                None, Some("\"demo/beta\""), Some("\"demo\""), Some("\"demo/beta/x\""), Some("7"),
+            ]),
+            now in setup_now(),
+            record in proptest::option::of((
+                proptest::sample::select(vec!["alpha", "gamma"]),
+                proptest::sample::select(vec!['c', 'd']),
+            )),
+        ) {
+            let (key, commit) = (oid('a'), oid('c'));
+            let of = slice.map_or_else(String::new, |of| format!(",\"stacked_slice\":{of}"));
+            let docs = parsed(&format!(
+                "{{\"kind\":\"check\",\"version\":1,\"key\":\"{key}\",\
+                 \"base_ref\":\"refs/heads/slice/demo/alpha\",\"base_commit\":\"{commit}\"{of}}}"
+            ));
+            let below = |slice: &str, commit: char| Below {
+                slice: SliceName::parse(slice).expect("a slice name"),
+                branch: name(&format!("slice/demo/{slice}")),
+                commit: oid(commit),
+            };
+            // Another slice's record is never this receipt's.
+            let below_now = |goal: &GoalName, slice: &SliceName| {
+                if goal.to_string() == "demo" && slice.to_string() == "beta" {
+                    record.map(|(slice, commit)| below(slice, commit))
+                } else {
+                    Some(below("alpha", 'c'))
+                }
+            };
+            let state = receipt_state(Some(&docs), &key, now.as_ref());
+            let expected = match slice {
+                Some("\"demo/beta\"")
+                    if matches!(state, Counted::Valid(_))
+                        && now.is_some()
+                        && record != Some(("alpha", 'c')) =>
+                {
+                    Counted::Stale(Stale::Record)
+                }
+                None | Some("\"demo/beta\"") => state,
+                Some(_) => Counted::Missing,
+            };
+            prop_assert_eq!(
+                judged_receipt(Some(&docs), &key, now.as_ref(), |_goal, _slice| None, below_now),
                 expected
             );
         }

@@ -3,11 +3,11 @@ use std::io::Write;
 
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
-use crate::edge::private_map::map_hash;
 use crate::edge::setup_file::setup_used;
+use crate::edge::slice_git::check_state;
 use crate::edge::store::{check_receipt_path, read_json};
 use crate::pure::failure::Failure;
-use crate::pure::receipt::{Counted, judged_receipt, valid_line};
+use crate::pure::receipt::{Counted, valid_line};
 use crate::pure::setup::HEAD;
 use crate::pure::work::{UNCOMMITTED, hidden_paths, hidden_refusal};
 
@@ -60,9 +60,7 @@ pub(crate) fn verify_at(git: &Git, commit: Option<&OsStr>) -> Result<String, Fai
     let path = check_receipt_path(&Repo::of(&git.common_dir()?), &tree);
     let docs = read_json(&path);
     let now = setup_used(git)?;
-    match judged_receipt(docs.as_deref(), &tree, Some(&now), |goal, slice| {
-        map_hash(git, goal, slice)
-    }) {
+    match check_state(git, (docs.as_deref(), &tree), Some(&now)) {
         Counted::Missing => Err(Failure::no("no receipt for this content: run shipit check")),
         Counted::Stale(stale) => Err(Failure::no(format!("{}: run shipit check", stale.reason()))),
         Counted::Valid(valid) => Ok(valid_line(&git.short(&tree)?, &valid)),

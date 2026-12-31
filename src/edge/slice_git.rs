@@ -3,11 +3,14 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 
+use serde_json::Value;
+
 use crate::edge::base::settle_base;
 use crate::edge::git::Git;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::map_hash;
 use crate::edge::records::build_plan_path;
+use crate::edge::stands_on::read_below;
 use crate::edge::store::{check_receipt_path, read_json};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::slice_branch;
@@ -507,6 +510,22 @@ pub(crate) fn current_key(
     }
 }
 
+// Every reader of a check receipt asks here, so that none forgets a thing that ends one. A record
+// that does not read is not the one the check counted from; `shipit check` then names its file.
+pub(crate) fn check_state(
+    git: &Git,
+    (docs, tree): (Option<&[Value]>, &Oid),
+    now: Option<&SetupUsed>,
+) -> Counted {
+    judged_receipt(
+        docs,
+        tree,
+        now,
+        |goal, slice| map_hash(git, goal, slice),
+        |goal, slice| read_below(git, goal, slice).ok().flatten(),
+    )
+}
+
 // A review is keyed by the change `check` judged, so a version with no counting check receipt
 // has no key. `now` is None where the setup is not judged.
 pub(crate) fn tip_of(
@@ -517,10 +536,7 @@ pub(crate) fn tip_of(
     let tree = git.tree_of(OsStr::new(commit.as_str()))?;
     let docs = read_json(&check_receipt_path(repo, &tree));
     let doc = docs.as_deref().and_then(<[_]>::first);
-    let judged = judged_receipt(docs.as_deref(), &tree, now, |goal, slice| {
-        map_hash(git, goal, slice)
-    });
-    let (base, stale) = match judged {
+    let (base, stale) = match check_state(git, (docs.as_deref(), &tree), now) {
         Counted::Valid(_) => (doc.and_then(check_base), None),
         Counted::Stale(stale) => (None, Some(stale)),
         Counted::Missing => (None, None),
