@@ -1003,8 +1003,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
     // A slice with a branch is started, whatever it follows; one that stands on another waits once
     // nothing but that merge is missing.
     let only_the_merge = stands_on.is_some() && state == State::Checked && work_ok;
-    let waiting =
-        wait_for(facts, policy).filter(|_| !shipped && (!started || only_the_merge));
+    let waiting = wait_for(facts, policy).filter(|_| !shipped && (!started || only_the_merge));
     let waits = waiting.is_some();
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),

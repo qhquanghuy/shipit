@@ -102,8 +102,7 @@ pub(crate) fn followed(fact: &Facts, seen: Option<&View>, top: &Path) -> Followe
         }
         return merge_of(&fact.entries, &fact.name).map_or(Followed::Open, Followed::Merged);
     }
-    let ready =
-        seen.is_some_and(|view| view.state == State::ReadyToShip && view.merged.is_none());
+    let ready = seen.is_some_and(|view| view.state == State::ReadyToShip && view.merged.is_none());
     if here && ready {
         Followed::Ready
     } else {

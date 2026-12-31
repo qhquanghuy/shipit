@@ -47,13 +47,17 @@ fn facts<'a>(
         .into_iter()
         .map(|part| {
             let merge = merge_of(entries, part);
-            let on_base = merge.as_ref().is_some_and(|merge| git.is_ancestor(merge, tip));
+            let on_base = merge
+                .as_ref()
+                .is_some_and(|merge| git.is_ancestor(merge, tip));
             (merge, on_base)
         })
         .collect();
     let holds_merge = !parts.is_empty()
         && parts.iter().all(|(merge, _)| {
-            merge.as_ref().is_some_and(|merge| git.is_ancestor(merge, head))
+            merge
+                .as_ref()
+                .is_some_and(|merge| git.is_ancestor(merge, head))
         });
     let pushed = format!(
         "refs/remotes/origin/{}",
@@ -73,16 +77,9 @@ fn facts<'a>(
     }
 }
 
-fn rebase(
-    open: &OpenSlice,
-    (below, tip): (&Below, &Oid),
-    stop: AtConflict,
-) -> Result<(), Failure> {
+fn rebase(open: &OpenSlice, (below, tip): (&Below, &Oid), stop: AtConflict) -> Result<(), Failure> {
     let OpenSlice {
-        goal,
-        slice,
-        git,
-        ..
+        goal, slice, git, ..
     } = open;
     let path = slice_worktree(&git.main_top()?, goal, slice);
     let command = onto_base_command(goal, slice);

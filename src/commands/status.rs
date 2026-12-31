@@ -66,11 +66,13 @@ use crate::pure::ship_across::{comes_after, holds_a_place};
 use crate::pure::stands_on::{Below, Followed, made_on};
 use crate::pure::state::{
     Check, Counts, Facts, Folder, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview,
-    SlicePlace, Splits, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render,
-    render_with, roadmap_review, several_header, sort_branches, started_count, view, views_in, waiting_on,
+    SlicePlace, Splits, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven,
+    render, render_with, roadmap_review, several_header, sort_branches, started_count, view,
+    views_in, waiting_on,
 };
 use crate::pure::status_read::{
-    base_notes, commits_made, counts_of, current_key, followed, merge_is_looked_for, shipped_names, short,
+    base_notes, commits_made, counts_of, current_key, followed, merge_is_looked_for, shipped_names,
+    short,
 };
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
@@ -798,7 +800,11 @@ fn below_of(
     let follows: Vec<(&SliceName, Followed)> = names
         .into_iter()
         .map(|name| {
-            let found = all.0.iter().zip(all.1).find(|(other, _)| other.name == *name);
+            let found = all
+                .0
+                .iter()
+                .zip(all.1)
+                .find(|(other, _)| other.name == *name);
             let how = found.map_or(Followed::Open, |(other, seen)| {
                 followed(other, seen.as_ref(), &fact.place.top)
             });
