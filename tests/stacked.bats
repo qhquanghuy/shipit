@@ -159,6 +159,7 @@ push_beta() {
   rm "$(store)/stands-on/demo/beta.toml"
   run "$SHIPIT_BIN" verify
   [ "$status" -eq 1 ]
+  [[ $output == *"the record of what the slice stands on changed after this check"* ]]
   push_beta
   [ "$status" -eq 1 ]
 }

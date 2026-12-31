@@ -245,14 +245,14 @@ fn make_branch(
     git: &Git,
     source: SetupSource,
     (goal, slice, branch): (&GoalName, &SliceName, &str),
-    (base_ref, skeleton): (&BaseRef, &CoverageMap),
+    (at, skeleton): ((&BaseRef, &Oid), &CoverageMap),
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     match source {
         SetupSource::Committed => create_branch_with_file(
             git,
             branch,
-            base_ref,
+            at,
             (&map_path(goal, slice), to_toml(skeleton).as_bytes()),
             &format!("shipit start: done-when map skeleton of {goal}/{slice}"),
         ),
@@ -267,7 +267,7 @@ fn make_branch(
             } else {
                 write_map(git, goal, slice, &to_toml(skeleton))?;
             }
-            create_branch_at(git, branch, base_ref)
+            create_branch_at(git, branch, at)
         }
     }
 }
@@ -371,7 +371,7 @@ pub(crate) fn run(
         git,
         source,
         (&goal, &slice, &branch),
-        (&site.base_ref, &skeleton),
+        ((&site.base_ref, &target), &skeleton),
         out,
     )?;
     log_start(goals, (&goal, &slice), branch.clone())?;

@@ -286,7 +286,7 @@ fn listing_of(git: &Git, tree: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-// The branch is one commit on the base's tip that adds one file, made with git plumbing: no
+// The branch is one commit on `parent`, a commit of the base, that adds one file, made with git plumbing: no
 // index, no working copy and no HEAD is touched, and no hook runs. No upstream is set, so a push
 // never lands on the base. The ref is created only if absent (the empty old value). An entry of
 // the base in the file's way (a file where a folder goes, a folder where the file goes) is
@@ -294,7 +294,7 @@ fn listing_of(git: &Git, tree: &str) -> Option<Vec<u8>> {
 pub(crate) fn create_branch_with_file(
     git: &Git,
     branch: &str,
-    base: &BaseRef,
+    (base, parent): (&BaseRef, &Oid),
     (path, bytes): (&str, &[u8]),
     message: &str,
 ) -> Result<(), Failure> {
@@ -305,7 +305,6 @@ pub(crate) fn create_branch_with_file(
              map {path} needs one there; the start never replaces it"
         ))
     };
-    let parent = git.commit_of(OsStr::new(&base.full())).ok_or_else(cannot)?;
     let blob = written(git, &["hash-object", "-w", "--stdin"], bytes).ok_or_else(cannot)?;
     let parts: Vec<&str> = path.split('/').collect();
     let mut listings = vec![listing_of(git, parent.as_str()).ok_or_else(cannot)?];
@@ -371,18 +370,21 @@ pub(crate) fn create_branch_with_file(
     .map_err(|_why| cannot())
 }
 
-// A private slice's branch: the base's tip, created only if absent, with no commit of its own.
-pub(crate) fn create_branch_at(git: &Git, branch: &str, base: &BaseRef) -> Result<(), Failure> {
-    let cannot = || Failure::usage(format!("cannot create the branch {branch} at {base}"));
-    let tip = git.commit_of(OsStr::new(&base.full())).ok_or_else(cannot)?;
+// A private slice's branch: `parent` itself, a commit of the base, created only if absent, with no
+// commit of its own.
+pub(crate) fn create_branch_at(
+    git: &Git,
+    branch: &str,
+    (base, parent): (&BaseRef, &Oid),
+) -> Result<(), Failure> {
     git.output(&[
         OsStr::new("update-ref"),
         OsStr::new(&format!("refs/heads/{branch}")),
-        OsStr::new(tip.as_str()),
+        OsStr::new(parent.as_str()),
         OsStr::new(""),
     ])
     .map(|_bytes| ())
-    .map_err(|_why| cannot())
+    .map_err(|_why| Failure::usage(format!("cannot create the branch {branch} at {base}")))
 }
 
 // A remote-tracking branch of the goal (no network: the last fetch decides), if there is one.
