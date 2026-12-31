@@ -307,8 +307,12 @@ pub(crate) fn counts(view: &ReceiptView, policy: &Setup, key: &str, closed: &[St
 
 // The commit a review of work was made from; None for another version, or a receipt that names none.
 #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-pub(crate) const fn reviewed_from(_doc: &Value, _reviewed: &str) -> Option<Oid> {
-    None
+pub(crate) fn reviewed_from(doc: &Value, reviewed: &str) -> Option<Oid> {
+    let subject = doc.get("subject")?;
+    let text_of = |name: &str| subject.get(name)?.as_str();
+    (text_of("commit")? == reviewed)
+        .then(|| text_of("merge_base").and_then(Oid::parse))
+        .flatten()
 }
 
 // What a check receipt says it was compared with: the ref's short name and the commit.
