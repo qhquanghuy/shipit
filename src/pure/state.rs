@@ -297,6 +297,9 @@ pub(crate) struct View {
     // A reviewer's worktree is on no branch, so it cannot find the record: `--json` gives it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) stands_on: Option<Below>,
+    // The slice that this one can be made on: `shipit start` takes it from here.
+    #[serde(skip)]
+    pub(crate) below: Option<Below>,
     pub(crate) test_drive: bool,
     pub(crate) meets: Vec<QualifiedDoneWhen>,
     #[serde(skip)]
@@ -1090,6 +1093,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         changes: facts.changes.iter().chain(&facts.setup).cloned().collect(),
         branch: work.map(|_| facts.branch.clone()),
         stands_on,
+        below: policy.below.cloned(),
         test_drive,
         meets: facts.meets.clone(),
         items,
@@ -1134,6 +1138,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
         changes: facts.changes.iter().chain(&facts.setup).cloned().collect(),
         branch: facts.work.as_ref().map(|_| facts.branch.clone()),
         stands_on: None,
+        below: None,
         test_drive,
         meets: facts.meets.clone(),
         items: Vec::new(),
@@ -1973,7 +1978,8 @@ mod tests {
                 ""
             };
             prop_assert_eq!(on.next.to_string(), format!("{}{made_on}", free.next));
-            let rest = |seen: View| format!("{:?}", View { next: Next(Vec::new()), ..seen });
+            prop_assert_eq!(&on.below, &Some(on_alpha()));
+            let rest = |seen: View| format!("{:?}", View { next: Next(Vec::new()), below: None, ..seen });
             prop_assert_eq!(rest(on), rest(free));
         }
 
@@ -2475,6 +2481,7 @@ mod tests {
                         changes: Vec::new(),
                         branch: None,
                         stands_on: None,
+                        below: None,
                         test_drive: false,
                         meets: Vec::new(),
                         items: Vec::new(),
@@ -2538,6 +2545,7 @@ mod tests {
                 changes: Vec::new(),
                 branch: started.then(|| "slice/demo/beta".to_owned()),
                 stands_on: None,
+                below: None,
                 test_drive: false,
                 meets: Vec::new(),
                 items: Vec::new(),

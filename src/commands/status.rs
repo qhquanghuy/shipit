@@ -319,22 +319,24 @@ fn coverage_doc(repo: &Repo, tree: &Oid) -> Option<Value> {
     docs.into_iter().next()
 }
 
-// The commit a slice's own commits come after, and the branch its check is held against. A record
-// whose commit is not in the branch's history says nothing here: `shipit check` tells it.
+// The commit a slice's own commits come after, the branch its check is held against, and the slice
+// it stands on. A record whose commit is not in the branch's history says nothing here:
+// `shipit check` tells it.
 fn counted_from(
     git: &Git,
     base_ref: &BaseRef,
     tip: &Oid,
     (goal, slice): (&GoalName, &SliceName),
-) -> Result<(Option<Oid>, BaseRef), Failure> {
+) -> Result<(Option<Oid>, BaseRef, Option<Below>), Failure> {
     let below = read_below(git, goal, slice)?.filter(|below| git.is_ancestor(&below.commit, tip));
-    Ok(match below {
+    let (from, against) = match &below {
         Some(below) => (Some(below.commit.clone()), below.base_ref()),
         None => (
             git.commit_of(OsStr::new(&base_ref.full())),
             base_ref.clone(),
         ),
-    })
+    };
+    Ok((from, against, below))
 }
 
 // A shipped slice keeps its work, but its diff is never judged: status reads no diff for it.
@@ -351,7 +353,7 @@ fn work_of(
     };
     let pushed =
         git.commit_of(OsStr::new(&format!("refs/remotes/origin/{branch}"))) == Some(commit.clone());
-    let (from, against) = counted_from(git, base_ref, &commit, (goal, slice))?;
+    let (from, against, stands_on) = counted_from(git, base_ref, &commit, (goal, slice))?;
     let (beyond, from) = from
         .and_then(|from| Some((commits_beyond(git, &commit, &from)?, from)))
         .ok_or_else(|| {
@@ -393,7 +395,7 @@ fn work_of(
         tested,
         pushed,
         stale: tip.stale,
-        stands_on: None,
+        stands_on,
         patch_id: patch.map(|key| key.to_string()),
         tree: tip.tree.to_string(),
     }))

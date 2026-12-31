@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use crate::edge::check_env::branch_name;
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
+use crate::edge::records::{exists, write_text_atomic};
 use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
@@ -19,7 +20,7 @@ use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, toml_table};
-use crate::pure::stands_on::{Below, parse_below, record_label};
+use crate::pure::stands_on::{Below, parse_below, record_label, to_toml};
 
 fn record_file(git: &Git, goal: &GoalName, slice: &SliceName) -> Result<PathBuf, Failure> {
     Ok(Repo::of(&git.common_dir()?)
@@ -61,6 +62,21 @@ pub(crate) fn open_branch(
         .commit_of(OsStr::new(&branch))
         .filter(|head| holds.iter().all(|commit| git.is_ancestor(commit, head)))?;
     Below::of(goal, slice, head)
+}
+
+// What `shipit start` says of a slice that it makes. On the base, the record of an earlier start of
+// it goes: the new branch does not stand on what that one stood on.
+pub(crate) fn record_below(
+    git: &Git,
+    (goal, slice): (&GoalName, &SliceName),
+    below: Option<&Below>,
+) -> Result<(), Failure> {
+    let file = record_file(git, goal, slice)?;
+    match below {
+        Some(below) => write_text_atomic(&file, &to_toml(below)),
+        None if exists(&file) => forget_below(git, goal, slice),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn forget_below(git: &Git, goal: &GoalName, slice: &SliceName) -> Result<(), Failure> {

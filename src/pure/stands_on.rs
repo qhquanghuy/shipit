@@ -67,7 +67,6 @@ pub(crate) fn parse_below(table: &Table, (goal, own): (&GoalName, &SliceName)) -
     })
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 pub(crate) fn to_toml(below: &Below) -> String {
     format!(
         "branch = \"{}\"\ncommit = \"{}\"\n",
