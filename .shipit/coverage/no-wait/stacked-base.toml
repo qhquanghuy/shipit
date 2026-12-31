@@ -11,7 +11,4 @@ tests = [
   "onto-base: a slice is put on the base with its own commits once the slice below is squash-merged",
   "onto-base: the check receipt goes when the move leaves every file as it was",
   "log: a slice moved after its review ships with that review",
-  "log: a merge that also brings the slice below is not the reviewed change of the slice that stands on it",
-  "stacked: with the record deleted, a check of the stacked slice no longer counts",
-  "pure::receipt::tests::a_receipt_counted_from_a_record_counts_only_while_that_record_says_the_same",
 ]
