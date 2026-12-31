@@ -63,6 +63,10 @@ is still the base's, at the base's tip:
 not in the branch's history stops `check` and `measure`, exit 2: `shipit: <file> says <slice> stands on <branch> at <commit>, which is not in its history: the record is out of date; run shipit onto-base <slice> --goal <goal>`; status then reads the slice as one with no record.
 The record is one file, `.git/shipit/stands-on/<goal>/<slice>.toml`: where no command settles it, delete the file, and the slice counts from the base again.
 
+**The receipt goes with the record.** A receipt that was counted from a record names the slice (`stacked_slice`, [store.md](store.md#check-receipt)) and counts only while that record
+names the same branch and commit. Once the record is deleted or changed, `shipit verify` exits 1 and says so (`shipit: the record of what the slice stands on changed after this check`, then the command to run),
+the push is blocked, and `shipit status` and `shipit receipt` ask for a new check.
+
 **The push.** A slice with a record is never pushed, whatever its receipts; exit 1:
 `shipit: push blocked: <branch> stands on <branch below> and stays here until that one is merged; then run shipit onto-base <slice> --goal <goal> and shipit check, and push again`.
 

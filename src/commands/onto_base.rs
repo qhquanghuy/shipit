@@ -149,9 +149,9 @@ pub(crate) fn run(
         Move::Rebase => rebase(&open, &below, &tip)?,
         Move::Forget => {}
     }
-    // The receipt is found by the tree alone: where the move changed no file it would still name the
-    // commit of the slice below, and that one's changes would count as this slice's own. The record
-    // goes last, so that a run that stopped is finished by the next one.
+    // The receipt is found by the tree alone: where the move changed no file it would still count
+    // from the commit of the slice below, as long as the record is there. The record goes last, so
+    // that a run that stopped is finished by the next one.
     let tree = git.tree_of(OsStr::new(head()?.as_str()))?;
     drop_check_receipt(&Repo::of(&git.common_dir()?), &tree)?;
     forget_below(git, goal, slice)?;

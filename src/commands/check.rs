@@ -15,7 +15,7 @@ use crate::edge::red_green::{run_at, slice_commits, word_count};
 use crate::edge::red_memo::{recall, remember};
 use crate::edge::run::run_check;
 use crate::edge::setup_file::{load_committed, load_used};
-use crate::edge::stands_on::below_here;
+use crate::edge::stands_on::{Stacked, below_here};
 use crate::edge::store::{check_receipt_path, write_json_atomic};
 use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_notice};
 use crate::pure::baseline::{
@@ -24,7 +24,7 @@ use crate::pure::baseline::{
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::goal::{GoalName, QualifiedDoneWhen};
-use crate::pure::receipt::{BaseUsed, CheckReceipt, MapUsed, Oid, SetupUsed};
+use crate::pure::receipt::{BaseFrom, BaseUsed, CheckReceipt, MapUsed, Oid, SetupUsed};
 use crate::pure::red_green::{
     CommitKind, Named, RedRun, RedRuns, origin, runs, searched, test_command, verdict,
 };
@@ -434,7 +434,7 @@ fn write_receipt(
     git: &Git,
     (setup, used, map): (&Setup, SetupUsed, Option<MapUsed>),
     (tree, commit): (Oid, Oid),
-    (base_ref, base_commit, trusted): (&BaseRef, Oid, bool),
+    base: BaseUsed,
     (files, setup_fields): (u64, Option<Vec<String>>),
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
@@ -449,11 +449,7 @@ fn write_receipt(
     let short = git.short(&tree)?;
     let receipt = CheckReceipt::new(
         (tree, commit),
-        BaseUsed {
-            name: base_ref.full(),
-            commit: base_commit,
-            given: trusted,
-        },
+        base,
         (files, setup.gate.max_files),
         (commands, used, map),
         setup_fields,
@@ -484,7 +480,7 @@ pub(crate) fn rerun(
 struct Since {
     merge_base: Oid,
     against: BaseRef,
-    against_commit: Oid,
+    base_used: BaseUsed,
 }
 
 // A slice that stands on another counts from the commit it was made on, while the setup that
@@ -496,17 +492,29 @@ fn counted_since(
 ) -> Result<Since, Failure> {
     let below = if trusted { None } else { below_here(git)? };
     match below {
-        Some(below) => Ok(Since {
+        Some(Stacked { goal, slice, below }) => Ok(Since {
             against: below.base_ref(),
-            merge_base: below.commit.clone(),
-            against_commit: below.commit,
+            base_used: BaseUsed {
+                name: below.base_ref().full(),
+                commit: below.commit.clone(),
+                from: BaseFrom::Record(goal, slice),
+            },
+            merge_base: below.commit,
         }),
         None => Ok(Since {
             merge_base: git
                 .merge_base_with_head(OsStr::new(&base_ref.full()))
                 .ok_or_else(|| Failure::usage(format!("no shared history with {base_ref}")))?,
             against: base_ref.clone(),
-            against_commit: base_commit.clone(),
+            base_used: BaseUsed {
+                name: base_ref.full(),
+                commit: base_commit.clone(),
+                from: if trusted {
+                    BaseFrom::Flag
+                } else {
+                    BaseFrom::Setup
+                },
+            },
         }),
     }
 }
@@ -555,7 +563,7 @@ fn checked(
     let Since {
         merge_base,
         against,
-        against_commit,
+        base_used,
     } = counted_since(&git, trusted, (&base_ref, &base_commit))?;
     let private = private_slice(&git, &used, &merge_base)?;
     let own_map = branch_name(&git)
@@ -613,7 +621,7 @@ fn checked(
                 &git,
                 (&setup, used, map_used),
                 (tree, commit),
-                (&against, against_commit, trusted),
+                base_used,
                 (files, setup_fields),
                 out,
             )

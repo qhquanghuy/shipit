@@ -52,12 +52,21 @@ struct SetupChange {
     setup_fields: Vec<String>,
 }
 
+// Who named the base of a check. A record can change or go after the check, so a check that counted
+// from one cannot be written without the slice whose record it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BaseFrom {
+    Setup,
+    Flag,
+    Record(GoalName, SliceName),
+}
+
 // The ref the slice was compared with (the full name) and the commit it was at.
 #[derive(Debug)]
 pub(crate) struct BaseUsed {
     pub(crate) name: String,
     pub(crate) commit: Oid,
-    pub(crate) given: bool,
+    pub(crate) from: BaseFrom,
 }
 
 // The setup a check ran with. A committed one is in the tree the receipt is keyed by; a private
@@ -81,7 +90,6 @@ pub(crate) struct MapUsed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stale {
     Setup,
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
     Record,
 }
 
@@ -149,6 +157,8 @@ pub(crate) struct CheckReceipt {
     base_ref: String,
     base_commit: Oid,
     base_given: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stacked_slice: Option<String>,
     size: ReceiptSize,
     commands: Vec<String>,
     #[serde(flatten)]
@@ -177,7 +187,11 @@ impl CheckReceipt {
             commit,
             base_ref: base.name,
             base_commit: base.commit,
-            base_given: base.given,
+            base_given: base.from == BaseFrom::Flag,
+            stacked_slice: match base.from {
+                BaseFrom::Setup | BaseFrom::Flag => None,
+                BaseFrom::Record(goal, slice) => Some(format!("{goal}/{slice}")),
+            },
             size: ReceiptSize { files, cap },
             commands,
             setup: setup.into(),
@@ -256,37 +270,62 @@ fn recorded_setup(doc: &Value) -> Option<SetupUsed> {
     }
 }
 
-// A changed map reads as a changed setup: the design's one message for both.
+// A changed map reads as a changed setup: the design's one message for both. A check that counted
+// from a record left the changes of the slice below out, so it ends with that record.
 pub(crate) fn judged_receipt(
     docs: Option<&[Value]>,
     tree: &Oid,
     now: Option<&SetupUsed>,
     map_now: impl Fn(&GoalName, &SliceName) -> Option<Oid>,
-    _below_now: impl Fn(&GoalName, &SliceName) -> Option<Below>,
+    below_now: impl Fn(&GoalName, &SliceName) -> Option<Below>,
 ) -> Counted {
-    let Ok(map) = docs.and_then(<[_]>::first).map_or(Ok(None), recorded_map) else {
+    let doc = docs.and_then(<[_]>::first);
+    let (Ok(map), Ok(stacked)) = (
+        doc.map_or(Ok(None), recorded_map),
+        doc.map_or(Ok(None), |doc| recorded_slice(doc, "stacked_slice")),
+    ) else {
         return Counted::Missing;
     };
     let state = receipt_state(docs, tree, now);
-    if let (Counted::Valid(_), Some(_), Some(map)) = (&state, now, &map)
-        && map_now(&map.goal, &map.slice) != map.hash
-    {
+    if now.is_none() || !matches!(state, Counted::Valid(_)) {
+        return state;
+    }
+    if map.is_some_and(|map| map_now(&map.goal, &map.slice) != map.hash) {
         return Counted::Stale(Stale::Setup);
     }
+    let changed = |(goal, slice): (GoalName, SliceName)| {
+        !below_now(&goal, &slice)
+            .is_some_and(|below| doc.is_some_and(|doc| counted_from(doc, &below)))
+    };
+    if stacked.is_some_and(changed) {
+        return Counted::Stale(Stale::Record);
+    }
     state
+}
+
+fn counted_from(doc: &Value, below: &Below) -> bool {
+    let text_of = |name: &str| doc.get(name).and_then(Value::as_str);
+    text_of("base_ref") == Some(&below.base_ref().full())
+        && text_of("base_commit") == Some(below.commit.as_str())
+}
+
+// No key: none recorded. One that does not read is a garbled receipt.
+fn recorded_slice(doc: &Value, name: &str) -> Result<Option<(GoalName, SliceName)>, ()> {
+    doc.get(name)
+        .map(|value| {
+            let (goal, slice) = value.as_str()?.split_once('/')?;
+            Some((GoalName::parse(goal)?, SliceName::parse(slice)?))
+        })
+        .map(|read| read.ok_or(()))
+        .transpose()
 }
 
 // No map keys: no map recorded. Keys that do not read are a garbled receipt.
 pub(crate) fn recorded_map(doc: &Value) -> Result<Option<MapUsed>, ()> {
     let hash = doc.get("map_hash");
-    let Some(slice) = doc.get("map_slice") else {
+    let Some((goal, slice)) = recorded_slice(doc, "map_slice")? else {
         return if hash.is_none() { Ok(None) } else { Err(()) };
     };
-    let (goal, slice) = slice
-        .as_str()
-        .and_then(|text| text.split_once('/'))
-        .and_then(|(goal, slice)| Some((GoalName::parse(goal)?, SliceName::parse(slice)?)))
-        .ok_or(())?;
     let hash = match hash {
         None => None,
         Some(value) => Some(value.as_str().and_then(Oid::parse).ok_or(())?),
@@ -613,7 +652,11 @@ mod tests {
         BaseUsed {
             name: "refs/heads/main".to_owned(),
             commit: oid('c'),
-            given,
+            from: if given {
+                BaseFrom::Flag
+            } else {
+                BaseFrom::Setup
+            },
         }
     }
 
@@ -707,6 +750,26 @@ mod tests {
                  \"setup_source\":\"committed\",\
                  \"time\":\"2026-11-21T10:00:00Z\",\"tool\":\"shipit {tool}\"}}"
             ))
+        );
+        let stacked = CheckReceipt::new(
+            (oid('a'), oid('b')),
+            BaseUsed {
+                name: "refs/heads/slice/demo/alpha".to_owned(),
+                commit: oid('c'),
+                from: BaseFrom::Record(
+                    GoalName::parse("demo").expect("a goal name"),
+                    SliceName::parse("beta").expect("a slice name"),
+                ),
+            },
+            (3, cap(60)),
+            (vec!["true".to_owned()], SetupUsed::Committed, None),
+            None,
+            "2026-11-21T10:00:00Z".to_owned(),
+        );
+        let text = serde_json::to_string(&stacked).expect("serializes");
+        assert!(
+            text.contains("\"base_given\":false,\"stacked_slice\":\"demo/beta\",\"size\":"),
+            "{text}"
         );
         let private = receipt_with(
             oid('a'),

@@ -148,6 +148,7 @@ push_beta() {
   [[ $stderr == "shipit: $RECORD is not valid TOML: "* ]]
 
   rm "$(store)/stands-on/demo/beta.toml"
+  check_here
   push_beta
   [ "$status" -eq 0 ]
 }

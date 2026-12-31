@@ -107,8 +107,13 @@ pub(crate) fn rebase_onto(worktree: &Git, (onto, from): (&Oid, &Oid)) -> Result<
     }
 }
 
-// What the slice of the branch checked out here stands on; None off a slice branch.
-pub(crate) fn below_here(git: &Git) -> Result<Option<Below>, Failure> {
+pub(crate) struct Stacked {
+    pub(crate) goal: GoalName,
+    pub(crate) slice: SliceName,
+    pub(crate) below: Below,
+}
+
+pub(crate) fn below_here(git: &Git) -> Result<Option<Stacked>, Failure> {
     let Some((goal, slice)) = branch_name(git).and_then(|branch| parse_slice_branch(&branch))
     else {
         return Ok(None);
@@ -120,7 +125,7 @@ pub(crate) fn below_here(git: &Git) -> Result<Option<Below>, Failure> {
         .commit_of(OsStr::new(HEAD))
         .is_some_and(|head| git.is_ancestor(&below.commit, &head));
     if holds {
-        Ok(Some(below))
+        Ok(Some(Stacked { goal, slice, below }))
     } else {
         Err(Failure::usage(format!(
             "{} says {slice} stands on {} at {}, which is not in its history: the record is out \

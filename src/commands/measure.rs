@@ -104,8 +104,8 @@ fn merge_base(
     if let Some(given) = given_merge_base()? {
         return Ok(given);
     }
-    if let Some(below) = below_here(git)? {
-        return Ok(below.commit);
+    if let Some(stacked) = below_here(git)? {
+        return Ok(stacked.below.commit);
     }
     let (_base, base_ref, _flow) = settle_base(git, base.clone(), false, err)?;
     git.merge_base_with_head(OsStr::new(&base_ref.full()))
