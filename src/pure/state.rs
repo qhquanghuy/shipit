@@ -20,6 +20,7 @@ use crate::pure::review::{
 use crate::pure::risk::{Basis, DiffFacts, Level, Risk, estimate, judged};
 use crate::pure::roadmap::SliceName;
 use crate::pure::setup::Setup;
+use crate::pure::stands_on::Below;
 use crate::pure::status_read::short;
 use crate::pure::tests_ran::{Tested, is_coverage_line};
 use crate::pure::text::{comma_list, plain};
@@ -770,6 +771,9 @@ pub(crate) struct Policy<'a> {
     pub(crate) shipped: &'a [SliceName],
     pub(crate) splits: &'a Splits,
     pub(crate) proven: &'a [QualifiedDoneWhen],
+    // The open slice that this one can be made on; it then waits for nothing.
+    #[expect(dead_code, reason = "read by a later commit")]
+    pub(crate) below: Option<&'a Below>,
 }
 
 fn chain(facts: &Facts, shipped: bool, plan_ok: bool, work_ok: bool) -> State {
@@ -1643,9 +1647,10 @@ mod tests {
     use toml::Value;
 
     use super::*;
+    use crate::pure::next_command::command_of;
     use crate::pure::rank::parse_worker;
     use crate::pure::review::ReceiptKind;
-    use crate::pure::testing::setup_with;
+    use crate::pure::testing::{name as branch_name, oid, setup_with};
 
     const MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
     const EFFORTS: [&str; 3] = ["low", "medium", "high"];
@@ -1788,8 +1793,31 @@ mod tests {
                 shipped,
                 splits,
                 proven,
+                below: None,
             },
         )
+    }
+
+    fn on_alpha() -> Below {
+        Below {
+            slice: name("alpha"),
+            branch: branch_name("slice/demo/alpha"),
+            commit: oid('c'),
+        }
+    }
+
+    // The view with its command, when the slice can be made on `below`.
+    fn seen_on(facts: &Facts, below: Option<&Below>) -> View {
+        let policy = Policy {
+            setup: &setup_with(&[]),
+            shipped: &[],
+            splits: &[],
+            proven: &[],
+            below,
+        };
+        let seen = view(facts, &policy);
+        let command = command_of((facts, &seen), &policy, None);
+        View { command, ..seen }
     }
 
     fn judged_with(facts: &Facts, shipped: &[SliceName], proven: &[QualifiedDoneWhen]) -> View {
@@ -1889,6 +1917,25 @@ mod tests {
                 "wait for alpha to ship".to_owned()
             };
             prop_assert_eq!(judged(&step, &shipped).next.to_string(), expected);
+        }
+
+        #[test]
+        fn a_slice_that_can_be_made_on_another_waits_for_nothing(drawn in given()) {
+            let given = Given {
+                made: false, checked: false, informed: false, second: false, drive: false, ..drawn
+            };
+            let free = facts(&given);
+            let mut follows = facts(&given);
+            follows.after = vec![name("alpha")];
+            let (free, on) = (seen_on(&free, None), seen_on(&follows, Some(&on_alpha())));
+            let made_on = if on.state == State::BuildPlanReady {
+                "; it is made on slice/demo/alpha until that one is merged"
+            } else {
+                ""
+            };
+            prop_assert_eq!(on.next.to_string(), format!("{}{made_on}", free.next));
+            let rest = |seen: View| format!("{:?}", View { next: Next(Vec::new()), ..seen });
+            prop_assert_eq!(rest(on), rest(free));
         }
 
         #[test]
@@ -2150,7 +2197,7 @@ mod tests {
                 _ => {}
             }
             let proven = if proof { vec![item.clone()] } else { Vec::new() };
-            let policy = Policy { setup: &setup, shipped: &[], splits: &[], proven: &proven };
+            let policy = Policy { setup: &setup, shipped: &[], splits: &[], proven: &proven, below: None };
             let counted = record == 1 && !other_goal;
             let expected = if counted {
                 Confirmation::Tests(tests)

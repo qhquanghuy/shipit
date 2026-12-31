@@ -406,6 +406,7 @@ mod tests {
             shipped: &[],
             splits: &[],
             proven: &[],
+            below: None,
         };
         View {
             state: given.state,

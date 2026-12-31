@@ -797,6 +797,7 @@ pub(crate) fn judge_goals(
                     shipped: &shipped,
                     splits: &splits,
                     proven: &proven,
+                    below: None,
                 };
                 let mut judged = view(fact, &context);
                 let merged = merged_of(&site.git, &site.base_ref, fact);
@@ -1305,6 +1306,7 @@ fn summary_command(
             shipped: &shipped,
             splits: &splits,
             proven: &proven,
+            below: None,
         },
     );
     write!(
