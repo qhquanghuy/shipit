@@ -427,11 +427,11 @@ fn judged(is: bool) -> Judged {
 // revert of the revert) is no match either: merging the reviewed commit onto its parent gives the
 // parent's own tree, not the commit's, so the owner ships it with --unmatched. The patch id
 // only stands in for a reviewed commit that is missing: it drops whitespace and reads context,
-// so it is wrong in both directions. A slice that stood on another one and was put on the base after
-// its review is asked once more, from the commit it was reviewed from: seen from the base the change
-// also holds the slice below, which the base has by another commit. A private slice's key also holds
-// its map's hash, so the patch id never stands in for it: it is reviewed in its own clone, where the
-// reviewed commit is.
+// so it is wrong in both directions. Where the base does not hold the commit the review was made
+// from, as for a slice that stood on another one, the change is the one since that commit and no
+// other: seen from the base it also holds the slice below, which this review did not cover. A
+// private slice's key also holds its map's hash, so the patch id never stands in for it: it is
+// reviewed in its own clone, where the reviewed commit is.
 fn is_the_reviewed_change(
     git: &Git,
     base_ref: &BaseRef,
@@ -472,19 +472,10 @@ fn matches_by_trees(
     };
     let own = git.tree_of(OsStr::new(commit.as_str()))?;
     let before = git.tree_of(OsStr::new(first.as_str()))?;
-    let is_it = |merged: &Oid| *merged == own && *merged != before;
-    let moved = || {
-        from.filter(|from| !git.is_ancestor(from, &first))
-            .is_some_and(
-                |from| match merged_tree(git, &first, reviewed, Some(from)) {
-                    Merged::Tree(merged) => is_it(&merged),
-                    Merged::Conflict | Merged::NoMergeBase | Merged::LocalAttributes => false,
-                },
-            )
-    };
-    Ok(match merged_tree(git, &first, reviewed, None) {
-        Merged::Tree(merged) => judged(is_it(&merged) || moved()),
-        Merged::Conflict => judged(moved()),
+    let from = from.filter(|from| !git.is_ancestor(from, &first));
+    Ok(match merged_tree(git, &first, reviewed, from) {
+        Merged::Tree(merged) => judged(merged == own && merged != before),
+        Merged::Conflict => Judged::NoMatch,
         Merged::NoMergeBase => Judged::Cannot(format!(
             "this clone lacks the history that joins {first} and the reviewed commit {reviewed} \
              (a shallow clone?): fetch the full history and try again"
