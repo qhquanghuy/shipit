@@ -721,8 +721,16 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
     judged
 }
 
+// What must ship before this slice goes on; nothing when it can be made on the one it waits for.
+pub(crate) fn waits_for<'a>(facts: &'a Facts, policy: &'a Policy<'_>) -> Vec<&'a SliceName> {
+    if policy.below.is_some() {
+        return Vec::new();
+    }
+    waiting_on(&facts.name, &facts.after, (policy.shipped, policy.splits))
+}
+
 fn wait_for(facts: &Facts, policy: &Policy<'_>) -> Option<Next> {
-    let waiting = waiting_on(&facts.name, &facts.after, (policy.shipped, policy.splits));
+    let waiting = waits_for(facts, policy);
     (!waiting.is_empty()).then(|| {
         Next::one(Part::Plain(format!(
             "wait for {} to ship",
@@ -772,7 +780,6 @@ pub(crate) struct Policy<'a> {
     pub(crate) splits: &'a Splits,
     pub(crate) proven: &'a [QualifiedDoneWhen],
     // The open slice that this one can be made on; it then waits for nothing.
-    #[expect(dead_code, reason = "read by a later commit")]
     pub(crate) below: Option<&'a Below>,
 }
 
@@ -991,8 +998,11 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         }
         (Kind::Slice { .. }, State::BuildPlanReady) => {
             waiting.unwrap_or_else(|| {
+                let on = policy.below.map_or_else(String::new, |below| {
+                    format!("; it is made on {} until that one is merged", below.branch)
+                });
                 Next::one(Part::Lead(format!(
-                    "start it with shipit start {} --goal {}",
+                    "start it with shipit start {} --goal {}{on}",
                     facts.name, facts.goal
                 )))
             })

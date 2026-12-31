@@ -4,7 +4,7 @@ use crate::pure::receipt::Oid;
 use crate::pure::review::ReceiptKind;
 use crate::pure::risk::Level;
 use crate::pure::roadmap::SliceName;
-use crate::pure::state::{Facts, Folder, Kind, Policy, State, View, waiting_on};
+use crate::pure::state::{Facts, Folder, Kind, Policy, State, View, waits_for};
 use crate::pure::worktrees::{Removable, Why, size_text};
 
 // What the command of the next step is decided from: the view's state and the facts it was made
@@ -148,7 +148,7 @@ pub(crate) fn command_of(
         kind: facts.kind,
         state: view.state,
         merged,
-        waiting: !waiting_on(&facts.name, &facts.after, (policy.shipped, policy.splits)).is_empty(),
+        waiting: !waits_for(facts, policy).is_empty(),
         plan_unreviewed: facts
             .plan
             .as_ref()
