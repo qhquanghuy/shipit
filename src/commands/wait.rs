@@ -110,6 +110,7 @@ pub(crate) fn run(
         slice,
         git,
         base_ref,
+        ..
     } = open_slice(
         stand,
         (&args.slice, args.goal.as_ref()),

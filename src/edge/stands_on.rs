@@ -6,7 +6,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::edge::check_env::branch_name;
 use crate::edge::git::Git;
@@ -85,15 +85,35 @@ pub(crate) fn forget_below(git: &Git, goal: &GoalName, slice: &SliceName) -> Res
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AtConflict {
+    TakeBack,
+    Leave,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rebased {
     Moved,
     TakenBack,
+    Stopped,
+}
+
+// Whether a rebase is stopped in the worktree, by either of the two folders git keeps one in.
+pub(crate) fn rebase_left(worktree: &Git) -> bool {
+    ["rebase-merge", "rebase-apply"].iter().any(|name| {
+        worktree
+            .output(&["rev-parse", "--path-format=absolute", "--git-path", name].map(OsStr::new))
+            .is_ok_and(|path| Path::new(String::from_utf8_lossy(&path).trim_end()).is_dir())
+    })
 }
 
 // Every setting that would let git touch more than this branch or ask a question is pinned:
-// `rebase.updateRefs` would move the branch of the slice below too. A stop is taken back, so the
-// branch is either moved whole or where it was.
-pub(crate) fn rebase_onto(worktree: &Git, (onto, from): (&Oid, &Oid)) -> Result<Rebased, Failure> {
+// `rebase.updateRefs` would move the branch of the slice below too. The branch is either moved whole
+// or where it was: git moves it only at the end of a rebase, so also while one is left stopped.
+pub(crate) fn rebase_onto(
+    worktree: &Git,
+    (onto, from): (&Oid, &Oid),
+    stop: AtConflict,
+) -> Result<Rebased, Failure> {
     let place = || {
         (
             worktree.current_branch(),
@@ -123,6 +143,9 @@ pub(crate) fn rebase_onto(worktree: &Git, (onto, from): (&Oid, &Oid)) -> Result<
     .collect();
     if worktree.output(&args).is_ok() {
         return Ok(Rebased::Moved);
+    }
+    if stop == AtConflict::Leave && rebase_left(worktree) {
+        return Ok(Rebased::Stopped);
     }
     worktree
         .output(&[OsStr::new("rebase"), OsStr::new("--abort")])

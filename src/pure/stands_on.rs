@@ -112,7 +112,6 @@ pub(crate) enum BelowMerge {
 }
 
 // Each part of the slice below, or that one alone: its merge, and whether the base holds it.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 pub(crate) fn merge_below(parts: &[(Option<Oid>, bool)]) -> BelowMerge {
     if parts.is_empty() || parts.iter().any(|(merge, _)| merge.is_none()) {
         return BelowMerge::NotShipped;
