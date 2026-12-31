@@ -17,6 +17,14 @@ pub(crate) struct Below {
 }
 
 impl Below {
+    pub(crate) fn of(goal: &GoalName, slice: &SliceName, commit: Oid) -> Option<Self> {
+        Some(Self {
+            slice: slice.clone(),
+            branch: BranchName::parse(&slice_branch(goal, slice))?,
+            commit,
+        })
+    }
+
     // Never origin's: a slice that stands on another is made and checked in this clone.
     pub(crate) fn base_ref(&self) -> BaseRef {
         BaseRef::Local(self.branch.clone())
@@ -68,7 +76,6 @@ pub(crate) fn to_toml(below: &Below) -> String {
 
 // A slice that another one follows, as far as that one may stand on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 pub(crate) enum Followed {
     // It only waits for the owner's merge, and its branch is in the same repository.
     Ready,
@@ -80,7 +87,6 @@ pub(crate) enum Followed {
 }
 
 // The one slice that a new one may be made on, and the merges that its branch must hold.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 pub(crate) fn made_on<'a>(
     followed: &'a [(&'a SliceName, Followed)],
 ) -> Option<(&'a SliceName, Vec<&'a Oid>)> {

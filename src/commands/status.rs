@@ -32,7 +32,7 @@ use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, map_paths_at,
     merge_base, slice_branches, tip_of,
 };
-use crate::edge::stands_on::read_below;
+use crate::edge::stands_on::{open_branch, read_below};
 use crate::edge::store::{check_receipt_path, read_json, versions};
 use crate::edge::team_move::{has_private_coverage, take_over};
 use crate::edge::worktrees::{here, list as list_worktrees, size};
@@ -63,13 +63,14 @@ use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::setup_record::{SetupNow, slice_lines};
 use crate::pure::setup_source::SetupSource;
 use crate::pure::ship_across::{comes_after, holds_a_place};
+use crate::pure::stands_on::{Below, Followed, made_on};
 use crate::pure::state::{
     Check, Counts, Facts, Folder, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview,
-    SlicePlace, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render,
-    render_with, roadmap_review, several_header, sort_branches, started_count, view, views_in,
+    SlicePlace, Splits, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render,
+    render_with, roadmap_review, several_header, sort_branches, started_count, view, views_in, waiting_on,
 };
 use crate::pure::status_read::{
-    base_notes, commits_made, counts_of, current_key, merge_is_looked_for, shipped_names, short,
+    base_notes, commits_made, counts_of, current_key, followed, merge_is_looked_for, shipped_names, short,
 };
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
@@ -768,6 +769,45 @@ pub(crate) struct JudgedGoal {
     homes: Vec<(SliceName, Option<PathBuf>)>,
 }
 
+fn judged(fact: &Facts, policy: &Policy<'_>, merged: Option<Oid>) -> View {
+    let mut seen = view(fact, policy);
+    seen.command = command_of((fact, &seen), policy, merged.as_ref());
+    seen.merged = merged.map(|commit| commit.to_string());
+    seen
+}
+
+// The open slice that one with no branch can be made on: the one slice it still waits for, once
+// that one only waits for the owner's merge and its branch holds all else that this one follows.
+fn below_of(
+    (fact, site): (&Facts, &Site),
+    all: (&[Facts], &[Option<View>]),
+    (shipped, splits): (&[SliceName], &Splits),
+) -> Option<Below> {
+    let to_make = matches!(fact.kind, Kind::Slice { .. })
+        && fact.work.is_none()
+        && fact.parts.is_empty()
+        && !is_shipped(&fact.entries);
+    let waits = |carried| waiting_on(&fact.name, &fact.after, (carried, splits));
+    if !to_make || waits(shipped).len() != 1 {
+        return None;
+    }
+    let names = waits(&[]);
+    let follows: Vec<(&SliceName, Followed)> = names
+        .into_iter()
+        .map(|name| {
+            let found = all.0.iter().zip(all.1).find(|(other, _)| other.name == *name);
+            let how = found.map_or(Followed::Open, |(other, seen)| {
+                followed(other, seen.as_ref(), &fact.place.top)
+            });
+            (name, how)
+        })
+        .collect();
+    let (slice, merges) = made_on(&follows)?;
+    open_branch(&site.git, (&fact.goal, slice), &merges)
+}
+
+// Each goal is judged twice: only the first pass tells which slices are ready to ship, and the
+// second gives each slice that can be made on one of them that one.
 pub(crate) fn judge_goals(
     sites: &Sites<'_>,
     goals: &Goals,
@@ -786,25 +826,34 @@ pub(crate) fn judge_goals(
             .map(|fact| (&fact.name, fact.unnamed.as_slice()))
             .collect();
         let unfinished = open_in_goal(&elements, &done, &splits);
-        let views = found
-            .facts
-            .iter()
-            .zip(&found.sites)
-            .filter_map(|(fact, site)| {
-                let site = (*site)?;
-                let context = Policy {
-                    setup: &site.policy,
-                    shipped: &shipped,
-                    splits: &splits,
-                    proven: &proven,
-                    below: None,
-                };
-                let mut judged = view(fact, &context);
-                let merged = merged_of(&site.git, &site.base_ref, fact);
-                judged.command = command_of((fact, &judged), &context, merged.as_ref());
-                judged.merged = merged.map(|commit| commit.to_string());
-                Some(judged)
+        let policy_of = |setup| Policy {
+            setup,
+            shipped: &shipped,
+            splits: &splits,
+            proven: &proven,
+            below: None,
+        };
+        let read = || found.facts.iter().zip(found.sites.iter().copied());
+        let first: Vec<Option<View>> = read()
+            .map(|(fact, site)| {
+                let merged = merged_of(&site?.git, &site?.base_ref, fact);
+                Some(judged(fact, &policy_of(&site?.policy), merged))
             })
+            .collect();
+        let second: Vec<Option<View>> = read()
+            .map(|(fact, site)| {
+                let below = below_of((fact, site?), (&found.facts, &first), (&shipped, &splits))?;
+                let policy = Policy {
+                    below: Some(&below),
+                    ..policy_of(&site?.policy)
+                };
+                Some(judged(fact, &policy, None))
+            })
+            .collect();
+        let views = first
+            .into_iter()
+            .zip(second)
+            .filter_map(|(first, second)| second.or(first))
             .collect();
         all.push(JudgedGoal {
             goal: goal.clone(),

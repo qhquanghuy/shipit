@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use crate::edge::check_env::branch_name;
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
-use crate::pure::branch::parse_slice_branch;
+use crate::pure::branch::{parse_slice_branch, slice_branch};
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::messages::{NOT_TOML, say};
@@ -47,6 +47,20 @@ pub(crate) fn read_below(
     parse_below(&table, (goal, slice))
         .map(Some)
         .map_err(|problems| Failure::usage(invalid(&label, &problems)))
+}
+
+// The branch of an open slice as the one below, when it holds each of these commits. Only the branch
+// of this clone: a slice that stands on another is made and checked here.
+pub(crate) fn open_branch(
+    git: &Git,
+    (goal, slice): (&GoalName, &SliceName),
+    holds: &[&Oid],
+) -> Option<Below> {
+    let branch = format!("refs/heads/{}", slice_branch(goal, slice));
+    let head = git
+        .commit_of(OsStr::new(&branch))
+        .filter(|head| holds.iter().all(|commit| git.is_ancestor(commit, head)))?;
+    Below::of(goal, slice, head)
 }
 
 pub(crate) fn forget_below(git: &Git, goal: &GoalName, slice: &SliceName) -> Result<(), Failure> {

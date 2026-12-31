@@ -1,10 +1,14 @@
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::pure::base::BaseRef;
+use crate::pure::logbook::merge_of;
 use crate::pure::merged::was_reviewed;
 use crate::pure::review::{Stored, check_base};
 use crate::pure::roadmap::SliceName;
-use crate::pure::state::{Counts, Facts, Kind, is_shipped};
+use crate::pure::stands_on::Followed;
+use crate::pure::state::{Counts, Facts, Kind, State, View, is_shipped};
 
 pub(crate) fn short(text: &str) -> String {
     text.get(..12).unwrap_or(text).to_owned()
@@ -87,6 +91,24 @@ pub(crate) fn merge_is_looked_for(fact: &Facts) -> bool {
         && fact.parts.is_empty()
         && !is_shipped(&fact.entries)
         && was_reviewed(&fact.entries)
+}
+
+// What a slice of the repository at `top` may take from one that it follows.
+pub(crate) fn followed(fact: &Facts, seen: Option<&View>, top: &Path) -> Followed {
+    let here = fact.place.top == top;
+    if is_shipped(&fact.entries) {
+        if matches!(fact.kind, Kind::Proof) || !here {
+            return Followed::Elsewhere;
+        }
+        return merge_of(&fact.entries, &fact.name).map_or(Followed::Open, Followed::Merged);
+    }
+    let ready =
+        seen.is_some_and(|view| view.state == State::ReadyToShip && view.merged.is_none());
+    if here && ready {
+        Followed::Ready
+    } else {
+        Followed::Open
+    }
 }
 
 pub(crate) fn shipped_names(facts: &[Facts]) -> Vec<SliceName> {
