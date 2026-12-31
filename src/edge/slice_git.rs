@@ -3,11 +3,14 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 
+use serde_json::Value;
+
 use crate::edge::base::settle_base;
 use crate::edge::git::Git;
 use crate::edge::places::{Goals, Repo};
 use crate::edge::private_map::map_hash;
 use crate::edge::records::build_plan_path;
+use crate::edge::stands_on::read_below;
 use crate::edge::store::{check_receipt_path, read_json};
 use crate::pure::base::BaseRef;
 use crate::pure::branch::slice_branch;
@@ -197,8 +200,9 @@ fn local_attributes(git: &Git) -> bool {
 // does not carry can settle a conflict. The three merge settings are git's defaults, pinned so
 // that the owner's config cannot change the answer. A conflict is no tree: the owner's hand
 // resolution goes through --unmatched --note. --write-tree leaves the merged blobs and trees as
-// loose objects that nothing references, so git gc removes them.
-pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Merged {
+// loose objects that nothing references, so git gc removes them. With `from` the change is the one
+// since that commit, not since the newest one that both share.
+pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid, from: Option<&Oid>) -> Merged {
     if merge_base(git, onto, tip).is_none() {
         return Merged::NoMergeBase;
     }
@@ -206,48 +210,45 @@ pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Merged {
         return Merged::LocalAttributes;
     }
     let attr_source = format!("--attr-source={onto}");
-    let merged = git
-        .output(&[
-            OsStr::new(&attr_source),
-            OsStr::new("-c"),
-            OsStr::new("core.attributesFile=/dev/null"),
-            OsStr::new("-c"),
-            OsStr::new("merge.renames=true"),
-            OsStr::new("-c"),
-            OsStr::new("merge.directoryRenames=conflict"),
-            OsStr::new("-c"),
-            OsStr::new("merge.renormalize=false"),
-            OsStr::new("merge-tree"),
-            OsStr::new("--write-tree"),
-            OsStr::new("--no-messages"),
-            OsStr::new(onto.as_str()),
-            OsStr::new(tip.as_str()),
-        ])
-        .ok()
-        .and_then(|bytes| {
-            String::from_utf8_lossy(&bytes)
-                .lines()
-                .next()
-                .and_then(Oid::parse)
-        });
+    let from = from.map(|from| format!("--merge-base={from}"));
+    let args: Vec<&OsStr> = [
+        OsStr::new(&attr_source),
+        OsStr::new("-c"),
+        OsStr::new("core.attributesFile=/dev/null"),
+        OsStr::new("-c"),
+        OsStr::new("merge.renames=true"),
+        OsStr::new("-c"),
+        OsStr::new("merge.directoryRenames=conflict"),
+        OsStr::new("-c"),
+        OsStr::new("merge.renormalize=false"),
+        OsStr::new("merge-tree"),
+        OsStr::new("--write-tree"),
+        OsStr::new("--no-messages"),
+    ]
+    .into_iter()
+    .chain(from.as_deref().map(OsStr::new))
+    .chain([OsStr::new(onto.as_str()), OsStr::new(tip.as_str())])
+    .collect();
+    let merged = git.output(&args).ok().and_then(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .next()
+            .and_then(Oid::parse)
+    });
     merged.map_or(Merged::Conflict, Merged::Tree)
 }
 
-// How many commits the tip has that the base does not.
-pub(crate) fn commits_beyond(git: &Git, tip: &Oid, base: &BaseRef) -> Result<u64, Failure> {
-    let cannot = || Failure::usage(format!("cannot count the commits of {tip} beyond {base}"));
-    let range = format!("{}..{tip}", base.full());
+// How many commits the tip has that the other one does not.
+pub(crate) fn commits_beyond(git: &Git, tip: &Oid, from: &Oid) -> Option<u64> {
+    let range = format!("{from}..{tip}");
     let bytes = git
         .output(&[
             OsStr::new("rev-list"),
             OsStr::new("--count"),
             OsStr::new(&range),
         ])
-        .map_err(|_why| cannot())?;
-    String::from_utf8_lossy(&bytes)
-        .trim()
-        .parse()
-        .map_err(|_why| cannot())
+        .ok()?;
+    String::from_utf8_lossy(&bytes).trim().parse().ok()
 }
 
 // The branches under `slice/`, local or on origin (no network), each once, sorted by name.
@@ -509,6 +510,22 @@ pub(crate) fn current_key(
     }
 }
 
+// Every reader of a check receipt asks here, so that none forgets a thing that ends one. A record
+// that does not read is not the one the check counted from; `shipit check` then names its file.
+pub(crate) fn check_state(
+    git: &Git,
+    (docs, tree): (Option<&[Value]>, &Oid),
+    now: Option<&SetupUsed>,
+) -> Counted {
+    judged_receipt(
+        docs,
+        tree,
+        now,
+        |goal, slice| map_hash(git, goal, slice),
+        |goal, slice| read_below(git, goal, slice).ok().flatten(),
+    )
+}
+
 // A review is keyed by the change `check` judged, so a version with no counting check receipt
 // has no key. `now` is None where the setup is not judged.
 pub(crate) fn tip_of(
@@ -519,10 +536,7 @@ pub(crate) fn tip_of(
     let tree = git.tree_of(OsStr::new(commit.as_str()))?;
     let docs = read_json(&check_receipt_path(repo, &tree));
     let doc = docs.as_deref().and_then(<[_]>::first);
-    let judged = judged_receipt(docs.as_deref(), &tree, now, |goal, slice| {
-        map_hash(git, goal, slice)
-    });
-    let (base, stale) = match judged {
+    let (base, stale) = match check_state(git, (docs.as_deref(), &tree), now) {
         Counted::Valid(_) => (doc.and_then(check_base), None),
         Counted::Stale(stale) => (None, Some(stale)),
         Counted::Missing => (None, None),

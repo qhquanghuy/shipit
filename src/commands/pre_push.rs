@@ -6,7 +6,8 @@ use crate::commands::verify::verify_at;
 use crate::edge::git::Git;
 use crate::edge::input::read_stdin;
 use crate::edge::setup_file::has_setup;
-use crate::pure::branch::is_slice_branch;
+use crate::edge::stands_on::read_below;
+use crate::pure::branch::{is_slice_branch, parse_slice_branch};
 use crate::pure::failure::{Exit, Failure};
 use crate::pure::push::{PushTarget, branch_pushes, is_base, parse_push};
 use crate::pure::quote::json_string;
@@ -15,11 +16,11 @@ use crate::pure::slice_history;
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = false;
 pub(crate) const USAGE: &str = "usage: shipit pre-push <remote> <url>";
-pub(crate) const SUMMARY: &str = "Run by git's pre-push hook: blocks the push of a slice/* branch that has no valid check receipt, or that rewrites or merges into what was pushed, and passes every other push.";
+pub(crate) const SUMMARY: &str = "Run by git's pre-push hook: blocks the push of a slice/* branch that has no valid check receipt, that stands on another slice, or that rewrites or merges into what was pushed, and passes every other push.";
 pub(crate) const EXITS: [&str; 4] = [
     "push allowed",
-    "push blocked: no check receipt, a rewritten branch or a merge commit",
-    "usage error, unreadable input from git, or an invalid setup at the pushed commit",
+    "push blocked: no check receipt, a slice that stands on another one, a rewritten branch or a merge commit",
+    "usage error, unreadable input from git, an invalid setup at the pushed commit, or a record of what the slice stands on that does not read",
     "",
 ];
 
@@ -53,6 +54,21 @@ fn history_refusal(git: &Git, target: &PushTarget) -> Option<String> {
     slice_history::refusal(&target.branch, rewritten, merges)
 }
 
+// Whatever its receipts: a pushed branch is never rewritten, so once pushed it could not be put on
+// the base when the slice below is squash-merged.
+fn stacked_refusal(git: &Git, branch: &str) -> Result<Option<String>, Failure> {
+    let Some((goal, slice)) = parse_slice_branch(branch) else {
+        return Ok(None);
+    };
+    Ok(read_below(git, &goal, &slice)?.map(|below| {
+        format!(
+            "push blocked: {branch} stands on {} and stays here until that one is merged; then run \
+             shipit onto-base {slice} --goal {goal} and shipit check, and push again",
+            below.branch
+        )
+    }))
+}
+
 fn check_target(git: &Git, target: &PushTarget, err: &mut dyn Write) -> Result<(), Failure> {
     let branch = &target.branch;
     if !is_slice_branch(branch) {
@@ -75,6 +91,9 @@ fn check_target(git: &Git, target: &PushTarget, err: &mut dyn Write) -> Result<(
     let (setup, _table) = load_setup_table(git, rev)?;
     if is_base(target, &setup.gate.base) {
         return Ok(());
+    }
+    if let Some(text) = stacked_refusal(git, branch)? {
+        return Err(Failure::no(text));
     }
     match verify_at(git, Some(rev)) {
         Ok(line) => {

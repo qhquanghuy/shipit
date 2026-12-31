@@ -32,6 +32,7 @@ use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, map_paths_at,
     merge_base, slice_branches, tip_of,
 };
+use crate::edge::stands_on::read_below;
 use crate::edge::store::{check_receipt_path, read_json, versions};
 use crate::edge::team_move::{has_private_coverage, take_over};
 use crate::edge::worktrees::{here, list as list_worktrees, size};
@@ -90,7 +91,7 @@ pub(crate) const SUMMARY: &str = "Shows each slice's state and next step, comput
 pub(crate) const EXITS: [&str; 4] = [
     "shown",
     "",
-    "usage, setup, goal, roadmap or logbook error",
+    "usage, setup, goal, roadmap or logbook error, or a record of what a slice stands on that does not read",
     "",
 ];
 
@@ -262,7 +263,7 @@ fn mapped_touched(
 fn diff_facts(
     git: &Git,
     repo: &Repo,
-    base_ref: &BaseRef,
+    (base_ref, against): (&BaseRef, &BaseRef),
     (tip, checked): (&Tip, &Checked),
     guard: Option<&PrivateGuard<'_>>,
 ) -> Result<DiffFacts, Failure> {
@@ -272,7 +273,7 @@ fn diff_facts(
         .as_ref()
         .and_then(|doc| doc.get("size")?.get("files")?.as_u64())
         .unwrap_or_else(|| u64::try_from(changed.len()).unwrap_or(u64::MAX));
-    let (given_base, other_base) = base_notes(doc.as_ref(), base_ref);
+    let (given_base, other_base) = base_notes(doc.as_ref(), against);
     let found = mapped_touched(
         git,
         (&checked.merge_base, &tip.commit, base_ref),
@@ -295,15 +296,11 @@ fn diff_facts(
 // test named: that is not work yet. A read that fails counts as work.
 fn only_the_skeleton(
     git: &Git,
-    base_ref: &BaseRef,
-    tip: &Oid,
+    (from, tip): (&Oid, &Oid),
     (goal, slice): (&GoalName, &SliceName),
 ) -> bool {
     let own = map_path(goal, slice);
-    let Some(base) = git.commit_of(OsStr::new(&base_ref.full())) else {
-        return false;
-    };
-    let Some(fork) = merge_base(git, &base, tip) else {
+    let Some(fork) = merge_base(git, from, tip) else {
         return false;
     };
     let Ok(changes) = changed_with_status(git, &fork, OsStr::new(tip.as_str())) else {
@@ -321,6 +318,24 @@ fn coverage_doc(repo: &Repo, tree: &Oid) -> Option<Value> {
     docs.into_iter().next()
 }
 
+// The commit a slice's own commits come after, and the branch its check is held against. A record
+// whose commit is not in the branch's history says nothing here: `shipit check` tells it.
+fn counted_from(
+    git: &Git,
+    base_ref: &BaseRef,
+    tip: &Oid,
+    (goal, slice): (&GoalName, &SliceName),
+) -> Result<(Option<Oid>, BaseRef), Failure> {
+    let below = read_below(git, goal, slice)?.filter(|below| git.is_ancestor(&below.commit, tip));
+    Ok(match below {
+        Some(below) => (Some(below.commit.clone()), below.base_ref()),
+        None => (
+            git.commit_of(OsStr::new(&base_ref.full())),
+            base_ref.clone(),
+        ),
+    })
+}
+
 // A shipped slice keeps its work, but its diff is never judged: status reads no diff for it.
 fn work_of(
     git: &Git,
@@ -335,9 +350,16 @@ fn work_of(
     };
     let pushed =
         git.commit_of(OsStr::new(&format!("refs/remotes/origin/{branch}"))) == Some(commit.clone());
-    let beyond = commits_beyond(git, &commit, base_ref)?;
+    let (from, against) = counted_from(git, base_ref, &commit, (goal, slice))?;
+    let (beyond, from) = from
+        .and_then(|from| Some((commits_beyond(git, &commit, &from)?, from)))
+        .ok_or_else(|| {
+            Failure::usage(format!(
+                "cannot count the commits of {commit} beyond {against}"
+            ))
+        })?;
     let commits = commits_made(beyond, || {
-        only_the_skeleton(git, base_ref, &commit, (goal, slice))
+        only_the_skeleton(git, (&from, &commit), (goal, slice))
     });
     // A shipped slice's check was judged before its merge: a later setup does not take it away.
     let tip = tip_of(git, (repo, (!shipped).then_some(now)), commit)?;
@@ -351,7 +373,7 @@ fn work_of(
         Some(checked) => Some(Check::Judged(diff_facts(
             git,
             repo,
-            base_ref,
+            (base_ref, &against),
             (&tip, checked),
             guard,
         )?)),

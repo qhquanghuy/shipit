@@ -176,7 +176,16 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   - Ruled out: a count for each repository.
 - **The owner brings a pull request branch up to date; the lead never merges the base into a pushed slice branch.**
   With several pull requests open, only the owner knows the merge order. The lead fetches before new commits.
-  - Ruled out: rebasing or force-pushing a reviewed branch.
+  A stacked slice that was never pushed is put on the base by `shipit onto-base`, also after its review: nobody else has the old commits, the review stays only when the change is the same, and the check runs again.
+  - Ruled out: rebasing or force-pushing a reviewed branch that was pushed.
+- **A slice can stand on one unmerged slice, one level deep. It stays local, and its pull request opens after the slice below is merged.**
+  The next slice then does not wait for the owner's merge, and the pull request shows only its own change, judged by the base's setup.
+  - Ruled out: a pull request on the branch below at once. After a squash merge someone must rewrite the pushed branch, the owner could merge it into the lower branch by mistake, and CI would judge it by the lower branch's setup.
+  - Ruled out: a chain of unmerged slices. One fix round at the bottom would move every slice above it.
+- **What a slice stands on is a file in the git folder that names the branch and the commit, not a guess from the branches.** (lead's call)
+  The check, the review key and the move all need the exact commit, also after the branch below is gone.
+  - Ruled out: the merge base with the branch below. It is gone after that branch's merge, and wrong after its fix round.
+  - Ruled out: an entry in the logbook. The check would then need the user folder.
 - **The owner decisions that `shipit complete` lists are the goal's answer entries and each `agree` logged after a `dispute` of the same finding (the owner's ruling for the reviewer); owner model notes and other known issues are not owner decisions.**
   An answer entry is where the owner's word is logged; a ruling for the reviewer is the `agree` note, which the lead logs.
   - Ruled out: counting owner model notes and known issues as owner decisions; an answer entry beside the `agree`, which would close a must-fix that must still be fixed.

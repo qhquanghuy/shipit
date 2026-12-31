@@ -1,23 +1,21 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io::Write;
 
-use crate::commands::setup::load_setup_table;
 use crate::edge::git::Git;
-use crate::edge::goal_place::{repo_goals, slice_git, stand};
+use crate::edge::goal_place::stand;
 use crate::edge::merged_commit::merged_commit;
-use crate::edge::records::{load_goal, read_logbook};
+use crate::edge::records::read_logbook;
 use crate::edge::slice_end::{fast_forward_base, fetch_base, pause, remove_slice};
-use crate::edge::slice_git::{branch_tip, load_policy};
+use crate::edge::slice_git::branch_tip;
+use crate::edge::slice_open::{OpenSlice, open_slice};
 use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::flags::{goal_flag, once, unknown_argument};
 use crate::pure::goal::GoalName;
-use crate::pure::goal_pick::{element_named, which_goal};
 use crate::pure::logbook::is_shipped_by;
 use crate::pure::merged::{after_fetch, rounds, seconds, still_failing, was_reviewed};
 use crate::pure::receipt::Oid;
-use crate::pure::roadmap::{Element, SliceName};
-use crate::pure::setup::HEAD;
+use crate::pure::roadmap::SliceName;
 
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
@@ -106,33 +104,19 @@ pub(crate) fn run(
     let stand = stand(args)?;
     stand.gate()?;
     let args = parse_args(args)?;
-    let found = repo_goals(stand.git())?;
-    let goals = found.goals();
-    let goal = which_goal(
-        args.goal.as_ref(),
-        stand.git().current_branch().as_deref(),
-        &found.names(),
+    let OpenSlice {
+        found,
+        goal,
+        slice,
+        git,
+        base_ref,
+    } = open_slice(
+        stand,
+        (&args.slice, args.goal.as_ref()),
+        "it is never merged",
+        err,
     )?;
-    found.own(&goal)?;
-    let roadmap = load_goal(goals, &goal)?;
-    let unknown = || {
-        Failure::usage(format!(
-            "no slice named \"{}\" in the roadmap of goal \"{goal}\"",
-            args.slice
-        ))
-    };
-    let slice = SliceName::parse(&args.slice).ok_or_else(unknown)?;
-    match element_named(&roadmap, &slice).ok_or_else(unknown)? {
-        Element::Slice(_) => {}
-        Element::Proof(_) => {
-            return Err(Failure::usage(format!(
-                "\"{slice}\" is a proof step: it is never merged"
-            )));
-        }
-    }
-    let git = slice_git(stand, &found, (&goal, &roadmap), &slice)?;
-    let (head, _table) = load_setup_table(&git, OsStr::new(HEAD))?;
-    let (_policy, base_ref) = load_policy(&git, head, err)?;
+    let goals = found.goals();
     let branch = slice_branch(&goal, &slice);
     let mut failing = None;
     for round in 0..rounds(args.timeout, args.every) {

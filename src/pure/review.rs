@@ -305,6 +305,14 @@ pub(crate) fn counts(view: &ReceiptView, policy: &Setup, key: &str, closed: &[St
             .all(|finding| finding.class == Class::NiceToFix)
 }
 
+pub(crate) fn reviewed_from(doc: &Value, reviewed: &str) -> Option<Oid> {
+    let subject = doc.get("subject")?;
+    let text_of = |name: &str| subject.get(name)?.as_str();
+    (text_of("commit")? == reviewed)
+        .then(|| text_of("merge_base").and_then(Oid::parse))
+        .flatten()
+}
+
 // What a check receipt says it was compared with: the ref's short name and the commit.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CheckBase {
@@ -351,6 +359,25 @@ mod tests {
             prop_assert_eq!(ReceiptKind::parse(kind.name()), Some(kind));
             let known = KINDS.iter().any(|kind| kind.name() == junk);
             prop_assert_eq!(ReceiptKind::parse(&junk).is_some(), known);
+        }
+
+        #[test]
+        fn a_work_receipt_gives_its_merge_base_only_for_its_own_commit(
+            commit in "[0-9a-f]{40}",
+            other in "[0-9a-f]{40}",
+            from in "[0-9a-f]{40}",
+        ) {
+            prop_assume!(commit != other);
+            let work = json!({"subject": {"branch": "slice/demo/beta", "commit": commit, "merge_base": from}});
+            prop_assert_eq!(reviewed_from(&work, &commit), Oid::parse(&from));
+            prop_assert_eq!(reviewed_from(&work, &other), None);
+            for older in [
+                json!({"subject": {"branch": "slice/demo/beta", "commit": commit}}),
+                json!({"subject": {"file": "goals/demo/roadmap.v1.md"}}),
+                json!({}),
+            ] {
+                prop_assert_eq!(reviewed_from(&older, &commit), None);
+            }
         }
 
         #[test]

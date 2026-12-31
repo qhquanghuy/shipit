@@ -128,7 +128,9 @@ The commands, their usage and their exit codes are printed by `shipit help` and 
   - A check and a test drive judge the whole work, so their key is the git tree hash. An amended
     commit with the same content keeps the receipt; any change to the content loses it.
   - A review of the work judges the change, so its key is the change itself (git's patch id). A
-    rebase that leaves the change identical keeps the review; the check must still run again.
+    rebase that leaves the change identical keeps the review; the check must still run again. So
+    does the move of a slice from the one it stood on to the base (`shipit onto-base`), which removes
+    the check receipt.
   - A review of a roadmap or a build plan judges a file, so its key is the hash of that file.
     Editing the file after its review loses the receipt.
 - Receipts and the logbook are JSON. Deciding is a pure core with no input or output; running git,
@@ -151,7 +153,7 @@ The commands, their usage and their exit codes are printed by `shipit help` and 
 |---|---|
 | planned | the slice is in the roadmap |
 | build plan ready | a build plan exists and, at the full level, has a valid review receipt |
-| made | the slice's branch has commits beyond the base |
+| made | the slice's branch has commits beyond the base, or beyond the commit of the slice it stands on |
 | checked | a valid check receipt exists for the current version |
 | ready to ship | checked, and valid receipts exist for the informed review, the second opinion when the slice's review level is full, and, if marked, the test drive; every finding is fixed or is a known issue; every done-when item the slice meets is confirmed |
 | shipped | the logbook holds a "shipped" entry naming the owner's merge |

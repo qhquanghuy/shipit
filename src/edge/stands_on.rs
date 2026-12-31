@@ -1,0 +1,140 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "this module reads and removes the records of what a slice stands on"
+)]
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+
+use crate::edge::check_env::branch_name;
+use crate::edge::git::Git;
+use crate::edge::places::Repo;
+use crate::pure::branch::parse_slice_branch;
+use crate::pure::failure::Failure;
+use crate::pure::goal::GoalName;
+use crate::pure::messages::{NOT_TOML, say};
+use crate::pure::receipt::Oid;
+use crate::pure::roadmap::SliceName;
+use crate::pure::rules::invalid;
+use crate::pure::setup::{HEAD, toml_table};
+use crate::pure::stands_on::{Below, parse_below, record_label};
+
+fn record_file(git: &Git, goal: &GoalName, slice: &SliceName) -> Result<PathBuf, Failure> {
+    Ok(Repo::of(&git.common_dir()?)
+        .dir()
+        .join("stands-on")
+        .join(goal.to_string())
+        .join(format!("{slice}.toml")))
+}
+
+// None: the slice stands on the base. A record that cannot be read is never read as that: the
+// changes of the slice below would then count as this slice's own.
+pub(crate) fn read_below(
+    git: &Git,
+    goal: &GoalName,
+    slice: &SliceName,
+) -> Result<Option<Below>, Failure> {
+    let label = record_label(goal, slice);
+    let bytes = match fs::read(record_file(git, goal, slice)?) {
+        Ok(bytes) => bytes,
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_why) => return Err(Failure::usage(format!("cannot read {label}"))),
+    };
+    let table = toml_table(&bytes)
+        .map_err(|why| Failure::usage(say(NOT_TOML, &[("file", &label), ("why", &why)])))?;
+    parse_below(&table, (goal, slice))
+        .map(Some)
+        .map_err(|problems| Failure::usage(invalid(&label, &problems)))
+}
+
+pub(crate) fn forget_below(git: &Git, goal: &GoalName, slice: &SliceName) -> Result<(), Failure> {
+    fs::remove_file(record_file(git, goal, slice)?)
+        .map_err(|_why| Failure::usage(format!("cannot remove {}", record_label(goal, slice))))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rebased {
+    Moved,
+    TakenBack,
+}
+
+// Every setting that would let git touch more than this branch or ask a question is pinned:
+// `rebase.updateRefs` would move the branch of the slice below too. A stop is taken back, so the
+// branch is either moved whole or where it was.
+pub(crate) fn rebase_onto(worktree: &Git, (onto, from): (&Oid, &Oid)) -> Result<Rebased, Failure> {
+    let place = || {
+        (
+            worktree.current_branch(),
+            worktree.commit_of(OsStr::new(HEAD)),
+        )
+    };
+    let before = place();
+    let args: Vec<&OsStr> = [
+        "-c",
+        "rebase.updateRefs=false",
+        "-c",
+        "rerere.enabled=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "rebase",
+        "--quiet",
+        "--no-autostash",
+        "--no-autosquash",
+        "--no-fork-point",
+        "--no-rebase-merges",
+        "--onto",
+        onto.as_str(),
+        from.as_str(),
+    ]
+    .into_iter()
+    .map(OsStr::new)
+    .collect();
+    if worktree.output(&args).is_ok() {
+        return Ok(Rebased::Moved);
+    }
+    worktree
+        .output(&[OsStr::new("rebase"), OsStr::new("--abort")])
+        .ok();
+    if place() == before {
+        Ok(Rebased::TakenBack)
+    } else {
+        Err(Failure::usage(format!(
+            "git rebase stopped and could not be taken back: look at {} (git status there says how to go on)",
+            worktree.top().display()
+        )))
+    }
+}
+
+pub(crate) struct Stacked {
+    pub(crate) goal: GoalName,
+    pub(crate) slice: SliceName,
+    pub(crate) below: Below,
+}
+
+pub(crate) fn below_here(git: &Git) -> Result<Option<Stacked>, Failure> {
+    let Some((goal, slice)) = branch_name(git).and_then(|branch| parse_slice_branch(&branch))
+    else {
+        return Ok(None);
+    };
+    let Some(below) = read_below(git, &goal, &slice)? else {
+        return Ok(None);
+    };
+    let holds = git
+        .commit_of(OsStr::new(HEAD))
+        .is_some_and(|head| git.is_ancestor(&below.commit, &head));
+    if holds {
+        Ok(Some(Stacked { goal, slice, below }))
+    } else {
+        Err(Failure::usage(format!(
+            "{} says {slice} stands on {} at {}, which is not in its history: the record is out \
+             of date; run shipit onto-base {slice} --goal {goal} once {} has shipped, or delete \
+             that file to count from the base again",
+            record_label(&goal, &slice),
+            below.branch,
+            below.commit,
+            below.slice
+        )))
+    }
+}

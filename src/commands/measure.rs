@@ -8,6 +8,7 @@ use crate::edge::clones::find_clones;
 use crate::edge::git::Git;
 use crate::edge::places::Repo;
 use crate::edge::slice_git::refuse_unclean_work;
+use crate::edge::stands_on::below_here;
 use crate::pure::failure::Failure;
 use crate::pure::measure::{
     Marked, OFF, changed_rust_files, marked_blocks, touching, tracked_rust_files,
@@ -20,7 +21,8 @@ pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit measure <clones|merge-base>";
 // The marker words are spelled in pieces: this file is measured too, and it may not hold them.
 pub(crate) const SUMMARY: &str = concat!(
-    "Measures the files this slice changed since the merge base with the base branch (inside \
+    "Measures the files this slice changed since the merge base with the base branch (for a \
+     slice that stands on another one, the commit it was made on; inside \
      shipit check, the merge base the check was given): clones lists the copies that touch them, \
      merge-base prints the commit. Only .rs files are measured. Clones are near-exact copies only: a copy with one renamed \
      variable, or a piece under 100 tokens, is not found. A wanted clone is wrapped in '// CPD",
@@ -40,7 +42,7 @@ pub(crate) const EXITS: [&str; 4] = [
         "-OFF marker is broken (no reason, no CPD",
         "-ON, or not alone on its line)"
     ),
-    "usage or setup error (bad arguments, missing or invalid setup file, no shared history with the base, git failed, pmd could not run, its output could not be read, or pmd cannot read a tracked file)",
+    "usage or setup error (bad arguments, missing or invalid setup file, a record of the slice it stands on that does not read or is out of date, no shared history with the base, git failed, pmd could not run, its output could not be read, or pmd cannot read a tracked file)",
     "uncommitted changes, or a tracked file hidden from git",
 ];
 
@@ -93,7 +95,7 @@ fn marked_in(texts: &[(String, String)]) -> Result<Vec<Marked>, Failure> {
 }
 
 // Inside `shipit check` the merge base is the one the check was given, which `--base` may have
-// set; by hand it is found the way `check` finds it from the setup.
+// set; by hand it is found the way `check` finds it from the record or the setup.
 fn merge_base(
     git: &Git,
     base: &crate::pure::base::BranchName,
@@ -101,6 +103,9 @@ fn merge_base(
 ) -> Result<Oid, Failure> {
     if let Some(given) = given_merge_base()? {
         return Ok(given);
+    }
+    if let Some(stacked) = below_here(git)? {
+        return Ok(stacked.below.commit);
     }
     let (_base, base_ref, _flow) = settle_base(git, base.clone(), false, err)?;
     git.merge_base_with_head(OsStr::new(&base_ref.full()))

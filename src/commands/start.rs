@@ -25,7 +25,7 @@ use crate::pure::branch::slice_branch;
 use crate::pure::complete::{NameTraces, used_by};
 use crate::pure::coverage_map::{CoverageMap, MapItem, to_toml};
 use crate::pure::failure::Failure;
-use crate::pure::flags::{goal_flag, unknown_argument};
+use crate::pure::flags::slice_and_goal;
 use crate::pure::goal::{DoneWhen, GoalName, QualifiedDoneWhen};
 use crate::pure::goal_pick::{element_name, element_named, which_goal};
 use crate::pure::logbook::{Entry, Logged, is_shipped_by, line};
@@ -54,24 +54,6 @@ pub(crate) const EXITS: [&str; 4] = [
     "usage, setup, goal or roadmap error, a build plan whose list of files cannot be read, or a goal name that is already used",
     "",
 ];
-
-fn parse_args(args: &[OsString]) -> Result<(String, Option<GoalName>), Failure> {
-    let mut goal = None;
-    let mut slice = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.to_str() {
-            Some("--goal") => goal_flag(&mut goal, rest.next(), USAGE)?,
-            Some(flag) if flag.starts_with("--") => return Err(unknown_argument(arg, USAGE)),
-            Some(word) => slice.push(word.to_owned()),
-            None => return Err(unknown_argument(arg, USAGE)),
-        }
-    }
-    match slice.as_slice() {
-        [only] => Ok((only.clone(), goal)),
-        _ => Err(Failure::usage(USAGE)),
-    }
-}
 
 // A started branch whose goal or slice the store no longer lists has no paths to compare.
 fn started_owner<'a>(loaded: &'a [StoredGoal], view: &'a View) -> Option<Owner<'a>> {
@@ -297,7 +279,7 @@ pub(crate) fn run(
 ) -> Result<(), Failure> {
     let stand = stand(args)?;
     stand.gate()?;
-    let (typed, flag_goal) = parse_args(args)?;
+    let (typed, flag_goal) = slice_and_goal(args, USAGE)?;
     let found = repo_goals(stand.git())?;
     let branch = stand.git().current_branch();
     let goal = which_goal(flag_goal.as_ref(), branch.as_deref(), &found.names())?;

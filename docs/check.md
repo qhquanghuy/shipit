@@ -25,9 +25,9 @@ setup change is approved by merging it, so it is on `origin` before it judges an
 (`base_ref`) and the commit it was at (`base_commit`).
 
 The slice's own `gate.base` never judges the slice: if the branch it names has a setup whose `gate.base` is another branch,
-ShipIt follows that (at most 5 steps) until a branch names itself. A slice stacked on a feature branch is therefore
+ShipIt follows that (at most 5 steps) until a branch names itself. A branch with no record that is stacked on a feature branch is therefore
 counted, and its setup judged, against the root base that branch's setup names, so its size includes the files of the
-branch under it. `--base` is taken as given.
+branch under it; a slice with a record counts only its own ([A slice that stands on another](#a-slice-that-stands-on-another)). `--base` is taken as given.
 
 A slice can still name a branch whose own setup names itself (a branch that holds its own code): that branch ends the
 steps, and the slice is judged by it. `base_ref` in the receipt shows which branch it was. A local check cannot stop
@@ -43,6 +43,58 @@ recheck in CI, which passes the pull request's real base and trusts no receipt, 
 developer's machine can be gamed by design: it says that this machine ran the checks, nothing more. The same holds
 for a slice that names a base branch whose setup names itself: it is compared with that branch, and `base_ref` in the
 receipt shows it. CI's `--base` is the real gate.
+
+## A slice that stands on another
+
+A slice made on the open branch of another slice has a record of that branch and of the commit it was made on
+([formats.md](formats.md#what-a-slice-stands-on)). `shipit start` does not write one yet.
+
+**What counts.** `shipit check` counts the slice's own changes since the recorded commit: for the size, the changed files,
+the commits that added its tests, the clones and the secret scan. The receipt names the branch below, so a review
+is keyed by the slice's own change too. `shipit measure` and `shipit status` count from the same commit. The setup that judges
+is still the base's, at the base's tip:
+
+- a setup field that the slice below changed is refused on the upper one, because this very check would run with a value that the owner has not merged;
+- a listed setup file that the slice below changed is not named on the upper one: it is not its change. The check of the slice below names it, and the check after the move holds the upper slice against the base.
+
+`--base` wins over the record, and CI always passes it.
+
+**A record that cannot be used.** One that does not read stops `check`, `measure`, `status` and the push, exit 2, with its file named. One whose commit is
+not in the branch's history stops `check` and `measure`, exit 2: `shipit: <file> says <slice> stands on <branch> at <commit>, which is not in its history: the record is out of date; run shipit onto-base <slice> --goal <goal> once <below> has shipped, or delete that file to count from the base again`; status then reads the slice as one with no record.
+The record is one file, `.git/shipit/stands-on/<goal>/<slice>.toml`: where no command settles it, delete the file, and the slice counts from the base again.
+
+**The receipt goes with the record.** A receipt that was counted from a record names the slice (`stacked_slice`, [store.md](store.md#check-receipt)) and counts only while that record
+names the same branch and commit. Once the record is deleted or changed, `shipit verify` exits 1 and says so (`shipit: the record of what the slice stands on changed after this check`, then the command to run),
+the push is blocked, and `shipit status` and `shipit receipt` ask for a new check.
+
+**The push.** A slice with a record is never pushed, whatever its receipts; exit 1:
+`shipit: push blocked: <branch> stands on <branch below> and stays here until that one is merged; then run shipit onto-base <slice> --goal <goal> and shipit check, and push again`.
+
+**The move.** Once the slice below is merged and logged shipped, `shipit onto-base <slice>` puts the slice's own commits on the base's
+tip, in the slice's worktree. It then removes the check receipt of the version it ends on and the record, so `shipit check` must run again,
+now against the base and its cap. The review stays when the change is the same. It fetches nothing.
+
+| It prints, exit 0 | When |
+|---|---|
+| `moved <slice> from <branch below> onto <base>: run shipit check on it again` | the commits were moved |
+| `<slice> is on <base>: only its record of <branch below> was removed; run shipit check on it again` | the branch was on the base already: the slice below went in with its own commits, or the move was made by hand |
+| `<slice> stands on no other slice: nothing to move` | there is no record, also on a second run |
+
+A refusal leaves the branch and its record as they were. The slice's worktree, which the command makes when it is missing, stays:
+
+| Refusal | Exit |
+|---|---|
+| `<slice> stands on <below>, which has not shipped: the owner merges it first` | 1 |
+| `the merge of <below> (<commit>) is not on <base>: run git fetch origin first` | 1 |
+| `<slice> holds neither <commit> nor the merge of <below>: its record is out of date; delete <file> if <slice> stands on <base>` | 1 |
+| `<branch> was pushed, and a pushed branch is never rewritten; once the owner has brought it up to date with <base>, delete <file>` | 1 |
+| the branch is checked out outside the slice's worktree: the text of `shipit start` | 1 |
+| the slice's worktree is on another branch, its folder is gone, or it cannot be made: the text of `shipit start` | 1 |
+| `git rebase stopped and was taken back: the branch is as before. By hand: <git command>, then shipit onto-base <slice> --goal <goal> again` | 1 |
+| `no branch <branch> here: nothing to move` | 2 |
+| uncommitted changes in the slice's worktree | 3 |
+
+One stop is not taken back: `git rebase stopped and could not be taken back: look at <worktree> (git status there says how to go on)`, exit 2.
 
 ## Changing the checks
 

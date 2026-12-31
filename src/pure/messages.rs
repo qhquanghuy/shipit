@@ -70,6 +70,7 @@ messages! {
     NAME_HAS_ID = "a test name must not carry a done-when id";
 
     FULL_COMMIT = "must be a full commit id";
+    BRANCH_BELOW = "must be the branch of another slice of this goal";
 
     FINDING_REFUSED = "finding \"<finding>\": <why>";
     ONE_LINE = "a finding is one line, without control characters";

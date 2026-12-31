@@ -78,6 +78,55 @@ make_work() {
   git commit -q -m "work on $1"
 }
 
+# stands_on <slice> <below> [commit]: the record that <slice> of goal demo was made on the open branch
+# of <below> at <commit> (default: the head of that branch).
+stands_on() {
+  local dir
+  dir="$(store)/stands-on/demo"
+  mkdir -p "$dir"
+  printf 'branch = "slice/demo/%s"\ncommit = "%s"\n' \
+    "$2" "${3:-$(git rev-parse "slice/demo/$2")}" >"$dir/$1.toml"
+}
+
+# stacked_pair [path=value]...: make_slice_repo with these values, then slice/demo/alpha with two new
+# files from main and slice/demo/beta, made on it and recorded, with one new file; left on beta.
+stacked_pair() {
+  make_slice_repo "$@"
+  make_work slice/demo/alpha 2
+  git checkout -q -b slice/demo/beta
+  stands_on beta alpha
+  plain_commit beta-1
+}
+
+# edited_pair: slice/demo/alpha with one new file from main and slice/demo/beta, made on it and
+# recorded, which edits that file in two commits; back on main.
+edited_pair() {
+  make_slice_repo
+  make_work slice/demo/alpha 1
+  git checkout -q -b slice/demo/beta
+  stands_on beta alpha
+  printf 'one\n' >>alpha-1
+  git commit -q -am "beta one"
+  printf 'two\n' >>alpha-1
+  git commit -q -am "beta two"
+  git checkout -q main
+}
+
+# review_beta: beta checked and with an informed review; back on main.
+review_beta() {
+  git checkout -q slice/demo/beta
+  check_here
+  "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve >/dev/null
+  git checkout -q main
+}
+
+# squash_alpha: alpha squash-merged on main and logged shipped by that commit.
+squash_alpha() {
+  git merge -q --squash slice/demo/alpha
+  git commit -q -m "squash alpha"
+  ship_entry alpha demo "$(git rev-parse HEAD)"
+}
+
 # rec <args>: run shipit receipt, stdout in $output, stderr in $stderr.
 rec() {
   run --separate-stderr "$SHIPIT_BIN" receipt "$@"
@@ -134,13 +183,13 @@ plan_ready() {
   reviewed_plan "$1" "$text" "${2:-demo}"
 }
 
-# ship_entry <slice> [goal]: a shipped line in the goal's logbook, as the owner's merge leaves it.
+# ship_entry <slice> [goal] [commit]: a shipped line in the goal's logbook, as the owner's merge leaves it.
 ship_entry() {
   local book
   book="$(user_folder)/goals/${2:-demo}/logbook.jsonl"
   mkdir -p "$(dirname "$book")"
   printf '{"slice":"%s","event":"shipped","commit":"%s","matched":true,"time":"2026-11-21T10:00:00Z","tool":"shipit 0.1.0"}\n' \
-    "$1" "$(printf '%040d' 0)" >>"$book"
+    "$1" "${3:-$(printf '%040d' 0)}" >>"$book"
 }
 
 # the_line <slice> [goal]: the status line of one slice, from $output.

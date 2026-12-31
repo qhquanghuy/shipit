@@ -1,7 +1,7 @@
 # The store
 
 ShipIt keeps two kinds of files, and git tracks neither. The receipts of work (check, review,
-test-drive and coverage receipts, and the start mark of each slice) are about one repository: they
+test-drive and coverage receipts, the start mark of each slice, and what a slice stands on) are about one repository: they
 are in one folder inside its git common directory, so every working copy of the project (including
 `git worktree` copies) sees the same files:
 
@@ -12,6 +12,7 @@ are in one folder inside its git common directory, so every working copy of the 
   receipts/test-drive/<tree>.json
   receipts/coverage/<tree>.json                 shipit coverage, run by shipit check
   started/<goal>/<slice>                        empty; shipit start began the slice here (docs/formats.md); removed by `shipit complete`
+  stands-on/<goal>/<slice>.toml                 the slice it was made on (docs/formats.md, What a slice stands on); removed by `shipit onto-base`; `shipit start` does not write it yet
   setup.toml                                    the private setup: shipit init --private (docs/setup.md, Private setup)
   private-init.json                             the record of what shipit init --private added
   setup-changes.jsonl                           append-only; one line per change of the private setup (docs/setup.md, Changing a private setup)
@@ -359,8 +360,10 @@ design (`shipit check --base <own branch>` compares the slice with itself, and a
 ```
 
 `base_ref` is the full ref the slice was compared with (`refs/heads/<base>` or `refs/remotes/origin/<base>`) and
-`base_commit` the commit it was at. `base_given` is true when `--base` named the base (CI's receipts say so); a receipt
-without it reads as not given, and `shipit verify` names the ref of a given base. When the slice changed only the setup file and the files the base lists in `gate.setup_files` (docs/setup.md), the receipt also has
+`base_commit` the commit it was at. For a slice that stands on another one they are the branch below, `refs/heads/slice/<goal>/<below>`, and the
+commit the slice was made on. `base_given` is true when `--base` named the base (CI's receipts say so); a receipt
+without it reads as not given, and `shipit verify` names the ref of a given base. A check that counted from the record of a slice that stands on another one adds
+`"stacked_slice"`, `<goal>/<slice>`, right after `base_given`; the receipt then counts only while that record names `base_ref`'s branch and `base_commit` ([check.md](check.md#a-slice-that-stands-on-another)). When the slice changed only the setup file and the files the base lists in `gate.setup_files` (docs/setup.md), the receipt also has
 `"setup_change": true` and `"setup_fields": ["gate.check", "deny.toml"]` (the changed field paths, in the setup's key order, then other keys by name, then the changed listed files by path, in git's order; a file path and a field name share the list),
 placed after the setup keys; `shipit verify` says so. Receipts without a setup change have neither key.
 

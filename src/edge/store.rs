@@ -70,6 +70,17 @@ pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(
     write_then_move(dir, path, &text).map_err(|_why| cannot())
 }
 
+// None there is as good as one removed.
+pub(crate) fn drop_check_receipt(repo: &Repo, tree: &Oid) -> Result<(), Failure> {
+    let path = check_receipt_path(repo, tree);
+    match fs::remove_file(&path) {
+        Err(why) if why.kind() != ErrorKind::NotFound => {
+            Err(Failure::usage(format!("cannot remove {}", path.display())))
+        }
+        Ok(()) | Err(_) => Ok(()),
+    }
+}
+
 // The versions of one kind in the goal's folder, lowest first; a missing folder has none.
 pub(crate) fn versions(goals: &Goals, goal: &GoalName, kind: OwnerFile) -> Vec<u64> {
     let Ok(entries) = fs::read_dir(goal_dir(goals, goal)) else {
