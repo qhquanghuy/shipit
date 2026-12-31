@@ -167,3 +167,156 @@ push_beta() {
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
 }
+
+# edited_pair: slice/demo/alpha with one new file from main and slice/demo/beta, made on it and
+# recorded, which edits that file in two commits; back on main.
+edited_pair() {
+  make_slice_repo
+  make_work slice/demo/alpha 1
+  git checkout -q -b slice/demo/beta
+  stands_on beta alpha
+  printf 'one\n' >>alpha-1
+  git commit -q -am "beta one"
+  printf 'two\n' >>alpha-1
+  git commit -q -am "beta two"
+  git checkout -q main
+}
+
+# review_beta: beta checked and with an informed review; back on main.
+review_beta() {
+  git checkout -q slice/demo/beta
+  check_here
+  "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve >/dev/null
+  git checkout -q main
+}
+
+# squash_alpha: alpha squash-merged on main and logged shipped by that commit.
+squash_alpha() {
+  git merge -q --squash slice/demo/alpha
+  git commit -q -m "squash alpha"
+  ship_entry alpha demo "$(git rev-parse HEAD)"
+}
+
+onto_base() {
+  run --separate-stderr "$SHIPIT_BIN" onto-base "$@"
+}
+
+@test "onto-base: a slice is put on the base with its own commits once the slice below is squash-merged" {
+  local alpha
+  edited_pair
+  plan_ready beta
+  review_beta
+  alpha=$(git rev-parse slice/demo/alpha)
+  plain_commit other
+  squash_alpha
+  git config rebase.updateRefs true
+  onto_base beta --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "moved beta from slice/demo/alpha onto main: run shipit check on it again" ]
+  [ "$(git log --reverse --format=%s main..slice/demo/beta)" = $'beta one\nbeta two' ]
+  [ "$(git merge-base main slice/demo/beta)" = "$(git rev-parse main)" ]
+  [ "$(git rev-parse slice/demo/alpha)" = "$alpha" ]
+  [ ! -e "$(store)/stands-on/demo/beta.toml" ]
+
+  cd .shipit/wt/demo/beta
+  run "$SHIPIT_BIN" verify
+  [ "$status" -eq 1 ]
+  check_here
+  [ "$(jq -r '[.size.files, .base_ref, .base_commit] | join(" ")' "$(receipt_here)")" = \
+    "1 refs/heads/main $(git rev-parse main)" ]
+  st
+  [ "$status" -eq 0 ]
+  [[ $(the_line beta) == "demo/beta: checked. Next: missing: test drive. "* ]]
+
+  onto_base beta --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "beta stands on no other slice: nothing to move" ]
+}
+
+@test "onto-base: the check receipt goes when the move leaves every file as it was" {
+  local tree
+  edited_pair
+  review_beta
+  tree=$(git rev-parse 'slice/demo/beta^{tree}')
+  squash_alpha
+  onto_base beta --goal demo
+  [ "$status" -eq 0 ]
+  [ "$(git rev-parse 'slice/demo/beta^{tree}')" = "$tree" ]
+  cd .shipit/wt/demo/beta
+  run "$SHIPIT_BIN" verify
+  [ "$status" -eq 1 ]
+}
+
+@test "onto-base: a conflict changes nothing, and after the move by hand only the record goes" {
+  local before wt by_hand
+  edited_pair
+  squash_alpha
+  printf 'main\n' >>alpha-1
+  git commit -q -am "main edits the same line"
+  before=$(git rev-parse slice/demo/beta)
+  wt="$PWD/.shipit/wt/demo/beta"
+  by_hand="git -C $wt rebase --onto main $(git rev-parse slice/demo/alpha)"
+  onto_base beta --goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: git rebase stopped and was taken back: nothing changed. By hand: $by_hand, then shipit onto-base beta --goal demo again" ]
+  [ "$(git rev-parse slice/demo/beta)" = "$before" ]
+  [ "$(git -C "$wt" symbolic-ref --short HEAD)" = slice/demo/beta ]
+  [ -z "$(git -C "$wt" status --porcelain)" ]
+  [ -e "$(store)/stands-on/demo/beta.toml" ]
+
+  run bash -c "$by_hand"
+  [ "$status" -ne 0 ]
+  while [ -d "$(git -C "$wt" rev-parse --path-format=absolute --git-path rebase-merge)" ]; do
+    printf 'settled %s\n' "$(git -C "$wt" rev-parse REBASE_HEAD)" >"$wt/alpha-1"
+    git -C "$wt" add alpha-1
+    GIT_EDITOR=true git -C "$wt" rebase --continue || true
+  done
+  onto_base beta --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "beta is on main: only its record of slice/demo/alpha was removed; run shipit check on it again" ]
+  [ ! -e "$(store)/stands-on/demo/beta.toml" ]
+}
+
+# beta_as_before <commit>: neither the branch nor the record of beta changed.
+beta_as_before() {
+  [ "$(git rev-parse slice/demo/beta)" = "$1" ]
+  [ -e "$(store)/stands-on/demo/beta.toml" ]
+}
+
+@test "onto-base: a refusal changes nothing" {
+  local before
+  edited_pair
+  before=$(git rev-parse slice/demo/beta)
+  onto_base beta --goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: beta stands on alpha, which has not shipped: the owner merges it first" ]
+  beta_as_before "$before"
+  squash_alpha
+
+  git checkout -q slice/demo/beta
+  onto_base beta --goal demo
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: slice/demo/beta is checked out in $PWD; "* ]]
+  beta_as_before "$before"
+  git checkout -q main
+
+  git worktree add -q .shipit/wt/demo/beta slice/demo/beta
+  printf 'more\n' >>.shipit/wt/demo/beta/alpha-1
+  onto_base beta --goal demo
+  [ "$status" -eq 3 ]
+  beta_as_before "$before"
+  git worktree remove --force .shipit/wt/demo/beta
+
+  git update-ref refs/remotes/origin/slice/demo/beta slice/demo/beta
+  onto_base beta --goal demo
+  [ "$status" -eq 1 ]
+  [[ $stderr == "shipit: slice/demo/beta was pushed, and a pushed branch is never rewritten; "* ]]
+  beta_as_before "$before"
+  git update-ref -d refs/remotes/origin/slice/demo/beta
+
+  git branch -q -D slice/demo/beta
+  onto_base beta --goal demo
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "shipit: no branch slice/demo/beta here: nothing to move" ]
+  [ -e "$(store)/stands-on/demo/beta.toml" ]
+}
