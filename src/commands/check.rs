@@ -43,7 +43,7 @@ use crate::pure::work::{
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit check [--base <name>]";
-pub(crate) const SUMMARY: &str = "Refuses a dirty tree, measures the size against the cap (of a slice that stands on another one, only its own changes since then), runs the setup's check commands in order, then on a slice branch runs each test that the slice's done-when map names at the commit that added it, in a copy of that commit, and refuses one that passes there or does not fail, and on a full pass writes a check receipt for this exact version of the work.";
+pub(crate) const SUMMARY: &str = "Refuses a dirty tree, measures the size against the cap (of a slice that stands on another one, only its own changes), runs the setup's check commands in order, then on a slice branch runs each test that the slice's done-when map names at the commit that added it, in a copy of that commit, and refuses one that passes there or does not fail, and on a full pass writes a check receipt for this exact version of the work.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written (marked setup_change when the slice only changes the setup file or the files it lists)",
     "a check failed, a check changed the work, the change is over the cap, or the slice changes the checks together with other files, or a test the slice's map names passed, or did not fail, at the commit that added it, or with a private setup the change commits a ShipIt file or the private coverage map changed while the check ran",

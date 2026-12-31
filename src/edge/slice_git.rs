@@ -233,21 +233,17 @@ pub(crate) fn merged_tree(git: &Git, onto: &Oid, tip: &Oid) -> Merged {
     merged.map_or(Merged::Conflict, Merged::Tree)
 }
 
-// How many commits the tip has that the base does not.
-pub(crate) fn commits_beyond(git: &Git, tip: &Oid, base: &BaseRef) -> Result<u64, Failure> {
-    let cannot = || Failure::usage(format!("cannot count the commits of {tip} beyond {base}"));
-    let range = format!("{}..{tip}", base.full());
+// How many commits the tip has that the other one does not.
+pub(crate) fn commits_beyond(git: &Git, tip: &Oid, from: &Oid) -> Option<u64> {
+    let range = format!("{from}..{tip}");
     let bytes = git
         .output(&[
             OsStr::new("rev-list"),
             OsStr::new("--count"),
             OsStr::new(&range),
         ])
-        .map_err(|_why| cannot())?;
-    String::from_utf8_lossy(&bytes)
-        .trim()
-        .parse()
-        .map_err(|_why| cannot())
+        .ok()?;
+    String::from_utf8_lossy(&bytes).trim().parse().ok()
 }
 
 // The branches under `slice/`, local or on origin (no network), each once, sorted by name.
