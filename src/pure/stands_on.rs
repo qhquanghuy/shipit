@@ -59,8 +59,11 @@ pub(crate) fn parse_below(table: &Table, (goal, own): (&GoalName, &SliceName)) -
 }
 
 #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-pub(crate) const fn to_toml(_below: &Below) -> String {
-    String::new()
+pub(crate) fn to_toml(below: &Below) -> String {
+    format!(
+        "branch = \"{}\"\ncommit = \"{}\"\n",
+        below.branch, below.commit
+    )
 }
 
 // A slice that another one follows, as far as that one may stand on it.
@@ -78,10 +81,20 @@ pub(crate) enum Followed {
 
 // The one slice that a new one may be made on, and the merges that its branch must hold.
 #[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-pub(crate) const fn made_on<'a>(
-    _followed: &'a [(&'a SliceName, Followed)],
+pub(crate) fn made_on<'a>(
+    followed: &'a [(&'a SliceName, Followed)],
 ) -> Option<(&'a SliceName, Vec<&'a Oid>)> {
-    None
+    let mut ready = None;
+    let mut merges = Vec::new();
+    for (name, how) in followed {
+        match how {
+            Followed::Ready if ready.is_none() => ready = Some(*name),
+            Followed::Ready | Followed::Open => return None,
+            Followed::Merged(commit) => merges.push(commit),
+            Followed::Elsewhere => {}
+        }
+    }
+    ready.map(|name| (name, merges))
 }
 
 // The merge of the slice below, as the goal's logbook and the base in this clone tell it.
