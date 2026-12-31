@@ -8,7 +8,7 @@ use crate::pure::merged::was_reviewed;
 use crate::pure::review::{Stored, check_base};
 use crate::pure::roadmap::SliceName;
 use crate::pure::stands_on::Followed;
-use crate::pure::state::{Counts, Facts, Kind, Splits, State, View, is_shipped};
+use crate::pure::state::{Counts, Facts, Kind, Splits, State, View, is_shipped, waiting_on};
 
 pub(crate) fn short(text: &str) -> String {
     text.get(..12).unwrap_or(text).to_owned()
@@ -95,12 +95,16 @@ pub(crate) fn merge_is_looked_for(fact: &Facts) -> bool {
 
 // What a slice still to be made follows, when one open slice alone holds it back: only then may it be
 // made on that one.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
-pub(crate) const fn held_by_one<'a>(
-    _fact: &'a Facts,
-    (_carried, _splits): (&[SliceName], &'a Splits),
+pub(crate) fn held_by_one<'a>(
+    fact: &'a Facts,
+    (carried, splits): (&[SliceName], &'a Splits),
 ) -> Option<Vec<&'a SliceName>> {
-    None
+    let to_make = matches!(fact.kind, Kind::Slice { .. })
+        && fact.work.is_none()
+        && fact.parts.is_empty()
+        && !is_shipped(&fact.entries);
+    let open = waiting_on(&fact.name, &fact.after, (carried, splits));
+    (to_make && open.len() == 1).then(|| waiting_on(&fact.name, &fact.after, (&[], splits)))
 }
 
 // What a slice of the repository at `top` may take from one that it follows.

@@ -68,11 +68,11 @@ use crate::pure::state::{
     Check, Counts, Facts, Folder, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview,
     SlicePlace, Splits, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven,
     render, render_with, roadmap_review, several_header, sort_branches, started_count, view,
-    views_in, waiting_on,
+    views_in,
 };
 use crate::pure::status_read::{
-    base_notes, commits_made, counts_of, current_key, followed, merge_is_looked_for, shipped_names,
-    short,
+    base_notes, commits_made, counts_of, current_key, followed, held_by_one, merge_is_looked_for,
+    shipped_names, short,
 };
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
@@ -786,18 +786,9 @@ fn judged(fact: &Facts, policy: &Policy<'_>, merged: Option<Oid>) -> View {
 fn below_of(
     (fact, site): (&Facts, &Site),
     all: (&[Facts], &[Option<View>]),
-    (shipped, splits): (&[SliceName], &Splits),
+    known: (&[SliceName], &Splits),
 ) -> Option<Below> {
-    let to_make = matches!(fact.kind, Kind::Slice { .. })
-        && fact.work.is_none()
-        && fact.parts.is_empty()
-        && !is_shipped(&fact.entries);
-    let waits = |carried| waiting_on(&fact.name, &fact.after, (carried, splits));
-    if !to_make || waits(shipped).len() != 1 {
-        return None;
-    }
-    let names = waits(&[]);
-    let follows: Vec<(&SliceName, Followed)> = names
+    let follows: Vec<(&SliceName, Followed)> = held_by_one(fact, known)?
         .into_iter()
         .map(|name| {
             let found = all
