@@ -1,0 +1,7 @@
+[DW6]
+text = "A slice can start on the open branch of the slice it follows, and is checked and reviewed there with only its own changes."
+tests = []
+
+[DW7]
+text = "The owner still merges in order; nothing is merged without the owner."
+tests = []
