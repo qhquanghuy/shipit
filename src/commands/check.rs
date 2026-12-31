@@ -15,6 +15,7 @@ use crate::edge::red_green::{run_at, slice_commits, word_count};
 use crate::edge::red_memo::{recall, remember};
 use crate::edge::run::run_check;
 use crate::edge::setup_file::{load_committed, load_used};
+use crate::edge::stands_on::below_here;
 use crate::edge::store::{check_receipt_path, write_json_atomic};
 use crate::pure::base::{BaseRef, BranchName, SelfBase, base_verdict, origin_notice};
 use crate::pure::baseline::{
@@ -42,11 +43,11 @@ use crate::pure::work::{
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit check [--base <name>]";
-pub(crate) const SUMMARY: &str = "Refuses a dirty tree, measures the size against the cap, runs the setup's check commands in order, then on a slice branch runs each test that the slice's done-when map names at the commit that added it, in a copy of that commit, and refuses one that passes there or does not fail, and on a full pass writes a check receipt for this exact version of the work.";
+pub(crate) const SUMMARY: &str = "Refuses a dirty tree, measures the size against the cap (of a slice that stands on another one, only its own changes since then), runs the setup's check commands in order, then on a slice branch runs each test that the slice's done-when map names at the commit that added it, in a copy of that commit, and refuses one that passes there or does not fail, and on a full pass writes a check receipt for this exact version of the work.";
 pub(crate) const EXITS: [&str; 4] = [
     "receipt written (marked setup_change when the slice only changes the setup file or the files it lists)",
     "a check failed, a check changed the work, the change is over the cap, or the slice changes the checks together with other files, or a test the slice's map names passed, or did not fail, at the commit that added it, or with a private setup the change commits a ShipIt file or the private coverage map changed while the check ran",
-    "usage or setup error (bad arguments, a base that is not a branch name, missing or invalid setup file, base branch not found, no shared history with it, a base that is the branch itself, sparse checkout, git failed, the receipt could not be written)",
+    "usage or setup error (bad arguments, a base that is not a branch name, missing or invalid setup file, a record of the slice it stands on that does not read or is out of date, base branch not found, no shared history with it, a base that is the branch itself, sparse checkout, git failed, the receipt could not be written)",
     "uncommitted changes, or a tracked file hidden from git",
 ];
 
@@ -479,6 +480,37 @@ pub(crate) fn rerun(
     checked(args, RedRuns::Skip, out, err)
 }
 
+// Where the slice's own changes begin, and the branch and commit they are held against.
+struct Since {
+    merge_base: Oid,
+    against: BaseRef,
+    against_commit: Oid,
+}
+
+// A slice that stands on another counts from the commit it was made on, while the setup that
+// judges it stays the base's. A base given by hand wins over the record, as it does over the setup.
+fn counted_since(
+    git: &Git,
+    trusted: bool,
+    (base_ref, base_commit): (&BaseRef, &Oid),
+) -> Result<Since, Failure> {
+    let below = if trusted { None } else { below_here(git)? };
+    match below {
+        Some(below) => Ok(Since {
+            against: below.base_ref(),
+            merge_base: below.commit.clone(),
+            against_commit: below.commit,
+        }),
+        None => Ok(Since {
+            merge_base: git
+                .merge_base_with_head(OsStr::new(&base_ref.full()))
+                .ok_or_else(|| Failure::usage(format!("no shared history with {base_ref}")))?,
+            against: base_ref.clone(),
+            against_commit: base_commit.clone(),
+        }),
+    }
+}
+
 fn checked(
     args: &[OsString],
     red: RedRuns,
@@ -520,9 +552,11 @@ fn checked(
         .ok_or_else(|| Failure::usage(format!("cannot resolve {base_ref} to a commit")))?;
     refuse_self_base(&git, &base, trusted, &base_commit)?;
     notice_if_origin_differs(&git, &base_ref, &base_commit, err);
-    let merge_base = git
-        .merge_base_with_head(OsStr::new(&base_ref.full()))
-        .ok_or_else(|| Failure::usage(format!("no shared history with {base_ref}")))?;
+    let Since {
+        merge_base,
+        against,
+        against_commit,
+    } = counted_since(&git, trusted, (&base_ref, &base_commit))?;
     let private = private_slice(&git, &used, &merge_base)?;
     let own_map = branch_name(&git)
         .and_then(|branch| parse_slice_branch(&branch))
@@ -539,7 +573,7 @@ fn checked(
     writeln!(out, "{message}").ok();
     if !fits {
         return Err(Failure::no(format!(
-            "too big: {files} files (cap {}) against {base_ref}; split the work into smaller \
+            "too big: {files} files (cap {}) against {against}; split the work into smaller \
              changes",
             setup.gate.max_files.get()
         )));
@@ -579,7 +613,7 @@ fn checked(
                 &git,
                 (&setup, used, map_used),
                 (tree, commit),
-                (&base_ref, base_commit, trusted),
+                (&against, against_commit, trusted),
                 (files, setup_fields),
                 out,
             )

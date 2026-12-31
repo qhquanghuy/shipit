@@ -1,0 +1,74 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "this module reads the records of what a slice stands on"
+)]
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+
+use crate::edge::check_env::branch_name;
+use crate::edge::git::Git;
+use crate::edge::places::Repo;
+use crate::pure::branch::parse_slice_branch;
+use crate::pure::failure::Failure;
+use crate::pure::goal::GoalName;
+use crate::pure::messages::{NOT_TOML, say};
+use crate::pure::roadmap::SliceName;
+use crate::pure::rules::invalid;
+use crate::pure::setup::{HEAD, toml_table};
+use crate::pure::stands_on::{Below, parse_below, record_label};
+
+fn record_file(git: &Git, goal: &GoalName, slice: &SliceName) -> Result<PathBuf, Failure> {
+    Ok(Repo::of(&git.common_dir()?)
+        .dir()
+        .join("stands-on")
+        .join(goal.to_string())
+        .join(format!("{slice}.toml")))
+}
+
+// None: the slice stands on the base. A record that cannot be read is never read as that: the
+// changes of the slice below would then count as this slice's own.
+pub(crate) fn read_below(
+    git: &Git,
+    goal: &GoalName,
+    slice: &SliceName,
+) -> Result<Option<Below>, Failure> {
+    let label = record_label(goal, slice);
+    let bytes = match fs::read(record_file(git, goal, slice)?) {
+        Ok(bytes) => bytes,
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_why) => return Err(Failure::usage(format!("cannot read {label}"))),
+    };
+    let table = toml_table(&bytes)
+        .map_err(|why| Failure::usage(say(NOT_TOML, &[("file", &label), ("why", &why)])))?;
+    parse_below(&table, (goal, slice))
+        .map(Some)
+        .map_err(|problems| Failure::usage(invalid(&label, &problems)))
+}
+
+// What the slice of the branch checked out here stands on; None off a slice branch.
+pub(crate) fn below_here(git: &Git) -> Result<Option<Below>, Failure> {
+    let Some((goal, slice)) = branch_name(git).and_then(|branch| parse_slice_branch(&branch))
+    else {
+        return Ok(None);
+    };
+    let Some(below) = read_below(git, &goal, &slice)? else {
+        return Ok(None);
+    };
+    let holds = git
+        .commit_of(OsStr::new(HEAD))
+        .is_some_and(|head| git.is_ancestor(&below.commit, &head));
+    if holds {
+        Ok(Some(below))
+    } else {
+        Err(Failure::usage(format!(
+            "{} says {slice} stands on {} at {}, which is not in its history: the record is out \
+             of date; run shipit onto-base {slice} --goal {goal}",
+            record_label(&goal, &slice),
+            below.branch,
+            below.commit
+        )))
+    }
+}

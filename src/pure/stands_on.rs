@@ -1,6 +1,6 @@
 use toml::Table;
 
-use crate::pure::base::BranchName;
+use crate::pure::base::{BaseRef, BranchName};
 use crate::pure::branch::parse_slice_branch;
 use crate::pure::goal::GoalName;
 use crate::pure::messages::{BRANCH_BELOW, FULL_COMMIT};
@@ -9,7 +9,6 @@ use crate::pure::roadmap::SliceName;
 use crate::pure::rules::{Parsed, Problems, at, shape};
 
 // The slice that another one was made on before its merge, and the commit it had then.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Below {
     pub(crate) slice: SliceName,
@@ -17,7 +16,17 @@ pub(crate) struct Below {
     pub(crate) commit: Oid,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+impl Below {
+    // Never origin's: a slice that stands on another is made and checked in this clone.
+    pub(crate) fn base_ref(&self) -> BaseRef {
+        BaseRef::Local(self.branch.clone())
+    }
+}
+
+pub(crate) fn record_label(goal: &GoalName, slice: &SliceName) -> String {
+    format!(".git/shipit/stands-on/{goal}/{slice}.toml")
+}
+
 pub(crate) fn parse_below(table: &Table, (goal, own): (&GoalName, &SliceName)) -> Parsed<Below> {
     let mut problems = Problems::default();
     problems.add(shape("", table, &["branch", "commit"], &[]));

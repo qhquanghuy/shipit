@@ -72,6 +72,26 @@ receipt_here() {
   [[ $stderr == "shipit: $RECORD is not valid TOML: "* ]]
 }
 
+@test "stacked: a setup change of the slice below is refused until the owner has merged it" {
+  make_slice_repo
+  git checkout -q -b slice/demo/alpha
+  write_setup "$(fixture_with 'gate.check=[]' gate.max_files=61)"
+  git checkout -q -b slice/demo/beta
+  stands_on beta alpha
+  plain_commit beta-1
+  run_check
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"this slice changes the checks (gate.max_files); the owner merges setup changes on main first"* ]]
+}
+
+@test "stacked: --base wins over the record" {
+  stacked_pair gate.max_files=3 'gate.check=[]'
+  run_check --base main
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.size.files, .base_ref, .base_commit, .base_given] | join(" ")' "$(receipt_here)")" = \
+    "3 refs/heads/main $(git rev-parse main) true" ]
+}
+
 @test "stacked: a listed file that the slice below changed is not the upper slice's change" {
   make_slice_repo
   printf 'deny\n' >deny.toml
