@@ -11,6 +11,7 @@ In a slice the slice lead runs this skill: "the lead" here is the slice lead, an
 - The change (a pull request number or address, or a branch and its base, by default the setup's) and its claim (the pull request's title and body, or the commit messages).
 - The owner's focus note: an argument that begins with `focus:`. Only the informed reviewer gets it.
 - The goal, the done-when and the build plan, from the store, when there are any (Store files).
+- In a slice with `stands_on` in `shipit status --json`, `<base>` is its `commit`, in every git command and in the prompt of each reviewer, reader and tester: a reviewer's worktree cannot see it.
 ## Output
 One merged `review`: `shipit template review`, checked with `shipit validate review <file>`.
 ## Effects

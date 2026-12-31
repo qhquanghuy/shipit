@@ -346,6 +346,23 @@ pub(crate) fn is_shipped_by(entries: &[Logged], slice: &SliceName) -> bool {
     })
 }
 
+pub(crate) fn merge_of(entries: &[Logged], slice: &SliceName) -> Option<Oid> {
+    entries
+        .iter()
+        .filter(|logged| logged.slice == *slice)
+        .find_map(|logged| match &logged.entry {
+            Entry::ShippedMerge { commit, .. } => Oid::parse(commit),
+            Entry::ShippedProof { .. }
+            | Entry::Receipt { .. }
+            | Entry::Note { .. }
+            | Entry::KnownIssue { .. }
+            | Entry::Answer { .. }
+            | Entry::Started { .. }
+            | Entry::Raise { .. }
+            | Entry::Decision(_) => None,
+        })
+}
+
 fn is_word(text: &str) -> bool {
     !text.is_empty() && !text.contains(' ')
 }

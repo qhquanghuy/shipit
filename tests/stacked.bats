@@ -159,6 +159,7 @@ push_beta() {
   rm "$(store)/stands-on/demo/beta.toml"
   run "$SHIPIT_BIN" verify
   [ "$status" -eq 1 ]
+  [[ $output == *"the record of what the slice stands on changed after this check"* ]]
   push_beta
   [ "$status" -eq 1 ]
 }
@@ -177,6 +178,60 @@ push_beta() {
   run_check
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
+}
+
+# gamma_line <text>: status gives gamma that state and next step.
+gamma_line() {
+  st
+  [ "$status" -eq 0 ]
+  [[ $(the_line gamma) == "demo/gamma: $1. "* ]]
+}
+
+# lead_line: the main lead's line, from $output.
+lead_line() {
+  grep '^  main lead: ' <<<"$output"
+}
+
+@test "stacked: a slice is made, checked and reviewed while the one below waits, then moved and ready to ship" {
+  local below top
+  suite_repo
+  top=$PWD
+  plan_ready gamma
+  ready alpha DW1
+  below=$(git rev-parse HEAD)
+  git checkout -q main
+  "$SHIPIT_BIN" start gamma
+  cd .shipit/wt/demo/gamma
+  plain_commit gamma-1
+  commit_map demo gamma 'DW3 = ["one"]'
+  check_here
+  [ "$(jq -r '[.size.files, .base_commit] | join(" ")' "$(receipt_here)")" = "2 $below" ]
+  "$SHIPIT_BIN" receipt informed-review gamma --author sonnet:high --by opus:high --result approve
+  gamma_line "checked. Next: wait for alpha to ship"
+  [[ $output != *"run: shipit "*gamma* ]]
+  [[ $output != *"onto-base"* ]]
+  [[ $(lead_line) != *gamma* ]]
+  st --json
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "gamma") | .stands_on' <<<"$output")" = \
+    '{"slice":"alpha","branch":"slice/demo/alpha","commit":"'"$below"'"}' ]
+
+  cd "$top"
+  git checkout -q slice/demo/alpha
+  printf 'fixed\n' >>alpha-1
+  git commit -q -am "a fix round of alpha"
+  git checkout -q main
+  squash_alpha
+  gamma_line "checked. Next: lead: shipit onto-base gamma --goal demo"
+  grep -qxF "  run: shipit onto-base gamma --goal demo" <<<"$output"
+  [[ $(lead_line) == *gamma* ]]
+  run --separate-stderr "$SHIPIT_BIN" onto-base gamma --goal demo
+  [ "$status" -eq 0 ]
+  cd .shipit/wt/demo/gamma
+  grep -qxF fixed alpha-1
+  check_here
+  gamma_line "ready to ship. Next: lead: git push -u origin slice/demo/gamma; owner: merge the pull request; lead: shipit log gamma shipped --merge <merge commit> --goal demo"
+  st --json
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "gamma") | has("stands_on")' <<<"$output")" = false ]
 }
 
 onto_base() {
@@ -230,24 +285,35 @@ onto_base() {
 }
 
 @test "onto-base: a conflict changes nothing, and after the move by hand only the record goes" {
-  local before wt by_hand
+  local before wt left flag
   edited_pair
   squash_alpha
   printf 'main\n' >>alpha-1
   git commit -q -am "main edits the same line"
   before=$(git rev-parse slice/demo/beta)
   wt="$PWD/.shipit/wt/demo/beta"
-  by_hand="git -C $wt rebase --onto main $(git rev-parse slice/demo/alpha)"
+  left="shipit: git rebase stopped at a conflict and is left in $wt: settle it there with git add and git rebase --continue (where that would open an editor, set GIT_EDITOR=true; git rebase --abort takes it back), then shipit onto-base beta --goal demo again"
   onto_base beta --goal demo
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: git rebase stopped and was taken back: the branch is as before. By hand: $by_hand, then shipit onto-base beta --goal demo again" ]
+  [ "$stderr" = "shipit: git rebase stopped and was taken back: the branch is as before. To settle it: shipit onto-base beta --goal demo --leave-conflict" ]
   [ "$(git rev-parse slice/demo/beta)" = "$before" ]
   [ "$(git -C "$wt" symbolic-ref --short HEAD)" = slice/demo/beta ]
   [ -z "$(git -C "$wt" status --porcelain)" ]
   [ -e "$(store)/stands-on/demo/beta.toml" ]
 
-  run bash -c "$by_hand"
-  [ "$status" -ne 0 ]
+  mkdir "$BATS_TEST_TMPDIR/bin"
+  ln -s "$SHIPIT_BIN" "$BATS_TEST_TMPDIR/bin/shipit"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" "$SHIPIT_BIN" init --hook-only
+  # The second run meets the rebase that the first one left.
+  for flag in --leave-conflict ''; do
+    onto_base beta --goal demo $flag
+    [ "$status" -eq 1 ]
+    [ "$stderr" = "$left" ]
+    [ "$(git rev-parse slice/demo/beta)" = "$before" ]
+    [ -e "$(store)/stands-on/demo/beta.toml" ]
+    [ -d "$(git -C "$wt" rev-parse --path-format=absolute --git-path rebase-merge)" ]
+  done
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   while [ -d "$(git -C "$wt" rev-parse --path-format=absolute --git-path rebase-merge)" ]; do
     printf 'settled %s\n' "$(git -C "$wt" rev-parse REBASE_HEAD)" >"$wt/alpha-1"
     git -C "$wt" add alpha-1
@@ -263,6 +329,32 @@ onto_base() {
 beta_as_before() {
   [ "$(git rev-parse slice/demo/beta)" = "$1" ]
   [ -e "$(store)/stands-on/demo/beta.toml" ]
+}
+
+@test "onto-base: a slice whose slice below was split moves once every part is merged" {
+  local before road part
+  edited_pair
+  before=$(git rev-parse slice/demo/beta)
+  road="$(user_folder)/goals/demo/roadmap.v1.md"
+  sed -i '/^name = "alpha"$/a split_into = ["alpha-a", "alpha-b"]' "$road"
+  for part in 'alpha-a src/alpha.rs' 'alpha-b docs/alpha/'; do
+    sed -i "/^\[\[proof\]\]/i [[slice]]\nname = \"${part% *}\"\nafter = []\nmeets = []\nowns = [\"${part#* }\"]\ntest_drive = false\n" "$road"
+  done
+  git checkout -q slice/demo/alpha -- alpha-1
+  git commit -q -m "squash alpha-a"
+  ship_entry alpha-a demo "$(git rev-parse HEAD)"
+  onto_base beta --goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: beta stands on alpha, which has not shipped: the owner merges it first" ]
+  beta_as_before "$before"
+
+  plain_commit alpha-b
+  ship_entry alpha-b demo "$(git rev-parse HEAD)"
+  onto_base beta --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "moved beta from slice/demo/alpha onto main: run shipit check on it again" ]
+  [ "$(git merge-base main slice/demo/beta)" = "$(git rev-parse main)" ]
+  [ "$(git log --reverse --format=%s main..slice/demo/beta)" = $'beta one\nbeta two' ]
 }
 
 @test "onto-base: a refusal changes nothing" {

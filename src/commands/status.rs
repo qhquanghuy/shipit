@@ -32,7 +32,7 @@ use crate::edge::slice_git::{
     Checked, Tip, branch_tip, changed_with_status, commits_beyond, file_hash, map_paths_at,
     merge_base, slice_branches, tip_of,
 };
-use crate::edge::stands_on::read_below;
+use crate::edge::stands_on::{open_branch, read_below};
 use crate::edge::store::{check_receipt_path, read_json, versions};
 use crate::edge::team_move::{has_private_coverage, take_over};
 use crate::edge::worktrees::{here, list as list_worktrees, size};
@@ -63,13 +63,16 @@ use crate::pure::setup::{HEAD, toml_table};
 use crate::pure::setup_record::{SetupNow, slice_lines};
 use crate::pure::setup_source::SetupSource;
 use crate::pure::ship_across::{comes_after, holds_a_place};
+use crate::pure::stands_on::{Below, Followed, made_on};
 use crate::pure::state::{
     Check, Counts, Facts, Folder, GoalView, Kind, Leftovers, Open, Plan, Policy, RoadmapReview,
-    SlicePlace, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven, render,
-    render_with, roadmap_review, several_header, sort_branches, started_count, view, views_in,
+    SlicePlace, Splits, State, Unknown, View, Work, carried, is_shipped, open_in_goal, proven,
+    render, render_with, roadmap_review, several_header, sort_branches, started_count, view,
+    views_in,
 };
 use crate::pure::status_read::{
-    base_notes, commits_made, counts_of, current_key, merge_is_looked_for, shipped_names, short,
+    base_notes, commits_made, counts_of, current_key, followed, held_by_one, merge_is_looked_for,
+    shipped_names, short,
 };
 use crate::pure::store_changes::{flag_line, flags, item_changes, span, span_line, started_at};
 use crate::pure::store_path::OwnerFile;
@@ -318,22 +321,24 @@ fn coverage_doc(repo: &Repo, tree: &Oid) -> Option<Value> {
     docs.into_iter().next()
 }
 
-// The commit a slice's own commits come after, and the branch its check is held against. A record
-// whose commit is not in the branch's history says nothing here: `shipit check` tells it.
+// The commit a slice's own commits come after, the branch its check is held against, and the slice
+// it stands on. A record whose commit is not in the branch's history says nothing here:
+// `shipit check` tells it.
 fn counted_from(
     git: &Git,
     base_ref: &BaseRef,
     tip: &Oid,
     (goal, slice): (&GoalName, &SliceName),
-) -> Result<(Option<Oid>, BaseRef), Failure> {
+) -> Result<(Option<Oid>, BaseRef, Option<Below>), Failure> {
     let below = read_below(git, goal, slice)?.filter(|below| git.is_ancestor(&below.commit, tip));
-    Ok(match below {
+    let (from, against) = match &below {
         Some(below) => (Some(below.commit.clone()), below.base_ref()),
         None => (
             git.commit_of(OsStr::new(&base_ref.full())),
             base_ref.clone(),
         ),
-    })
+    };
+    Ok((from, against, below))
 }
 
 // A shipped slice keeps its work, but its diff is never judged: status reads no diff for it.
@@ -350,7 +355,7 @@ fn work_of(
     };
     let pushed =
         git.commit_of(OsStr::new(&format!("refs/remotes/origin/{branch}"))) == Some(commit.clone());
-    let (from, against) = counted_from(git, base_ref, &commit, (goal, slice))?;
+    let (from, against, stands_on) = counted_from(git, base_ref, &commit, (goal, slice))?;
     let (beyond, from) = from
         .and_then(|from| Some((commits_beyond(git, &commit, &from)?, from)))
         .ok_or_else(|| {
@@ -362,7 +367,7 @@ fn work_of(
         only_the_skeleton(git, (&from, &commit), (goal, slice))
     });
     // A shipped slice's check was judged before its merge: a later setup does not take it away.
-    let tip = tip_of(git, (repo, (!shipped).then_some(now)), commit)?;
+    let tip = tip_of(git, (repo, (!shipped).then_some(now)), commit.clone())?;
     let patch = tip
         .checked
         .as_ref()
@@ -380,6 +385,7 @@ fn work_of(
         None => None,
     };
     Ok(Some(Work {
+        commit,
         commits,
         checked,
         informed: patch
@@ -392,6 +398,7 @@ fn work_of(
         tested,
         pushed,
         stale: tip.stale,
+        stands_on,
         patch_id: patch.map(|key| key.to_string()),
         tree: tip.tree.to_string(),
     }))
@@ -768,6 +775,40 @@ pub(crate) struct JudgedGoal {
     homes: Vec<(SliceName, Option<PathBuf>)>,
 }
 
+fn judged(fact: &Facts, policy: &Policy<'_>, merged: Option<Oid>) -> View {
+    let mut seen = view(fact, policy);
+    seen.command = command_of((fact, &seen), policy, merged.as_ref());
+    seen.merged = merged.map(|commit| commit.to_string());
+    seen
+}
+
+// The open slice that one with no branch can be made on: the one slice it still waits for, once
+// that one only waits for the owner's merge and its branch holds all else that this one follows.
+fn below_of(
+    (fact, site): (&Facts, &Site),
+    all: (&[Facts], &[Option<View>]),
+    known: (&[SliceName], &Splits),
+) -> Option<Below> {
+    let follows: Vec<(&SliceName, Followed)> = held_by_one(fact, known)?
+        .into_iter()
+        .map(|name| {
+            let found = all
+                .0
+                .iter()
+                .zip(all.1)
+                .find(|(other, _)| other.name == *name);
+            let how = found.map_or(Followed::Open, |(other, seen)| {
+                followed(other, seen.as_ref(), &fact.place.top)
+            });
+            (name, how)
+        })
+        .collect();
+    let (slice, commit, merges) = made_on(&follows)?;
+    open_branch(&site.git, (&fact.goal, slice), (commit, &merges))
+}
+
+// Each goal is judged twice: only the first pass tells which slices are ready to ship, and the
+// second gives each slice that can be made on one of them that one.
 pub(crate) fn judge_goals(
     sites: &Sites<'_>,
     goals: &Goals,
@@ -786,24 +827,34 @@ pub(crate) fn judge_goals(
             .map(|fact| (&fact.name, fact.unnamed.as_slice()))
             .collect();
         let unfinished = open_in_goal(&elements, &done, &splits);
-        let views = found
-            .facts
-            .iter()
-            .zip(&found.sites)
-            .filter_map(|(fact, site)| {
-                let site = (*site)?;
-                let context = Policy {
-                    setup: &site.policy,
-                    shipped: &shipped,
-                    splits: &splits,
-                    proven: &proven,
-                };
-                let mut judged = view(fact, &context);
-                let merged = merged_of(&site.git, &site.base_ref, fact);
-                judged.command = command_of((fact, &judged), &context, merged.as_ref());
-                judged.merged = merged.map(|commit| commit.to_string());
-                Some(judged)
+        let policy_of = |setup| Policy {
+            setup,
+            shipped: &shipped,
+            splits: &splits,
+            proven: &proven,
+            below: None,
+        };
+        let read = || found.facts.iter().zip(found.sites.iter().copied());
+        let first: Vec<Option<View>> = read()
+            .map(|(fact, site)| {
+                let merged = merged_of(&site?.git, &site?.base_ref, fact);
+                Some(judged(fact, &policy_of(&site?.policy), merged))
             })
+            .collect();
+        let second: Vec<Option<View>> = read()
+            .map(|(fact, site)| {
+                let below = below_of((fact, site?), (&found.facts, &first), (&shipped, &splits))?;
+                let policy = Policy {
+                    below: Some(&below),
+                    ..policy_of(&site?.policy)
+                };
+                Some(judged(fact, &policy, None))
+            })
+            .collect();
+        let views = first
+            .into_iter()
+            .zip(second)
+            .filter_map(|(first, second)| second.or(first))
             .collect();
         all.push(JudgedGoal {
             goal: goal.clone(),
@@ -1305,6 +1356,7 @@ fn summary_command(
             shipped: &shipped,
             splits: &splits,
             proven: &proven,
+            below: None,
         },
     );
     write!(

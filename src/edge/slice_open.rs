@@ -10,7 +10,7 @@ use crate::pure::base::BaseRef;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::goal_pick::{element_named, which_goal};
-use crate::pure::roadmap::{Element, SliceName};
+use crate::pure::roadmap::{Element, Roadmap, SliceName};
 use crate::pure::setup::HEAD;
 
 // One slice of a stored goal, in its own repository, with the base it is merged into.
@@ -20,6 +20,7 @@ pub(crate) struct OpenSlice {
     pub(crate) slice: SliceName,
     pub(crate) git: Git,
     pub(crate) base_ref: BaseRef,
+    pub(crate) roadmap: Roadmap,
 }
 
 pub(crate) fn open_slice(
@@ -59,5 +60,6 @@ pub(crate) fn open_slice(
         slice,
         git,
         base_ref,
+        roadmap,
     })
 }

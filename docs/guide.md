@@ -41,6 +41,8 @@ After you approve a roadmap of two or more slices, no code is written yet. Agent
 
 A build plan can wait a while for its slice to start. When a file it names has changed by then, `shipit start` refuses, and an agent updates the build plan first; you do nothing.
 
+The next slice does not wait for you. While the pull request of one slice waits for your merge, the slice after it can be made and reviewed on top of it. Its pull request opens only after you merged the first one, so you still merge in order, and each pull request shows only its own change.
+
 ## Who does the work
 
 Each agent has a role, and the screen shows it (`shipit:maker`, `shipit:work-reviewer`, `shipit:tester` and the others in [claude-code.md](claude-code.md)).

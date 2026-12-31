@@ -47,7 +47,19 @@ receipt shows it. CI's `--base` is the real gate.
 ## A slice that stands on another
 
 A slice made on the open branch of another slice has a record of that branch and of the commit it was made on
-([formats.md](formats.md#what-a-slice-stands-on)). `shipit start` does not write one yet.
+([formats.md](formats.md#what-a-slice-stands-on)). `shipit start` writes it before it makes the branch.
+
+**When a slice is made on another.** All four hold; else the slice waits until every slice it follows has shipped:
+
+- it waits for one other slice only;
+- that one is in the same repository, and its branch is there;
+- that one is ready to ship and its merge is not seen yet: once it is merged, the new slice waits for the logbook to say so and starts on the base. A slice that is ready to ship stands on the base itself, so a slice on a slice on a slice is never made;
+- the branch of that one holds the merge of every other slice that the new one follows.
+
+The start then says `started <slice> on <branch>, made on <branch below> until that one is merged; its worktree: <path>`. It compares
+the build plan with the head of the branch below, and the two slices may own the same paths. A start on the base removes a record that an
+earlier start of the slice left. A slice that stands on another is never ready to ship: with everything else there, its next step is
+`wait for <below> to ship`, then the move. A fix made on the slice below in the meantime reaches the upper one only with the move.
 
 **What counts.** `shipit check` counts the slice's own changes since the recorded commit: for the size, the changed files,
 the commits that added its tests, the clones and the secret scan. The receipt names the branch below, so a review
@@ -71,8 +83,10 @@ the push is blocked, and `shipit status` and `shipit receipt` ask for a new chec
 `shipit: push blocked: <branch> stands on <branch below> and stays here until that one is merged; then run shipit onto-base <slice> --goal <goal> and shipit check, and push again`.
 
 **The move.** Once the slice below is merged and logged shipped, `shipit onto-base <slice>` puts the slice's own commits on the base's
-tip, in the slice's worktree. It then removes the check receipt of the version it ends on and the record, so `shipit check` must run again,
+tip, in the slice's worktree. When the slice below was split, every part must have shipped. It then removes the check receipt of the version it ends on and the record, so `shipit check` must run again,
 now against the base and its cap. The review stays when the change is the same. It fetches nothing.
+A slice below that went in with a merge commit or a fast-forward put its own commits on the base, so nothing is rebased: a fix made on it
+after the upper slice was made is then on the base and not in the upper branch.
 
 | It prints, exit 0 | When |
 |---|---|
@@ -80,7 +94,7 @@ now against the base and its cap. The review stays when the change is the same. 
 | `<slice> is on <base>: only its record of <branch below> was removed; run shipit check on it again` | the branch was on the base already: the slice below went in with its own commits, or the move was made by hand |
 | `<slice> stands on no other slice: nothing to move` | there is no record, also on a second run |
 
-A refusal leaves the branch and its record as they were. The slice's worktree, which the command makes when it is missing, stays:
+A refusal leaves the branch and its record as they were; only a conflict that `--leave-conflict` leaves for you stays half done in the worktree. The slice's worktree, which the command makes when it is missing, stays:
 
 | Refusal | Exit |
 |---|---|
@@ -90,7 +104,9 @@ A refusal leaves the branch and its record as they were. The slice's worktree, w
 | `<branch> was pushed, and a pushed branch is never rewritten; once the owner has brought it up to date with <base>, delete <file>` | 1 |
 | the branch is checked out outside the slice's worktree: the text of `shipit start` | 1 |
 | the slice's worktree is on another branch, its folder is gone, or it cannot be made: the text of `shipit start` | 1 |
-| `git rebase stopped and was taken back: the branch is as before. By hand: <git command>, then shipit onto-base <slice> --goal <goal> again` | 1 |
+| `git rebase stopped and was taken back: the branch is as before. To settle it: shipit onto-base <slice> --goal <goal> --leave-conflict` | 1 |
+| with `--leave-conflict`, and on each later run while that rebase is not finished: `git rebase stopped at a conflict and is left in <worktree>: settle it there with git add and git rebase --continue (where that would open an editor, set GIT_EDITOR=true; git rebase --abort takes it back), then shipit onto-base <slice> --goal <goal> again` | 1 |
+| with `--leave-conflict`, when git stopped with no conflict to settle: `git rebase failed and left nothing to settle: the branch is as before` | 1 |
 | `no branch <branch> here: nothing to move` | 2 |
 | uncommitted changes in the slice's worktree | 3 |
 

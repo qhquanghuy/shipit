@@ -1,0 +1,7 @@
+[DW6]
+text = "A slice can start on the open branch of the slice it follows, and is checked and reviewed there with only its own changes."
+tests = ["pure::stands_on::tests::a_slice_is_made_on_another_only_when_that_is_all_it_waits_for", "start: a slice is made on the open branch of the slice it follows once that one is ready to ship", "start: the build plan of a slice made on another is compared with that one", "stacked: a slice is made, checked and reviewed while the one below waits, then moved and ready to ship", "start: with a private setup a slice is made on another, checked by its own files and moved", "onto-base: a slice whose slice below was split moves once every part is merged"]
+
+[DW7]
+text = "The owner still merges in order; nothing is merged without the owner."
+tests = ["pure::state::tests::a_slice_that_stands_on_another_waits_for_its_merge_and_then_only_moves", "pure::next_command::tests::the_move_is_the_only_command_once_the_slice_below_has_shipped", "start: a slice still waits when the one it follows is not ready, stands on another, or is not the only one"]

@@ -57,7 +57,7 @@ Its last message, read before the `main lead:` line (status does not see a stop)
 - **waiting on <agents>**: not ended. In this session start no other; when a result of its agents reaches you, send it that, whole, with `SendMessage`. In a new or resumed session, start a new `shipit:slice`, before the first start "build plan only".
 - **next phase**: at once, start a new `shipit:slice` for the same slice, with the same label and prompt. No word from the owner, no `SendMessage` to the old one, no status line. If the gate says the old one still runs, wait for its end and start again.
 - **build plan ready**: nothing more for that slice until every slice lead has ended (step 9); start the next that the cap held back.
-- **ready**: run `shipit wait <slice>` in the background and give the owner one status line.
+- **ready**: run `shipit wait <slice>` in the background and give the owner one status line. Then read `shipit status` again: its `main lead:` line may name slices to make on that one; start a `shipit:slice` for each.
 - **blocked**: a question of a build plan before the first start waits for step 9; give any other to the owner unchanged. Send the answer to the same slice lead with `SendMessage`; in a new session, start a new `shipit:slice` with it, before the first start "build plan only". When the owner asks back, the slice lead rewrites the question: never guess.
 - **stopped**: settle the cause (get the missing tool, wait for a free place; for `waits for <slices> to merge`, wait until those slices have shipped), then continue it with `SendMessage`. Over the cap: split the slice in a new roadmap version and start a new slice lead for each part.
 ## Store files

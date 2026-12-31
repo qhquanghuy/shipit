@@ -530,6 +530,123 @@ nothing_started() {
   nothing_started
 }
 
+# after <slice> <names>: what a slice of goal demo follows, as the names in the TOML list.
+after() {
+  sed -i "/^name = \"$1\"$/{n;s/.*/after = [$2]/}" "$(user_folder)/goals/demo/roadmap.v1.md"
+}
+
+# not_made <slice>: the slice has no branch, no record of a slice below and no start mark.
+not_made() {
+  [ -z "$(git branch --list "slice/demo/$1")" ]
+  [ ! -e "$(store)/stands-on/demo/$1.toml" ]
+  [ ! -e "$(store)/started/demo/$1" ]
+}
+
+# waits <slice> <names>: the start is refused until <names> have shipped, and nothing is made.
+waits() {
+  sh_start "$1" --goal demo
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: wait for $2 to ship" ]
+  not_made "$1"
+}
+
+@test "start: a slice is made on the open branch of the slice it follows once that one is ready to ship" {
+  local top alpha
+  suite_repo
+  top=$PWD
+  sed -i 's|^owns = \["src/beta.rs"\]|owns = ["src/beta.rs", "src/alpha.rs"]|' "$(user_folder)/goals/demo/roadmap.v1.md"
+  add_goal other
+  plan_ready beta
+  ready alpha DW1
+  alpha=$(git rev-parse HEAD)
+  git checkout -q main
+  git branch slice/other/beta main
+  sh_start beta --goal demo
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"other/beta"*"src/beta.rs"* ]]
+  not_made beta
+  git branch -q -D slice/other/beta
+
+  sh_start beta --goal demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "started beta on slice/demo/beta, made on slice/demo/alpha until that one is merged; its worktree: $top/.shipit/wt/demo/beta" ]
+  [ "$(git rev-parse 'slice/demo/beta^')" = "$alpha" ]
+  [ "$(cat "$(store)/stands-on/demo/beta.toml")" = $'branch = "slice/demo/alpha"\ncommit = "'"$alpha"'"' ]
+  [ "$(git -C .shipit/wt/demo/beta symbolic-ref --short HEAD)" = slice/demo/beta ]
+}
+
+@test "start: a slice still waits when the one it follows is not ready, stands on another, or is not the only one" {
+  local road
+  suite_repo
+  road="$(user_folder)/goals/demo/roadmap.v1.md"
+  sed -i -e 's/^test_drive = true/test_drive = false/' \
+    -e '/^\[\[proof\]\]/i [[slice]]\nname = "delta"\nafter = ["beta"]\nmeets = []\nowns = ["src/delta.rs"]\ntest_drive = false\n' "$road"
+  after gamma ''
+  plan_ready alpha
+  plan_ready beta
+  plan_ready delta
+  mapped_work alpha DW1
+  check_here
+  git checkout -q main
+  waits beta alpha
+
+  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve >/dev/null
+  after beta '"alpha", "gamma"'
+  waits beta "alpha, gamma"
+
+  plain_commit gamma-1
+  ship_entry gamma demo "$(git rev-parse HEAD)"
+  waits beta alpha
+
+  git checkout -q slice/demo/alpha
+  git merge -q --no-edit main
+  check_here
+  git checkout -q main
+  sh_start beta --goal demo
+  [ "$status" -eq 0 ]
+  (
+    cd .shipit/wt/demo/beta
+    plain_commit beta-1
+    commit_map demo beta 'DW2 = ["one"]'
+    check_here
+  )
+  "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve >/dev/null
+  st
+  [[ $(the_line beta) == "demo/beta: checked. Next: wait for alpha to ship. "* ]]
+  waits delta beta
+}
+
+@test "start: the build plan of a slice made on another is compared with that one" {
+  local base alpha
+  suite_repo
+  base=$(git rev-parse HEAD)
+  reviewed_plan beta "$(files_part "$base" alpha-1)"
+  ready alpha DW1
+  alpha=$(git rev-parse HEAD)
+  git checkout -q main
+  sh_start beta
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: files that the build plan of beta names changed since $base: alpha-1; update the build plan to $alpha first (shipit-slice, step 2)" ]
+  not_made beta
+
+  reviewed_plan beta "$(files_part "$alpha" alpha-1)"
+  plain_commit alpha-1
+  sh_start beta
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
+
+@test "start: a start on the base removes the record of an earlier start" {
+  make_slice_repo
+  plan_ready beta
+  ship_entry alpha
+  stands_on beta alpha "$(git rev-parse main)"
+  sh_start beta
+  [ "$status" -eq 0 ]
+  [ "$output" = "started beta on slice/demo/beta; its worktree: $PWD/.shipit/wt/demo/beta" ]
+  [ ! -e "$(store)/stands-on/demo/beta.toml" ]
+}
+
 # across_goal: two_repo_goal with no git hooks, since they run the installed shipit, and a gamma that
 # waits for nothing.
 across_goal() {

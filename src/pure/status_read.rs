@@ -1,10 +1,14 @@
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::pure::base::BaseRef;
+use crate::pure::logbook::merge_of;
 use crate::pure::merged::was_reviewed;
 use crate::pure::review::{Stored, check_base};
 use crate::pure::roadmap::SliceName;
-use crate::pure::state::{Counts, Facts, Kind, is_shipped};
+use crate::pure::stands_on::Followed;
+use crate::pure::state::{Counts, Facts, Kind, Splits, State, View, is_shipped, waiting_on};
 
 pub(crate) fn short(text: &str) -> String {
     text.get(..12).unwrap_or(text).to_owned()
@@ -89,6 +93,35 @@ pub(crate) fn merge_is_looked_for(fact: &Facts) -> bool {
         && was_reviewed(&fact.entries)
 }
 
+// What a slice still to be made follows, when one open slice alone holds it back: only then may it be
+// made on that one.
+pub(crate) fn held_by_one<'a>(
+    fact: &'a Facts,
+    (carried, splits): (&[SliceName], &'a Splits),
+) -> Option<Vec<&'a SliceName>> {
+    let to_make = matches!(fact.kind, Kind::Slice { .. })
+        && fact.work.is_none()
+        && fact.parts.is_empty()
+        && !is_shipped(&fact.entries);
+    let open = waiting_on(&fact.name, &fact.after, (carried, splits));
+    (to_make && open.len() == 1).then(|| waiting_on(&fact.name, &fact.after, (&[], splits)))
+}
+
+pub(crate) fn followed(fact: &Facts, seen: Option<&View>, top: &Path) -> Followed {
+    let here = fact.place.top == top;
+    if is_shipped(&fact.entries) {
+        if matches!(fact.kind, Kind::Proof) || !here {
+            return Followed::Elsewhere;
+        }
+        return merge_of(&fact.entries, &fact.name).map_or(Followed::Open, Followed::Merged);
+    }
+    let ready = seen.is_some_and(|view| view.state == State::ReadyToShip && view.merged.is_none());
+    fact.work
+        .as_ref()
+        .filter(|_| here && ready)
+        .map_or(Followed::Open, |work| Followed::Ready(work.commit.clone()))
+}
+
 pub(crate) fn shipped_names(facts: &[Facts]) -> Vec<SliceName> {
     facts
         .iter()
@@ -106,8 +139,8 @@ mod tests {
     use crate::pure::finding::Class;
     use crate::pure::goal::GoalName;
     use crate::pure::logbook::{Entry, Logged};
-    use crate::pure::state::{Kind, Plan, SlicePlace, Work};
-    use crate::pure::testing::name;
+    use crate::pure::state::{Kind, Plan, Policy, SlicePlace, Work, carried, view};
+    use crate::pure::testing::{name, oid, setup_with};
 
     fn config() -> ProptestConfig {
         ProptestConfig {
@@ -140,6 +173,7 @@ mod tests {
                 review: None,
             }),
             work: work.map(|(patch, tree)| Work {
+                commit: oid('c'),
                 commits: 1,
                 checked: None,
                 patch_id: patch.map(ToOwned::to_owned),
@@ -150,6 +184,7 @@ mod tests {
                 tested: None,
                 pushed: false,
                 stale: None,
+                stands_on: None,
             }),
             entries: if shipped {
                 vec![Logged {
@@ -335,6 +370,79 @@ mod tests {
                 merge_is_looked_for(&fact),
                 !proof && !split && !shipped && reviewed
             );
+        }
+
+        #[test]
+        fn a_followed_slice_is_ready_open_merged_or_elsewhere(
+            [proof, here, judged, merged] in any::<[bool; 4]>(),
+            state in proptest::sample::select(vec![State::Made, State::Checked, State::ReadyToShip]),
+            logged in proptest::option::of(proptest::sample::select(vec!["a full id", "a short id", "a note"])),
+        ) {
+            let mut fact = facts("alpha", None, Some((None, "tree")), false);
+            fact.place.top = "/here".into();
+            if proof {
+                fact.kind = Kind::Proof;
+            }
+            let shipped = |commit: &str| Entry::ShippedMerge {
+                commit: commit.to_owned(),
+                matched: true,
+                note: None,
+            };
+            fact.entries.extend(logged.map(|how| Logged {
+                slice: slice("alpha"),
+                entry: match how {
+                    "a full id" => shipped(oid('d').as_str()),
+                    "a short id" => shipped("d"),
+                    _ => Entry::ShippedProof { note: "shown".to_owned() },
+                },
+            }));
+            let setup = setup_with(&[]);
+            let policy = Policy { setup: &setup, shipped: &[], splits: &[], proven: &[], below: None };
+            let seen = View { state, merged: merged.then(|| "d".to_owned()), ..view(&fact, &policy) };
+            let wanted = match logged {
+                Some(_) if proof || !here => Followed::Elsewhere,
+                Some("a full id") => Followed::Merged(oid('d')),
+                None if here && judged && !merged && state == State::ReadyToShip => {
+                    Followed::Ready(oid('c'))
+                }
+                Some(_) | None => Followed::Open,
+            };
+            let top = Path::new(if here { "/here" } else { "/there" });
+            prop_assert_eq!(followed(&fact, judged.then_some(&seen), top), wanted);
+        }
+
+        #[test]
+        fn a_slice_may_be_made_on_another_only_when_it_is_to_be_made_and_one_slice_holds_it_back(
+            [proof, made, split, shipped, alpha_split] in any::<[bool; 5]>(),
+            shipped_before in any::<[bool; 4]>(),
+            after in proptest::sample::subsequence(vec![slice("alpha"), slice("gamma"), slice("omega")], 0..=3),
+        ) {
+            let mut fact = facts("beta", None, made.then_some((None, "tree")), shipped);
+            if proof {
+                fact.kind = Kind::Proof;
+            }
+            if split {
+                fact.parts = vec![slice("beta-a")];
+            }
+            fact.after.clone_from(&after);
+            let parts = vec![slice("alpha-a"), slice("alpha-b")];
+            let splits = if alpha_split { vec![(slice("alpha"), parts.clone())] } else { Vec::new() };
+            let follows: Vec<SliceName> = after
+                .iter()
+                .flat_map(|name| {
+                    if alpha_split && *name == slice("alpha") { parts.clone() } else { vec![name.clone()] }
+                })
+                .collect();
+            let done: Vec<SliceName> = follows
+                .iter()
+                .zip(shipped_before)
+                .filter(|(_, done)| *done)
+                .map(|(name, _)| name.clone())
+                .collect();
+            let to_make = !(proof || made || split || shipped);
+            let wanted = (to_make && follows.len() == done.len() + 1)
+                .then(|| follows.iter().collect::<Vec<_>>());
+            prop_assert_eq!(held_by_one(&fact, (&carried(&done, &splits), &splits)), wanted);
         }
 
         #[test]

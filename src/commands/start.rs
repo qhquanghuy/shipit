@@ -18,6 +18,7 @@ use crate::edge::site::{Site, Sites, site_of};
 use crate::edge::slice_git::{
     changed_with_status, create_branch_at, create_branch_with_file, origin_branch_of,
 };
+use crate::edge::stands_on::record_below;
 use crate::edge::worktrees::ensure_slice_worktree;
 use crate::edge::write;
 use crate::pure::base::BaseRef;
@@ -33,9 +34,10 @@ use crate::pure::overlap::{Owner, overlap_refusal};
 use crate::pure::plan_files::{PlanFiles, files_of};
 use crate::pure::receipt::Oid;
 use crate::pure::review::tool;
-use crate::pure::roadmap::{Element, SliceName, splits};
+use crate::pure::roadmap::{Element, Roadmap, SliceName, splits};
 use crate::pure::setup::HEAD;
 use crate::pure::setup_source::SetupSource;
+use crate::pure::stands_on::Below;
 use crate::pure::state::{StartFacts, View, carried, start_refusal, waiting_on};
 use crate::pure::tests_ran::map_path;
 use crate::pure::text::comma_list;
@@ -47,10 +49,10 @@ const WORKTREES: [&str; 2] = ["/.shipit/wt/", "/.claude/worktrees/"];
 pub(crate) const HIDDEN: bool = false;
 pub(crate) const NEEDS_SETUP: bool = true;
 pub(crate) const USAGE: &str = "usage: shipit start <slice> [--goal <name>]";
-pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own, or when a file that its build plan names has changed on the base since the plan was read (a build plan that names no files starts with a note); fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is the base's tip with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there. With --goal it also runs from a folder outside any repository. A slice of a goal over several repositories is started in its own repository, by that repository's setup.";
+pub(crate) const SUMMARY: &str = "Makes the slice's branch on the base's tip with one commit, the done-when map skeleton (each item's line from the newest goal, no tests yet), written without a checkout, and logs it, and makes the slice's worktree on that branch at .shipit/wt/<goal>/<slice> under the main working copy (when git cannot, it warns and the start stands), refused at the parallel cap, which counts all goals but the branches of completed goals, and while a started, unshipped slice of any goal owns paths that overlap its own, or when a file that its build plan names has changed on the base since the plan was read (a build plan that names no files starts with a note); a slice that waits for one other slice only, of the same repository, is made on the open branch of that one once it is ready to ship and its branch here holds the merge of every other slice that this one follows: the branch then starts at that head, .git/shipit/stands-on/<goal>/<slice>.toml records it, the build plan is compared with it, and the paths of that one slice may overlap; fetch first, since a goal that another clone has not pushed is not seen, and two starts at the same moment can both pass the cap. It adds /.shipit/wt/ and /.claude/worktrees/ to the git common dir's info/exclude, so the worktree it makes and the worktrees of isolated agents stay out of git. With a private setup the branch is that starting commit with no commit of its own, and the map skeleton is .git/shipit/coverage/<goal>/<slice>.toml, written only when no file is there. With --goal it also runs from a folder outside any repository. A slice of a goal over several repositories is started in its own repository, by that repository's setup.";
 pub(crate) const EXITS: [&str; 4] = [
     "started",
-    "refused: a split slice, build plan not ready, an after slice not shipped, the branch exists, the cap is reached, a started slice owns overlapping paths, or a file its build plan names has changed",
+    "refused: a split slice, build plan not ready, a slice it follows that is neither shipped nor ready to ship, the branch exists, the cap is reached, a started slice owns overlapping paths, or a file its build plan names has changed",
     "usage, setup, goal or roadmap error, a build plan whose list of files cannot be read, or a goal name that is already used",
     "",
 ];
@@ -71,11 +73,14 @@ fn started_owner<'a>(loaded: &'a [StoredGoal], view: &'a View) -> Option<Owner<'
 fn overlap_with_started(
     loaded: &[StoredGoal],
     views: &[&View],
-    this: &Owner<'_>,
+    (this, below): (&Owner<'_>, Option<&Below>),
 ) -> Option<String> {
+    // The files of the slice it is made on are in its branch already.
+    let is_below =
+        |view: &View| below.is_some_and(|on| view.goal == *this.goal && view.name == on.slice);
     let started: Vec<Owner<'_>> = views
         .iter()
-        .filter(|view| view.started)
+        .filter(|view| view.started && !is_below(view))
         .filter_map(|view| started_owner(loaded, view))
         .collect();
     overlap_refusal(this, &started)
@@ -148,6 +153,23 @@ fn tip_of(git: &Git, base: &BaseRef) -> Result<Oid, Failure> {
         .ok_or_else(|| Failure::usage(format!("{base} is not a commit")))
 }
 
+// What a slice waits for, in the roadmap's order. By the logbook: a slice it follows may be in
+// another repository, which has no view here.
+fn still_open<'a>(
+    roadmap: &'a Roadmap,
+    (slice, after): (&SliceName, &[SliceName]),
+    entries: &[Logged],
+) -> Vec<&'a SliceName> {
+    let splits = splits(roadmap);
+    let names = || roadmap.elements.iter().map(element_name);
+    let shipped: Vec<SliceName> = names()
+        .filter(|name| is_shipped_by(entries, name))
+        .cloned()
+        .collect();
+    let unfinished = waiting_on(slice, after, (&carried(&shipped, &splits), &splits));
+    names().filter(|name| unfinished.contains(name)).collect()
+}
+
 // A build plan from before the Files part was asked for has nothing to compare: a note, no refusal.
 fn refuse_old_plan(
     site: &Site,
@@ -215,14 +237,17 @@ fn log_start(
 // The start stands whether or not git could make the folder; each failure text says what to do.
 fn tell_started(
     git: &Git,
-    (slice, branch): (&SliceName, &str),
+    (slice, branch, below): (&SliceName, &str, Option<&Below>),
     worktree: &Path,
     (out, err): (&mut dyn Write, &mut dyn Write),
 ) {
+    let on = below.map_or_else(String::new, |below| {
+        format!(", made on {} until that one is merged", below.branch)
+    });
     let told = match ensure_slice_worktree(git, worktree, branch) {
         Ok(path) => writeln!(
             out,
-            "started {slice} on {branch}; its worktree: {}",
+            "started {slice} on {branch}{on}; its worktree: {}",
             path.display()
         ),
         Err(failure) => {
@@ -232,7 +257,7 @@ fn tell_started(
                 failure.message
             )
             .ok();
-            writeln!(out, "started {slice} on {branch}")
+            writeln!(out, "started {slice} on {branch}{on}")
         }
     };
     told.ok();
@@ -245,14 +270,14 @@ fn make_branch(
     git: &Git,
     source: SetupSource,
     (goal, slice, branch): (&GoalName, &SliceName, &str),
-    (base_ref, skeleton): (&BaseRef, &CoverageMap),
+    (at, skeleton): ((&BaseRef, &Oid), &CoverageMap),
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     match source {
         SetupSource::Committed => create_branch_with_file(
             git,
             branch,
-            base_ref,
+            at,
             (&map_path(goal, slice), to_toml(skeleton).as_bytes()),
             &format!("shipit start: done-when map skeleton of {goal}/{slice}"),
         ),
@@ -267,7 +292,7 @@ fn make_branch(
             } else {
                 write_map(git, goal, slice, &to_toml(skeleton))?;
             }
-            create_branch_at(git, branch, base_ref)
+            create_branch_at(git, branch, at)
         }
     }
 }
@@ -314,21 +339,11 @@ pub(crate) fn run(
         .iter()
         .find(|view| view.goal == goal && view.name == slice)
         .ok_or_else(unknown_slice)?;
-    let splits = splits(&roadmap);
-    // By the logbook: a slice this one follows may be in another repository, which has no view here.
     let entries = read_logbook(goals, &goal)?;
-    let names = roadmap.elements.iter().map(element_name);
-    let shipped: Vec<SliceName> = names
-        .filter(|name| is_shipped_by(&entries, name))
-        .cloned()
-        .collect();
-    let unfinished = waiting_on(&slice, after, (&carried(&shipped, &splits), &splits));
-    let waiting: Vec<&SliceName> = roadmap
-        .elements
-        .iter()
-        .map(element_name)
-        .filter(|name| unfinished.contains(name))
-        .collect();
+    let waiting = match &this.below {
+        Some(_) => Vec::new(),
+        None => still_open(&roadmap, (&slice, after), &entries),
+    };
     let started_goals: Vec<GoalName> = views
         .iter()
         .filter(|view| view.started)
@@ -351,12 +366,16 @@ pub(crate) fn run(
         slice: &slice,
         owns,
     };
-    if let Some(why) = overlap_with_started(&loaded, &views, &this_owner) {
+    if let Some(why) = overlap_with_started(&loaded, &views, (&this_owner, this.below.as_ref())) {
         return Err(Failure::no(why));
     }
 
     refuse_used_goal(&site, (&entries, &views), &goal)?;
-    let target = tip_of(git, &site.base_ref)?;
+    // One commit for the comparison, the record and the branch: the open branch may move meanwhile.
+    let (from, target) = match &this.below {
+        Some(below) => (below.base_ref(), below.commit.clone()),
+        None => (site.base_ref.clone(), tip_of(git, &site.base_ref)?),
+    };
     refuse_old_plan(&site, (&goal, &slice), &target, err)?;
 
     let items = newest_goal_items(goals, &goal)
@@ -367,11 +386,13 @@ pub(crate) fn run(
 
     let branch = slice_branch(&goal, &slice);
     mark_started(repo, &goal, &slice)?;
+    // Before the branch, so that none is ever there without the record of what it stands on.
+    record_below(git, (&goal, &slice), this.below.as_ref())?;
     make_branch(
         git,
         source,
         (&goal, &slice, &branch),
-        (&site.base_ref, &skeleton),
+        ((&from, &target), &skeleton),
         out,
     )?;
     log_start(goals, (&goal, &slice), branch.clone())?;
@@ -382,7 +403,12 @@ pub(crate) fn run(
     }
     // The main working copy holds the folder, whatever folder or worktree the start ran in.
     let worktree = slice_worktree(&git.main_top()?, &goal, &slice);
-    tell_started(git, (&slice, &branch), &worktree, (out, err));
+    tell_started(
+        git,
+        (&slice, &branch, this.below.as_ref()),
+        &worktree,
+        (out, err),
+    );
     Ok(())
 }
 

@@ -155,9 +155,9 @@ The commands, their usage and their exit codes are printed by `shipit help` and 
 | build plan ready | a build plan exists and, at the full level, has a valid review receipt |
 | made | the slice's branch has commits beyond the base, or beyond the commit of the slice it stands on |
 | checked | a valid check receipt exists for the current version |
-| ready to ship | checked, and valid receipts exist for the informed review, the second opinion when the slice's review level is full, and, if marked, the test drive; every finding is fixed or is a known issue; every done-when item the slice meets is confirmed |
+| ready to ship | checked, and valid receipts exist for the informed review, the second opinion when the slice's review level is full, and, if marked, the test drive; every finding is fixed or is a known issue; every done-when item the slice meets is confirmed; never while the slice stands on another one |
 | shipped | the logbook holds a "shipped" entry naming the owner's merge |
-| split | the roadmap gives the slice `split_into`; it is closed, and its parts carry its work and its done-when items |
+| split | the roadmap gives the slice `split_into`; it is closed, and its parts carry its work and its done-when items; a slice that stands on it moves once every part has shipped, and one that stands on a slice given up for good is started again |
 
 A slice only moves forward by gaining a receipt or a logbook entry. It moves back by itself when
 the work changes: the receipts no longer match, so the computed state drops.
@@ -180,7 +180,8 @@ base branch's setup does.
 `shipit status` names the level on a slice's line only when it is full: `Review estimate: full
 (<reasons>).` from the owns, `Review: full (<reasons>).` from the diff; `shipit status --json` gives
 every unshipped slice `"review": {"level", "from", "reasons"}`, plus `"mapped_tests"` with every
-edited mapped test by its full name when there is one, and the pull-request summary has a
+edited mapped test by its full name when there is one, and `"stands_on"` with the slice below, its branch and the commit when the
+slice stands on another one, and the pull-request summary has a
 `Review level` line. The mapped-test rule takes the span of each line that names a mapped test
 (attributes, decorators and comments above it, also a multi-line attribute and blank lines between
 them, a braced body, or an indented block; a name on its own argument line belongs to the call

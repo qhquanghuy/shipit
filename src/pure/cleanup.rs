@@ -163,7 +163,8 @@ pub(crate) struct Cleanup {
     pub(crate) kept_branches: Vec<KeptBranch>,
     // The listed worktrees inside a drafts folder keep it: ShipIt did not make them.
     pub(crate) drafts: Vec<(String, Vec<PathBuf>)>,
-    pub(crate) marks: Option<PathBuf>,
+    // The folders that `shipit start` writes for a goal.
+    pub(crate) marks: Vec<PathBuf>,
     pub(crate) receipts: Result<Vec<PathBuf>, String>,
     pub(crate) work: Result<WorkCount, String>,
     pub(crate) records: Vec<(PathBuf, Rewrite)>,
@@ -591,7 +592,7 @@ mod tests {
             branches in proptest::collection::vec("[a-z]{1,4}", 0..3),
             held in proptest::collection::vec(("[a-z]{1,4}", 0..3_u8), 0..3),
             drafts in proptest::collection::vec(("[a-z]{1,4}", 0..3_usize), 0..3),
-            marks in any::<bool>(),
+            marks in proptest::sample::subsequence(vec!["started", "stands-on"], 0..=2),
             receipts in proptest::option::of(proptest::collection::vec("[a-z]{1,4}", 0..4)),
             work in proptest::option::of((0..3_usize, 0..3_usize, 0..3_usize)),
             records in proptest::collection::vec(("[a-z]{1,4}", any::<bool>(), 0..3_usize), 0..3),
@@ -631,7 +632,7 @@ mod tests {
                         (format!(".shipit/td/{name}"), held)
                     })
                     .collect(),
-                marks: marks.then(|| PathBuf::from("/c/shipit/started/demo")),
+                marks: marks.iter().map(|name| PathBuf::from(format!("/c/shipit/{name}/demo"))).collect(),
                 receipts: receipts
                     .clone()
                     .map(|names| names.iter().map(|name| PathBuf::from(format!("/c/{name}.json"))).collect())
@@ -673,9 +674,7 @@ mod tests {
                     format!("- kept drafts .shipit/td/{name}: it holds the worktree {}", held.join(", "))
                 }
             }));
-            if marks {
-                want.push("- start marks /c/shipit/started/demo".to_owned());
-            }
+            want.extend(marks.iter().map(|name| format!("- start marks /c/shipit/{name}/demo")));
             match &receipts {
                 Some(names) => {
                     let mut sorted = names.clone();

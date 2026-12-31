@@ -182,6 +182,12 @@ An entry marked (lead's call) is a decision the owner has not ruled on; an unmar
   The next slice then does not wait for the owner's merge, and the pull request shows only its own change, judged by the base's setup.
   - Ruled out: a pull request on the branch below at once. After a squash merge someone must rewrite the pushed branch, the owner could merge it into the lower branch by mistake, and CI would judge it by the lower branch's setup.
   - Ruled out: a chain of unmerged slices. One fix round at the bottom would move every slice above it.
+- **A slice is made on another only once that one waits for nothing but its merge.** (lead's call)
+  Its reviews are done then, so the slice below rarely changes under the upper one.
+  - Ruled out: from the first commit of the slice below on. Each of its fix rounds could undo work on the upper slice.
+- **The upper slice takes a fix of the slice below only at the move.** (lead's call)
+  The move checks it again anyway, and until then its receipts stay valid.
+  - Ruled out: moving it at each fix round of the slice below. Every such move would need a new check, and maybe a new review.
 - **What a slice stands on is a file in the git folder that names the branch and the commit, not a guess from the branches.** (lead's call)
   The check, the review key and the move all need the exact commit, also after the branch below is gone.
   - Ruled out: the merge base with the branch below. It is gone after that branch's merge, and wrong after its fix round.
