@@ -253,6 +253,27 @@ shared_file() {
     "$(printf 'beta true\ngamma true')" ]
 }
 
+@test "log: a slice moved after its review ships with that review" {
+  edited_pair
+  review_beta
+  squash_alpha
+  "$SHIPIT_BIN" onto-base beta --goal demo
+  (cd .shipit/wt/demo/beta && check_here)
+  git merge -q --squash slice/demo/beta
+  printf 'not reviewed\n' >>alpha-1
+  git commit -q -am "squash beta with one more line"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"HEAD is not the merge of beta's reviewed change into main"* ]]
+
+  git reset -q --hard HEAD~1
+  git merge -q --squash slice/demo/beta
+  git commit -q -m "squash beta"
+  lg beta shipped --merge HEAD
+  [ "$status" -eq 0 ]
+  [ "$(jq -r 'select(.event == "shipped" and .slice == "beta") | .matched' "$(user_folder)/goals/demo/logbook.jsonl")" = true ]
+}
+
 @test "log: a conflict is refused even when the squash keeps the file as git printed it, then passes with --unmatched --note" {
   make_slice_repo
   shared_file

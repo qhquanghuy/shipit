@@ -98,6 +98,35 @@ stacked_pair() {
   plain_commit beta-1
 }
 
+# edited_pair: slice/demo/alpha with one new file from main and slice/demo/beta, made on it and
+# recorded, which edits that file in two commits; back on main.
+edited_pair() {
+  make_slice_repo
+  make_work slice/demo/alpha 1
+  git checkout -q -b slice/demo/beta
+  stands_on beta alpha
+  printf 'one\n' >>alpha-1
+  git commit -q -am "beta one"
+  printf 'two\n' >>alpha-1
+  git commit -q -am "beta two"
+  git checkout -q main
+}
+
+# review_beta: beta checked and with an informed review; back on main.
+review_beta() {
+  git checkout -q slice/demo/beta
+  check_here
+  "$SHIPIT_BIN" receipt informed-review beta --author sonnet:high --by opus:high --result approve >/dev/null
+  git checkout -q main
+}
+
+# squash_alpha: alpha squash-merged on main and logged shipped by that commit.
+squash_alpha() {
+  git merge -q --squash slice/demo/alpha
+  git commit -q -m "squash alpha"
+  ship_entry alpha demo "$(git rev-parse HEAD)"
+}
+
 # rec <args>: run shipit receipt, stdout in $output, stderr in $stderr.
 rec() {
   run --separate-stderr "$SHIPIT_BIN" receipt "$@"
