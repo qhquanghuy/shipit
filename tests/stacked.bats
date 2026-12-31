@@ -180,6 +180,60 @@ push_beta() {
   [ -z "$stderr" ]
 }
 
+# gamma_line <text>: status gives gamma that state and next step.
+gamma_line() {
+  st
+  [ "$status" -eq 0 ]
+  [[ $(the_line gamma) == "demo/gamma: $1. "* ]]
+}
+
+# lead_line: the main lead's line, from $output.
+lead_line() {
+  grep '^  main lead: ' <<<"$output"
+}
+
+@test "stacked: a slice is made, checked and reviewed while the one below waits, then moved and ready to ship" {
+  local below top
+  suite_repo
+  top=$PWD
+  plan_ready gamma
+  ready alpha DW1
+  below=$(git rev-parse HEAD)
+  git checkout -q main
+  "$SHIPIT_BIN" start gamma
+  cd .shipit/wt/demo/gamma
+  plain_commit gamma-1
+  commit_map demo gamma 'DW3 = ["one"]'
+  check_here
+  [ "$(jq -r '[.size.files, .base_commit] | join(" ")' "$(receipt_here)")" = "2 $below" ]
+  "$SHIPIT_BIN" receipt informed-review gamma --author sonnet:high --by opus:high --result approve
+  gamma_line "checked. Next: wait for alpha to ship"
+  [[ $output != *"run: shipit "*gamma* ]]
+  [[ $output != *"onto-base"* ]]
+  [[ $(lead_line) != *gamma* ]]
+  st --json
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "gamma") | .stands_on' <<<"$output")" = \
+    '{"slice":"alpha","branch":"slice/demo/alpha","commit":"'"$below"'"}' ]
+
+  cd "$top"
+  git checkout -q slice/demo/alpha
+  printf 'fixed\n' >>alpha-1
+  git commit -q -am "a fix round of alpha"
+  git checkout -q main
+  squash_alpha
+  gamma_line "checked. Next: lead: shipit onto-base gamma --goal demo"
+  grep -qxF "  run: shipit onto-base gamma --goal demo" <<<"$output"
+  [[ $(lead_line) == *gamma* ]]
+  run --separate-stderr "$SHIPIT_BIN" onto-base gamma --goal demo
+  [ "$status" -eq 0 ]
+  cd .shipit/wt/demo/gamma
+  grep -qxF fixed alpha-1
+  check_here
+  gamma_line "ready to ship. Next: lead: git push -u origin slice/demo/gamma; owner: merge the pull request; lead: shipit log gamma shipped --merge <merge commit> --goal demo"
+  st --json
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "gamma") | has("stands_on")' <<<"$output")" = false ]
+}
+
 onto_base() {
   run --separate-stderr "$SHIPIT_BIN" onto-base "$@"
 }

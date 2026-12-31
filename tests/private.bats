@@ -1300,6 +1300,40 @@ shipped_at() {
     "$1" "$2" >>"$book"
 }
 
+@test "start: with a private setup a slice is made on another, checked by its own files and moved" {
+  local top alpha
+  private_suite
+  top=$PWD
+  plan_ready beta
+  "$SHIPIT_BIN" start alpha
+  put_alpha_map 'DW1 = ["one"]'
+  cd .shipit/wt/demo/alpha
+  plain_commit alpha-1
+  plain_commit alpha-2
+  check_here
+  "$SHIPIT_BIN" receipt informed-review alpha --author sonnet:high --by opus:high --result approve
+  alpha=$(git rev-parse HEAD)
+  cd "$top"
+  "$SHIPIT_BIN" start beta
+  [ "$(git rev-parse slice/demo/beta)" = "$alpha" ]
+  st
+  [[ $(the_line beta) == "demo/beta: build plan ready. Next: maker: make the slice on slice/demo/beta. "* ]]
+  put_slice_map beta 'DW2 = ["receipt: first"]'
+  cd .shipit/wt/demo/beta
+  plain_commit beta-1
+  check_here
+  [ "$(jq -r '[.size.files, .base_commit] | join(" ")' "$(store)/receipts/check/$(git rev-parse 'HEAD^{tree}').json")" = "1 $alpha" ]
+
+  cd "$top"
+  git merge -q --squash slice/demo/alpha
+  git commit -q -n -m "squash alpha"
+  ship_entry alpha demo "$(git rev-parse HEAD)"
+  "$SHIPIT_BIN" onto-base beta --goal demo
+  cd .shipit/wt/demo/beta
+  check_here
+  [ "$(jq -r '[.size.files, .base_ref] | join(" ")' "$(store)/receipts/check/$(git rev-parse 'HEAD^{tree}').json")" = "1 refs/heads/main" ]
+}
+
 # old_fold <tests>: the fold of the completed goal old, written by hand, whose DW1 lists those tests.
 old_fold() {
   local dir
