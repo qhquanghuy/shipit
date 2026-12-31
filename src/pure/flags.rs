@@ -65,6 +65,28 @@ pub(crate) fn worker_flag(flag: &str, text: Option<&str>, usage: &str) -> Result
         .ok_or_else(|| Failure::usage(format!("{flag} '{text}' is not <model>:<effort>; {usage}")))
 }
 
+// The arguments of a command that takes one slice and `--goal`: the slice as typed.
+pub(crate) fn slice_and_goal(
+    args: &[OsString],
+    usage: &str,
+) -> Result<(String, Option<GoalName>), Failure> {
+    let mut goal = None;
+    let mut slice = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.to_str() {
+            Some("--goal") => goal_flag(&mut goal, rest.next(), usage)?,
+            Some(flag) if flag.starts_with("--") => return Err(unknown_argument(arg, usage)),
+            Some(word) => slice.push(word.to_owned()),
+            None => return Err(unknown_argument(arg, usage)),
+        }
+    }
+    match slice.as_slice() {
+        [only] => Ok((only.clone(), goal)),
+        _ => Err(Failure::usage(usage)),
+    }
+}
+
 pub(crate) fn unknown_argument(arg: &OsStr, usage: &str) -> Failure {
     Failure::usage(format!(
         "unknown argument '{}'; {usage}",

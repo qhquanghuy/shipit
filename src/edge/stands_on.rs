@@ -1,6 +1,6 @@
 #![expect(
     clippy::disallowed_methods,
-    reason = "this module reads the records of what a slice stands on"
+    reason = "this module reads and removes the records of what a slice stands on"
 )]
 
 use std::ffi::OsStr;
@@ -15,6 +15,7 @@ use crate::pure::branch::parse_slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::goal::GoalName;
 use crate::pure::messages::{NOT_TOML, say};
+use crate::pure::receipt::Oid;
 use crate::pure::roadmap::SliceName;
 use crate::pure::rules::invalid;
 use crate::pure::setup::{HEAD, toml_table};
@@ -46,6 +47,64 @@ pub(crate) fn read_below(
     parse_below(&table, (goal, slice))
         .map(Some)
         .map_err(|problems| Failure::usage(invalid(&label, &problems)))
+}
+
+pub(crate) fn forget_below(git: &Git, goal: &GoalName, slice: &SliceName) -> Result<(), Failure> {
+    fs::remove_file(record_file(git, goal, slice)?)
+        .map_err(|_why| Failure::usage(format!("cannot remove {}", record_label(goal, slice))))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rebased {
+    Moved,
+    TakenBack,
+}
+
+// Every setting that would let git touch more than this branch or ask a question is pinned:
+// `rebase.updateRefs` would move the branch of the slice below too. A stop is taken back, so the
+// branch is either moved whole or where it was.
+pub(crate) fn rebase_onto(worktree: &Git, (onto, from): (&Oid, &Oid)) -> Result<Rebased, Failure> {
+    let place = || {
+        (
+            worktree.current_branch(),
+            worktree.commit_of(OsStr::new(HEAD)),
+        )
+    };
+    let before = place();
+    let args: Vec<&OsStr> = [
+        "-c",
+        "rebase.updateRefs=false",
+        "-c",
+        "rerere.enabled=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "rebase",
+        "--quiet",
+        "--no-autostash",
+        "--no-autosquash",
+        "--no-fork-point",
+        "--no-rebase-merges",
+        "--onto",
+        onto.as_str(),
+        from.as_str(),
+    ]
+    .into_iter()
+    .map(OsStr::new)
+    .collect();
+    if worktree.output(&args).is_ok() {
+        return Ok(Rebased::Moved);
+    }
+    worktree
+        .output(&[OsStr::new("rebase"), OsStr::new("--abort")])
+        .ok();
+    if place() == before {
+        Ok(Rebased::TakenBack)
+    } else {
+        Err(Failure::usage(format!(
+            "git rebase stopped and could not be taken back: look at {} (git status there says how to go on)",
+            worktree.top().display()
+        )))
+    }
 }
 
 // What the slice of the branch checked out here stands on; None off a slice branch.

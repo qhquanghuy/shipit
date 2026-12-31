@@ -59,7 +59,6 @@ pub(crate) fn parse_below(table: &Table, (goal, own): (&GoalName, &SliceName)) -
 }
 
 // The merge of the slice below, as the goal's logbook and the base in this clone tell it.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BelowMerge {
     NotShipped,
@@ -68,7 +67,6 @@ pub(crate) enum BelowMerge {
 }
 
 // Where the slice's branch is.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sits {
     OnBase,
@@ -76,14 +74,12 @@ pub(crate) enum Sits {
     Elsewhere,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Move {
     Rebase,
     Forget,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 #[derive(Debug)]
 pub(crate) struct MoveFacts<'a> {
     pub(crate) of: (&'a GoalName, &'a SliceName),
@@ -96,7 +92,6 @@ pub(crate) struct MoveFacts<'a> {
 
 // A slice below that went in by a merge commit or a fast-forward is on the base with its own
 // commits; after a squash only its merge is.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 pub(crate) const fn sits(holds_below: bool, below_on_base: bool, holds_merge: bool) -> Sits {
     match (holds_below, below_on_base, holds_merge) {
         (true, true, _) | (false, _, true) => Sits::OnBase,
@@ -105,7 +100,6 @@ pub(crate) const fn sits(holds_below: bool, below_on_base: bool, holds_merge: bo
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
 pub(crate) fn next_move(facts: &MoveFacts<'_>) -> Result<Move, String> {
     let (goal, slice) = facts.of;
     let (below, base) = (&facts.below.slice, facts.base);
