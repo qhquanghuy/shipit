@@ -13,9 +13,8 @@ use crate::edge::worktrees::ensure_slice_worktree;
 use crate::pure::branch::slice_branch;
 use crate::pure::failure::Failure;
 use crate::pure::flags::slice_and_goal;
-use crate::pure::logbook::{Entry, Logged};
+use crate::pure::logbook::{Logged, merge_of};
 use crate::pure::receipt::Oid;
-use crate::pure::roadmap::SliceName;
 use crate::pure::stands_on::{Below, BelowMerge, Move, MoveFacts, next_move, sits};
 use crate::pure::worktrees::slice_worktree;
 
@@ -29,23 +28,6 @@ pub(crate) const EXITS: [&str; 4] = [
     "usage, setup, goal, roadmap or logbook error, a record that does not read, no such branch here, or a rebase that could not be taken back",
     "uncommitted changes in the slice's worktree, or a tracked file hidden from git",
 ];
-
-fn merge_of(entries: &[Logged], below: &SliceName) -> Option<Oid> {
-    entries
-        .iter()
-        .filter(|logged| logged.slice == *below)
-        .find_map(|logged| match &logged.entry {
-            Entry::ShippedMerge { commit, .. } => Oid::parse(commit),
-            Entry::ShippedProof { .. }
-            | Entry::Receipt { .. }
-            | Entry::Note { .. }
-            | Entry::KnownIssue { .. }
-            | Entry::Answer { .. }
-            | Entry::Started { .. }
-            | Entry::Raise { .. }
-            | Entry::Decision(_) => None,
-        })
-}
 
 fn facts<'a>(
     open: &'a OpenSlice,

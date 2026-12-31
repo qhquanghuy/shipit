@@ -4,16 +4,6 @@ bats_require_minimum_version 1.5.0
 load helpers
 load slice-helpers
 
-# ready <slice> <id>: a counting plan review, work that is checked and confirms <id> through the
-# suite's coverage run, and both reviews; the repo needs suite_repo and is left on the slice's branch.
-ready() {
-  plan_ready "$1"
-  mapped_work "$1" "$2"
-  check_here
-  "$SHIPIT_BIN" receipt informed-review "$1" --author sonnet:high --by opus:high --result approve >/dev/null
-  "$SHIPIT_BIN" receipt second-opinion "$1" --author sonnet:high --by opus:high --result approve >/dev/null
-}
-
 # split_alpha [meets]: alpha is split into a new part alpha-a that owns what alpha owns and meets [meets].
 split_alpha() {
   local road
