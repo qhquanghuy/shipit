@@ -268,7 +268,7 @@ The two goal rows run for the slice under check when its goal, read from the use
 
 Without a user folder (`HOME` is not set) the check fails with `no user folder: HOME is not set`. A bare item has no text to compare; its id is still checked.
 
-`shipit start` commits the skeleton as the first commit of the new branch: one commit on the base's tip that adds only `.shipit/coverage/<goal>/<slice>.toml`, an item for each id of the slice's `meets`, its `text` the item's line from the newest goal version in the store (no `text` when the store has no goal version, that version has no such item, or the item has no words) and `tests = []`. It writes no file in a working copy and moves no HEAD. A goal version that cannot be read stops the start (exit 2) before anything is made. So does an entry of the base in the map's way (`.shipit` as a file, or a folder at the map's path): it is never replaced. The commit needs `user.name` and `user.email`; without them the start stops (exit 2) and says so. `shipit status` counts a branch whose change is only that skeleton as not made yet. A map already on the base at that path is replaced in the commit (or kept, when the base has the same skeleton), and status still reads `build plan ready` right after the start; the change does not add the map, so once the slice has work the check names it missing. When `shipit check` judges whether a change is setup-only, it leaves the slice's own map out, so a setup-only slice started with `shipit start` still passes.
+`shipit start` commits the skeleton as the first commit of the new branch: one commit on the base's tip (or on the head of the slice it is made on) that adds only `.shipit/coverage/<goal>/<slice>.toml`, an item for each id of the slice's `meets`, its `text` the item's line from the newest goal version in the store (no `text` when the store has no goal version, that version has no such item, or the item has no words) and `tests = []`. It writes no file in a working copy and moves no HEAD. A goal version that cannot be read stops the start (exit 2) before anything is made. So does an entry of the base in the map's way (`.shipit` as a file, or a folder at the map's path): it is never replaced. The commit needs `user.name` and `user.email`; without them the start stops (exit 2) and says so. `shipit status` counts a branch whose change is only that skeleton as not made yet. A map already on the base at that path is replaced in the commit (or kept, when the base has the same skeleton), and status still reads `build plan ready` right after the start; the change does not add the map, so once the slice has work the check names it missing. When `shipit check` judges whether a change is setup-only, it leaves the slice's own map out, so a setup-only slice started with `shipit start` still passes.
 
 With a private setup the map is `.git/shipit/coverage/<goal>/<slice>.toml` in the git folder, never committed: `shipit start` makes no commit and writes the skeleton there (docs/setup.md, A private slice).
 
@@ -340,14 +340,14 @@ are required, and there is no other key.
 | `.files` | `must be an array of paths`, `must list at least one path` |
 | `.files[i]` | `must be a path inside the repository, written like src/a.rs or docs/`, `"<item>" is listed twice` |
 
-`shipit start` is the last to read it: after its other refusals it compares the trees at `commit` and at the tip of the
-base, where the branch will be made, so a change made between the reading and the review is seen too. A changed path that
+`shipit start` is the last to read it: after its other refusals it compares the trees at `commit` and at the commit
+where the branch will be made (the base's tip, or the head of the slice it is made on), so a change made between the reading and the review is seen too. A changed path that
 is a listed one, below it or a folder above it stops the start. A stopped start writes nothing. The short update that
 follows is step 2 of the skill `shipit-slice`.
 
 | Exit | After `shipit: ` | When |
 |---|---|---|
-| 1 | `files that the build plan of <slice> names changed since <commit>: <paths>; update the build plan to <target> first (shipit-slice, step 2)` | a listed file changed; `<paths>` names each one, and `<target>` is the base's tip, the new `commit` |
+| 1 | `files that the build plan of <slice> names changed since <commit>: <paths>; update the build plan to <target> first (shipit-slice, step 2)` | a listed file changed; `<paths>` names each one, and `<target>` is the new `commit`: the base's tip, or the head of the slice it is made on |
 | 1 | `the build plan of <slice> was read at <commit>, which this repository does not have; update the build plan to <target> first (shipit-slice, step 2)` | no such commit in the slice's repository |
 | 2 | `the build plan of <slice> has a Files part that cannot be read: <problems>` | a stored build plan with a wrong block (a copy by hand) |
 | 0 | `the build plan of <slice> names no files, so changes since its review are not looked for` | a build plan with no such block, from an older ShipIt: a note, and the slice starts |
@@ -356,7 +356,7 @@ follows is step 2 of the skill `shipit-slice`.
 
 A slice made on the open branch of another slice (a stacked slice) has a record of it, a whole TOML file in the git
 common directory: `shipit/stands-on/<goal>/<slice>.toml`, one for each such slice. Every working copy sees it, and it
-outlives the branch below. A slice with no record stands on the base.
+outlives the branch below. `shipit start` writes it, and `shipit onto-base` removes it. A slice with no record stands on the base.
 
 ```toml
 branch = "slice/demo/alpha"                          # the branch of the slice below, of the same goal
