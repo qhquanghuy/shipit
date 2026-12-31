@@ -286,11 +286,11 @@ fn listing_of(git: &Git, tree: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-// The branch is one commit on `parent`, a commit of the base, that adds one file, made with git plumbing: no
-// index, no working copy and no HEAD is touched, and no hook runs. No upstream is set, so a push
-// never lands on the base. The ref is created only if absent (the empty old value). An entry of
-// the base in the file's way (a file where a folder goes, a folder where the file goes) is
-// refused, never replaced.
+// The branch is one commit on `parent`, of the base or of the slice below, that adds one file, made
+// with git plumbing: no index, no working copy and no HEAD is touched, and no hook runs. No upstream
+// is set, so a push never lands on the base. The ref is created only if absent (the empty old
+// value). An entry of the parent in the file's way (a file where a folder goes, a folder where the
+// file goes) is refused, never replaced.
 pub(crate) fn create_branch_with_file(
     git: &Git,
     branch: &str,
@@ -370,8 +370,8 @@ pub(crate) fn create_branch_with_file(
     .map_err(|_why| cannot())
 }
 
-// A private slice's branch: `parent` itself, a commit of the base, created only if absent, with no
-// commit of its own.
+// A private slice's branch: `parent` itself, of the base or of the slice below, created only if
+// absent, with no commit of its own.
 pub(crate) fn create_branch_at(
     git: &Git,
     branch: &str,

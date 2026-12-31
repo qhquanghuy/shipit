@@ -53,7 +53,7 @@ A slice made on the open branch of another slice has a record of that branch and
 
 - it waits for one other slice only;
 - that one is in the same repository, and its branch is there;
-- that one is ready to ship, so it stands on the base itself: a slice on a slice on a slice is never made;
+- that one is ready to ship and its merge is not seen yet: once it is merged, the new slice waits for the logbook to say so and starts on the base. A slice that is ready to ship stands on the base itself, so a slice on a slice on a slice is never made;
 - the branch of that one holds the merge of every other slice that the new one follows.
 
 The start then says `started <slice> on <branch>, made on <branch below> until that one is merged; its worktree: <path>`. It compares
@@ -105,7 +105,7 @@ A refusal leaves the branch and its record as they were; only a conflict that `-
 | the branch is checked out outside the slice's worktree: the text of `shipit start` | 1 |
 | the slice's worktree is on another branch, its folder is gone, or it cannot be made: the text of `shipit start` | 1 |
 | `git rebase stopped and was taken back: the branch is as before. To settle it: shipit onto-base <slice> --goal <goal> --leave-conflict` | 1 |
-| with `--leave-conflict`, and on each later run while that rebase is not finished: `git rebase stopped at a conflict and is left in <worktree>: settle it there with git add and git rebase --continue (git rebase --abort takes it back), then shipit onto-base <slice> --goal <goal> again` | 1 |
+| with `--leave-conflict`, and on each later run while that rebase is not finished: `git rebase stopped at a conflict and is left in <worktree>: settle it there with git add and git rebase --continue (where that would open an editor, set GIT_EDITOR=true; git rebase --abort takes it back), then shipit onto-base <slice> --goal <goal> again` | 1 |
 | with `--leave-conflict`, when git stopped with no conflict to settle: `git rebase failed and left nothing to settle: the branch is as before` | 1 |
 | `no branch <branch> here: nothing to move` | 2 |
 | uncommitted changes in the slice's worktree | 3 |

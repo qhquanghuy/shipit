@@ -84,7 +84,8 @@ fn rebase(open: &OpenSlice, (below, tip): (&Below, &Oid), stop: AtConflict) -> R
     let left = || {
         Failure::no(format!(
             "git rebase stopped at a conflict and is left in {}: settle it there with git add and \
-             git rebase --continue (git rebase --abort takes it back), then {command} again",
+             git rebase --continue (where that would open an editor, set GIT_EDITOR=true; git \
+             rebase --abort takes it back), then {command} again",
             path.display()
         ))
     };
