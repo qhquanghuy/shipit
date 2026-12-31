@@ -50,16 +50,18 @@ pub(crate) fn read_below(
         .map_err(|problems| Failure::usage(invalid(&label, &problems)))
 }
 
-// The branch of an open slice as the one below, when it holds each of these commits. Only the branch
-// of this clone: a slice that stands on another is made and checked here.
+// The branch of an open slice as the one below, when it holds each of these commits and has not moved
+// since it was judged. Only the branch of this clone: a slice that stands on another is made and
+// checked here.
 pub(crate) fn open_branch(
     git: &Git,
     (goal, slice): (&GoalName, &SliceName),
-    holds: &[&Oid],
+    (judged, holds): (&Oid, &[&Oid]),
 ) -> Option<Below> {
     let branch = format!("refs/heads/{}", slice_branch(goal, slice));
     let head = git
         .commit_of(OsStr::new(&branch))
+        .filter(|head| head == judged)
         .filter(|head| holds.iter().all(|commit| git.is_ancestor(commit, head)))?;
     Below::of(goal, slice, head)
 }
@@ -97,7 +99,7 @@ pub(crate) enum Rebased {
     Stopped,
 }
 
-// Whether a rebase is stopped in the worktree, by either of the two folders git keeps one in.
+// Git keeps a stopped rebase in one of two folders, by the way it was run.
 pub(crate) fn rebase_left(worktree: &Git) -> bool {
     ["rebase-merge", "rebase-apply"].iter().any(|name| {
         worktree

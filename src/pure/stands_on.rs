@@ -77,8 +77,9 @@ pub(crate) fn to_toml(below: &Below) -> String {
 // A slice that another one follows, as far as that one may stand on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Followed {
-    // It only waits for the owner's merge, and its branch is in the same repository.
-    Ready,
+    // It only waits for the owner's merge, and its branch is in the same repository: the commit
+    // that was judged.
+    Ready(Oid),
     // Not shipped, or its merge cannot be read.
     Open,
     Merged(Oid),
@@ -86,21 +87,21 @@ pub(crate) enum Followed {
     Elsewhere,
 }
 
-// The one slice that a new one may be made on, and the merges that its branch must hold.
-pub(crate) fn made_on<'a>(
-    followed: &'a [(&'a SliceName, Followed)],
-) -> Option<(&'a SliceName, Vec<&'a Oid>)> {
+pub(crate) type MadeOn<'a> = (&'a SliceName, &'a Oid, Vec<&'a Oid>);
+
+// With the slice go its judged commit and the merges that commit must hold.
+pub(crate) fn made_on<'a>(followed: &'a [(&'a SliceName, Followed)]) -> Option<MadeOn<'a>> {
     let mut ready = None;
     let mut merges = Vec::new();
     for (name, how) in followed {
         match how {
-            Followed::Ready if ready.is_none() => ready = Some(*name),
-            Followed::Ready | Followed::Open => return None,
+            Followed::Ready(commit) if ready.is_none() => ready = Some((*name, commit)),
+            Followed::Ready(_) | Followed::Open => return None,
             Followed::Merged(commit) => merges.push(commit),
             Followed::Elsewhere => {}
         }
     }
-    ready.map(|name| (name, merges))
+    ready.map(|(name, commit)| (name, commit, merges))
 }
 
 // The merge of the slice below, as the goal's logbook and the base in this clone tell it.
@@ -219,7 +220,7 @@ mod tests {
 
     fn followed() -> impl Strategy<Value = Followed> {
         prop_oneof![
-            3 => Just(Followed::Ready),
+            3 => prop_oneof![Just(oid('a')), Just(oid('b'))].prop_map(Followed::Ready),
             1 => Just(Followed::Open),
             2 => prop_oneof![Just(oid('c')), Just(oid('d'))].prop_map(Followed::Merged),
             2 => Just(Followed::Elsewhere),
@@ -378,21 +379,23 @@ mod tests {
                 .map(|n| SliceName::parse(&format!("s{n}")).expect("a slice name"))
                 .collect();
             let all: Vec<(&SliceName, Followed)> = names.iter().zip(drawn).collect();
-            let ready: Vec<&SliceName> = all
+            let ready: Vec<(&SliceName, &Oid)> = all
                 .iter()
-                .filter(|(_, how)| *how == Followed::Ready)
-                .map(|(name, _)| *name)
+                .filter_map(|(name, how)| match how {
+                    Followed::Ready(commit) => Some((*name, commit)),
+                    Followed::Open | Followed::Merged(_) | Followed::Elsewhere => None,
+                })
                 .collect();
             let open = all.iter().any(|(_, how)| *how == Followed::Open);
             let merges: Vec<&Oid> = all
                 .iter()
                 .filter_map(|(_, how)| match how {
                     Followed::Merged(commit) => Some(commit),
-                    Followed::Ready | Followed::Open | Followed::Elsewhere => None,
+                    Followed::Ready(_) | Followed::Open | Followed::Elsewhere => None,
                 })
                 .collect();
             let wanted = match ready.as_slice() {
-                [one] if !open => Some((*one, merges)),
+                [(name, commit)] if !open => Some((*name, *commit, merges)),
                 _ => None,
             };
             prop_assert_eq!(made_on(&all), wanted);

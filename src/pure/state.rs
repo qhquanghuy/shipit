@@ -12,7 +12,7 @@ use crate::pure::lead_action::{LeadAct, LeadFacts};
 use crate::pure::logbook::{Decision, Entry, Logged, closed, decisions};
 use crate::pure::next_command::{onto_base_command, push_command};
 use crate::pure::rank::rank_verdict;
-use crate::pure::receipt::Stale;
+use crate::pure::receipt::{Oid, Stale};
 use crate::pure::repo_path::RepoPath;
 use crate::pure::review::{
     Claimed, ReceiptView, Stored, Verdict, counts, latest_verdict, open_findings,
@@ -209,6 +209,8 @@ pub(crate) enum Check {
 // What is known about the branch of a slice: its tip, and the receipts for that version.
 #[derive(Debug)]
 pub(crate) struct Work {
+    // The commit all of this was read at: a slice made on this one stands on it, and on no newer one.
+    pub(crate) commit: Oid,
     pub(crate) commits: u64,
     pub(crate) checked: Option<Check>,
     pub(crate) patch_id: Option<String>,
@@ -1794,6 +1796,7 @@ mod tests {
 
     fn facts(given: &Given) -> Facts {
         let work = given.made.then(|| Work {
+            commit: oid('b'),
             commits: 1,
             checked: given.checked.then(|| Check::Judged(diff(given.full))),
             patch_id: Some("patch".to_owned()),

@@ -107,7 +107,6 @@ pub(crate) fn held_by_one<'a>(
     (to_make && open.len() == 1).then(|| waiting_on(&fact.name, &fact.after, (&[], splits)))
 }
 
-// What a slice of the repository at `top` may take from one that it follows.
 pub(crate) fn followed(fact: &Facts, seen: Option<&View>, top: &Path) -> Followed {
     let here = fact.place.top == top;
     if is_shipped(&fact.entries) {
@@ -117,11 +116,10 @@ pub(crate) fn followed(fact: &Facts, seen: Option<&View>, top: &Path) -> Followe
         return merge_of(&fact.entries, &fact.name).map_or(Followed::Open, Followed::Merged);
     }
     let ready = seen.is_some_and(|view| view.state == State::ReadyToShip && view.merged.is_none());
-    if here && ready {
-        Followed::Ready
-    } else {
-        Followed::Open
-    }
+    fact.work
+        .as_ref()
+        .filter(|_| here && ready)
+        .map_or(Followed::Open, |work| Followed::Ready(work.commit.clone()))
 }
 
 pub(crate) fn shipped_names(facts: &[Facts]) -> Vec<SliceName> {
@@ -141,8 +139,8 @@ mod tests {
     use crate::pure::finding::Class;
     use crate::pure::goal::GoalName;
     use crate::pure::logbook::{Entry, Logged};
-    use crate::pure::state::{Kind, Plan, SlicePlace, Work, carried};
-    use crate::pure::testing::name;
+    use crate::pure::state::{Kind, Plan, Policy, SlicePlace, Work, carried, view};
+    use crate::pure::testing::{name, oid, setup_with};
 
     fn config() -> ProptestConfig {
         ProptestConfig {
@@ -175,6 +173,7 @@ mod tests {
                 review: None,
             }),
             work: work.map(|(patch, tree)| Work {
+                commit: oid('c'),
                 commits: 1,
                 checked: None,
                 patch_id: patch.map(ToOwned::to_owned),
@@ -371,6 +370,45 @@ mod tests {
                 merge_is_looked_for(&fact),
                 !proof && !split && !shipped && reviewed
             );
+        }
+
+        #[test]
+        fn a_followed_slice_is_ready_open_merged_or_elsewhere(
+            [proof, here, judged, merged] in any::<[bool; 4]>(),
+            state in proptest::sample::select(vec![State::Made, State::Checked, State::ReadyToShip]),
+            logged in proptest::option::of(proptest::sample::select(vec!["a full id", "a short id", "a note"])),
+        ) {
+            let mut fact = facts("alpha", None, Some((None, "tree")), false);
+            fact.place.top = "/here".into();
+            if proof {
+                fact.kind = Kind::Proof;
+            }
+            let shipped = |commit: &str| Entry::ShippedMerge {
+                commit: commit.to_owned(),
+                matched: true,
+                note: None,
+            };
+            fact.entries.extend(logged.map(|how| Logged {
+                slice: slice("alpha"),
+                entry: match how {
+                    "a full id" => shipped(oid('d').as_str()),
+                    "a short id" => shipped("d"),
+                    _ => Entry::ShippedProof { note: "shown".to_owned() },
+                },
+            }));
+            let setup = setup_with(&[]);
+            let policy = Policy { setup: &setup, shipped: &[], splits: &[], proven: &[], below: None };
+            let seen = View { state, merged: merged.then(|| "d".to_owned()), ..view(&fact, &policy) };
+            let wanted = match logged {
+                Some(_) if proof || !here => Followed::Elsewhere,
+                Some("a full id") => Followed::Merged(oid('d')),
+                None if here && judged && !merged && state == State::ReadyToShip => {
+                    Followed::Ready(oid('c'))
+                }
+                Some(_) | None => Followed::Open,
+            };
+            let top = Path::new(if here { "/here" } else { "/there" });
+            prop_assert_eq!(followed(&fact, judged.then_some(&seen), top), wanted);
         }
 
         #[test]

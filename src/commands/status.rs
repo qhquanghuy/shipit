@@ -367,7 +367,7 @@ fn work_of(
         only_the_skeleton(git, (&from, &commit), (goal, slice))
     });
     // A shipped slice's check was judged before its merge: a later setup does not take it away.
-    let tip = tip_of(git, (repo, (!shipped).then_some(now)), commit)?;
+    let tip = tip_of(git, (repo, (!shipped).then_some(now)), commit.clone())?;
     let patch = tip
         .checked
         .as_ref()
@@ -385,6 +385,7 @@ fn work_of(
         None => None,
     };
     Ok(Some(Work {
+        commit,
         commits,
         checked,
         informed: patch
@@ -802,8 +803,8 @@ fn below_of(
             (name, how)
         })
         .collect();
-    let (slice, merges) = made_on(&follows)?;
-    open_branch(&site.git, (&fact.goal, slice), &merges)
+    let (slice, commit, merges) = made_on(&follows)?;
+    open_branch(&site.git, (&fact.goal, slice), (commit, &merges))
 }
 
 // Each goal is judged twice: only the first pass tells which slices are ready to ship, and the
