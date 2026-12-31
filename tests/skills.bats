@@ -801,6 +801,28 @@ check_short_update() {
   broken check_short_update agents/planner.md 's/^Given an update/Given one/' "agents/planner.md: does not name an update"
 }
 
+# check_stacked: a slice can be made on the open branch of the one it follows; the slice lead gives the maker the commit it
+# stands on, waits for that merge and moves the slice, and the review compares with that commit.
+check_stacked() {
+  local root=$1 bad=0
+  five_skills "$root" || return 1
+  names_each "shipit-slice step 2" "$(step_of "$(skill_file "$root" shipit-slice)" 2)" \
+    'made on <branch>' 'stands_on.commit' || bad=1
+  names_each "shipit-slice step 7" "$(step_of "$(skill_file "$root" shipit-slice)" 7)" \
+    'Next: wait for <slices> to ship' 'shipit onto-base' '--leave-conflict' || bad=1
+  names_each "shipit-review Inputs" "$(section "$(skill_file "$root" shipit-review)" Inputs)" 'stands_on' || bad=1
+  names_each "shipit-roadmap How slices run" "$(section "$(skill_file "$root" shipit-roadmap)" 'How slices run')" \
+    'may name slices to make on that one' || bad=1
+  return "$bad"
+}
+
+@test "skills: a slice made on another waits for that merge, moves, is checked again, and is reviewed from the commit it stands on" {
+  holds check_stacked
+  broken check_stacked skills/shipit-slice/SKILL.md 's/stands_on\.commit/the base/g' "shipit-slice step 2: does not name stands_on.commit"
+  broken check_stacked skills/shipit-slice/SKILL.md 's/--leave-conflict//g' "shipit-slice step 7: does not name --leave-conflict"
+  broken check_stacked skills/shipit-review/SKILL.md 's/stands_on/the record/g' "shipit-review Inputs: does not name stands_on"
+}
+
 # check_plans_first: the roadmap skill has one slice lead for each slice, also one that waits, write its build plan
 # only, and the slice lead ends there.
 check_plans_first() {
