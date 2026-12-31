@@ -92,6 +92,41 @@ receipt_here() {
     "3 refs/heads/main $(git rev-parse main) true" ]
 }
 
+# stacked_status: alpha with 11 files, one over the light limit, and beta on it with a reviewed plan
+# and only the map skeleton of its start; left on beta.
+stacked_status() {
+  make_slice_repo
+  make_work slice/demo/alpha 11
+  git checkout -q -b slice/demo/beta
+  stands_on beta alpha
+  commit_map demo beta $'[DW2]\ntests = []'
+  plan_ready beta
+}
+
+@test "stacked: status counts and judges only the slice's own change" {
+  stacked_status
+  st
+  [ "$status" -eq 0 ]
+  [[ $(the_line beta) == "demo/beta: build plan ready."* ]]
+  plain_commit beta-1
+  check_here
+  st --json
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.goals[0].slices[] | select(.name == "beta") | .review' <<<"$output")" = '{"level":"light","from":"diff","reasons":[]}' ]
+}
+
+@test "stacked: status stops at a record that does not read and passes over one that is out of date" {
+  stacked_status
+  stands_on beta alpha "$(git commit-tree -m elsewhere 'main^{tree}')"
+  st
+  [ "$status" -eq 0 ]
+  [[ $(the_line beta) == "demo/beta: made."* ]]
+  printf 'branch = \n' >"$(store)/stands-on/demo/beta.toml"
+  st
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: $RECORD is not valid TOML: "* ]]
+}
+
 @test "stacked: a listed file that the slice below changed is not the upper slice's change" {
   make_slice_repo
   printf 'deny\n' >deny.toml
