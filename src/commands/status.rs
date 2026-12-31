@@ -393,6 +393,7 @@ fn work_of(
         tested,
         pushed,
         stale: tip.stale,
+        stands_on: None,
         patch_id: patch.map(|key| key.to_string()),
         tree: tip.tree.to_string(),
     }))

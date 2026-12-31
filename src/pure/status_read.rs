@@ -172,6 +172,7 @@ mod tests {
                 tested: None,
                 pushed: false,
                 stale: None,
+                stands_on: None,
             }),
             entries: if shipped {
                 vec![Logged {

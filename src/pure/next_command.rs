@@ -24,6 +24,9 @@ pub(crate) struct Step<'a> {
     pub(crate) merged: Option<&'a Oid>,
     // An earlier slice has not shipped.
     pub(crate) waiting: bool,
+    // It stands on a slice that has shipped since.
+    #[expect(dead_code, reason = "read by a later commit")]
+    pub(crate) move_due: bool,
     // A build plan is filed and no review of it is on record: a review that asked for rework is
     // the planner's to answer, so no command names it.
     pub(crate) plan_unreviewed: bool,
@@ -149,6 +152,7 @@ pub(crate) fn command_of(
         state: view.state,
         merged,
         waiting: !waits_for(facts, policy).is_empty(),
+        move_due: false,
         plan_unreviewed: facts
             .plan
             .as_ref()
@@ -221,9 +225,23 @@ mod tests {
 
     fn command_in(
         folder: Option<&Folder>,
-        (kind, state): (Kind, State),
-        (merged, waiting, plan_unreviewed): (bool, bool, bool),
-        (started, pushed, owed): (bool, bool, Option<ReceiptKind>),
+        step: (Kind, State),
+        before: (bool, bool, bool),
+        work: (bool, bool, Option<ReceiptKind>),
+    ) -> Option<String> {
+        command_with(false, folder, (step, before, work))
+    }
+
+    type Drawn = (
+        (Kind, State),
+        (bool, bool, bool),
+        (bool, bool, Option<ReceiptKind>),
+    );
+
+    fn command_with(
+        move_due: bool,
+        folder: Option<&Folder>,
+        ((kind, state), (merged, waiting, plan_unreviewed), (started, pushed, owed)): Drawn,
     ) -> Option<String> {
         let at = oid('a');
         next_command(&Step {
@@ -234,6 +252,7 @@ mod tests {
             state,
             merged: merged.then_some(&at),
             waiting,
+            move_due,
             plan_unreviewed,
             started,
             pushed,
@@ -359,6 +378,28 @@ mod tests {
             );
             let wanted = (!started && !waiting).then(|| "shipit start alpha --goal demo".to_owned());
             prop_assert_eq!(said, wanted);
+        }
+
+        #[test]
+        fn the_move_is_the_only_command_once_the_slice_below_has_shipped(
+            state in state(),
+            test_drive in any::<bool>(),
+            (merged, plan) in any::<(bool, bool)>(),
+            (pushed, owed, away) in (any::<bool>(), owed(), any::<bool>()),
+        ) {
+            let folder = Folder {
+                worktree: "frontend/.shipit/wt/demo/alpha".to_owned(),
+                top: "frontend".to_owned(),
+            };
+            let folder = away.then_some(&folder);
+            let step = ((Kind::Slice { test_drive }, state), (merged, false, plan), (true, pushed, owed));
+            let made = matches!(state, State::BuildPlanReady | State::Made | State::Checked);
+            let wanted = if made && !merged {
+                Some("shipit onto-base alpha --goal demo".to_owned())
+            } else {
+                command_with(false, folder, step)
+            };
+            prop_assert_eq!(command_with(true, folder, step), wanted);
         }
 
         #[test]

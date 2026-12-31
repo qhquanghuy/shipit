@@ -221,6 +221,9 @@ pub(crate) struct Work {
     pub(crate) pushed: bool,
     // Why the receipt of this version no longer counts; `checked` is then None.
     pub(crate) stale: Option<Stale>,
+    // The slice that this one was made on, until `shipit onto-base` has moved it.
+    #[expect(dead_code, reason = "read by a later commit")]
+    pub(crate) stands_on: Option<Below>,
 }
 
 // Two paths as shell words, as they are read in the folder status runs in.
@@ -1752,6 +1755,7 @@ mod tests {
             tested: None,
             pushed: true,
             stale: None,
+            stands_on: None,
         });
         let entries = if given.shipped {
             vec![Logged {
@@ -1946,6 +1950,46 @@ mod tests {
             prop_assert_eq!(on.next.to_string(), format!("{}{made_on}", free.next));
             let rest = |seen: View| format!("{:?}", View { next: Next(Vec::new()), ..seen });
             prop_assert_eq!(rest(on), rest(free));
+        }
+
+        #[test]
+        fn a_slice_that_stands_on_another_waits_for_its_merge_and_then_only_moves(
+            drawn in given(),
+            pushed in any::<bool>(),
+            split in any::<bool>(),
+            merged in any::<[bool; 2]>(),
+        ) {
+            let parts = if split { vec![name("alpha-a"), name("alpha-b")] } else { vec![name("alpha")] };
+            let shipped: Vec<SliceName> =
+                parts.iter().zip(merged).filter(|(_, done)| *done).map(|(part, _)| part.clone()).collect();
+            let left: Vec<&SliceName> = parts.iter().filter(|part| !shipped.contains(part)).collect();
+            let splits = if split { vec![(name("alpha"), parts.clone())] } else { Vec::new() };
+            let carried = carried(&shipped, &splits);
+            let look = |stands_on: Option<Below>| {
+                let mut facts = facts(&Given { made: true, shipped: false, ..drawn });
+                facts.after = vec![name("alpha")];
+                facts.work = facts.work.map(|work| Work { pushed, stands_on, ..work });
+                let setup = setup_with(&[]);
+                let policy =
+                    Policy { setup: &setup, shipped: &carried, splits: &splits, proven: &[], below: None };
+                let seen = view(&facts, &policy);
+                let command = command_of((&facts, &seen), &policy, None);
+                (seen.state, seen.next.to_string(), command, seen.lead.waits)
+            };
+            let on_the_base = look(None);
+            let seen = look(Some(on_alpha()));
+            let complete = on_the_base.0 == State::ReadyToShip;
+            let state = if complete { State::Checked } else { on_the_base.0 };
+            let wanted = if left.is_empty() && state != State::Planned {
+                let moves = "shipit onto-base beta --goal demo".to_owned();
+                (state, format!("lead: {moves}"), Some(moves), false)
+            } else if complete {
+                (state, format!("wait for {} to ship", comma_list(left)), None, true)
+            } else {
+                on_the_base
+            };
+            prop_assert!(!wanted.1.contains("git push") && !wanted.1.contains("merge the pull request"));
+            prop_assert_eq!(seen, wanted);
         }
 
         #[test]
