@@ -58,6 +58,32 @@ pub(crate) fn parse_below(table: &Table, (goal, own): (&GoalName, &SliceName)) -
     })
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+pub(crate) const fn to_toml(_below: &Below) -> String {
+    String::new()
+}
+
+// A slice that another one follows, as far as that one may stand on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+pub(crate) enum Followed {
+    // It only waits for the owner's merge, and its branch is in the same repository.
+    Ready,
+    // Not shipped, or its merge cannot be read.
+    Open,
+    Merged(Oid),
+    // It shipped in another repository or is a proof step: no branch has to hold it.
+    Elsewhere,
+}
+
+// The one slice that a new one may be made on, and the merges that its branch must hold.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+pub(crate) const fn made_on<'a>(
+    _followed: &'a [(&'a SliceName, Followed)],
+) -> Option<(&'a SliceName, Vec<&'a Oid>)> {
+    None
+}
+
 // The merge of the slice below, as the goal's logbook and the base in this clone tell it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BelowMerge {
@@ -158,6 +184,15 @@ mod tests {
 
     fn a_commit() -> impl Strategy<Value = String> {
         prop_oneof!["[0-9a-f]{40}", "[0-9a-f]{64}"]
+    }
+
+    fn followed() -> impl Strategy<Value = Followed> {
+        prop_oneof![
+            3 => Just(Followed::Ready),
+            1 => Just(Followed::Open),
+            2 => prop_oneof![Just(oid('c')), Just(oid('d'))].prop_map(Followed::Merged),
+            2 => Just(Followed::Elsewhere),
+        ]
     }
 
     fn record(branch: &str, commit: &str) -> Table {
@@ -287,6 +322,49 @@ mod tests {
                     commit: Oid::parse(&commit).expect("a full id"),
                 })
             );
+        }
+
+        #[test]
+        fn a_record_that_is_written_reads_back_the_same(
+            goal in a_goal(),
+            (own, slice) in two_slices(),
+            commit in a_commit(),
+        ) {
+            let below = Below {
+                branch: name(&slice_branch(&goal, &slice)),
+                slice,
+                commit: Oid::parse(&commit).expect("a full id"),
+            };
+            let table = toml_table(to_toml(&below).as_bytes()).expect("TOML");
+            prop_assert_eq!(parse_below(&table, (&goal, &own)), Ok(below));
+        }
+
+        #[test]
+        fn a_slice_is_made_on_another_only_when_that_is_all_it_waits_for(
+            drawn in proptest::collection::vec(followed(), 0..=5),
+        ) {
+            let names: Vec<SliceName> = (0..drawn.len())
+                .map(|n| SliceName::parse(&format!("s{n}")).expect("a slice name"))
+                .collect();
+            let all: Vec<(&SliceName, Followed)> = names.iter().zip(drawn).collect();
+            let ready: Vec<&SliceName> = all
+                .iter()
+                .filter(|(_, how)| *how == Followed::Ready)
+                .map(|(name, _)| *name)
+                .collect();
+            let open = all.iter().any(|(_, how)| *how == Followed::Open);
+            let merges: Vec<&Oid> = all
+                .iter()
+                .filter_map(|(_, how)| match how {
+                    Followed::Merged(commit) => Some(commit),
+                    Followed::Ready | Followed::Open | Followed::Elsewhere => None,
+                })
+                .collect();
+            let wanted = match ready.as_slice() {
+                [one] if !open => Some((*one, merges)),
+                _ => None,
+            };
+            prop_assert_eq!(made_on(&all), wanted);
         }
 
         #[test]
