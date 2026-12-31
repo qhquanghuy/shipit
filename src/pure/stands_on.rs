@@ -58,6 +58,53 @@ pub(crate) fn parse_below(table: &Table, (goal, own): (&GoalName, &SliceName)) -
     })
 }
 
+// The merge of the slice below, as the goal's logbook and the base in this clone tell it.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BelowMerge {
+    NotShipped,
+    NotOnBase(Oid),
+    OnBase,
+}
+
+// Where the slice's branch is.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sits {
+    OnBase,
+    OnBelow,
+    Elsewhere,
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Move {
+    Rebase,
+    Forget,
+}
+
+#[expect(dead_code, reason = "read by a later commit")]
+#[derive(Debug)]
+pub(crate) struct MoveFacts<'a> {
+    pub(crate) of: (&'a GoalName, &'a SliceName),
+    pub(crate) below: &'a Below,
+    pub(crate) base: &'a BaseRef,
+    pub(crate) merge: BelowMerge,
+    pub(crate) sits: Sits,
+    pub(crate) pushed: bool,
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+pub(crate) const fn sits(_holds_below: bool, _below_on_base: bool, _holds_merge: bool) -> Sits {
+    Sits::Elsewhere
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "used by a later commit"))]
+#[expect(clippy::unnecessary_wraps, reason = "a stub: a later commit refuses")]
+pub(crate) const fn next_move(_facts: &MoveFacts<'_>) -> Result<Move, String> {
+    Ok(Move::Forget)
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -65,6 +112,7 @@ mod tests {
     use super::*;
     use crate::pure::branch::slice_branch;
     use crate::pure::setup::toml_table;
+    use crate::pure::testing::{name, oid};
 
     fn a_goal() -> impl Strategy<Value = GoalName> {
         "[a-z][a-z0-9-]{0,8}".prop_map(|name| GoalName::parse(&name).expect("a goal name"))
@@ -87,6 +135,108 @@ mod tests {
 
     fn record(branch: &str, commit: &str) -> Table {
         toml_table(format!("branch = {branch:?}\ncommit = {commit:?}\n").as_bytes()).expect("TOML")
+    }
+
+    // What beta of demo, made on alpha, does next.
+    fn next(merge: &BelowMerge, sits: Sits, pushed: bool) -> Result<Move, String> {
+        let goal = GoalName::parse("demo").expect("a goal name");
+        let slice = SliceName::parse("beta").expect("a slice name");
+        let below = Below {
+            slice: SliceName::parse("alpha").expect("a slice name"),
+            branch: name("slice/demo/alpha"),
+            commit: oid('c'),
+        };
+        next_move(&MoveFacts {
+            of: (&goal, &slice),
+            below: &below,
+            base: &BaseRef::Origin(name("main")),
+            merge: merge.clone(),
+            sits,
+            pushed,
+        })
+    }
+
+    const EVERY_SITS: [Sits; 3] = [Sits::OnBase, Sits::OnBelow, Sits::Elsewhere];
+
+    #[test]
+    fn a_slice_leaves_the_one_below_only_once_that_one_is_on_the_base_and_never_once_pushed() {
+        for merge in [
+            BelowMerge::NotShipped,
+            BelowMerge::NotOnBase(oid('d')),
+            BelowMerge::OnBase,
+        ] {
+            for sits in EVERY_SITS {
+                for pushed in [false, true] {
+                    let moves = next(&merge, sits, pushed) == Ok(Move::Rebase);
+                    let may = merge == BelowMerge::OnBase && sits == Sits::OnBelow && !pushed;
+                    assert_eq!(moves, may, "{merge:?} {sits:?} pushed {pushed}");
+                }
+            }
+        }
+        let record = ".git/shipit/stands-on/demo/beta.toml";
+        let (c, d) = (oid('c'), oid('d'));
+        for (merge, sits, pushed, refusal) in [
+            (
+                BelowMerge::NotShipped,
+                Sits::OnBelow,
+                false,
+                "beta stands on alpha, which has not shipped: the owner merges it first".to_owned(),
+            ),
+            (
+                BelowMerge::NotOnBase(d.clone()),
+                Sits::OnBelow,
+                false,
+                format!(
+                    "the merge of alpha ({d}) is not on origin/main: run git fetch origin first"
+                ),
+            ),
+            (
+                BelowMerge::OnBase,
+                Sits::Elsewhere,
+                false,
+                format!(
+                    "beta holds neither {c} nor the merge of alpha: its record is out of date; delete {record} if beta stands on origin/main"
+                ),
+            ),
+            (
+                BelowMerge::OnBase,
+                Sits::OnBelow,
+                true,
+                format!(
+                    "slice/demo/beta was pushed, and a pushed branch is never rewritten; once the owner has brought it up to date with origin/main, delete {record}"
+                ),
+            ),
+        ] {
+            assert_eq!(next(&merge, sits, pushed), Err(refusal));
+        }
+    }
+
+    // On the base with the slice below under it, after a merge commit or a fast-forward, or without
+    // it, after a move by hand or a run that stopped halfway.
+    #[test]
+    fn a_slice_that_is_on_the_base_only_loses_its_record() {
+        for (holds_below, below_on_base, holds_merge, wanted) in [
+            (true, true, true, Sits::OnBase),
+            (true, true, false, Sits::OnBase),
+            (true, false, true, Sits::OnBelow),
+            (true, false, false, Sits::OnBelow),
+            (false, true, true, Sits::OnBase),
+            (false, false, true, Sits::OnBase),
+            (false, true, false, Sits::Elsewhere),
+            (false, false, false, Sits::Elsewhere),
+        ] {
+            assert_eq!(
+                sits(holds_below, below_on_base, holds_merge),
+                wanted,
+                "holds below {holds_below}, below on base {below_on_base}, holds merge {holds_merge}"
+            );
+        }
+        for pushed in [false, true] {
+            assert_eq!(
+                next(&BelowMerge::OnBase, Sits::OnBase, pushed),
+                Ok(Move::Forget)
+            );
+        }
     }
 
     proptest! {
