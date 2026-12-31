@@ -363,7 +363,7 @@ branch = "slice/demo/alpha"                          # the branch of the slice b
 commit = "0c83f7d44d8ff4e7206d81cb0b5071dd0fc45010"  # its head when this slice was made on it
 ```
 
-Both keys are required and no other is known. The slice's own changes are those since `commit` ([check.md](check.md), The base).
+Both keys are required and no other is known. The slice's own changes are those since `commit` ([check.md](check.md#a-slice-that-stands-on-another)).
 
 | Path | Message |
 |---|---|

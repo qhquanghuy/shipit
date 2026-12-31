@@ -13,6 +13,7 @@ Flow: goal → roadmap → build plan → make → check → review (light: info
 | done-when | what must be true for the goal to count as met; written before work | "every `--help` example runs" |
 | roadmap | the ordered list of slices: contents, dependencies, parallel groups, which need a test drive | a release: A+D in parallel, then B, C |
 | slice | one piece complete end to end, under the cap, shippable alone; never a broken piece | one PR that leaves main releasable |
+| stands on | what a slice was made on: the base, or the open branch of one other slice until that one is merged; its own changes are those since then | `beta`, made on `slice/shop/alpha` |
 | cap | size limit per slice; the domain pack says how size is measured | ≤ 60 changed files |
 | build plan | how one slice is made and how each part is checked | steps that name their tests and commands |
 | facts file | what several build plans of a goal need to know, written once by a scout before them | `.shipit/td/<goal>/facts.md` |
