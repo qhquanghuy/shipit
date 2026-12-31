@@ -10,7 +10,7 @@ use crate::pure::finding::{Class, Outcome, Proof};
 use crate::pure::goal::{GoalName, QualifiedDoneWhen, parse_done_when};
 use crate::pure::lead_action::{LeadAct, LeadFacts};
 use crate::pure::logbook::{Decision, Entry, Logged, closed, decisions};
-use crate::pure::next_command::push_command;
+use crate::pure::next_command::{onto_base_command, push_command};
 use crate::pure::rank::rank_verdict;
 use crate::pure::receipt::Stale;
 use crate::pure::repo_path::RepoPath;
@@ -222,7 +222,6 @@ pub(crate) struct Work {
     // Why the receipt of this version no longer counts; `checked` is then None.
     pub(crate) stale: Option<Stale>,
     // The slice that this one was made on, until `shipit onto-base` has moved it.
-    #[expect(dead_code, reason = "read by a later commit")]
     pub(crate) stands_on: Option<Below>,
 }
 
@@ -295,6 +294,9 @@ pub(crate) struct View {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) changes: Vec<String>,
     pub(crate) branch: Option<String>,
+    // A reviewer's worktree is on no branch, so it cannot find the record: `--json` gives it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stands_on: Option<Below>,
     pub(crate) test_drive: bool,
     pub(crate) meets: Vec<QualifiedDoneWhen>,
     #[serde(skip)]
@@ -732,6 +734,15 @@ pub(crate) fn waits_for<'a>(facts: &'a Facts, policy: &'a Policy<'_>) -> Vec<&'a
     waiting_on(&facts.name, &facts.after, (policy.shipped, policy.splits))
 }
 
+// It stands on a slice that has shipped since, a split one with all its parts.
+pub(crate) fn move_due(facts: &Facts, policy: &Policy<'_>) -> bool {
+    facts
+        .work
+        .as_ref()
+        .is_some_and(|work| work.stands_on.is_some())
+        && waits_for(facts, policy).is_empty()
+}
+
 fn wait_for(facts: &Facts, policy: &Policy<'_>) -> Option<Next> {
     let waiting = waits_for(facts, policy);
     (!waiting.is_empty()).then(|| {
@@ -977,15 +988,20 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         Some(_) => plan.counts,
         None => !plan_owed(facts, policy.setup),
     });
-    let state = chain(facts, shipped, plan_ok, work_ok);
+    // A slice that stands on another is never ready to ship: its pull request opens after the move.
+    let stands_on = work.and_then(|work| work.stands_on.clone());
+    let state = chain(facts, shipped, plan_ok, work_ok && stands_on.is_none());
     let started = !shipped && matches!(facts.kind, Kind::Slice { .. }) && work.is_some();
     let without_start = started
         && !facts
             .entries
             .iter()
             .any(|logged| matches!(logged.entry, Entry::Started { .. }));
-    // A slice with a branch is started, whatever it follows.
-    let waiting = wait_for(facts, policy).filter(|_| !shipped && !started);
+    // A slice with a branch is started, whatever it follows; one that stands on another waits once
+    // nothing but that merge is missing.
+    let only_the_merge = stands_on.is_some() && state == State::Checked && work_ok;
+    let waiting =
+        wait_for(facts, policy).filter(|_| !shipped && (!started || only_the_merge));
     let waits = waiting.is_some();
     let next = match (&facts.kind, state) {
         (_, State::Shipped) => Next::one(Part::Plain("nothing".to_owned())),
@@ -996,6 +1012,11 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
             )))
         }),
         (Kind::Slice { .. }, State::Planned) => plan_step(facts, &plan.open_blocking),
+        (Kind::Slice { .. }, State::BuildPlanReady | State::Made | State::Checked)
+            if move_due(facts, policy) =>
+        {
+            Next::one(Part::Lead(onto_base_command(&facts.goal, &facts.name)))
+        }
         (Kind::Slice { .. }, State::BuildPlanReady) if work.is_some() => {
             Next::one(Part::Maker(format!("make the slice on {}", facts.branch)))
         }
@@ -1019,17 +1040,19 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
                 },
             ))
         }
-        (Kind::Slice { .. }, State::Checked) => checked_step(
-            facts,
-            policy.setup,
-            [
-                (&informed, &informed_slot),
-                (&second, &second_slot),
-                (&drive, &drive_slot),
-            ],
-            (test_drive, full),
-            &unconfirmed,
-        ),
+        (Kind::Slice { .. }, State::Checked) => waiting.unwrap_or_else(|| {
+            checked_step(
+                facts,
+                policy.setup,
+                [
+                    (&informed, &informed_slot),
+                    (&second, &second_slot),
+                    (&drive, &drive_slot),
+                ],
+                (test_drive, full),
+                &unconfirmed,
+            )
+        }),
         (Kind::Slice { .. }, State::Split) => split_next(facts),
         (Kind::Slice { .. }, State::ReadyToShip) => {
             let push = facts
@@ -1066,6 +1089,7 @@ pub(crate) fn view(facts: &Facts, policy: &Policy<'_>) -> View {
         claims,
         changes: facts.changes.iter().chain(&facts.setup).cloned().collect(),
         branch: work.map(|_| facts.branch.clone()),
+        stands_on,
         test_drive,
         meets: facts.meets.clone(),
         items,
@@ -1109,6 +1133,7 @@ fn split_view(facts: &Facts, test_drive: bool) -> View {
         claims: Vec::new(),
         changes: facts.changes.iter().chain(&facts.setup).cloned().collect(),
         branch: facts.work.as_ref().map(|_| facts.branch.clone()),
+        stands_on: None,
         test_drive,
         meets: facts.meets.clone(),
         items: Vec::new(),
@@ -2449,6 +2474,7 @@ mod tests {
                         claims: Vec::new(),
                         changes: Vec::new(),
                         branch: None,
+                        stands_on: None,
                         test_drive: false,
                         meets: Vec::new(),
                         items: Vec::new(),
@@ -2511,6 +2537,7 @@ mod tests {
                 claims: Vec::new(),
                 changes: Vec::new(),
                 branch: started.then(|| "slice/demo/beta".to_owned()),
+                stands_on: None,
                 test_drive: false,
                 meets: Vec::new(),
                 items: Vec::new(),

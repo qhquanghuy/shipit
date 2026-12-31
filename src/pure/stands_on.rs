@@ -1,3 +1,4 @@
+use serde::Serialize;
 use toml::Table;
 
 use crate::pure::base::{BaseRef, BranchName};
@@ -9,7 +10,7 @@ use crate::pure::roadmap::SliceName;
 use crate::pure::rules::{Parsed, Problems, at, shape};
 
 // The slice that another one was made on before its merge, and the commit it had then.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Below {
     pub(crate) slice: SliceName,
     pub(crate) branch: BranchName,

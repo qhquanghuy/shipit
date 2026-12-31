@@ -11,7 +11,7 @@ use crate::pure::text::comma_list;
 #[derive(Debug)]
 pub(crate) struct LeadFacts {
     pub(crate) kind: Kind,
-    // It has no branch, and what it follows has not shipped.
+    // What it follows has not shipped, and it has no branch or misses nothing but that merge.
     pub(crate) waits: bool,
     pub(crate) planned: bool,
     pub(crate) pushed: bool,
@@ -301,8 +301,9 @@ mod tests {
     }
 
     // Only what a slice can be: a proof step has no branch and no build plan, a split slice does
-    // not count as started, and what waits is open and has no branch. Weighted so that any two of
-    // the rows 2 to 7 often meet in one goal: a swap in their order must fail every run.
+    // not count as started, and what waits is open and has no branch (tests/stacked.bats proves a
+    // started one that waits). Weighted so that any two of the rows 2 to 7 often meet in one goal: a
+    // swap in their order must fail every run.
     fn given() -> impl Strategy<Value = Given> {
         let states = prop_oneof![
             4 => Just(State::Planned),

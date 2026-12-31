@@ -4,7 +4,7 @@ use crate::pure::receipt::Oid;
 use crate::pure::review::ReceiptKind;
 use crate::pure::risk::Level;
 use crate::pure::roadmap::SliceName;
-use crate::pure::state::{Facts, Folder, Kind, Policy, State, View, waits_for};
+use crate::pure::state::{Facts, Folder, Kind, Policy, State, View, move_due, waits_for};
 use crate::pure::worktrees::{Removable, Why, size_text};
 
 // What the command of the next step is decided from: the view's state and the facts it was made
@@ -25,7 +25,6 @@ pub(crate) struct Step<'a> {
     // An earlier slice has not shipped.
     pub(crate) waiting: bool,
     // It stands on a slice that has shipped since.
-    #[expect(dead_code, reason = "read by a later commit")]
     pub(crate) move_due: bool,
     // A build plan is filed and no review of it is on record: a review that asked for rework is
     // the planner's to answer, so no command names it.
@@ -63,6 +62,11 @@ pub(crate) fn next_command(step: &Step<'_>) -> Option<String> {
         (Kind::Slice { .. }, _) if step.merged.is_some() => step
             .merged
             .map(|commit| format!("shipit log {slice} shipped --merge {commit} --goal {goal}")),
+        (Kind::Slice { .. }, State::BuildPlanReady | State::Made | State::Checked)
+            if step.move_due =>
+        {
+            Some(onto_base_command(goal, slice))
+        }
         (Kind::Proof, _) => (!step.waiting)
             .then(|| format!("shipit log {slice} shipped --note <evidence> --goal {goal}")),
         (Kind::Slice { .. }, State::Planned) => step
@@ -95,6 +99,10 @@ pub(crate) fn push_command(branch: &str, folder: Option<&Folder>) -> String {
         || format!("git push -u origin {branch}"),
         |folder| format!("git -C {} push -u origin {branch}", folder.top),
     )
+}
+
+pub(crate) fn onto_base_command(goal: &GoalName, slice: &SliceName) -> String {
+    format!("shipit onto-base {slice} --goal {goal}")
 }
 
 // `removable_line` for a reader outside the repository: git finds a worktree and its branch only
@@ -152,7 +160,7 @@ pub(crate) fn command_of(
         state: view.state,
         merged,
         waiting: !waits_for(facts, policy).is_empty(),
-        move_due: false,
+        move_due: move_due(facts, policy),
         plan_unreviewed: facts
             .plan
             .as_ref()
