@@ -368,6 +368,29 @@ roadmap_ready() {
 
 SLICE_LEADS="start or continue the slice lead (shipit:slice), if none runs:"
 
+@test "status: a slice whose slice below is ready to ship is named to be started on it" {
+  local slice
+  suite_repo
+  roadmap_ready
+  plan_ready beta
+  plan_ready gamma
+  ready alpha DW1
+  st
+  [ "$status" -eq 0 ]
+  for slice in beta gamma; do
+    [[ $(the_line "$slice") == "demo/$slice: build plan ready. Next: lead: start it with shipit start $slice --goal demo; it is made on slice/demo/alpha until that one is merged. "* ]]
+    grep -qxF "  run: shipit start $slice --goal demo" <<<"$output"
+  done
+  [ "$(sed -n 3p <<<"$output")" = "  main lead: $SLICE_LEADS alpha, beta, gamma" ]
+
+  git checkout -q main
+  git merge -q --squash slice/demo/alpha
+  git commit -q -m "squash alpha"
+  st
+  [[ $output == *"demo/alpha: merged into the base at "* ]]
+  [[ $(the_line beta) == "demo/beta: build plan ready. Next: wait for alpha to ship. "* ]]
+}
+
 @test "status: a question file with text is an ask for the main lead, an emptied one is not" {
   make_slice_repo
   roadmap_ready
