@@ -127,6 +127,31 @@ stacked_status() {
   [[ $stderr == "shipit: $RECORD is not valid TOML: "* ]]
 }
 
+# push_beta: run the pre-push hook as git does for a first push of beta.
+push_beta() {
+  local head
+  head=$(git rev-parse slice/demo/beta)
+  run --separate-stderr "$SHIPIT_BIN" pre-push origin /x \
+    <<<"refs/heads/slice/demo/beta $head refs/heads/slice/demo/beta $(printf '%040d' 0)"
+}
+
+@test "stacked: a push is blocked while the slice stands on another" {
+  stacked_pair
+  check_here
+  push_beta
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "shipit: push blocked: slice/demo/beta stands on slice/demo/alpha and stays here until that one is merged; then run shipit onto-base beta --goal demo and shipit check, and push again" ]
+
+  printf 'branch = \n' >"$(store)/stands-on/demo/beta.toml"
+  push_beta
+  [ "$status" -eq 2 ]
+  [[ $stderr == "shipit: $RECORD is not valid TOML: "* ]]
+
+  rm "$(store)/stands-on/demo/beta.toml"
+  push_beta
+  [ "$status" -eq 0 ]
+}
+
 @test "stacked: a listed file that the slice below changed is not the upper slice's change" {
   make_slice_repo
   printf 'deny\n' >deny.toml
