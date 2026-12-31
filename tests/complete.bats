@@ -953,6 +953,18 @@ no_work_receipts() {
   done
 }
 
+@test "complete: --confirm removes the goal's records of what its slices stood on, and keeps those of another goal" {
+  a_finished_goal
+  mkdir -p "$(store)/stands-on/w2"
+  stands_on beta alpha "$(git rev-parse main)"
+  cp "$(store)/stands-on/demo/beta.toml" "$(store)/stands-on/w2/beta.toml"
+  complete_goal demo --confirm
+  [ "$status" -eq 0 ]
+  grep -qFx "removed start marks $(store)/stands-on/demo" <<<"$output"
+  [ ! -e "$(store)/stands-on/demo" ]
+  [ -f "$(store)/stands-on/w2/beta.toml" ]
+}
+
 @test "complete: check and coverage receipts and red runs go unless a local branch or worktree that stays holds them" {
   a_finished_goal
   local m kept_branch detached pushed shipped
