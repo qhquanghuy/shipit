@@ -20,7 +20,7 @@ use crate::pure::next_command::onto_base_command;
 use crate::pure::receipt::Oid;
 use crate::pure::roadmap::splits;
 use crate::pure::stands_on::{Below, Move, MoveFacts, merge_below, next_move, sits};
-use crate::pure::state::waiting_on;
+use crate::pure::state::parts_below;
 use crate::pure::worktrees::slice_worktree;
 
 pub(crate) const HIDDEN: bool = false;
@@ -42,8 +42,7 @@ fn facts<'a>(
 ) -> MoveFacts<'a> {
     let git = &open.git;
     let splits = splits(&open.roadmap);
-    let whole = std::slice::from_ref(&below.slice);
-    let parts: Vec<(Option<Oid>, bool)> = waiting_on(&open.slice, whole, (&[], &splits))
+    let parts: Vec<(Option<Oid>, bool)> = parts_below(&open.slice, below, &splits)
         .into_iter()
         .map(|part| {
             let merge = merge_of(entries, part);
@@ -53,12 +52,11 @@ fn facts<'a>(
             (merge, on_base)
         })
         .collect();
-    let holds_merge = !parts.is_empty()
-        && parts.iter().all(|(merge, _)| {
-            merge
-                .as_ref()
-                .is_some_and(|merge| git.is_ancestor(merge, head))
-        });
+    let holds_merge = parts.iter().all(|(merge, _)| {
+        merge
+            .as_ref()
+            .is_some_and(|merge| git.is_ancestor(merge, head))
+    });
     let pushed = format!(
         "refs/remotes/origin/{}",
         slice_branch(&open.goal, &open.slice)

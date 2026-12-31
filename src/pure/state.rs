@@ -729,21 +729,41 @@ fn judge(slot: &Slot<'_>, facts: &Facts, policy: &Setup) -> Judged {
     judged
 }
 
+// The merges that one slice needs before it leaves the one it stands on. `shipit status` and
+// `shipit onto-base` both ask here, by the record: a newer roadmap may say that it follows
+// others. Never empty, so a hand-made loop of splits is never read as shipped.
+pub(crate) fn parts_below<'a>(
+    own: &SliceName,
+    below: &'a Below,
+    splits: &'a Splits,
+) -> Vec<&'a SliceName> {
+    let parts = waiting_on(own, std::slice::from_ref(&below.slice), (&[], splits));
+    if parts.is_empty() {
+        vec![&below.slice]
+    } else {
+        parts
+    }
+}
+
+fn stood_on(facts: &Facts) -> Option<&Below> {
+    facts.work.as_ref()?.stands_on.as_ref()
+}
+
 // What must ship before this slice goes on; nothing when it can be made on the one it waits for.
 pub(crate) fn waits_for<'a>(facts: &'a Facts, policy: &'a Policy<'_>) -> Vec<&'a SliceName> {
-    if policy.below.is_some() {
-        return Vec::new();
+    match (stood_on(facts), policy.below) {
+        (Some(below), _) => parts_below(&facts.name, below, policy.splits)
+            .into_iter()
+            .filter(|part| !policy.shipped.contains(part))
+            .collect(),
+        (None, Some(_)) => Vec::new(),
+        (None, None) => waiting_on(&facts.name, &facts.after, (policy.shipped, policy.splits)),
     }
-    waiting_on(&facts.name, &facts.after, (policy.shipped, policy.splits))
 }
 
 // It stands on a slice that has shipped since, a split one with all its parts.
 pub(crate) fn move_due(facts: &Facts, policy: &Policy<'_>) -> bool {
-    facts
-        .work
-        .as_ref()
-        .is_some_and(|work| work.stands_on.is_some())
-        && waits_for(facts, policy).is_empty()
+    stood_on(facts).is_some() && waits_for(facts, policy).is_empty()
 }
 
 fn wait_for(facts: &Facts, policy: &Policy<'_>) -> Option<Next> {
