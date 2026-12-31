@@ -22,11 +22,10 @@ pub(crate) struct OpenSlice {
     pub(crate) base_ref: BaseRef,
 }
 
-// `no_proof` says why the command does not take a proof step.
 pub(crate) fn open_slice(
     stand: Stand,
     (typed, flag): (&str, Option<&GoalName>),
-    no_proof: &str,
+    why_no_proof: &str,
     err: &mut dyn Write,
 ) -> Result<OpenSlice, Failure> {
     let found = repo_goals(stand.git())?;
@@ -47,7 +46,7 @@ pub(crate) fn open_slice(
         Element::Slice(_) => {}
         Element::Proof(_) => {
             return Err(Failure::usage(format!(
-                "\"{slice}\" is a proof step: {no_proof}"
+                "\"{slice}\" is a proof step: {why_no_proof}"
             )));
         }
     }

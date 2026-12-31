@@ -129,10 +129,12 @@ pub(crate) fn below_here(git: &Git) -> Result<Option<Stacked>, Failure> {
     } else {
         Err(Failure::usage(format!(
             "{} says {slice} stands on {} at {}, which is not in its history: the record is out \
-             of date; run shipit onto-base {slice} --goal {goal}",
+             of date; run shipit onto-base {slice} --goal {goal} once {} has shipped, or delete \
+             that file to count from the base again",
             record_label(&goal, &slice),
             below.branch,
-            below.commit
+            below.commit,
+            below.slice
         )))
     }
 }

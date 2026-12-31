@@ -60,7 +60,7 @@ is still the base's, at the base's tip:
 `--base` wins over the record, and CI always passes it.
 
 **A record that cannot be used.** One that does not read stops `check`, `measure`, `status` and the push, exit 2, with its file named. One whose commit is
-not in the branch's history stops `check` and `measure`, exit 2: `shipit: <file> says <slice> stands on <branch> at <commit>, which is not in its history: the record is out of date; run shipit onto-base <slice> --goal <goal>`; status then reads the slice as one with no record.
+not in the branch's history stops `check` and `measure`, exit 2: `shipit: <file> says <slice> stands on <branch> at <commit>, which is not in its history: the record is out of date; run shipit onto-base <slice> --goal <goal> once <below> has shipped, or delete that file to count from the base again`; status then reads the slice as one with no record.
 The record is one file, `.git/shipit/stands-on/<goal>/<slice>.toml`: where no command settles it, delete the file, and the slice counts from the base again.
 
 **The receipt goes with the record.** A receipt that was counted from a record names the slice (`stacked_slice`, [store.md](store.md#check-receipt)) and counts only while that record
@@ -80,7 +80,7 @@ now against the base and its cap. The review stays when the change is the same. 
 | `<slice> is on <base>: only its record of <branch below> was removed; run shipit check on it again` | the branch was on the base already: the slice below went in with its own commits, or the move was made by hand |
 | `<slice> stands on no other slice: nothing to move` | there is no record, also on a second run |
 
-A refusal changes nothing:
+A refusal leaves the branch and its record as they were. The slice's worktree, which the command makes when it is missing, stays:
 
 | Refusal | Exit |
 |---|---|
@@ -89,7 +89,8 @@ A refusal changes nothing:
 | `<slice> holds neither <commit> nor the merge of <below>: its record is out of date; delete <file> if <slice> stands on <base>` | 1 |
 | `<branch> was pushed, and a pushed branch is never rewritten; once the owner has brought it up to date with <base>, delete <file>` | 1 |
 | the branch is checked out outside the slice's worktree: the text of `shipit start` | 1 |
-| `git rebase stopped and was taken back: nothing changed. By hand: <git command>, then shipit onto-base <slice> --goal <goal> again` | 1 |
+| the slice's worktree is on another branch, its folder is gone, or it cannot be made: the text of `shipit start` | 1 |
+| `git rebase stopped and was taken back: the branch is as before. By hand: <git command>, then shipit onto-base <slice> --goal <goal> again` | 1 |
 | `no branch <branch> here: nothing to move` | 2 |
 | uncommitted changes in the slice's worktree | 3 |
 

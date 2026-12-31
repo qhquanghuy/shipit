@@ -64,7 +64,7 @@ receipt_here() {
   stands_on beta alpha "$elsewhere"
   run_check
   [ "$status" -eq 2 ]
-  [ "$stderr" = "shipit: $RECORD says beta stands on slice/demo/alpha at $elsewhere, which is not in its history: the record is out of date; run shipit onto-base beta --goal demo" ]
+  [ "$stderr" = "shipit: $RECORD says beta stands on slice/demo/alpha at $elsewhere, which is not in its history: the record is out of date; run shipit onto-base beta --goal demo once alpha has shipped, or delete that file to count from the base again" ]
 
   printf 'branch = \n' >"$(store)/stands-on/demo/beta.toml"
   run_check
@@ -240,7 +240,7 @@ onto_base() {
   by_hand="git -C $wt rebase --onto main $(git rev-parse slice/demo/alpha)"
   onto_base beta --goal demo
   [ "$status" -eq 1 ]
-  [ "$stderr" = "shipit: git rebase stopped and was taken back: nothing changed. By hand: $by_hand, then shipit onto-base beta --goal demo again" ]
+  [ "$stderr" = "shipit: git rebase stopped and was taken back: the branch is as before. By hand: $by_hand, then shipit onto-base beta --goal demo again" ]
   [ "$(git rev-parse slice/demo/beta)" = "$before" ]
   [ "$(git -C "$wt" symbolic-ref --short HEAD)" = slice/demo/beta ]
   [ -z "$(git -C "$wt" status --porcelain)" ]

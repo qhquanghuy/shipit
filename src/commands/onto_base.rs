@@ -25,7 +25,7 @@ pub(crate) const USAGE: &str = "usage: shipit onto-base <slice> [--goal <name>]"
 pub(crate) const SUMMARY: &str = "Puts a slice that stands on another one onto the base, once that one is merged and logged shipped: rebases only the slice's own commits onto the base's tip, in the slice's worktree, then removes the check receipt of the version it ends on and the record of what it stood on, so shipit check must run again. A branch that already is on the base only loses the record and the receipt. It never moves the branch below or a pushed branch, and a rebase that stops is taken back. It fetches nothing: shipit wait did when it logged the merge.";
 pub(crate) const EXITS: [&str; 4] = [
     "moved, or only its record removed, or it stands on no other slice",
-    "refused, nothing changed: the slice below has not shipped, its merge is not on the base here, the branch holds neither the slice below nor its merge, the branch was pushed or is checked out elsewhere, or the rebase stopped",
+    "refused, the branch and its record are as before: the slice below has not shipped, its merge is not on the base here, the branch holds neither the slice below nor its merge, the branch was pushed or is checked out elsewhere, the slice's worktree is on another branch or cannot be made, or the rebase stopped",
     "usage, setup, goal, roadmap or logbook error, a record that does not read, no such branch here, or a rebase that could not be taken back",
     "uncommitted changes in the slice's worktree, or a tracked file hidden from git",
 ];
@@ -97,8 +97,8 @@ fn rebase(open: &OpenSlice, below: &Below, tip: &Oid) -> Result<(), Failure> {
     match rebase_onto(&worktree, (tip, &below.commit))? {
         Rebased::Moved => Ok(()),
         Rebased::TakenBack => Err(Failure::no(format!(
-            "git rebase stopped and was taken back: nothing changed. By hand: git -C {} rebase \
-             --onto {base_ref} {}, then shipit onto-base {slice} --goal {goal} again",
+            "git rebase stopped and was taken back: the branch is as before. By hand: git -C {} \
+             rebase --onto {base_ref} {}, then shipit onto-base {slice} --goal {goal} again",
             path.display(),
             below.commit
         ))),
