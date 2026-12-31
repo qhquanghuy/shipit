@@ -1,3 +1,14 @@
 [DW6]
 text = "A slice can start on the open branch of the slice it follows, and is checked and reviewed there with only its own changes."
-tests = []
+tests = [
+  "stacked: a slice is checked by its own files, with the setup of the base",
+  "stacked: a review is keyed by the slice's own change",
+  "stacked: shipit measure gives the head of the slice below",
+  "red-green: a test that the slice below added is older than the stacked slice",
+  "stacked: status counts and judges only the slice's own change",
+  "stacked: a push is blocked while the slice stands on another",
+  "pure::stands_on::tests::a_slice_leaves_the_one_below_only_once_that_one_is_on_the_base_and_never_once_pushed",
+  "onto-base: a slice is put on the base with its own commits once the slice below is squash-merged",
+  "onto-base: the check receipt goes when the move leaves every file as it was",
+  "log: a slice moved after its review ships with that review",
+]
