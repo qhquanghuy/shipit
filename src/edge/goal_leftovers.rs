@@ -145,7 +145,7 @@ pub(crate) fn remove(
             writeln!(out, "removed drafts {shown}").ok();
         }
     }
-    if let Some(marks) = &marks(&repo, of.goal) {
+    for marks in &marks(&repo, of.goal) {
         say_removal(
             &removal(fs::remove_dir_all(marks)),
             "removed start marks",
@@ -461,9 +461,11 @@ fn other_goals(goals: &Goals, goal: &GoalName) -> Result<Vec<GoalName>, String> 
     listed_goal_names(goals).map(|names| names.into_iter().filter(|other| other != goal).collect())
 }
 
-fn marks(repo: &Repo, goal: &GoalName) -> Option<PathBuf> {
-    let dir = started_dir(repo, goal);
-    own_folder(&dir).then_some(dir)
+fn marks(repo: &Repo, goal: &GoalName) -> Vec<PathBuf> {
+    [started_dir(repo, goal)]
+        .into_iter()
+        .filter(|dir| own_folder(dir))
+        .collect()
 }
 
 // The files of a folder named `<hash>.json`; any other name, a temporary file and a link are never
