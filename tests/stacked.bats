@@ -292,7 +292,7 @@ onto_base() {
   git commit -q -am "main edits the same line"
   before=$(git rev-parse slice/demo/beta)
   wt="$PWD/.shipit/wt/demo/beta"
-  left="shipit: git rebase stopped at a conflict and is left in $wt: settle it there with git add and git rebase --continue (git rebase --abort takes it back), then shipit onto-base beta --goal demo again"
+  left="shipit: git rebase stopped at a conflict and is left in $wt: settle it there with git add and git rebase --continue (where that would open an editor, set GIT_EDITOR=true; git rebase --abort takes it back), then shipit onto-base beta --goal demo again"
   onto_base beta --goal demo
   [ "$status" -eq 1 ]
   [ "$stderr" = "shipit: git rebase stopped and was taken back: the branch is as before. To settle it: shipit onto-base beta --goal demo --leave-conflict" ]
